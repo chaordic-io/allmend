@@ -42,6 +42,13 @@ describe("toCoreError", () => {
       expect(toCoreError({ code: "invalid", refusal: { kind } }).refusal).toEqual({ kind });
       expect(toCoreError({ code: "invalid", refusal: { kind, path: ".allmend/members.json" } }).refusal).toEqual({ kind });
     }
+    // R-3.1.89, R-3.10.51: another author's comment, or a work log entry naming none.
+    for (const author of ["agent:claude", null]) {
+      const notOwn = { kind: "notOwnComment", index: 2, author };
+      expect(toCoreError({ code: "invalid", refusal: notOwn }).refusal).toEqual(notOwn);
+    }
+    expect(toCoreError({ code: "invalid", refusal: { kind: "notOwnComment", index: "2", author: "app" } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "notOwnComment", index: 2 } }).refusal).toBeUndefined();
   });
 
   it("R-3.10.30: keeps a claimRefused refusal with each reason's names, and drops a malformed one", () => {

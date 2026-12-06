@@ -195,8 +195,31 @@ pub fn task(v: &Value) -> String {
     for b in v["backlinks"].as_array().into_iter().flatten() {
         let _ = writeln!(out, "  linked from {}", s(&b["source"]));
     }
+    comments(&mut out, &v["comments"]);
     run(&mut out, &v["run"]);
     out
+}
+
+/// A task's comments for `show` (R-3.3.123), numbered from 1 as `comment --edit` and
+/// `--delete` take them: `comment 1 (2026-12-06 14:02, agent:claude): text`, further lines
+/// indented under it; a work log entry without a time or author shows what it has.
+fn comments(out: &mut String, list: &Value) {
+    for (n, c) in list.as_array().into_iter().flatten().enumerate() {
+        let who: Vec<&str> = [c["at"].as_str(), c["author"].as_str()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let head = if who.is_empty() {
+            format!("  comment {}:", n + 1)
+        } else {
+            format!("  comment {} ({}):", n + 1, who.join(", "))
+        };
+        let mut lines = s(&c["text"]).split('\n');
+        let _ = writeln!(out, "{head} {}", lines.next().unwrap_or_default());
+        for l in lines {
+            let _ = writeln!(out, "    {l}");
+        }
+    }
 }
 
 /// The run a task is in, for `show` (R-3.3.104): its procedure, how far along, the decision it
@@ -365,6 +388,16 @@ pub fn changes(v: &Value) -> String {
 /// `add`.
 pub fn added(v: &Value) -> String {
     format!("Added {} {}\n", s(&v["task_id"]), s(&v["title"]))
+}
+
+/// `comment` (R-3.3.123): whether the task's comments changed.
+pub fn commented(v: &Value) -> String {
+    let changed = v["changes"].as_array().is_some_and(|c| !c.is_empty());
+    if changed {
+        format!("Comments of {} saved\n", s(&v["task_id"]))
+    } else {
+        format!("Comments of {} unchanged\n", s(&v["task_id"]))
+    }
 }
 
 /// `done`.

@@ -704,6 +704,7 @@ them)
   indentation, else at the task's checkbox column; the edit is checked to read back as exactly
   that Outcome of that task with every task's title and parent unchanged, else `invalid`. A
   blank text, or the Outcome the task has, writes nothing.
+  When the line above is in a list item of the description (the last bullet of a `Comments:`, `Log:` or `Context:` list, R-3.1.89, R-3.1.72), a blank line goes before the new Outcome, which is then at least at the checkbox column, so other editors don't show it inside that bullet (assumed 2026-12-06, not confirmed).
   When the line above is in a table or block quote (the parse's `blocks`, R-3.1.64) that starts in the description, a blank line goes before the new Outcome, which is then at least at the checkbox column, so it stays in the task's item (R-3.1.20) and is no table row or lazy quote line in any editor (assumed 2026-11-29, not confirmed).
   The read-back check also needs the blocks (kind and lines, moved only by the edit) and every task's other description lines unchanged, else `invalid`. A non-blank line outside the item right below, which the new line would take in as its lazy continuation (after a table, a rule or a closing fence), gets a blank line after the Outcome, so the Outcome is written and the completion goes through (only when needed: a sibling, a heading or a blank line below gets none); still refused, with the completion, are a text that would make the line a table's header row, a line that would be code (a fence left open above), a line that would not be in the item (at the column 0 of a first description line written lazily, under a closed fence or a rule), and a line below that even the blank line does not keep out (assumed 2026-11-29, not confirmed).
   A task has one Outcome: completing it again with another text replaces it, and completing it without one keeps it (assumed 2026-11-29, not confirmed).
@@ -749,6 +750,51 @@ them)
   delta2#1) (assumed 2026-11-30, not confirmed).
   An entry whose link (its target and heading, letter case aside, names compared NFC-folded), or the note or file it resolves to from the task's note with that heading, an item of the list already has is written as that item is, its spelling and reason kept, so a list given back as bare links or by path rewrites nothing the person wrote (assumed 2026-11-30, not confirmed).
   Entries given as a task id (`t-…`, `@t-…`) are written `[[@t-…]]`, other text without a link `[[<text>]]` (but for a bullet without a link given back exactly), each link once (assumed 2026-11-30, not confirmed).
+  A new list goes above a `Comments:` line too (R-3.1.89), with a blank line after it as above a `Log:` line (assumed 2026-12-06, not confirmed).
+- **R-3.1.89** A task's comments (docs/proposals/task-comments-and-notes.md step 1; 01 "Structure";
+  decision 2026-12-06-task-comments-are-a-comments-list-under-the-task-written-by-; decision
+  2026-11-25-inline-task-comments-local-reminders-read-only-calendar-feed). A `Comments:` list is a
+  description line (R-3.1.20) whose text, after the task's content indentation and at most three
+  spaces, is exactly `Comments:` (case-sensitive, always this English word, trailing whitespace
+  ignored), the first such line of the task outside a code block, followed by its comments: a
+  comment is a bullet (`-`, `*` or `+` and a space) indented deeper than the marker (and no deeper
+  than the list's first bullet), with the lines right below it indented deeper than the bullet;
+  blank lines between them are the comment's when such a line follows them, and the first other
+  line ends the list. A bullet's text is `<YYYY-MM-DD HH:MM> <author>: <text>`: when it starts
+  with a real date and time in that shape and a space, that is the comment's `at` (local in the
+  vault's zone, as written), and when the next word (no whitespace) ends in `:`, that word without
+  the colon is its `author`; the rest, trimmed, is the first line of its text; each further line,
+  without the bullet's text column of indentation and its trailing whitespace, is the next line of
+  its text, a blank line an empty one. A bullet without a time has neither (`at` and `author`
+  null), its text as written; one with a time and no author word has only `at`. The agent guide's
+  earlier `Log:` list (R-3.3.80: a description line exactly `Log:` and its bullets, read by the same
+  rule) is read as comments too, so a task's comments are those of its `Log:` and `Comments:` lists
+  in line order, oldest first; a comment's index in them (from 0) is what an edit or a deletion
+  names. Being description text, the lists round-trip as all text does (R-3.1.25) and their links
+  are the task's (R-3.2.23), so backlinks name the task. A list (§Q2 (a)), comments of several lines (§Q4 (a)) and the `Log:` list read as comments (assumed 2026-12-06, not confirmed).
+  Adding a comment by an author at a time writes `- <at> <author>: <first line>` after the last
+  comment of the task's `Comments:` list, at its first bullet's indentation (its marker kept as
+  written by the bullets already there), each further line at that indentation and two spaces, a
+  blank line as a blank line; without a list it writes `Comments:` and the bullet after the task's
+  description lines above its first subtask and above its `Outcome:` line (after a `Context:` and a
+  `Log:` list), at the first description line's indentation (at least the checkbox column), the
+  bullet two spaces deeper (at least two past the checkbox). A new list gets a blank line before it
+  when the line above is a table row or a quote of the description, or in a list item of it (another
+  list's bullet, which the marker would otherwise join), and after it when it goes above an
+  `Outcome:` line or a line below would be taken into its last bullet; a list without comments gets
+  a blank line after its new comment when the line below would be taken in (as R-3.1.72). The text
+  is written as given but for line breaks made the note's, each line's trailing whitespace and the
+  first line's leading whitespace, and blank lines before and after it; a blank text is `invalid`.
+  Editing a comment replaces its text (from one space after its author, or its bullet's text
+  without a time) and its further lines, its bullet, indentation, time and author kept as written;
+  the same text writes nothing. Deleting one removes its lines, and with the list's only comment the
+  list's marker too, with the blank lines an add of that comment would have put around the list, so
+  adding and deleting a comment gives the text back. Every write must read back as exactly the
+  comments meant, with every task's title and parent, the task's Outcome and `Context:` list, every
+  other description line, the blocks, headings and code blocks unchanged, else `invalid` and nothing
+  is written: a text a line of which would be a task, a heading, a table, a quote, a rule or a code
+  block is refused, not rewritten (assumed 2026-12-06, not confirmed).
+  A comment is edited and deleted only by its author, the actor compared as written, so a `Log:` entry without one by nobody through Allmend; with the text the caller read, only while the comment still says that (§Q3 (a)) (assumed 2026-12-06, not confirmed).
 **Daily notes**
 
 - **R-3.1.74** The daily note's path (docs/proposals/notes-round.md §3.2, step 3): `daily_note` in
@@ -1780,7 +1826,7 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   "message", "data"?}}`, with the code one of `invalid_input`, `invalid_query`, `not_found`,
   `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`, for
   claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30), `not_permitted` (an
-  agent's undo or restore of another actor's change, R-3.10.42) and `unavailable` (a version whose
+  agent's undo or restore of another actor's change, R-3.10.42, or an edit or deletion of another author's comment, R-3.3.123) and `unavailable` (a version whose
   text history no longer has, R-3.10.41). A note's
   `rev` is the hex SHA-256 of its content (R-3.3.5). Each tool is annotated: `readOnlyHint` for the
   read tools (R-3.3.42), and `destructiveHint` true only for `write_note`, `edit_note`,
@@ -2173,6 +2219,22 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   notes directly), re-reading a file just before writing it whole (R-3.3.81), and the work log
   convention: a `Log:` description line followed by one bullet per entry, newest last, or for a
   long log or a result worth its own page a note linked from the task (`Log: [[Venue search log]]`).
+  Version 23 replaces the work log with comments (R-3.3.123): comment as you go (MCP `add_comment`,
+  `allmend comment`), correct or remove only your own, link a note for a result worth its own page,
+  and give the Outcome when you finish; a `Log:` list is still read as comments (R-3.1.89).
+- **R-3.3.123** Comments through MCP and the CLI (docs/proposals/task-comments-and-notes.md step 2;
+  R-3.1.89, R-3.10.51): MCP `add_comment {id, text}` writes a comment by the caller (the actor as
+  written, `agent:<name>`) at the time now in the vault's zone; `edit_comment {id, index, text,
+  expected?}` and `delete_comment {id, index, expected?}` take the caller's own comment `index` (its
+  place in `get_task`'s `comments`, from 0): another author's is `not_permitted` (with `index` and
+  `author` in `data`), one whose text is no longer `expected` is `conflict`, no comment at `index`
+  `not_found`, a blank text or one that would read back as other markdown `invalid_input`; nothing
+  is written then. The three write and are none of them destructive (R-3.3.40). `get_task` gives
+  `comments`, each `{at, author, text, line, last_line}`. The CLI's `allmend comment <id> <text…>`
+  adds one (as `cli`, or the agent with `--as`), `--edit <n> <text…>` and `--delete <n>` take the
+  caller's own comment number n, from 1 as `allmend show` numbers them (`comment 1 (2026-12-06 14:02,
+  agent:claude): …`, further lines indented under it), exit 1 for another's and 4 for a changed one; it
+  prints `Comments of <id> saved`, or `unchanged` (assumed 2026-12-06, not confirmed).
 - **R-3.3.81** Overwrite detection (docs/proposals/agent-collaboration.md "Direct edits to the
   markdown files", step 5; docs/decisions/2026-11-29-overwrite-detection-compares-line-multisets-of-versions-hist.md).
   An *outside write* is a change by `external` (the watcher, R-3.3.13) or by an agent
@@ -6206,6 +6268,17 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   creator's locale (the app passes its own, `NewVault.locale`; the web client's `openVault` and
   the desktop's `core_open_vault` take `locale` beside `statuses`); without one, a new vault gets
   the en-US set.
+- **R-3.10.51** Comments in the session's shapes (docs/proposals/task-comments-and-notes.md step 2;
+  R-3.1.89): `TaskDetail.comments` gives the task's comments, `{ at, author, text, line, last_line }`
+  each (`at` and `author` null for a work log entry without them), oldest first. The ops (through
+  `applyOps`, the desktop's and the web client's alike, so no command of their own)
+  `add_comment { task, text }`, `edit_comment { task, index, text, expected? }` and
+  `delete_comment { task, index, expected? }` write as R-3.1.89 says, the time from the session's
+  clock in the vault's zone and the author the caller's actor as written (the app's `app`): an
+  edit or deletion of another author's comment is `invalid` with the refusal
+  `{ kind: "notOwnComment", index, author }`, of one whose text is no longer `expected` `conflict`,
+  of an index without a comment `notFound`; a blank text, or one that would read back as other
+  markdown, is `invalid`. Each is one change of the task's note by the actor, undoable (assumed 2026-12-06, not confirmed).
 ### 3.11 Remote MCP: OAuth
 `allmend-server` is the OAuth 2.1 authorization server for its MCP endpoint `<public_url>/mcp`, following
 the MCP authorization spec (revision 2026-07-28); code in `crates/allmend-server/src/oauth.rs` and

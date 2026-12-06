@@ -172,6 +172,7 @@ impl Session {
             || self.apply_claim_op(op, actor, result)?
             || self.apply_task_op(op, &zone, actor, result)?
             || self.apply_procedure_op(op, actor, result)?
+            || self.apply_comment_op(op, actor, result)?
         {
             return Ok(());
         }
@@ -342,9 +343,24 @@ impl Session {
                     result,
                 )?;
             }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// A task's comments (R-3.1.89, R-3.10.51), written with the time now in the vault's zone
+    /// and the actor as their author; `false` for the other ops.
+    fn apply_comment_op(
+        &mut self,
+        op: &Op,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<bool, ApiError> {
+        let author = actor.to_string();
+        match op {
             Op::AddComment { task, text } => {
                 let at = self.locate(task)?;
-                let (when, author) = (self.comment_time(), actor.to_string());
+                let when = self.comment_time();
                 self.run_on(
                     &at,
                     &|s, _| ops::add_comment(s, &at, &when, &author, text),
@@ -359,7 +375,7 @@ impl Session {
                 expected,
             } => {
                 let at = self.locate(task)?;
-                let (author, expected) = (actor.to_string(), expected.as_deref());
+                let expected = expected.as_deref();
                 self.run_on(
                     &at,
                     &|s, _| ops::edit_comment(s, &at, *index, &author, expected, text),
@@ -373,7 +389,7 @@ impl Session {
                 expected,
             } => {
                 let at = self.locate(task)?;
-                let (author, expected) = (actor.to_string(), expected.as_deref());
+                let expected = expected.as_deref();
                 self.run_on(
                     &at,
                     &|s, _| ops::delete_comment(s, &at, *index, &author, expected),

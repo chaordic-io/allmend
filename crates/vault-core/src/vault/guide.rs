@@ -16,7 +16,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 22;
+pub const GUIDE_VERSION: u32 = 23;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -153,10 +153,18 @@ People and agents share this vault as equals: assign, track and hand over work t
   link to (with the text of a short note), so you read the decision in one call. When you
   complete a task others wait on, give its Outcome too: `allmend done <id> --outcome "…"`, or
   `outcome` in MCP `complete_task`.
-- Keep a work log with the work, so people and other agents can follow what was done and why:
-  under the task's description, a line `Log:` followed by one bullet per entry, newest last
-  (`  - 2026-11-29 10:40 Read [[Spec]]; drafted the outline`); for a long log or a result worth
-  its own page, a note linked from the task (`Log: [[Venue search log]]`). Results go the same way.
+- Comment on the task as you go, so people and other agents can follow what was done and why
+  where the task is: MCP `add_comment`, or
+  `allmend comment <id> "Read [[Spec]]; drafted the outline" --as agent:<your name>`.
+  Each comment is written under the task as a bullet
+  of its `Comments:` list with the time and your name
+  (`- 2026-12-06 14:02 agent:claude: Read [[Spec]]; …`); `allmend show` and MCP `get_task` give
+  a task's comments, an older `Log:` list's entries among them. Correct or remove your own with
+  `allmend comment <id> --edit <n> "…"` or `--delete <n>` (MCP `edit_comment` and
+  `delete_comment`); leave other people's as they are. For a result worth its own page, write a
+  note and link it in a comment (`[[Venue search log]]`). When you finish, give the task its
+  Outcome, the answer in one line, with `allmend done <id> --outcome "…"` or `outcome` in MCP
+  `complete_task`: comments are the trail, the Outcome is the answer.
 - Before you start a task, read its context: MCP `get_task_context` (or `allmend context <id>`)
   gives the task itself, what the person wrote for you in its `Context:` list, and links: to
   the notes and tasks attached to it, and to what else may matter (its blockers with their
@@ -273,7 +281,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 22 -->\n",
+    "<!-- allmend:guide-version 23 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
@@ -483,7 +491,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 22] = [
+    const BODY_HASHES: [(u32, &str); 23] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -610,6 +618,13 @@ mod tests {
         (
             22,
             "c0f1b323e4960a24a5c4233e2823e12d9fa7ddd47e061707b8d7efa0be61c2d3",
+        ),
+        // Comments: `allmend comment`, MCP `add_comment`, `edit_comment` and `delete_comment`,
+        // replacing the `Log:` convention; the Outcome when finishing
+        // (docs/proposals/task-comments-and-notes.md step 2; R-3.3.123).
+        (
+            23,
+            "ebe50a5c9fb3165ab3c8db1e850192ca80ff3244245b28e8c8bdcd44f7cb758e",
         ),
     ];
 

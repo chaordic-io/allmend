@@ -531,7 +531,7 @@ impl ParsedNote {
 
     /// Whether line `n` is text a bullet right above it would take in as its lazy continuation:
     /// a non-blank line that is no bullet, no task and no fence.
-    fn would_join_a_bullet(&self, n: u32) -> bool {
+    pub(super) fn would_join_a_bullet(&self, n: u32) -> bool {
         let Some(l) = self.line(n) else {
             return false;
         };

@@ -123,6 +123,26 @@ pub enum Command {
         #[command(flatten)]
         who: AsArgs,
     },
+    // R-3.3.123.
+    /// Comment on a task: what you did, found or decided, written under the task as a bullet
+    /// of its `Comments:` list with the time and you as author. `--edit <n>` changes your own
+    /// comment number n (as `show` numbers them, from 1), `--delete <n>` deletes it.
+    Comment {
+        /// The task id.
+        id: String,
+        /// The comment (several words are joined with spaces; a quoted text keeps its line
+        /// breaks).
+        #[arg(required_unless_present = "delete", num_args = 1..)]
+        text: Vec<String>,
+        /// Change your own comment number n instead (from 1, as `show` numbers them).
+        #[arg(long, value_name = "N", conflicts_with = "delete")]
+        edit: Option<usize>,
+        /// Delete your own comment number n (from 1, as `show` numbers them).
+        #[arg(long, value_name = "N", conflicts_with = "text")]
+        delete: Option<usize>,
+        #[command(flatten)]
+        who: AsArgs,
+    },
     /// Change a task's title or fields.
     Edit(Box<EditArgs>),
     // R-3.3.90.

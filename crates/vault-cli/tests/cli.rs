@@ -1499,6 +1499,65 @@ fn r_3_3_80_done_takes_an_outcome_and_show_prints_the_answer() {
 }
 
 #[test]
+fn r_3_3_123_comment_adds_edits_and_deletes_and_show_prints_them() {
+    // R-3.3.123, R-3.1.89: `comment` writes a bullet of the task's `Comments:` list with the
+    // time and the actor (`cli`, or the agent with `--as`); `show` numbers them from 1, and
+    // `--edit`/`--delete` take that number, for one's own comment only.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Inbox.md"), "# Inbox\n- [ ] Ship @id(t-1a1a)\n").unwrap();
+    assert_eq!(
+        ok(dir, &["comment", "t-1a1a", "Tested", "on", "Linux"]),
+        "Comments of t-1a1a saved\n"
+    );
+    ok(
+        dir,
+        &[
+            "comment",
+            "t-1a1a",
+            "Found it\nsee [[Plan]]",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    let text = read(dir, "Inbox.md");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[2], "  Comments:", "{text}");
+    assert!(lines[3].starts_with("    - 20") && lines[3].ends_with(" cli: Tested on Linux"));
+    assert!(lines[4].ends_with(" agent:claude: Found it"), "{text}");
+    assert_eq!(lines[5], "      see [[Plan]]");
+    let show = ok(dir, &["show", "t-1a1a"]);
+    let stamp = &lines[3][6..22];
+    assert!(
+        show.contains(&format!("  comment 1 ({stamp}, cli): Tested on Linux\n")),
+        "{show}"
+    );
+    assert!(
+        show.contains("agent:claude): Found it\n    see [[Plan]]\n"),
+        "{show}"
+    );
+    // Another's comment: refused, nothing written.
+    let r = vault(dir, &["comment", "t-1a1a", "--edit", "2", "mine"]);
+    assert_eq!(r.code, 1, "{}", r.err);
+    assert!(r.err.contains("only its author"), "{}", r.err);
+    let r = vault(dir, &["comment", "t-1a1a", "--delete", "0"]);
+    assert_eq!(r.code, 1, "{}", r.err);
+    assert_eq!(read(dir, "Inbox.md"), text);
+    // One's own.
+    ok(
+        dir,
+        &["comment", "t-1a1a", "--edit", "1", "Tested on macOS"],
+    );
+    assert!(read(dir, "Inbox.md").contains(" cli: Tested on macOS\n"));
+    ok(
+        dir,
+        &["comment", "t-1a1a", "--delete", "2", "--as", "agent:claude"],
+    );
+    ok(dir, &["comment", "t-1a1a", "--delete", "1"]);
+    assert_eq!(read(dir, "Inbox.md"), "# Inbox\n- [ ] Ship @id(t-1a1a)\n");
+}
+
+#[test]
 fn r_3_3_78_show_names_a_missing_blocker_and_a_blocked_task_without_an_id() {
     // R-3.3.78 (review finding vault-cli#1): a blocker no task has prints as `(missing) <id>`;
     // a blocked task without an `@id` is named by its place. `edit --help` lists the blocker

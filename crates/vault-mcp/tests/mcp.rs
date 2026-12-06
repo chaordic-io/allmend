@@ -1451,6 +1451,105 @@ fn r_3_3_80_complete_task_writes_an_outcome_get_task_reads_the_answer() {
 }
 
 #[test]
+fn r_3_3_123_an_agent_comments_as_it_goes_and_edits_only_its_own() {
+    // R-3.3.123, R-3.1.89: `add_comment` writes a bullet of the task's `Comments:` list with the
+    // time and the agent as author; `get_task` gives the comments; `edit_comment` and
+    // `delete_comment` take only the caller's own (`not_permitted`), and only while the text is
+    // what it read (`conflict`).
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Draft the shortlist @id(t-6a1a)\n  Log:\n    - Read the brief\n",
+    )
+    .unwrap();
+    let service = service_in(dir);
+    let claude = Actor::Agent("claude".into());
+    let other = Actor::Agent("other".into());
+    let call = |name: &str, args: Value, actor: &Actor| service.call(name, args, actor, false);
+    let added = call(
+        "add_comment",
+        json!({"id": "t-6a1a", "text": "Found 5 venues; see [[Venues]]"}),
+        &claude,
+    )
+    .unwrap();
+    assert_eq!(added["changes"].as_array().unwrap().len(), 1);
+    let text = read(dir, "Inbox.md");
+    let line = text.lines().nth(6).unwrap();
+    let stamp = line.trim_start().strip_prefix("- ").unwrap();
+    assert!(vault_core::format::is_comment_stamp(&stamp[..16]), "{text}");
+    assert!(
+        line.ends_with(" agent:claude: Found 5 venues; see [[Venues]]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("    - Read the brief\n\n  Comments:\n"),
+        "{text}"
+    );
+    let v = call("get_task", json!({"id": "t-6a1a"}), &claude).unwrap();
+    let comments = v["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2);
+    assert_eq!(comments[0]["text"], "Read the brief");
+    assert_eq!(comments[0]["author"], Value::Null);
+    assert_eq!(comments[1]["author"], "agent:claude");
+    assert_eq!(comments[1]["line"], 7);
+    // Someone else's comment, or a work log entry with no author: not permitted.
+    let before = read(dir, "Inbox.md");
+    let e = call(
+        "edit_comment",
+        json!({"id": "t-6a1a", "index": 1, "text": "mine now"}),
+        &other,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "not_permitted");
+    assert_eq!(e.data.unwrap()["author"], "agent:claude");
+    let e = call(
+        "delete_comment",
+        json!({"id": "t-6a1a", "index": 0}),
+        &claude,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "not_permitted");
+    // Changed since it was read: conflict; no such comment: not found.
+    let e = call(
+        "edit_comment",
+        json!({"id": "t-6a1a", "index": 1, "text": "x", "expected": "something else"}),
+        &claude,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "conflict");
+    let e = call(
+        "delete_comment",
+        json!({"id": "t-6a1a", "index": 7}),
+        &claude,
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "not_found");
+    let e = call("add_comment", json!({"id": "t-6a1a", "text": " "}), &claude).unwrap_err();
+    assert_eq!(e.code, "invalid_input");
+    assert_eq!(read(dir, "Inbox.md"), before);
+    // Its own: edited, then deleted; the `Comments:` line goes with the last one.
+    call(
+        "edit_comment",
+        json!({"id": "t-6a1a", "index": 1, "text": "Found 6 venues", "expected": "Found 5 venues; see [[Venues]]"}),
+        &claude,
+    )
+    .unwrap();
+    assert!(read(dir, "Inbox.md").contains(" agent:claude: Found 6 venues\n"));
+    call(
+        "delete_comment",
+        json!({"id": "t-6a1a", "index": 1}),
+        &claude,
+    )
+    .unwrap();
+    assert_eq!(
+        read(dir, "Inbox.md"),
+        "# Inbox\n- [ ] Draft the shortlist @id(t-6a1a)\n  Log:\n    - Read the brief\n"
+    );
+}
+
+#[test]
 fn r_3_3_80_complete_task_with_an_outcome_on_a_done_task_writes_only_the_outcome() {
     // R-3.3.80, R-3.1.71: a task already done gets only the Outcome: its line, `@done` stamp
     // included, stays byte for byte, and a recurring one gets no next instance.

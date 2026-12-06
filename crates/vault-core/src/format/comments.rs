@@ -386,7 +386,7 @@ impl ParsedNote {
             return Err(CommentError::NoSuchComment(0));
         }
         self.checked_add(index, at, author, text)?
-            .ok_or_else(|| self.why_refused(text))
+            .ok_or_else(|| Self::why_refused(text))
     }
 
     /// The first placement of a new comment that reads back (R-3.1.89), `None` when none does.
@@ -437,35 +437,34 @@ impl ParsedNote {
         ending: &str,
     ) -> Vec<Edit> {
         let src = self.source();
-        let Some(last) = self.line(list.last_line) else {
+        let Some(end_line) = self.line(list.last_line) else {
             return Vec::new();
         };
-        let bullet = match list.items.first().and_then(|c| self.line(c.line)) {
-            Some(l) => leading(&src[l.start..l.content_end]).to_owned(),
-            None => {
-                let content = indent_width(&self.checkbox_column(index)) + 2;
-                let marker = self
-                    .line(list.line)
-                    .map_or("", |l| leading(&src[l.start..l.content_end]));
-                deeper(marker, content)
-            }
+        let bullet = if let Some(l) = list.items.first().and_then(|c| self.line(c.line)) {
+            leading(&src[l.start..l.content_end]).to_owned()
+        } else {
+            let content = indent_width(&self.checkbox_column(index)) + 2;
+            let marker = self
+                .line(list.line)
+                .map_or("", |l| leading(&src[l.start..l.content_end]));
+            deeper(marker, content)
         };
-        let gap = if last.end == last.content_end {
+        let gap = if end_line.end == end_line.content_end {
             ending
         } else {
             ""
         };
         let body = format!("{gap}{}{ending}", render(&bullet, at, author, text, ending));
         let blank_after = format!("{body}{ending}");
-        if list.items.is_empty() && self.below_would_join(list.last_line + 1) {
+        if list.items.is_empty() && self.would_join_a_bullet(list.last_line + 1) {
             vec![
-                Edit::insert(last.end, blank_after),
-                Edit::insert(last.end, body),
+                Edit::insert(end_line.end, blank_after),
+                Edit::insert(end_line.end, body),
             ]
         } else {
             vec![
-                Edit::insert(last.end, body),
-                Edit::insert(last.end, blank_after),
+                Edit::insert(end_line.end, body),
+                Edit::insert(end_line.end, blank_after),
             ]
         }
     }
@@ -508,7 +507,7 @@ impl ParsedNote {
             render(&deeper(indent, content), at, author, text, ending)
         );
         let with_blank = format!("{list}{ending}");
-        let edits = if outcome.is_some() || self.below_would_join(after + 1) {
+        let edits = if outcome.is_some() || self.would_join_a_bullet(after + 1) {
             vec![
                 Edit::insert(place.at, with_blank),
                 Edit::insert(place.at, list),
@@ -528,20 +527,6 @@ impl ParsedNote {
         self.list_items.iter().any(|li| {
             li.task.is_none() && li.line > task_line && (li.line..=li.last_line).contains(&n)
         })
-    }
-
-    /// Whether line `n` is text a bullet right above it would take in as its lazy continuation:
-    /// a non-blank line that is no bullet, no task and no fence.
-    fn below_would_join(&self, n: u32) -> bool {
-        let Some(l) = self.line(n) else {
-            return false;
-        };
-        let t = self.source()[l.start..l.content_end].trim_start_matches([' ', '\t']);
-        !t.trim().is_empty()
-            && bullet_start(t).is_none()
-            && !t.starts_with("```")
-            && !t.starts_with("~~~")
-            && !self.tasks.iter().any(|x| x.location.line == n)
     }
 
     /// The edit that makes comment `n` of task `index` (as [`ParsedNote::comments`] counts) say
@@ -600,11 +585,11 @@ impl ParsedNote {
         }
         let edit = Edit::replace(Span::new(from, last.content_end), out);
         let mut want: Vec<Said> = self.comments(index).iter().map(said).collect();
-        want[n].2 = text.to_owned();
+        text.clone_into(&mut want[n].2);
         if self.comments_read_back(&edit, index, kind, &want) {
             Ok(Some(edit))
         } else {
-            Err(self.why_refused(text))
+            Err(Self::why_refused(text))
         }
     }
 
@@ -628,13 +613,13 @@ impl ParsedNote {
         } else {
             (comment.line, comment.last_line)
         };
-        let first = self.line(from_line).ok_or(CommentError::NoRoom)?;
-        let last = self.line(to_line).ok_or(CommentError::NoRoom)?;
+        let top = self.line(from_line).ok_or(CommentError::NoRoom)?;
+        let bottom = self.line(to_line).ok_or(CommentError::NoRoom)?;
         let mut candidates = Vec::new();
-        if last.end == last.content_end && from_line > 1 {
+        if bottom.end == bottom.content_end && from_line > 1 {
             // The lines end the note without a terminator: the break before them goes.
             let above = self.line(from_line - 1).ok_or(CommentError::NoRoom)?;
-            candidates.push(Span::new(above.content_end, last.content_end));
+            candidates.push(Span::new(above.content_end, bottom.content_end));
         } else {
             if list.items.len() == 1
                 && let (Some(at), Some(author)) = (&comment.at, &comment.author)
@@ -647,7 +632,7 @@ impl ParsedNote {
                     &comment.text,
                 ));
             }
-            candidates.push(Span::new(first.start, last.end));
+            candidates.push(Span::new(top.start, bottom.end));
         }
         candidates
             .into_iter()
@@ -670,7 +655,7 @@ impl ParsedNote {
         text: &str,
     ) -> Vec<Span> {
         let src = self.source();
-        let (Some(first), Some(last)) = (self.line(list.line), self.line(list.last_line)) else {
+        let (Some(top), Some(bottom)) = (self.line(list.line), self.line(list.last_line)) else {
             return Vec::new();
         };
         let blank = |n: u32| self.line(n).filter(|_| self.blank(n));
@@ -678,7 +663,7 @@ impl ParsedNote {
         let after = blank(list.last_line + 1).map(|l| l.end);
         [(before, after), (None, after), (before, None), (None, None)]
             .into_iter()
-            .map(|(b, a)| Span::new(b.unwrap_or(first.start), a.unwrap_or(last.end)))
+            .map(|(b, a)| Span::new(b.unwrap_or(top.start), a.unwrap_or(bottom.end)))
             .filter(|span| {
                 let Ok(without) = super::apply_edits(src, &[Edit::delete(*span)]) else {
                     return false;
@@ -708,7 +693,7 @@ impl ParsedNote {
 
     /// Why a comment with `text` was refused: [`CommentError::NotText`] when it can't be written
     /// even into a task with nothing else, else [`CommentError::NoRoom`].
-    fn why_refused(&self, text: &str) -> CommentError {
+    fn why_refused(text: &str) -> CommentError {
         let Ok(path) = crate::paths::VaultPath::new("comment.md") else {
             return CommentError::NoRoom;
         };

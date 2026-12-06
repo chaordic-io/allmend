@@ -293,7 +293,7 @@ export function agentOf(name: string, extra: Partial<AgentSummary> = {}): AgentS
 }
 
 export function detailOf(row: TaskRow, extra: Partial<TaskDetail> = {}): TaskDetail {
-  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], blocks: [], outcome: null, answers: [], run: null, options: [], ...extra };
+  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], blocks: [], outcome: null, comments: [], answers: [], run: null, options: [], ...extra };
 }
 
 export interface FakeCore extends CoreApi {

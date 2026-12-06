@@ -200,7 +200,7 @@ mod tests {
         );
         // The same text writes nothing.
         let out = edit_comment(&set, &task(), 1, "app", None, "yours").unwrap();
-        assert!(out.changes.is_empty());
+        assert_eq!(out.changes, vec![]);
         // No such comment.
         assert_eq!(
             delete_comment(&set, &task(), 2, "app", None),
