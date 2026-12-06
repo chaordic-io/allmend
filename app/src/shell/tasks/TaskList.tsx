@@ -16,6 +16,7 @@ import { useHeadingText } from "./headingText";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DueDialog, ProjectDialog } from "./TaskDialogs";
 import { GiveDialog } from "../give/GiveDialog";
+import { LinkNoteDialog, useTaskNotes } from "./TaskNotes";
 import { matchShortcut } from "../../shortcuts/keymap";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
@@ -34,7 +35,7 @@ import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToas
 import { asksForMenu } from "../ui/contextMenu";
 import type { Point } from "../ui/AnchoredPopover";
 
-type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage" | "give"; readonly row: TaskRow };
+type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage" | "give" | "linkNote"; readonly row: TaskRow };
 
 const navigate = (hash: string) => {
   window.location.hash = hash;
@@ -291,6 +292,7 @@ export function TaskList({
   // A right-click gives where the pointer was: the menu opens there (R-3.6.157).
   const [moreMenu, setMoreMenu] = useState<{ readonly row: string; readonly byKey: boolean; readonly at: Point | null } | null>(null);
   const undoToast = useUndoToast();
+  const { newNote } = useTaskNotes();
   /** The heading whose own "Add task" row is open, by its item key. */
   const [adding, setAdding] = useState<string | null>(null);
   // The selection follows its row when rows above it fold or move; a row that left the list leaves
@@ -554,6 +556,15 @@ export function TaskList({
         setSelected(i);
         setOverlay({ kind: "give", row });
       },
+      // R-3.6.159: the note picker; R-3.6.160: the new note opens once it is made and linked.
+      linkNote: (row, i) => {
+        setSelected(i);
+        setOverlay({ kind: "linkNote", row });
+      },
+      newNote: (row) =>
+        void newNote(row).then((created) => {
+          if (created !== null) navigate(formatHash({ section: "notes", path: created, ...inVault(row.vault) }));
+        }),
       // R-3.6.67: one change, undone by the toast's Undo.
       completeSubtasks: (row) =>
         void apply(row, [{ kind: "complete_subtasks", task: refOf(row) }]).then((result) => {
@@ -797,6 +808,7 @@ export function TaskList({
           />
         )}
         {overlay.kind === "give" && <GiveDialog row={overlay.row} onClose={closeOverlay} />}
+        {overlay.kind === "linkNote" && <LinkNoteDialog row={overlay.row} onClose={closeOverlay} />}
         {overlay.kind === "triage" && (
           <ProjectDialog
             vault={overlay.row.vault}

@@ -376,8 +376,9 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     // Take this (R-3.6.70: an open task nobody holds), Give this to an agent (an open task,
     // R-3.6.85 adds it to the menu), Open note, Promote to note, Delete.
     // "Copy link" (R-3.6.100) is one more item before Delete, which stays last, and "Add subtask"
-    // (R-3.6.158, an open task) one more, first.
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    // (R-3.6.158, an open task) one more, first. "Link a note…" and "New note for this task"
+    // (R-3.6.159, R-3.6.160, every task) two more, after Give.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: en["task.delete"] })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "delete_task" });

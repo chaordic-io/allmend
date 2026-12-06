@@ -2,8 +2,9 @@
 // The capture field shared by quick capture and every list's "Add task" row (06 "Quick capture",
 // "Add task"): the core reads the text as it is typed and its chips are highlighted in place;
 // clicking a chip, or its highlighted words, turns it back into plain text. `>` picks a note or project, `@` an assignee and
-// `#` a project (R-3.7.15). The UI tracks positions only; the core does all the parsing.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+// `#` a project (R-3.7.15); `[[` offers notes and headings to link, as the editor does, the link
+// kept in the title (R-3.6.161). The UI tracks positions only; the core does all the parsing.
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { CoreApi } from "../core/api";
 import { useCore } from "../core/CoreProvider";
@@ -17,7 +18,10 @@ import { useT } from "../i18n/useT";
 import { useKeyboardPlatform } from "../shortcuts/KeyboardPlatform";
 import type { Platform } from "../shortcuts/keymap";
 import { useAppState, useRevision } from "./AppState";
-import { insertPick, pickerAt, rankProjects, shiftIgnored, SIGIL_OF } from "./capture";
+import { insertPick, pickerAt, rankProjects, shiftIgnored, SIGIL_OF, type PickerKind } from "./capture";
+import { arrowStep } from "./commands";
+import { linkContext } from "./linkContext";
+import { insertLink } from "./links/useLinkSuggest";
 import { GLYPHS, handle } from "./format";
 import { isClosed, pickableProjects, shownStatus } from "./notes/projectFilter";
 import { useProjectStatusWord } from "./notes/ProjectStatus";
@@ -82,9 +86,13 @@ export interface CaptureState {
   /** What a save sends as `date_order`: the date format's order, null for the grammar's (R-3.7.12). */
   readonly dateOrder: DateOrder | null;
   readonly suggestions: readonly Suggestion[];
+  /** What the suggestions are for: a sigil's picker, a `[[` link (R-3.6.161), or none. */
+  readonly picking: PickerKind | "link" | null;
+  /** Hides the suggestions until what is typed for them changes (Escape). */
+  readonly dismiss: () => void;
   readonly change: (text: string, caret: number) => void;
   readonly setCaret: (caret: number) => void;
-  /** Puts the picked name in place of the word being typed; the caret after it. */
+  /** Puts the picked name in place of the word being typed (a `[[` link completed with `]]`); the caret after it. */
   readonly pick: (name: string) => number | null;
   readonly ignore: (span: Span) => void;
   /** Empties the field for the next task. */
@@ -155,15 +163,26 @@ export function useCaptureState(
     );
   }, [core, vault, text, ignored, grammar, dateOrder, placement]);
 
-  const typed = pickerAt(text, caret);
+  // A `[[` being typed offers notes and headings (R-3.6.161), whatever sigil is inside it.
+  const typedLink = linkContext(text.slice(0, caret));
+  const link = typedLink === null || typedLink.tasks ? null : typedLink;
+  const typed = link === null && typedLink === null ? pickerAt(text, caret) : null;
   // No `>` or `#` picker where the task's place is given (R-3.6.158).
   const picker = typed === null || placement || typed.kind === "assign" ? typed : null;
-  const pickerKey = picker === null ? "" : `${picker.kind}:${picker.query}`;
+  const pickerKey = link !== null ? `link:${link.query}` : picker === null ? "" : `${picker.kind}:${picker.query}`;
   useEffect(() => {
-    if (picker === null || vault === null) return;
+    if (vault === null) return;
+    if (link === null && picker === null) return;
     let current = true;
-    const load =
-      picker.kind === "assign"
+    const load: Promise<readonly Suggestion[]> =
+      link !== null
+        ? // Links resolve in the task's vault only (R-3.2.22): its notes and headings, as `suggest` ranks them.
+          core.suggest({ kind: "vault", vault: vault.id }, link.query, ["notes", "headings"]).then((hits) =>
+            hits.map((hit) => ({ key: `${hit.kind}:${hit.path}:${hit.insert}`, name: hit.insert, label: hit.label })),
+          )
+        : picker === null
+          ? Promise.resolve([])
+          : picker.kind === "assign"
         ? // The people list with names, matched as the assignee combobox matches (any word anywhere, those starting with it first; R-3.6.18, R-3.6.122): a pick writes `@handle`; each handle once across vaults.
           core.people(scope).then((people) => {
             const seen = new Set<string>();
@@ -171,14 +190,14 @@ export function useCaptureState(
               .filter((p) => !seen.has(p.handle.toLowerCase()) && Boolean(seen.add(p.handle.toLowerCase())))
               .map((p) => ({ key: p.handle, name: p.handle, label: labelHasHandle(p) ? personLabel(t, p) : `${personLabel(t, p)}${GLYPHS.separator}${handle(p.handle)}` }));
           })
-        : picker.kind === "project"
-          ? // Only active and paused projects are offered (R-3.6.60); a closed one's exact name still resolves.
-            core.listProjects(scope).then((projects) => rankProjects(pickableProjects(projects), picker.query, intl.locale).map((p) => ({ key: `${p.vault}:${p.key}`, name: p.title })))
-          : Promise.all([core.suggest(scope, picker.query, ["notes"]), core.listProjects(scope)]).then(([hits, projects]) => {
-              // `>` offers no closed project's note either (R-3.6.60).
-              const closed = new Set(projects.filter((p) => isClosed(shownStatus(p, projects))).map((p) => `${p.vault}:${p.path}`));
-              return hits.filter((hit) => !closed.has(`${hit.vault}:${hit.path}`)).map((hit) => ({ key: `${hit.vault}:${hit.path}`, name: hit.label }));
-            });
+          : picker.kind === "project"
+            ? // Only active and paused projects are offered (R-3.6.60); a closed one's exact name still resolves.
+              core.listProjects(scope).then((projects) => rankProjects(pickableProjects(projects), picker.query, intl.locale).map((p) => ({ key: `${p.vault}:${p.key}`, name: p.title })))
+            : Promise.all([core.suggest(scope, picker.query, ["notes"]), core.listProjects(scope)]).then(([hits, projects]) => {
+                // `>` offers no closed project's note either (R-3.6.60).
+                const closed = new Set(projects.filter((p) => isClosed(shownStatus(p, projects))).map((p) => `${p.vault}:${p.path}`));
+                return hits.filter((hit) => !closed.has(`${hit.vault}:${hit.path}`)).map((hit) => ({ key: `${hit.vault}:${hit.path}`, name: hit.label }));
+              });
     load.then(
       (list) => {
         if (current) setSuggestions(list.slice(0, 8));
@@ -190,8 +209,8 @@ export function useCaptureState(
     return () => {
       current = false;
     };
-    // pickerKey stands for the picker's kind and query, scopeKey for the scope.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `picker` and `scope` are new objects every render
+    // pickerKey stands for the picker's kind and query (or the link's), scopeKey for the scope.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `picker`, `link` and `scope` are new objects every render
   }, [core, scopeKey, vault, pickerKey, intl.locale, t]);
 
   const change = useCallback(
@@ -205,8 +224,8 @@ export function useCaptureState(
   );
 
   const pick = (name: string) => {
-    if (picker === null) return null;
-    const result = insertPick(text, caret, picker.from, SIGIL_OF[picker.kind], name);
+    const result = link !== null ? insertLink(text, caret, name) : picker === null ? null : insertPick(text, caret, picker.from, SIGIL_OF[picker.kind], name);
+    if (result === null) return null;
     change(result.text, result.caret);
     setSuggestions([]);
     return result.caret;
@@ -221,7 +240,11 @@ export function useCaptureState(
     caret,
     grammar,
     dateOrder,
-    suggestions: picker === null ? [] : suggestions,
+    suggestions: picker === null && link === null ? [] : suggestions,
+    picking: link !== null ? "link" : (picker?.kind ?? null),
+    dismiss: () => {
+      setSuggestions([]);
+    },
     change,
     setCaret,
     pick,
@@ -339,8 +362,28 @@ export function CaptureInput({
   useEffect(() => {
     if (autoFocus) input.current?.focus();
   }, [autoFocus]);
-  const picker = pickerAt(text, state.caret);
-  const showSuggestions = picker !== null && suggestions.length > 0;
+  const picking = state.picking;
+  const showSuggestions = picking !== null && suggestions.length > 0;
+  // The `[[` suggestions are a combobox's (R-3.6.161, as the Outcome field's): arrows, Enter or Tab, Escape.
+  const [active, setActive] = useState(0);
+  const activeIndex = Math.min(active, Math.max(suggestions.length - 1, 0));
+  const linking = picking === "link" && showSuggestions;
+  const optionId = (i: number) => `${listId}-${String(i)}`;
+  // The caret after what a pick put in, once the field shows it: before the next key, so what is
+  // typed next goes after it (a frame later would put keys typed meanwhile before it).
+  const placing = useRef<number | null>(null);
+  /** Picks a suggestion; the field keeps the focus, the caret after what was put in. */
+  const choose = (name: string) => {
+    placing.current = state.pick(name);
+    setActive(0);
+  };
+  useLayoutEffect(() => {
+    const at = placing.current;
+    if (at === null) return;
+    placing.current = null;
+    input.current?.focus();
+    input.current?.setSelectionRange(at, at);
+  });
   const map = new OffsetMap(text);
   const chips = preview?.chips ?? [];
   const platform = useKeyboardPlatform();
@@ -371,7 +414,7 @@ export function CaptureInput({
   }, [core, projectKey, vaultId, projectsRev]);
   const statusWord = useProjectStatusWord();
   const namedStatus = closedStatus !== null && closedStatus.key === projectKey ? statusWord(closedStatus.status) : null;
-  const pickerLabel: MessageKey = picker?.kind === "assign" ? "capture.pickAssignee" : picker?.kind === "project" ? "capture.pickProject" : "capture.pickTarget";
+  const pickerLabel: MessageKey = picking === "link" ? "capture.pickLink" : picking === "assign" ? "capture.pickAssignee" : picking === "project" ? "capture.pickProject" : "capture.pickTarget";
   return (
     <>
       <label htmlFor={inputId} className="visually-hidden">
@@ -391,10 +434,12 @@ export function CaptureInput({
           aria-expanded={showSuggestions}
           aria-controls={listId}
           aria-autocomplete="list"
+          aria-activedescendant={linking ? optionId(activeIndex) : undefined}
           placeholder={placeholder}
           value={text}
           disabled={state.vault === null}
           onChange={(event) => {
+            setActive(0);
             state.change(event.target.value, event.target.selectionStart ?? event.target.value.length);
           }}
           onSelect={(event) => {
@@ -426,6 +471,27 @@ export function CaptureInput({
             setOverMark(false);
           }}
           onKeyDown={(event) => {
+            if (linking) {
+              const next = arrowStep(event.key, activeIndex, suggestions.length);
+              const chosen = suggestions[activeIndex];
+              if (next !== null) {
+                event.preventDefault();
+                setActive(next);
+                return;
+              }
+              if ((event.key === "Enter" || event.key === "Tab") && chosen !== undefined) {
+                event.preventDefault();
+                choose(chosen.name);
+                return;
+              }
+              if (event.key === "Escape") {
+                // Closes the suggestions, not the row or dialog the field is in.
+                event.preventDefault();
+                event.stopPropagation();
+                state.dismiss();
+                return;
+              }
+            }
             if (isKeepAsTextKey(event, platform)) {
               const hit = markBefore(text, marked, event.currentTarget.selectionStart ?? text.length);
               if (hit !== null && event.currentTarget.selectionStart === event.currentTarget.selectionEnd) {
@@ -440,22 +506,17 @@ export function CaptureInput({
       </div>
       <ul id={listId} role="listbox" aria-label={t(pickerLabel)} className="picker" hidden={!showSuggestions}>
         {showSuggestions &&
-          suggestions.map((s) => (
-            <li key={s.key} role="option" aria-selected={false}>
+          suggestions.map((s, i) => (
+            <li key={s.key} id={optionId(i)} role="option" aria-selected={linking && i === activeIndex}>
               <button
                 type="button"
-                className="picker__option"
+                className={`picker__option${linking && i === activeIndex ? " picker__option--active" : ""}`}
                 onMouseDown={(event) => {
                   event.preventDefault();
-                  const at = state.pick(s.name);
-                  if (at === null) return;
-                  requestAnimationFrame(() => {
-                    input.current?.focus();
-                    input.current?.setSelectionRange(at, at);
-                  });
+                  choose(s.name);
                 }}
               >
-                {s.label ?? (picker.kind === "assign" ? handle(s.name) : s.name)}
+                {s.label ?? (picking === "assign" ? handle(s.name) : s.name)}
               </button>
             </li>
           ))}

@@ -2674,6 +2674,7 @@ mod statuses;
 mod subtask_capture;
 mod subtrees;
 mod sync_conflicts;
+mod task_notes;
 mod templates;
 mod times;
 mod versions;

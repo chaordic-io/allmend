@@ -247,6 +247,56 @@ pub(crate) fn free_path(
     Err(OpError::Exists(VaultPath::new(&format!("{stem}.md"))?))
 }
 
+/// What a link to the new note at `path` names: its file stem, or its path without `.md` when a
+/// note of `set` has that stem already (in any letter case), so the link names the new note.
+fn link_target(set: &NoteSet<'_>, path: &VaultPath) -> String {
+    let stem = path.file_stem();
+    let ambiguous = set
+        .notes()
+        .iter()
+        .any(|n| crate::model::fold::eq_folded(n.path.file_stem(), stem));
+    if ambiguous {
+        path.as_str().trim_end_matches(".md").to_owned()
+    } else {
+        stem.to_owned()
+    }
+}
+
+/// "New note for this task" (R-3.6.160): creates a note titled after the task as promote does
+/// (tags and link brackets removed; `Untitled` when nothing is left), holding `# <title>` alone,
+/// in `folder` (the task's project's folder) or else the folder of the task's note, at the first
+/// free name (` 2`, ` 3`…), and links it into the task's `Context:` list ([`set_context`], which
+/// gives the task an `@id`), in one change. The task's title and description stay as they are.
+///
+/// # Errors
+/// A missing task; a list that would not read back ([`OpError::InvalidContext`]).
+///
+/// [`set_context`]: super::context::set_context
+pub fn new_note_for_task(
+    set: &NoteSet<'_>,
+    task: &TaskRef,
+    folder: Option<&VaultPath>,
+    id_gen: &mut dyn IdGen,
+) -> Result<OpOutcome, OpError> {
+    let (_, t) = set.task(task)?;
+    let title = promoted_title(t);
+    let title = if title.is_empty() {
+        UNTITLED.to_owned()
+    } else {
+        title
+    };
+    let folder = folder.cloned().or_else(|| task.path.parent());
+    let path = free_path(set, folder.as_ref(), &promoted_stem(&title))?;
+    let link = format!("[[{}]]", link_target(set, &path));
+    let mut out = super::context::set_context(set, task, &[link], &[], &[], None, id_gen)?;
+    out.changes.push(super::FileChange::Create {
+        path,
+        content: format!("# {title}\n"),
+    });
+    out.changes.sort_by(|a, b| a.path().cmp(b.path()));
+    Ok(out)
+}
+
 /// Promotes a task to a note (R-3.1.53, 06 "Promote to note"): creates a note titled after the
 /// task (tags and link brackets removed) in the task's folder, or at `path`, holding the
 /// task's description; deletes the description lines; and rewrites the task's title as a link
@@ -281,16 +331,7 @@ pub fn promote_to_note(
         }
         None => free_path(set, task.path.parent().as_ref(), &promoted_stem(&title))?,
     };
-    let stem = path.file_stem();
-    let ambiguous = set
-        .notes()
-        .iter()
-        .any(|n| crate::model::fold::eq_folded(n.path.file_stem(), stem));
-    let target = if ambiguous {
-        path.as_str().trim_end_matches(".md").to_owned()
-    } else {
-        stem.to_owned()
-    };
+    let target = link_target(set, &path);
     let mut new_title = format!("[[{target}]]");
     for tag in &t.tags {
         new_title.push_str(" #");
