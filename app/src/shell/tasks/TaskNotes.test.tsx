@@ -7,7 +7,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { NotePath, Op } from "../../core/types";
+import type { NotePath, Op, TaskRow } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, withContextPack } from "../../test/demoData";
 import { okResult, refOf, type FakeCore } from "../../test/fakeCore";
@@ -35,6 +35,14 @@ async function openToday(core = demo()) {
 
 /** The ops written, all calls together. */
 const written = (core: FakeCore): Op[] => core.applied.flatMap((a) => a.ops);
+
+/** The one write was `new_note_for_task` for `row`, and the note it made is open (R-3.6.160). */
+async function madeAndOpened(core: FakeCore, row: TaskRow) {
+  await waitFor(() => {
+    expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/Pick%20a%20CMS.md");
+  });
+  expect(written(core)).toEqual([{ kind: "new_note_for_task", task: refOf(row) }]);
+}
 
 describe("R-3.6.159: Link a note… in a task's menu", () => {
   it("picks a note by its title and adds it to the task's Context list as the core writes the link", async () => {
@@ -80,10 +88,7 @@ describe("R-3.6.160: New note for this task in a task's menu", () => {
     const { core, row } = await openToday();
     await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: TITLE }) }));
     await userEvent.click(screen.getByRole("menuitem", { name: en["taskNotes.new"] }));
-    await waitFor(() => {
-      expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/Pick%20a%20CMS.md");
-    });
-    expect(written(core)).toEqual([{ kind: "new_note_for_task", task: refOf(row) }]);
+    await madeAndOpened(core, row);
   });
 });
 
@@ -119,10 +124,7 @@ describe("R-3.6.159, R-3.6.160: the detail panel's Context", () => {
   it("makes and opens a new note from the panel", async () => {
     const { core, row, section } = await openPanel();
     await userEvent.click(within(section).getByRole("button", { name: en["taskNotes.new"] }));
-    await waitFor(() => {
-      expect(window.location.hash).toBe("#/notes/projects/Website%20relaunch/Pick%20a%20CMS.md");
-    });
-    expect(written(core)).toEqual([{ kind: "new_note_for_task", task: refOf(row) }]);
+    await madeAndOpened(core, row);
   });
 });
 

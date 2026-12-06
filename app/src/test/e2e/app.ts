@@ -2,6 +2,7 @@
 // The end-to-end journeys talk to the app through this interface, so the same spec runs
 // against the desktop app (tauri-driver, WebDriver) and the web build (Playwright). Elements are
 // found by role and accessible name, as a user finds them.
+import { writeFileSync } from "node:fs";
 import type { TestInfo } from "@playwright/test";
 
 export interface Target {
@@ -145,4 +146,21 @@ export function pickOnNextDialog(base64: string, name: string, type: string): st
     };
     return true;
   `;
+}
+
+/** The window as it looks now: attached to the report, and kept as a file beside the test's results. */
+export async function keep(app: AppDriver, testInfo: TestInfo, name: string): Promise<void> {
+  await shot(app, testInfo, name);
+  writeFileSync(testInfo.outputPath(`${name.replaceAll(" ", "-")}.png`), await app.screenshot());
+}
+
+/** Right-clicks the task row titled `title` at (`x`, `y`), or at its title's start; the point it used. */
+export async function rightClickRow(app: AppDriver, title: string, at?: { readonly x: number; readonly y: number }): Promise<{ x: number; y: number }> {
+  return app.evaluate<{ x: number; y: number }>(
+    `var el = Array.prototype.find.call(document.querySelectorAll("[role=tree] .task__title-text"), function (e) { return e.textContent.trim() === ${JSON.stringify(title)}; });
+     var r = el.getBoundingClientRect();
+     var p = ${JSON.stringify(at ?? null)} || { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) };
+     el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2, clientX: p.x, clientY: p.y }));
+     return p;`,
+  );
 }

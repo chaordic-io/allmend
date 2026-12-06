@@ -6,28 +6,11 @@
 // `Context:` list (R-3.6.159, R-3.1.72); the detail panel shows it as a link and "New note for this
 // task" makes a note titled after the task, linked into the list, and opens it (R-3.6.160).
 // Screenshots for the visual check.
-import { writeFileSync } from "node:fs";
-import type { TestInfo } from "@playwright/test";
-import { shot, type AppDriver } from "./app";
+import { keep, rightClickRow } from "./app";
 import { expect, test } from "./fixtures";
 
 const TASK = "Renew passport";
 
-/** The window as it looks now: attached to the report, and kept as a file beside the test's results. */
-async function keep(app: AppDriver, testInfo: TestInfo, name: string): Promise<void> {
-  await shot(app, testInfo, name);
-  writeFileSync(testInfo.outputPath(`${name.replaceAll(" ", "-")}.png`), await app.screenshot());
-}
-
-/** Right-clicks the task row titled `title` at its title's start (R-3.6.157). */
-async function rightClickRow(app: AppDriver, title: string): Promise<void> {
-  await app.evaluate(
-    `var el = Array.prototype.find.call(document.querySelectorAll("[role=tree] .task__title-text"), function (e) { return e.textContent.trim() === ${JSON.stringify(title)}; });
-     var r = el.getBoundingClientRect();
-     el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2, clientX: Math.round(r.left + 24), clientY: Math.round(r.top + r.height / 2) }));
-     return null;`,
-  );
-}
 
 test("R-3.6.159 to R-3.6.161: a task's notes: [[ in Add task, Link a note… and New note for this task", async ({ launch }, testInfo) => {
   const { app, vault } = await launch();

@@ -2,30 +2,12 @@
 // A task's menu (product owner, 2026-12-04): a right-click's menu opens where the pointer was, kept
 // inside the window (R-3.6.157), and "Add subtask" adds tasks under a task from an inline field
 // (R-3.6.158). Screenshots in light and dark for the visual check.
-import { writeFileSync } from "node:fs";
-import type { TestInfo } from "@playwright/test";
-import { runCommand, shot, type AppDriver } from "./app";
+import { keep, rightClickRow, runCommand, type AppDriver } from "./app";
 import { expect, test } from "./fixtures";
 
 const PARENT = "Buy a birthday present for Mia";
 const MORE = `More for “${PARENT}”`;
 
-/** The window as it looks now: attached to the report, and kept as a file beside the test's results. */
-async function keep(app: AppDriver, testInfo: TestInfo, name: string): Promise<void> {
-  await shot(app, testInfo, name);
-  writeFileSync(testInfo.outputPath(`${name.replaceAll(" ", "-")}.png`), await app.screenshot());
-}
-
-/** Right-clicks the task row titled `title` at (`x`, `y`), or at its title's start; the point it used. */
-async function rightClickRow(app: AppDriver, title: string, at?: { readonly x: number; readonly y: number }): Promise<{ x: number; y: number }> {
-  return app.evaluate<{ x: number; y: number }>(
-    `var el = Array.prototype.find.call(document.querySelectorAll("[role=tree] .task__title-text"), function (e) { return e.textContent.trim() === ${JSON.stringify(title)}; });
-     var r = el.getBoundingClientRect();
-     var p = ${JSON.stringify(at ?? null)} || { x: Math.round(r.left + 24), y: Math.round(r.top + r.height / 2) };
-     el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2, clientX: p.x, clientY: p.y }));
-     return p;`,
-  );
-}
 
 /** The open menu's box and the window's size. */
 async function menuBox(app: AppDriver, name: string): Promise<{ left: number; top: number; right: number; bottom: number; width: number; height: number }> {
