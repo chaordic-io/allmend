@@ -11,6 +11,7 @@
 mod blockers;
 mod bookmarks;
 mod claim;
+mod comments;
 mod context;
 mod create;
 mod links;
@@ -33,6 +34,7 @@ pub use claim::{
     ClaimPlan, ClaimRefusal, ClaimRules, Claimant, Hold, ReleasePlan, StandingClaim, claim_task,
     decide_claim, decide_release, hold_of, release_task, still_stands,
 };
+pub use comments::{add_comment, delete_comment, edit_comment};
 pub use context::{ContextChange, context_change, set_context, with_context};
 #[cfg(test)]
 pub(crate) use create::new_task_line;
@@ -187,6 +189,25 @@ pub enum OpError {
     /// break or starts with no link, or the list would not read back.
     #[error(transparent)]
     InvalidContext(crate::format::ContextError),
+    /// The comment cannot be written (R-3.1.89): a blank text, one that would read back as
+    /// other markdown, no room in the task's description, or no comment at that index.
+    #[error(transparent)]
+    InvalidComment(crate::format::CommentError),
+    /// The comment is someone else's: only its author edits or deletes it (R-3.1.89).
+    #[error(
+        "comment {index} is not yours ({}): only its author can edit or delete it",
+        author.as_deref().map_or_else(|| "it names no author".to_owned(), |a| format!("written by {a}"))
+    )]
+    NotOwnComment {
+        /// The comment's index.
+        index: usize,
+        /// Its author, `None` for a work log entry without one.
+        author: Option<String>,
+    },
+    /// The comment's text is not what the caller read (R-3.1.89): it changed since, or the
+    /// comments before it did; nothing was written.
+    #[error("comment {0} changed since it was read; read the task again")]
+    CommentChanged(usize),
     /// The title cannot be written on a task line.
     #[error("`{0}` cannot be written as a task title")]
     InvalidTitle(String),

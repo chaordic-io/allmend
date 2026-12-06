@@ -117,7 +117,17 @@ impl ParsedNote {
         let place = self
             .new_line_after(index, after, "\n", false)
             .ok_or_else(refused)?;
-        let (indent, mut insert) = (place.indent, place.gap);
+        let (mut indent, mut insert) = (place.indent, place.gap);
+        // Right under a bullet of the description (a `Comments:`, `Log:` or `Context:` list,
+        // R-3.1.89) the line would be that bullet's lazy continuation in other editors: a blank
+        // line keeps it out (R-3.1.71), and after it the line is at least at the checkbox column.
+        if insert.is_empty() && after > task.location.line && self.in_description_item(after, index)
+        {
+            insert.push('\n');
+            if indent.len() < place.checkbox.len() {
+                indent.clone_from(&place.checkbox);
+            }
+        }
         insert.push_str(&indent);
         insert.push_str(&written);
         insert.push('\n');
@@ -286,6 +296,40 @@ mod tests {
         assert_eq!(parse(same).outcome_edit(0, "  ").unwrap(), None);
         assert!(parse(same).outcome_edit(0, "a\nb").is_err());
         assert!(parse(same).outcome_edit(0, "a\rb").is_err());
+    }
+
+    #[test]
+    fn r_3_1_71_a_new_outcome_never_joins_a_bullet_above() {
+        // R-3.1.71 with R-3.1.89: right under the last bullet of a `Comments:`, `Log:` or
+        // `Context:` list the line would be that bullet's lazy continuation in other editors
+        // (the Outcome shown inside the last comment); a blank line keeps it out. Before, it was
+        // written right under the bullet.
+        for list in [
+            "  Comments:\n    - 2026-12-06 14:02 agent:claude: found it\n",
+            "  Log:\n    - did a thing\n",
+            "  Context:\n    - [[A]]\n",
+        ] {
+            let text = format!("- [ ] Q\n{list}  - [ ] Sub\n");
+            let out = write(&text, 0, "done");
+            assert_eq!(
+                out,
+                format!("- [ ] Q\n{list}\n  Outcome: done\n  - [ ] Sub\n")
+            );
+            let back = parse(&out);
+            assert_eq!(back.outcome(0).unwrap().text, "done");
+            assert_eq!(back.comments(0).len(), parse(&text).comments(0).len());
+        }
+        // After the blank line, at least at the checkbox column, so it stays in the item (a
+        // first description line written lazily at column 0 sets no indentation then).
+        assert_eq!(
+            write("- [ ] First\nParagraph\n  - a bullet\n- [ ] Q\n", 0, "A"),
+            "- [ ] First\nParagraph\n  - a bullet\n\n  Outcome: A\n- [ ] Q\n"
+        );
+        // Plain text above needs none.
+        assert_eq!(
+            write("- [ ] Q\n  Text.\n", 0, "x"),
+            "- [ ] Q\n  Text.\n  Outcome: x\n"
+        );
     }
 
     #[test]

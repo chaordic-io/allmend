@@ -361,6 +361,17 @@ impl Session {
         DateValue::from_instant(now.timestamp()).unwrap_or(DateValue::Date(now.date()))
     }
 
+    /// The time a comment made now is written with (R-3.1.89): the local date and time to the
+    /// minute in the vault's zone (`timezone` in `config.toml`; the session's zone when the
+    /// vault's is unknown), `2026-12-06 14:02`, so every writer stamps comments alike.
+    #[must_use]
+    pub fn comment_time(&self) -> String {
+        let now = self.now_zoned();
+        let zone = TimeZone::get(&self.vault.config().timezone)
+            .unwrap_or_else(|_| now.time_zone().clone());
+        crate::format::comment_stamp(&now.timestamp().to_zoned_datetime(zone).datetime())
+    }
+
     /// The current local date and time, as [`Session::now_zoned`] sees it.
     #[must_use]
     pub fn now(&self) -> DateTime {
@@ -823,6 +834,7 @@ impl Session {
             reminders: t.field_values("remind").map(str::to_owned).collect(),
             blocks: t.blocks(),
             outcome: note.outcome(at.index).map(|o| o.text),
+            comments: note.comments(at.index),
             answers: self.answers(&t),
             run: self.run_state(note, at.index),
             options: Self::decision_options(note, at.index),

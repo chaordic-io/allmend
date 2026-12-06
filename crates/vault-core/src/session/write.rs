@@ -188,6 +188,9 @@ impl Session {
             | Op::DeleteTask { .. }
             | Op::SetDescription { .. }
             | Op::SetContext { .. }
+            | Op::AddComment { .. }
+            | Op::EditComment { .. }
+            | Op::DeleteComment { .. }
             | Op::Complete { .. }
             | Op::CompleteSubtasks { .. }
             | Op::Cancel { .. }
@@ -335,6 +338,45 @@ impl Session {
                 self.run_on(
                     &at,
                     &|s, g| ops::set_context(s, &at, add, add_text, remove, assign, g),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::AddComment { task, text } => {
+                let at = self.locate(task)?;
+                let (when, author) = (self.comment_time(), actor.to_string());
+                self.run_on(
+                    &at,
+                    &|s, _| ops::add_comment(s, &at, &when, &author, text),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::EditComment {
+                task,
+                index,
+                text,
+                expected,
+            } => {
+                let at = self.locate(task)?;
+                let (author, expected) = (actor.to_string(), expected.as_deref());
+                self.run_on(
+                    &at,
+                    &|s, _| ops::edit_comment(s, &at, *index, &author, expected, text),
+                    actor,
+                    result,
+                )?;
+            }
+            Op::DeleteComment {
+                task,
+                index,
+                expected,
+            } => {
+                let at = self.locate(task)?;
+                let (author, expected) = (actor.to_string(), expected.as_deref());
+                self.run_on(
+                    &at,
+                    &|s, _| ops::delete_comment(s, &at, *index, &author, expected),
                     actor,
                     result,
                 )?;

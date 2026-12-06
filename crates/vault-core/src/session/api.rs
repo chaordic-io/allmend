@@ -488,6 +488,11 @@ pub struct TaskDetail {
     /// Its own Outcome (R-3.1.71), the text after `Outcome:`; `None` without one.
     #[serde(default)]
     pub outcome: Option<String>,
+    /// Its comments (R-3.1.89): those of its `Log:` and `Comments:` lists, in line order, each
+    /// `{at, author, text, line, last_line}`; the index in this list is what `edit_comment` and
+    /// `delete_comment` name.
+    #[serde(default)]
+    pub comments: Vec<crate::format::Comment>,
     /// What each of its blockers that resolves answered, in `blocked_by` order (R-3.10.31):
     /// the decision handoff read in one call.
     #[serde(default)]
@@ -1367,6 +1372,40 @@ pub enum Op {
         /// An assignee to add with it.
         #[serde(default)]
         assign: Option<String>,
+    },
+    /// Add a comment to the task (R-3.1.89, R-3.10.51): a bullet of its `Comments:` list (made
+    /// when missing) with the time now, local in the vault's zone, and the caller as its author;
+    /// a blank text, or one that would read back as other markdown, is `invalid`.
+    AddComment {
+        /// The task.
+        task: TaskAddress,
+        /// The comment; several lines and paragraphs are kept.
+        text: String,
+    },
+    /// Change the text of the caller's own comment `index` (R-3.1.89, R-3.10.51): another
+    /// author's is `invalid` with the refusal `notOwnComment`; with `expected`, a comment whose
+    /// text is no longer that is `conflict`; no comment at `index` is `notFound`.
+    EditComment {
+        /// The task.
+        task: TaskAddress,
+        /// The comment's index in `TaskDetail.comments`.
+        index: usize,
+        /// The new text.
+        text: String,
+        /// The comment's text as read, to write only while it still says that.
+        #[serde(default)]
+        expected: Option<String>,
+    },
+    /// Delete the caller's own comment `index` (R-3.1.89, R-3.10.51), as `edit_comment` checks
+    /// it; the `Comments:` line goes with the last comment.
+    DeleteComment {
+        /// The task.
+        task: TaskAddress,
+        /// The comment's index in `TaskDetail.comments`.
+        index: usize,
+        /// The comment's text as read, to delete only while it still says that.
+        #[serde(default)]
+        expected: Option<String>,
     },
     /// Create a project folder with its `index.md` marked `type: project` (R-3.3.58) in
     /// `folder`; `created` is its `index.md`.
