@@ -61,7 +61,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 ## In progress
 
-- nothing
+- Task comments and notes (owner 2026-12-06 "go"; docs/proposals/task-comments-and-notes.md, §Q1–5 assumed): agent A (worktree) builds steps 1–2 in crates/ (vault-core comments, MCP, CLI, guide, spec); agent B (worktree) builds step 3 in app/ (link/new note, `[[` in the add field); then step 4 (comments UI) after A; then review loop + full verification + one commit.
 - Follow-up (security review 12-04, predates): Windows credentials file restricted just after creation; write a temp file with share_mode(0) and rename (decision 2026-11-27-the-cli-credentials-file-… amended).
 - Lesson: never symlink node_modules/pkg into worktrees (npm ci through it wiped main's, 12-03 21:56).
 
