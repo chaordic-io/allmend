@@ -52,6 +52,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 - New, assumed (2026-12-01): a closed editor's kept text is saved first (R-3.6.109); Cmd+W keeps the window open when notes can't be saved (R-3.6.107); the subtask rule core-wide, Done, limits, chips (R-3.2.41, its decision); toolbar
   outline 1–4 and split-pane Cmd+W (decision 2026-12-01-the-outline-is-in-the-formatting-toolbar-…).
 - New, assumed (2026-12-04): all six colour schemes kept (R-3.6.155; Lake the default, owner 2026-12-04); step 12k Q1–7 (decision 2026-12-04-step-12k-owner-questions-taken-as-recommended); typing budget 33/50 (R-3.6.154, review Q app-ui#2). cross-spawn → 7.1 by override from 2026-12-12 (decision 2026-12-04-dompurify-…).
+- New, assumed (2026-12-06/07), task comments and notes: proposal §Q1–5 (R-3.1.89, R-3.3.123, R-3.10.51); order description, Context:, Log:, Comments:, Outcome:; author is the actor (`app`, `cli`, `agent:<name>`), the app's `app` shown as "You" (R-3.6.162; alternative: a name setting); delete with Undo, no confirmation (R-3.6.163); "Comment…" focuses the panel's box (R-3.6.164); Enter = new line, Ctrl/Cmd+Enter adds; Link a note / New note on every task after Give, picker notes only, `[[` in every capture field (R-3.6.159–161).
 - Publishing pass: all Qs answered 2026-12-03 ("your recommendation on all", proposal Q-a) → steps 12e, 12f.
 - New, assumed (2026-12-02): lists → tasks 10 build conventions (proposal Built) + macOS Option+Return; visual tables §Q1–9, paste (layout-table HTML pastes as text; text-shown table
   takes plain text), 7 build conventions (proposal Built). PDF search §Q1–7,9 + agent's 2–8 (owner agreed 2–8), capped pages `too-much-text`,
@@ -61,7 +62,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 ## In progress
 
-- Task comments and notes (owner 2026-12-06 "go"; docs/proposals/task-comments-and-notes.md, §Q1–5 assumed): agent A (worktree) builds steps 1–2 in crates/ (vault-core comments, MCP, CLI, guide, spec); agent B (worktree) builds step 3 in app/ (link/new note, `[[` in the add field); then step 4 (comments UI) after A; then review loop + full verification + one commit.
+- Task comments and notes (owner 2026-12-06 "go"; docs/proposals/task-comments-and-notes.md): steps 1–4 built and merged as WIP (core/MCP/CLI comments, Link a note / New note for this task / `[[` in capture, the comments thread). Next: review loop until clean, `npm ci`, full verification (scale on an idle machine only), one commit.
 - Follow-up (security review 12-04, predates): Windows credentials file restricted just after creation; write a temp file with share_mode(0) and rename (decision 2026-11-27-the-cli-credentials-file-… amended).
 - Lesson: never symlink node_modules/pkg into worktrees (npm ci through it wiped main's, 12-03 21:56).
 
