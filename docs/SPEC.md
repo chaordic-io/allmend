@@ -1920,7 +1920,8 @@ routes write the same way. Text output is English.
   opened or read; 4 a write that kept conflicting, an undo of a file that moved on, or a sync that
   stayed busy; 5 `lint` found errors or warnings; 6 the server cannot be reached or failed (a
   server that refuses the request, such as a wrong password, is 1; a claim the vault's server
-  cannot confirm, R-3.4.30); 7 a claim or release was refused (R-3.3.79). Errors go to stderr as
+  cannot confirm, R-3.4.30); 7 a claim or release was refused, or an agent's `done` of a task not
+  ready yet (R-3.3.79). Errors go to stderr as
   `error: <message>`.
 - **R-3.3.119** `allmend merge-driver <base> <ours> <theirs> <path>` is git's merge driver for
   notes (git's `%O %A %B %P`; gitattributes(5); docs/proposals/bring-your-own-sync.md §3.4): it
@@ -2180,6 +2181,23 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   assigned to); a person (a handle, or the local app's person, who has none, R-3.6.68) has no
   mode. A done, cancelled or blocked (R-3.2.34) task, or one with another status (a hand-set
   "Blocked", "Waiting"), is refused unless the claim says `force`, which reopens a closed one; `force` never takes a held task or widens a mode (assumed 2026-11-29, not confirmed).
+  An agent takes a task only once it is *ready* (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md):
+  from its start, `@start`, else its due, `@due` ("do not claim a task until its start date OR
+  due date is today. If no start date is set, the due date is the start date", owner
+  2026-12-07); a date from the start of that day in the vault's `timezone` (the first instant of
+  the day where a clock change skips midnight), a time from that instant ("This also applies to
+  any timings", owner 2026-12-07), a floating time read in the vault's `timezone`; a task with
+  neither is always ready, an overdue one is ready (owner 2026-12-07). So a repeating task's next
+  occurrence waits for its day. An agent's claim of a task not ready yet is refused with reason
+  `not_ready` (`ready_at`, the instant in UTC; `local`, the value it is ready from as shown in
+  `timezone`, a date as a date; `timezone`, the vault's; `from`, `start` or `due`), after the
+  other reasons and like them overridden by `force`; `next` offers an agent only ready tasks;
+  an agent's completion (MCP `complete_task`, `allmend done --as agent:<name>`) of an open task
+  not ready yet is refused the same way (`claim_refused`, reason `not_ready`; CLI exit 7 naming
+  when), unless it says `force` (`complete_task`'s `force`, `allmend done --force`), so an
+  agent that completes without claiming can't loop through the occurrences either (assumed
+  2026-12-07, not confirmed). People (a handle, the app's person) are not restricted (assumed
+  2026-12-07, not confirmed).
   A *release* removes the claim status and takes off the assignee the claim added (none it found
   there); a task nobody holds writes nothing.
   A person releases any claim, an agent only its own instance's standing claim (or, with none in history, a hold whose assignees include it) (assumed 2026-11-29, not confirmed).
@@ -2188,7 +2206,8 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `{claimed, already, id, title, path, line, rev, change}`, `release_task {id}` returns
   `{released, held_by, change}`; a refusal is `claim_refused` with `data` `{reason, …}`: `held`
   (with `hold: {by, instance, since, stale}`), `done`, `cancelled`, `blocked`, `has_status`
-  (`status`), `not_assigned`, `assigned_to_others` (`assignees`).
+  (`status`), `not_ready` (`ready_at`, `local`, `timezone`, `from`), `not_assigned`,
+  `assigned_to_others` (`assignees`).
   With a sync server, a claim that would change nothing in the file is refused as `unconfirmable` (R-3.4.30) (assumed 2026-11-29, not confirmed).
   The instance is `allmend mcp
   --instance`, else one per process (stdio), or the MCP session (R-3.13.8). CLI: `allmend claim
@@ -2198,11 +2217,15 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   instance is one per run unless named; a refusal is exit 7 naming the holder (R-3.3.53).
   `allmend next --for <who> [--claim] [--instance <name>]` prints the next task: the first, in
   Today's order (`sort: p, due`, 02; then path and line), of the open tasks assigned to it (an
-  agent in the `unassigned` mode: or to nobody) that no open task blocks and a claim would take;
+  agent in the `unassigned` mode: or to nobody) that no open task blocks and a claim would take
+  (for an agent, only ready ones);
   `null` ("Nothing to do for …") when there is none; `--claim` claims it, and the next one when
   another claimant takes it first. With a sync server a claim or release counts only once the
   server has committed it (R-3.4.30). The agent guide's "Working with people" (version 10) adds
-  claiming before starting, `next --claim`, the modes, instances and releasing.
+  claiming before starting, `next --claim`, the modes, instances and releasing; version 24 adds
+  not claiming, working on or completing a task before it is ready (`next` offers only ready
+  ones, so a repeating task's next occurrence waits for its day), and the full guide's rules a
+  "Don't" for it.
 - **R-3.3.80** The decision handoff through MCP and the CLI (docs/proposals/agent-collaboration.md
   "Summary" 5 and 9, steps 4 and 5): `complete_task` takes `outcome`, written as R-3.1.71 says in
   the same change as the completion (R-3.10.31); a task already done gets only the Outcome.

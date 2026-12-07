@@ -330,10 +330,34 @@ async fn r_3_3_40_every_tool_through_mcp() {
     let v = ok(&client, "complete_task", json!({"id": "t-0002"})).await;
     let next = v["created_id"].as_str().unwrap();
     assert!(read(dir, "daily/2026-11-25.md").contains(&format!("- [ ] Weekly sync @due(2026-11-30) @every(monday) @prev(t-0002) @id({next})\n- [x] Weekly sync @every(monday) @due(2026-11-23) @done(2026-11-25T10:00Z) @id(t-0002)\n")));
-    ok(
+    // Due 2026-11-27 and now 2026-11-25: an agent completes it only with `force`
+    // (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md;
+    // the call had no `force` before that rule). The refusal says when, in the vault's zone.
+    let e = err(
         &client,
         "complete_task",
         json!({"id": "t-0001", "date": "2026-11-24"}),
+    )
+    .await;
+    assert_eq!(e["code"], "claim_refused");
+    assert_eq!(
+        e["data"],
+        json!({
+            "reason": "not_ready",
+            "ready_at": "2026-11-27T00:00:00Z",
+            "local": "2026-11-27",
+            "timezone": "Europe/London",
+            "from": "due",
+        })
+    );
+    assert!(
+        read(dir, "daily/2026-11-25.md").contains("- [ ] Call Sam @due(2026-11-27)"),
+        "nothing written"
+    );
+    ok(
+        &client,
+        "complete_task",
+        json!({"id": "t-0001", "date": "2026-11-24", "force": true}),
     )
     .await;
     assert!(
@@ -1953,6 +1977,84 @@ async fn r_3_3_79_claim_task_and_release_task_through_mcp() {
         .unwrap_err();
     assert_eq!(e.code, "claim_refused");
     assert_eq!(e.data.unwrap()["reason"], "not_assigned");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_79_an_agent_claims_and_completes_a_task_only_once_it_is_ready() {
+    // R-3.3.79 (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md):
+    // from its start, else its due, in the vault's zone (Europe/London; now 2026-11-25T10:00Z);
+    // `force` overrides; a person is not restricted.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Rent @due(2026-12-01) @every(month on 1) @assign(agent:test-agent) @id(t-rent)\n- [ ] Today @start(2026-11-25) @due(2026-12-10) @assign(agent:test-agent) @id(t-tday)\n- [ ] At noon @start(2026-11-25T12:00Z) @assign(agent:test-agent) @id(t-noon)\n",
+    )
+    .unwrap();
+    let one = connect_as(dir, "test agent", "one").await;
+    let e = err(&one, "claim_task", json!({ "id": "t-rent" })).await;
+    assert_eq!(e["code"], "claim_refused");
+    assert_eq!(
+        e["data"],
+        json!({
+            "reason": "not_ready",
+            "ready_at": "2026-12-01T00:00:00Z",
+            "local": "2026-12-01",
+            "timezone": "Europe/London",
+            "from": "due",
+        })
+    );
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("isn't ready until 2026-12-01"),
+        "{e}"
+    );
+    // Its start is today: ready, though due later.
+    let v = ok(&one, "claim_task", json!({ "id": "t-tday" })).await;
+    assert_eq!(v["claimed"], true);
+    // A time: from that instant.
+    let e = err(&one, "claim_task", json!({ "id": "t-noon" })).await;
+    assert_eq!(e["data"]["from"], "start");
+    assert_eq!(e["data"]["ready_at"], "2026-11-25T12:00:00Z");
+    assert_eq!(e["data"]["local"], "2026-11-25T12:00");
+    let v = ok(&one, "claim_task", json!({ "id": "t-noon", "force": true })).await;
+    assert_eq!(v["claimed"], true);
+    // Completing without a claim is refused the same way, and writes nothing.
+    let before = read(dir, "Inbox.md");
+    let e = err(&one, "complete_task", json!({ "id": "t-rent" })).await;
+    assert_eq!(e["code"], "claim_refused");
+    assert_eq!(e["data"]["reason"], "not_ready");
+    assert_eq!(read(dir, "Inbox.md"), before);
+    let v = ok(
+        &one,
+        "complete_task",
+        json!({ "id": "t-rent", "force": true }),
+    )
+    .await;
+    let next = v["created_id"].as_str().unwrap().to_owned();
+    assert!(
+        read(dir, "Inbox.md").contains(&format!(
+            "- [ ] Rent @due(2027-01-01) @every(month on 1) @assign(agent:test-agent) @prev(t-rent) @id({next})"
+        )),
+        "{}",
+        read(dir, "Inbox.md")
+    );
+    // The next occurrence waits for its day too.
+    let e = err(&one, "complete_task", json!({ "id": next })).await;
+    assert_eq!(e["data"]["local"], "2027-01-01");
+    // A person completes it whenever they like.
+    service_in(dir)
+        .call("complete_task", json!({ "id": next }), &Actor::Cli, false)
+        .unwrap();
+    let text = read(dir, "Inbox.md");
+    let line = text
+        .lines()
+        .find(|l| l.contains(&format!("@id({next})")))
+        .unwrap();
+    assert!(line.starts_with("- [x] Rent"), "{text}");
 }
 
 /// Calls each of `tools` on `service` for `t-mine` and asserts each fails with `sync_error`

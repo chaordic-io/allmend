@@ -56,3 +56,8 @@ end-to-end and smoke numbers). Example:
 - Verified 2026-12-07 11:28: 3 review loops clean; check; e2e web 211, desktop 118; smoke;
   bundles; bundle-smoke; AppImage 124. Two French vitest flakes seen once each, not reproduced
   (work file).
+- (same day, evening) Agents claim, take next and complete a task only once it is ready: from its
+  `@start`, else its `@due`, a date from local midnight, a time from its instant (owner); people
+  unrestricted; refusal `claim_refused` `not_ready` with `ready_at`, CLI exit 7, `force` overrides;
+  guide v24 (R-3.3.79; decision 2026-12-07-agents-claim-take-next-and-complete-…). Verified 17:33:
+  review loop clean; check; e2e web 211, desktop 118; smoke; bundles; bundle-smoke; AppImage 124.

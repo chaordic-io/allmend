@@ -107,7 +107,7 @@ pub const TOOLS: [ToolSpec; 36] = [
     },
     ToolSpec {
         name: "claim_task",
-        description: "Claims a task for you, as one atomic, conditional write: sets the vault's claim status (its first status, `In progress` by default) and assigns you (`agent:<name>`), only if nobody else holds it; else `claim_refused` says who holds it and since when. Your claim mode (the vault's `[agents.<name>] claim`) decides which tasks you may claim: `assigned` (the default) only tasks assigned to you, `unassigned` also tasks nobody is assigned to. Claiming again in the same session is a no-op (`already: true`). Done, cancelled and blocked tasks, and tasks with another status, need `force`. With a sync server, the claim counts only once the server has committed it; offline it is refused (`offline`), and in a vault without statuses a claim of a task already assigned to you changes nothing in the file, so the server can't confirm it and it is refused (`unconfirmable`). Claims do not expire: release it with `release_task` when you stop.",
+        description: "Claims a task for you, as one atomic, conditional write: sets the vault's claim status (its first status, `In progress` by default) and assigns you (`agent:<name>`), only if nobody else holds it; else `claim_refused` says who holds it and since when. Your claim mode (the vault's `[agents.<name>] claim`) decides which tasks you may claim: `assigned` (the default) only tasks assigned to you, `unassigned` also tasks nobody is assigned to. Claiming again in the same session is a no-op (`already: true`). Done, cancelled and blocked tasks, and tasks with another status, need `force`, and so does a task not ready yet: you take a task only from its start (`@start`), else its due (`@due`), a date from the start of that day in the vault's timezone, so a repeating task's next occurrence waits for its day (`not_ready`, with `ready_at` and `local`). With a sync server, the claim counts only once the server has committed it; offline it is refused (`offline`), and in a vault without statuses a claim of a task already assigned to you changes nothing in the file, so the server can't confirm it and it is refused (`unconfirmable`). Claims do not expire: release it with `release_task` when you stop.",
         read_only: false,
         destructive: false,
     },
@@ -119,7 +119,7 @@ pub const TOOLS: [ToolSpec; 36] = [
     },
     ToolSpec {
         name: "complete_task",
-        description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day. `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has: the answer the tasks it blocks read in `get_task`.",
+        description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day. An agent completes a task only once it is ready: from its start (`@start`), else its due (`@due`), a date from the start of that day in the vault's timezone; before that it is `claim_refused` with reason `not_ready` and `ready_at` (pass `force` to complete it anyway). `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has: the answer the tasks it blocks read in `get_task`.",
         read_only: false,
         destructive: false,
     },
@@ -328,6 +328,8 @@ fn op_error(e: &OpError) -> ToolError {
         OpError::NotOwnComment { index, author } => ToolError::new("not_permitted", e.to_string())
             .with_data(json!({ "index": index, "author": author })),
         OpError::CommentChanged(_) => ToolError::new("conflict", e.to_string()),
+        // R-3.3.79: an agent's completion before the task is ready, refused as a claim is.
+        OpError::NotReady(n) => refused(&ClaimRefusal::NotReady((**n).clone())),
         _ => invalid(e.to_string()),
     }
 }
@@ -1332,10 +1334,18 @@ fn complete_task(
     let zone = s.zone();
     let outcome = a.outcome.as_deref();
     let option = a.option.as_deref();
+    // An agent completes a task only once it is ready, as it claims one (R-3.3.79, assumed
+    // 2026-12-07, not confirmed): what stops a loop of completing each next instance of a
+    // repeating task. People are not restricted; `force` overrides. Checked on the note as each
+    // attempt reads it.
+    let clock = (matches!(actor, Actor::Agent(_)) && !a.force).then(|| s.ready_clock());
     VaultService::run_op(s, actor, None, &|set, g| {
         let r = set
             .find_task(&id)
             .ok_or_else(|| OpError::NoTaskWithId(id.to_string()))?;
+        if let Some(clock) = &clock {
+            ops::require_ready(set, &r, clock)?;
+        }
         // With an option, it is ticked and the task completed in one change, which continues
         // a procedure's run (R-3.1.79, R-3.3.103).
         match option {

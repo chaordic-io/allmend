@@ -301,6 +301,14 @@ impl From<OpError> for ApiError {
                 let refusal = Refusal::DuplicateBlockerId { id: id.clone() };
                 Self::invalid(e.to_string()).with_refusal(refusal)
             }
+            // R-3.3.79: an agent's completion of a task not ready yet, refused as its claim
+            // would be.
+            OpError::NotReady(n) => {
+                let reason = crate::ops::ClaimRefusal::NotReady(*n);
+                Self::conflict(reason.to_string()).with_refusal(Refusal::ClaimRefused {
+                    reason: Box::new(reason),
+                })
+            }
             _ => Self::invalid(e.to_string()),
         }
     }
@@ -312,6 +320,26 @@ mod tests {
     use super::{ApiError, Refusal};
     use crate::paths::VaultPath;
     use crate::vault::{ContentHash, FsError, VaultError};
+
+    #[test]
+    fn r_3_3_79_a_completion_not_ready_is_a_claim_refusal() {
+        // R-3.3.79 (owner 2026-12-07): the refusal the app's shapes give, as a claim's.
+        let n = crate::ops::NotReady {
+            ready_at: jiff::Timestamp::constant(1_798_761_600, 0),
+            local: "2027-01-01".into(),
+            timezone: "UTC".into(),
+            from: crate::ops::ReadyFrom::Due,
+        };
+        let e: ApiError = crate::ops::OpError::NotReady(Box::new(n.clone())).into();
+        assert_eq!(e.code, "conflict");
+        assert_eq!(
+            e.refusal,
+            Some(Refusal::ClaimRefused {
+                reason: Box::new(crate::ops::ClaimRefusal::NotReady(n)),
+            })
+        );
+        assert!(e.message.contains("2027-01-01"), "{}", e.message);
+    }
 
     #[test]
     fn r_3_13_2_undo_without_its_history_content_is_unavailable() {

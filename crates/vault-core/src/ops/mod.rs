@@ -17,6 +17,7 @@ mod create;
 mod links;
 mod procedure;
 mod project;
+mod ready;
 mod relocate;
 mod remove;
 mod rename;
@@ -49,6 +50,7 @@ pub use procedure::{
 pub use project::{
     NewProject, create_project, mark_project, plan_project, set_project_status, unmark_project,
 };
+pub use ready::{NotReady, ReadyClock, ReadyFrom, ready_at, ready_instant, require_ready};
 pub use relocate::{TriageMode, move_task, new_note_for_task, promote_to_note, triage};
 pub(crate) use relocate::{UNTITLED, free_path, portable_stem};
 pub use remove::{delete_task, set_description};
@@ -234,6 +236,10 @@ pub enum OpError {
          own id, then add the blocker again"
     )]
     DuplicateBlockerId(String),
+    /// An agent completes a task that is not ready yet (R-3.3.79): before its start, else its
+    /// due. Nothing was written.
+    #[error("{0}")]
+    NotReady(Box<NotReady>),
     /// A file already exists at the path.
     #[error("`{0}` already exists")]
     Exists(VaultPath),

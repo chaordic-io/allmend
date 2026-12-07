@@ -453,8 +453,10 @@ fn r_3_3_79_a_claim_unchanged_for_two_hours_is_stale_until_the_task_changes() {
 #[test]
 fn r_3_3_79_next_is_the_first_claimable_task_in_today_s_order() {
     // R-3.3.79: `next` takes Today's order (`sort: p, due`), skipping held, blocked, closed
-    // and other-status tasks; the mode decides whose.
-    let notes = "# Inbox\n- [ ] Low @p(low) @assign(agent:claude) @id(t-low1)\n- [ ] High held @p(high) @status(In progress) @assign(agent:claude) @id(t-hgh1)\n- [ ] High free @p(high) @due(2026-11-30) @assign(agent:claude) @id(t-hgh2)\n- [ ] High sooner @p(high) @due(2026-11-26) @blocked-by(t-low1) @assign(agent:claude) @id(t-hgh3)\n- [ ] Nobody's @p(high) @due(2026-11-25) @id(t-none)\n";
+    // and other-status tasks; the mode decides whose. The due dates are on or before today
+    // (2026-11-25): an agent is offered only a ready task (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md; they were in the days
+    // after today before that rule).
+    let notes = "# Inbox\n- [ ] Low @p(low) @assign(agent:claude) @id(t-low1)\n- [ ] High held @p(high) @status(In progress) @assign(agent:claude) @id(t-hgh1)\n- [ ] High free @p(high) @due(2026-11-24) @assign(agent:claude) @id(t-hgh2)\n- [ ] High sooner @p(high) @due(2026-11-20) @blocked-by(t-low1) @assign(agent:claude) @id(t-hgh3)\n- [ ] Nobody's @p(high) @due(2026-11-19) @id(t-none)\n";
     let (mut s, _) = session(&[("Inbox.md", notes)]);
     let id_of = |s: &Session, r: Option<TaskRef>| {
         r.and_then(|r| s.note(&r.path).unwrap().tasks[r.index].id())
@@ -942,7 +944,7 @@ fn line_of(s: &Session, id: &str) -> String {
 }
 
 /// The task `id`'s address wherever it is now.
-fn addr(s: &Session, id: &str) -> TaskAddress {
+pub(super) fn addr(s: &Session, id: &str) -> TaskAddress {
     let at = task(s, id);
     TaskAddress {
         vault: "v1".into(),
@@ -1136,11 +1138,13 @@ fn r_3_3_79_any_edit_of_the_task_ends_a_claim_without_a_claimant() {
                 }],
             }),
         ),
+        // A date on or before today (2026-11-25), so the agent's claim after it may go ahead
+        // (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md; it was 2026-12-03 before that rule).
         (
             "date",
             Box::new(|s| Op::SetDue {
                 task: addr(s, "t-docs"),
-                due: Some(jiff::civil::date(2026, 12, 3)),
+                due: Some(jiff::civil::date(2026, 11, 24)),
             }),
         ),
     ];

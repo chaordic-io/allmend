@@ -180,7 +180,7 @@ is the line text with tokens removed. Tags (`#tag`) and links (`[[...]]`) stay i
 | Token | Meaning | Example |
 |-------|---------|---------|
 | `@status(name)` | an in-between status of an open task, one of `config.toml` `statuses` | `@status(Blocked)` |
-| `@start(date)` | not actionable before this date (hidden from Today until then) | `@start(2026-12-01)` |
+| `@start(date)` | not actionable before this date (hidden from Today until then); an agent claims, is offered by `next` and completes a task only from its start, else its due (SPEC R-3.3.79) | `@start(2026-12-01)` |
 | `@due(date)` | due date, optionally with a time | `@due(2026-11-28)`, `@due(2026-11-28T15:00)` |
 | `@remind(datetime)` | reminder, one or more allowed | `@remind(2026-11-28T09:00)` |
 | `@every(rule)` | recurrence (see below) | `@every(monday)`, `@every(2w)`, `@every(month on 1)` |

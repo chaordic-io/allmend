@@ -564,6 +564,117 @@ fn r_3_3_79_next_claim_reports_the_id_it_gave() {
     assert!(inbox(d).contains(&format!("@id({id})")), "{}", inbox(d));
 }
 
+/// Today in UTC (the vault's zone: `init` runs with `TZ=UTC`), as a date.
+fn today() -> jiff::civil::Date {
+    jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date()
+}
+
+#[test]
+fn r_3_3_79_an_agent_claims_and_completes_only_from_the_start_or_due() {
+    // R-3.3.79, R-3.3.53 (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md):
+    // before its start, else its due, an agent's claim and completion are exit 7 naming when;
+    // `next` skips it; `--force` overrides; a person is not restricted.
+    let (home, dir) = local_vault();
+    let (h, d) = (home.path(), dir.path());
+    fs::write(
+        d.join("Inbox.md"),
+        "# Inbox\n- [ ] Later @start(2999-01-01) @assign(agent:claude) @id(t-late)\n- [ ] Later too @due(2999-02-01) @assign(agent:claude) @id(t-lat2)\n",
+    )
+    .unwrap();
+    assert_eq!(
+        ok(h, d, &["next", "--for", "agent:claude", "--claim"]),
+        "Nothing to do for agent:claude\n"
+    );
+    let o = run(h, d, &["claim", "t-late", "--as", "agent:claude"]);
+    assert_eq!(o.status.code(), Some(7), "{}", err(&o));
+    assert!(
+        err(&o).contains("the task isn't ready until 2999-01-01 (UTC, its start date)"),
+        "{}",
+        err(&o)
+    );
+    let o = run(h, d, &["done", "t-lat2", "--as", "agent:claude"]);
+    assert_eq!(o.status.code(), Some(7), "{}", err(&o));
+    assert!(
+        err(&o).contains("isn't ready until 2999-02-01 (UTC, its due date)"),
+        "{}",
+        err(&o)
+    );
+    assert!(inbox(d).contains("- [ ] Later too @due(2999-02-01)"));
+    ok(
+        h,
+        d,
+        &["claim", "t-late", "--as", "agent:claude", "--force"],
+    );
+    ok(h, d, &["done", "t-lat2", "--as", "agent:claude", "--force"]);
+    assert!(inbox(d).contains("- [x] Later too"), "{}", inbox(d));
+    // People: no restriction.
+    ok(h, d, &["release", "t-late"]);
+    ok(h, d, &["claim", "t-late", "--as", "sam"]);
+    ok(h, d, &["done", "t-late"]);
+}
+
+#[test]
+fn r_3_3_79_a_next_claim_and_done_loop_on_a_monthly_task_stops_after_one_occurrence() {
+    // Regression for the owner's report (2026-12-07): "if I have a task marked '1st day of the
+    // month, every month', I don't want it to start an infinite loop of taking each subsequent
+    // next instance of the task". An agent's `next --claim` then `done`, repeated, takes today's
+    // occurrence once; the next one, on the 1st of next month, is not offered, and completing
+    // it without claiming is refused too.
+    let (home, dir) = local_vault();
+    let (h, d) = (home.path(), dir.path());
+    // The date is read once: a run that crosses UTC midnight (at a month's end, into the
+    // next occurrence's day) has nothing to judge and stops below, so it can't flake.
+    let day = today();
+    fs::write(
+        d.join("Inbox.md"),
+        format!(
+            "# Inbox\n- [ ] Pay rent @due({day}) @every(month on 1) @assign(agent:claude) @id(t-rent)\n"
+        ),
+    )
+    .unwrap();
+    let mut done = Vec::new();
+    for _ in 0..5 {
+        let v: Value = serde_json::from_str(&ok(
+            h,
+            d,
+            &["--json", "next", "--for", "agent:claude", "--claim"],
+        ))
+        .unwrap();
+        let Some(id) = v["task"]["id"].as_str() else {
+            break;
+        };
+        ok(h, d, &["done", id, "--as", "agent:claude"]);
+        done.push(id.to_owned());
+    }
+    if today() != day {
+        return;
+    }
+    assert_eq!(done, ["t-rent"]);
+    let text = inbox(d);
+    let next = text
+        .lines()
+        .find(|l| l.contains("@prev(t-rent)"))
+        .unwrap()
+        .to_owned();
+    let first = day
+        .first_of_month()
+        .checked_add(jiff::Span::new().months(1))
+        .unwrap();
+    assert!(
+        next.starts_with(&format!("- [ ] Pay rent @due({first})")),
+        "{text}"
+    );
+    let id = next.rsplit_once("@id(").unwrap().1.trim_end_matches(')');
+    let o = run(h, d, &["done", id, "--as", "agent:claude"]);
+    if today() != day {
+        return;
+    }
+    assert_eq!(o.status.code(), Some(7), "{}", err(&o));
+    assert_eq!(inbox(d), text, "nothing written");
+}
+
 #[test]
 fn r_3_4_30_next_claim_refuses_a_claim_the_server_cannot_confirm() {
     // R-3.4.30 (assumed 2026-11-29, not confirmed), E5: regression, `next --claim` in a vault

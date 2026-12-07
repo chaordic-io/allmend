@@ -367,9 +367,39 @@ impl Session {
     #[must_use]
     pub fn comment_time(&self) -> String {
         let now = self.now_zoned();
-        let zone = TimeZone::get(&self.vault.config().timezone)
-            .unwrap_or_else(|_| now.time_zone().clone());
+        let zone = TimeZone::get(&self.vault.config().timezone).unwrap_or_else(|_| self.zone());
         crate::format::comment_stamp(&now.timestamp().to_zoned_datetime(zone).datetime())
+    }
+
+    /// The vault's zone (`timezone` in `config.toml`; the session's zone when the vault's is
+    /// unknown) and its name (its IANA name). A session zone without an IANA name (a fixed
+    /// offset, a POSIX `TZ` string) gives UTC, so the name always fits the zone (as R-3.3.45's
+    /// `local` and `timezone`).
+    #[must_use]
+    pub fn vault_zone(&self) -> (TimeZone, String) {
+        let config = self.vault.config();
+        if let Ok(zone) = TimeZone::get(&config.timezone) {
+            let name = zone.iana_name().unwrap_or(&config.timezone).to_owned();
+            return (zone, name);
+        }
+        let zone = self.zone();
+        match zone.iana_name().map(str::to_owned) {
+            Some(name) => (zone, name),
+            None => (TimeZone::UTC, "UTC".to_owned()),
+        }
+    }
+
+    /// The vault's zone and the moment now, for judging whether a task is ready for an agent
+    /// (R-3.3.79): from its start, else its due, in the vault's timezone, so every device
+    /// judges alike.
+    #[must_use]
+    pub fn ready_clock(&self) -> crate::ops::ReadyClock {
+        let (zone, zone_name) = self.vault_zone();
+        crate::ops::ReadyClock {
+            zone,
+            zone_name,
+            now: self.now_zoned().timestamp(),
+        }
     }
 
     /// The current local date and time, as [`Session::now_zoned`] sees it.

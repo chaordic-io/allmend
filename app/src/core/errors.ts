@@ -79,7 +79,8 @@ export type CoreRefusal =
  * ops::ClaimRefusal (R-3.10.30): why a claim was refused. The app only meets `held`, `done`,
  * `cancelled`, `blocked` and `has_status` (no claim mode applies to a person), and knows them all
  * but `unconfirmable`, which only a claim a sync server confirms meets (R-3.4.30; the app has no
- * sync yet), so it reads as the generic refusal.
+ * sync yet), and `not_ready`, which only an agent meets (R-3.3.79), so those read as the generic
+ * refusal.
  */
 export type ClaimRefusal =
   | { readonly reason: "held"; readonly hold: Hold }

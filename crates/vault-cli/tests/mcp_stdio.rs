@@ -179,7 +179,10 @@ async fn every_tool() {
         json!({"id": alpha, "fields": {"due": "2026-12-01"}, "expected_rev": task["rev"]}),
     )
     .await;
-    call(&c, "complete_task", json!({"id": beta})).await;
+    // Due tomorrow: the agent completes it early only with `force`
+    // (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md;
+    // the call had no `force` before that rule).
+    call(&c, "complete_task", json!({"id": beta, "force": true})).await;
     call(
         &c,
         "move_task",

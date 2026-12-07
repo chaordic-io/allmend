@@ -68,9 +68,9 @@ pub struct GetTaskContext {
 pub struct ClaimTask {
     /// The task's id, e.g. `t-8f2k`.
     pub id: String,
-    /// Claim it although it is done or cancelled (it is reopened), blocked by an open task, or
-    /// has another status. Never takes a task someone else holds, and never one your claim
-    /// mode does not allow.
+    /// Claim it although it is done or cancelled (it is reopened), blocked by an open task, not
+    /// ready yet (before its start, else its due), or has another status. Never takes a task
+    /// someone else holds, and never one your claim mode does not allow.
     #[serde(default)]
     pub force: bool,
 }
@@ -171,6 +171,10 @@ pub struct CompleteTask {
     /// or title. It is ticked in the same change and the other direct subtasks are cancelled;
     /// in a procedure's run the chosen branch's steps are added after the task.
     pub option: Option<String>,
+    /// Complete it although it is not ready yet (before its start, else its due), which an
+    /// agent is otherwise refused (`claim_refused`, reason `not_ready`).
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// `add_comment` (R-3.3.123).

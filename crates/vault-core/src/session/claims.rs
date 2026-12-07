@@ -615,10 +615,21 @@ impl Session {
         actor: &Actor,
         server: bool,
     ) -> Result<ClaimResult, SessionError> {
+        // The moment the claim is judged at, taken once for all its attempts.
+        let clock = self.ready_clock();
         let decide =
             |s: &Self, task: &Task, standing: Option<&StandingClaim>, rules: &ClaimRules<'_>| {
                 let blocked = s.blocked_now(task);
-                match decide_claim(task, blocked, standing, claimant, rules, force) {
+                let not_ready = clock.not_ready(task);
+                match decide_claim(
+                    task,
+                    blocked,
+                    not_ready.as_ref(),
+                    standing,
+                    claimant,
+                    rules,
+                    force,
+                ) {
                     Err(refusal) => Step::Done(Decided::Refused(refusal)),
                     Ok(plan) if server && plan.changes_nothing(task) => {
                         Step::Done(Decided::Refused(ClaimRefusal::Unconfirmable))
@@ -804,7 +815,8 @@ impl Session {
     /// The next task for `handle` to do (R-3.3.79): the first, in Today's order (`sort: p,
     /// due`, 02 "Saved views"; then path and line), of its open tasks that no open blocker
     /// blocks, that have no status, and that a claim by `claimant` would take, not hold
-    /// already: assigned to it, or, for an agent in the `unassigned` mode, also to nobody.
+    /// already: assigned to it, or, for an agent in the `unassigned` mode, also to nobody; for
+    /// an agent, only a task that is ready (from its start, else its due, owner 2026-12-07).
     #[must_use]
     pub fn next_task(&self, handle: &str, claimant: &Claimant) -> Option<TaskRef> {
         let unassigned = claimant.mode == Some(crate::vault::ClaimMode::Unassigned);
@@ -822,6 +834,7 @@ impl Session {
             claim_status: claim_status.as_deref(),
             statuses: &statuses,
         };
+        let clock = self.ready_clock();
         self.index
             .query(&resolved, "", now.time_zone())
             .iter()
@@ -832,7 +845,15 @@ impl Session {
                     .id()
                     .and_then(|id| self.standing_claim(&h.path, &id, note, &rules));
                 matches!(
-                    decide_claim(task, false, standing.as_ref(), claimant, &rules, false),
+                    decide_claim(
+                        task,
+                        false,
+                        clock.not_ready(task).as_ref(),
+                        standing.as_ref(),
+                        claimant,
+                        &rules,
+                        false
+                    ),
                     Ok(ClaimPlan::Write { .. })
                 )
                 .then(|| TaskRef {

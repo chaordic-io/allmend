@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-07 | [The vault chosen in the vault menu applies to every view and is remembered](decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md) | product | together (product owner) | ux |  |
+| 2026-12-07 | [Agents claim, take next and complete a task only from its start, else its due](decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md) | product | together (product owner) | agents, mcp |  |
 | 2026-12-06 | [Task comments are a Comments: list under the task, written by the core with their author](decisions/2026-12-06-task-comments-are-a-comments-list-under-the-task-written-by-.md) | product | together (product owner) | format, mcp |  |
 | 2026-12-06 | [New note for this task is one core op that creates the note and links it into Context](decisions/2026-12-06-new-note-for-this-task-is-one-core-op-that-creates-the-note-.md) | technical | agent | ux, format |  |
 | 2026-12-04 | [Whether git tracks .allmend/local is read from git's index file, and linted as a warning](decisions/2026-12-04-whether-git-tracks-allmend-local-is-read-from-git-s-index-fi.md) | technical | agent | sync, format |  |

@@ -12,6 +12,7 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::ready::NotReady;
 use super::set::{NoteSet, TaskRef};
 use super::task::{FieldChange, edit_line, update_task};
 use super::{OpError, OpOutcome};
@@ -115,6 +116,9 @@ pub enum ClaimRefusal {
         /// The assignees.
         assignees: Vec<String>,
     },
+    /// An agent claims a task only once it is ready (R-3.3.79, owner 2026-12-07): from its
+    /// start, else its due; claimable before that only with `force`.
+    NotReady(NotReady),
     /// With a sync server, a claim that would change nothing in the file (a vault without
     /// statuses, the claimant already assigned or without a handle): the server, which settles
     /// claims between devices by the file, could not confirm it (R-3.4.30).
@@ -224,15 +228,18 @@ pub fn still_stands(task: &Task, standing: &StandingClaim, rules: &ClaimRules<'_
 }
 
 /// Whether a claim by `claimant` may go ahead on `task` as it is, and what it writes
-/// (R-3.3.79). `blocked` is R-3.2.34's state; `force` lets a done, cancelled or blocked task, or
-/// one with another status, be claimed (a closed one is reopened); it never takes a task someone
-/// else holds and never widens an agent's mode.
+/// (R-3.3.79). `blocked` is R-3.2.34's state; `not_ready` says when the task is not ready yet
+/// ([`super::ReadyClock::not_ready`]), which refuses an agent's claim (a person's never); `force`
+/// lets a done, cancelled, blocked or not yet ready task, or one with another status, be claimed
+/// (a closed one is reopened); it never takes a task someone else holds and never widens an
+/// agent's mode.
 ///
 /// # Errors
 /// The refusal: someone else holds it, or the task or the mode does not allow it.
 pub fn decide_claim(
     task: &Task,
     blocked: bool,
+    not_ready: Option<&NotReady>,
     standing: Option<&StandingClaim>,
     claimant: &Claimant,
     rules: &ClaimRules<'_>,
@@ -285,6 +292,13 @@ pub fn decide_claim(
             return Err(ClaimRefusal::HasStatus {
                 status: status.to_owned(),
             });
+        }
+        // Agents only (owner 2026-12-07); people are not restricted (assumed 2026-12-07, not
+        // confirmed).
+        if claimant.is_agent()
+            && let Some(n) = not_ready
+        {
+            return Err(ClaimRefusal::NotReady(n.clone()));
         }
     }
     Ok(ClaimPlan::Write {
@@ -435,6 +449,7 @@ impl std::fmt::Display for ClaimRefusal {
                 "the task is assigned to {}, not to this agent",
                 assignees.join(", ")
             ),
+            Self::NotReady(n) => n.fmt(f),
             Self::Unconfirmable => f.write_str(
                 "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server",
             ),

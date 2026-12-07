@@ -120,6 +120,11 @@ pub enum Command {
         /// run, the chosen branch's steps are added after the task.
         #[arg(long)]
         option: Option<String>,
+        // R-3.3.79 (assumed 2026-12-07, not confirmed: an agent's completion before ready).
+        /// Complete it although it is not ready yet: an agent (`--as agent:<name>`) completes a
+        /// task only from its start date, else its due date (exit 7 before that).
+        #[arg(long)]
+        force: bool,
         #[command(flatten)]
         who: AsArgs,
     },
@@ -158,7 +163,8 @@ pub enum Command {
     Context(ContextArgs),
     // R-3.3.79.
     /// Claim a task: set it In progress (the vault's claim status) and assign it, only if
-    /// nobody else holds it; refused (exit 7) with who holds it otherwise. With a sync server,
+    /// nobody else holds it, and for an agent only once it is ready; refused (exit 7) with who
+    /// holds it, or for an agent with when it is ready, otherwise. With a sync server,
     /// only once the server has committed it (offline: exit 6).
     Claim(ClaimArgs),
     // R-3.3.79.
@@ -896,8 +902,8 @@ pub struct ClaimArgs {
     /// no-op, another one is refused.
     #[arg(long)]
     pub instance: Option<String>,
-    /// Claim a done or cancelled task (it is reopened), a blocked one, or one with another
-    /// status.
+    /// Claim a done or cancelled task (it is reopened), a blocked one, one with another status,
+    /// or (for an agent) one not ready yet: before its start date, else its due date.
     #[arg(long)]
     pub force: bool,
 }

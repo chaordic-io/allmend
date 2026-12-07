@@ -691,10 +691,12 @@ fn r_3_10_33_the_agents_page_stays_within_its_budget_on_a_large_vault() {
             } else {
                 ""
             };
+            // Due on or before today (2026-11-25), so the agent's claims below may go ahead
+            // (docs/decisions/2026-12-07-agents-claim-take-next-and-complete-a-task-only-from-its-sta.md; they were due in December before that rule).
             let _ = writeln!(
                 text,
-                "- [ ] Task {i}-{k}{who}{blocker}{id} @due(2026-12-{:02})",
-                1 + (i + k) % 28
+                "- [ ] Task {i}-{k}{who}{blocker}{id} @due(2026-11-{:02})",
+                1 + (i + k) % 25
             );
         }
         fs.write_atomic(&vp(&format!("area{}/note{i}.md", i % 20)), text.as_bytes())
