@@ -1364,7 +1364,8 @@ svg {
 }
 
 .picker__option:hover,
-.picker__option:focus-visible {
+.picker__option:focus-visible,
+.picker__option--active {
   background: var(--accent-soft);
 }
 

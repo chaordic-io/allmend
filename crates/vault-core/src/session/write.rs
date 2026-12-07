@@ -186,6 +186,7 @@ impl Session {
             | Op::SetProject { .. }
             | Op::Move { .. }
             | Op::PromoteToNote { .. }
+            | Op::NewNoteForTask { .. }
             | Op::DeleteTask { .. }
             | Op::SetDescription { .. }
             | Op::SetContext { .. }
@@ -310,6 +311,7 @@ impl Session {
                 )?;
                 result.created = super::files::created_path(&applied);
             }
+            Op::NewNoteForTask { task } => self.new_note_for_task(task, actor, result)?,
             Op::DeleteTask { task } => {
                 let at = self.locate(task)?;
                 self.run_on(&at, &|s, _| ops::delete_task(s, &at), actor, result)?;
@@ -400,6 +402,29 @@ impl Session {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// "New note for this task" (R-3.6.160) as `actor`: the note in the task's project's folder,
+    /// else its note's (the op's default), linked into its `Context:` list; `created` is the note.
+    fn new_note_for_task(
+        &mut self,
+        task: &TaskAddress,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let at = self.locate(task)?;
+        let folder = self
+            .index
+            .task_project(&at.path, at.index)
+            .map(|p| p.folder.clone());
+        let applied = self.run_on(
+            &at,
+            &|s, g| ops::new_note_for_task(s, &at, folder.as_ref(), g),
+            actor,
+            result,
+        )?;
+        result.created = super::files::created_path(&applied);
+        Ok(())
     }
 
     /// "Take this" and "Release claim" (R-3.10.30), as the person using the app: no mode applies

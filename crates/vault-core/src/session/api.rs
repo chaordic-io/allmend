@@ -1325,6 +1325,13 @@ pub enum Op {
         /// The task.
         task: TaskAddress,
     },
+    /// "New note for this task" (R-3.6.160): a note titled after the task in its project's
+    /// folder, else its note's folder, linked into its `Context:` list in the same change;
+    /// `created` is the note.
+    NewNoteForTask {
+        /// The task.
+        task: TaskAddress,
+    },
     /// Set or clear a task's `@every` rule from its parts (R-3.10.21); the core writes the
     /// canonical text.
     SetRepeat {

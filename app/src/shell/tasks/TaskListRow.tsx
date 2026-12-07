@@ -41,6 +41,10 @@ export interface RowHandlers {
   readonly take: (row: TaskRow) => void;
   readonly release: (row: TaskRow) => void;
   readonly give: (row: TaskRow, index: number) => void;
+  /** "Link a note…" (R-3.6.159): the note picker for the row. */
+  readonly linkNote: (row: TaskRow, index: number) => void;
+  /** "New note for this task" (R-3.6.160). */
+  readonly newNote: (row: TaskRow) => void;
   readonly completeSubtasks: (row: TaskRow) => void;
   /** Opens the "Add subtask" field under the row (R-3.6.158). */
   readonly addSubtask: (row: TaskRow, index: number) => void;
@@ -142,6 +146,12 @@ export const TaskListRow = memo(function TaskListRow({
     },
     onGive: () => {
       h().give(row, i);
+    },
+    onLinkNote: () => {
+      h().linkNote(row, i);
+    },
+    onNewNote: () => {
+      h().newNote(row);
     },
     onCompleteSubtasks: () => {
       h().completeSubtasks(row);

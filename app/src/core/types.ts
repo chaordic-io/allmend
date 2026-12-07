@@ -1253,6 +1253,8 @@ export type Op =
   /** Moves the task line (and its subtree) before another task, in the same or another note. */
   | { readonly kind: "move"; readonly task: TaskRef; readonly before: TaskRef | null; readonly note: NotePath }
   | { readonly kind: "promote_to_note"; readonly task: TaskRef }
+  /** "New note for this task" (R-3.6.160): a note titled after the task in its project's folder, else its note's, linked into its `Context:` list in one change; `created` is the note. */
+  | { readonly kind: "new_note_for_task"; readonly task: TaskRef }
   /** Appends text to the end of the note (or under `heading`), each line a line of its own (R-3.1.57). */
   | { readonly kind: "append_to_note"; readonly path: NotePath; readonly text: string; readonly heading: string | null }
   | { readonly kind: "write_note"; readonly vault: VaultId; readonly path: NotePath; readonly expected: ContentHash; readonly text: string }

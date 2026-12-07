@@ -3,7 +3,7 @@ title: Task comments and notes — comment on a task, link or create its notes f
 status: building             # proposal | accepted | building | built | dropped
 date: 2026-12-06
 area: [format, ux]
-decisions: [2026-12-06-task-comments-are-a-comments-list-under-the-task-written-by-]
+decisions: [2026-12-06-task-comments-are-a-comments-list-under-the-task-written-by-, 2026-12-06-new-note-for-this-task-is-one-core-op-that-creates-the-note-]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the user's

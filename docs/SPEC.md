@@ -3946,6 +3946,41 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `parent`, the core reads `>Name` and `#Name` as text whatever the request's chips say, ignores
   the defaults' project, and refuses a parent it can't find (`notFound`, another vault included).
   No key opens the field (none is added to the list's keys, R-3.6.14).
+- **R-3.6.159** "Link a note…" (product owner, 2026-12-06: "when adding a task, and/or in the
+  context menu: an easy way to attach/create notes that the task links to";
+  docs/proposals/task-comments-and-notes.md step 3; assumed 2026-12-06, not confirmed): a task
+  row's "…" menu, and so its right-click menu (R-3.6.148), offers **Link a note…** and **New note
+  for this task** (R-3.6.160) on every task, after "Give this to an agent"; the detail panel's
+  Context section (R-3.6.85) offers both beside "Edit context". Link a note… opens a modal dialog
+  ("Link a note to “<title>”") with one search field over the task's vault's notes (the core's
+  `suggest` for notes, R-3.2.24, at most 8; with nothing typed, the vault's first notes in path
+  order), Down and Up, Enter or a click to pick, Escape to close, and "No matching notes." when
+  none matches. A pick writes `set_context` with `add` the link the core writes from the task's
+  note to the note (`linkFor`, R-3.10.38), so the UI writes no markdown: the note is appended to
+  the task's `Context:` list (R-3.1.72) unless the list names it already, the task gets an `@id`
+  if it has none (as every `set_context` write does), and a toast says "“<note>” linked to the
+  task." with Undo. The detail panel's Context list shows each note, heading and task in it as a
+  link that opens it (a task at its line), a bullet without a link as its text.
+- **R-3.6.160** "New note for this task" (same request; §Q5 (a); assumed 2026-12-06, not
+  confirmed): the core's `new_note_for_task` op makes a note titled after the task as "Promote
+  to note" titles it (R-3.1.53: tags and link brackets taken out; `Untitled` when nothing is
+  left), holding `# <title>` alone, in the folder of the task's project (R-3.1.36: its
+  `@project`, its parent's or its place's, the shared walk) or, without one, the folder of the
+  note the task is in, at the first free name (` 2`, ` 3`…, R-3.10.15), and appends a link to it
+  to the task's `Context:` list (the note's file name, or its path without `.md` when another note
+  has that name, so it names the new note), in one write (`changes`, undone together); the task's
+  title, description and tokens stay as they are, but for the `@id` `set_context` gives a task
+  without one. `created` is the note, which the app then opens. A task that is gone is `notFound`
+  and writes nothing.
+- **R-3.6.161** `[[` in a capture field (same request; assumed 2026-12-06, not confirmed): in
+  quick capture, an "Add task" row and an "Add subtask" field (R-3.6.18, R-3.6.44, R-3.6.158),
+  typing `[[` offers the task's vault's notes and headings as the Outcome field does (R-3.6.21,
+  R-3.6.71; tasks, `[[@`, are not offered), in a listbox "Notes to link" under the field: Down and
+  Up move through them, Enter or Tab or a click completes the link (`[[Note]]`, `[[Note#Heading]]`,
+  a `]]` typed already reused) with the caret after it, and Escape closes the suggestions, not
+  the field. Inside a `[[` no `>`, `@` or `#` picker opens. The link stays in the title as typed:
+  the core's capture parser reads nothing inside `[[…]]` (R-3.7.2), so it is saved as written
+  and is the task's link (R-3.2.23). The task's `Context:` list is not written.
 - **R-3.6.68** Every task list's bar has "Assigned to" beside "To do · Done · All" (R-3.6.45): a
   select of Anyone (the default), Me, Unassigned, then everyone assigned in the list's vaults
   (`listAssignees`, R-3.2.33), each named from the people list (R-3.10.45): a display name
