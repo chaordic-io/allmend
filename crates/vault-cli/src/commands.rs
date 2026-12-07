@@ -438,6 +438,28 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             out,
             output::done,
         ),
+        Command::Comment {
+            id,
+            text,
+            edit,
+            delete,
+            who,
+        } => {
+            // `show` numbers comments from 1; the tools take their index from 0 (R-3.3.123).
+            let index = |n: usize| {
+                n.checked_sub(1)
+                    .ok_or_else(|| fail(1, "comments are numbered from 1, as `show` lists them"))
+            };
+            let (name, a) = match (edit, delete) {
+                (_, Some(n)) => ("delete_comment", json!({ "id": id, "index": index(n)? })),
+                (Some(n), None) => (
+                    "edit_comment",
+                    json!({ "id": id, "index": index(n)?, "text": text.join(" ") }),
+                ),
+                (None, None) => ("add_comment", json!({ "id": id, "text": text.join(" ") })),
+            };
+            call_as(given, &who, name, a, json, out, output::commented)
+        }
         Command::Edit(edit) => edit_task(given, *edit, json, out),
         Command::Context(c) => tool(
             "get_task_context",

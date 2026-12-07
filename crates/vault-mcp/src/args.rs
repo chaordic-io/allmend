@@ -173,6 +173,45 @@ pub struct CompleteTask {
     pub option: Option<String>,
 }
 
+/// `add_comment` (R-3.3.123).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddComment {
+    /// The task's id.
+    pub id: String,
+    /// The comment: what you did, found or decided, as you go. Several lines and paragraphs are
+    /// kept; `[[Note]]` links a note (the note's backlinks then name the task).
+    pub text: String,
+}
+
+/// `edit_comment` (R-3.3.123).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditComment {
+    /// The task's id.
+    pub id: String,
+    /// The comment's index in `get_task`'s `comments`, from 0.
+    pub index: usize,
+    /// The new text.
+    pub text: String,
+    /// The comment's text as you read it: the edit is refused (`conflict`) when it says
+    /// something else now.
+    pub expected: Option<String>,
+}
+
+/// `delete_comment` (R-3.3.123).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteComment {
+    /// The task's id.
+    pub id: String,
+    /// The comment's index in `get_task`'s `comments`, from 0.
+    pub index: usize,
+    /// The comment's text as you read it: the deletion is refused (`conflict`) when it says
+    /// something else now.
+    pub expected: Option<String>,
+}
+
 /// `list_procedures` (R-3.3.103).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

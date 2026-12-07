@@ -747,12 +747,31 @@ export interface TaskDetail {
   readonly blocks: readonly LinkedTask[];
   /** Its own Outcome (R-3.1.71), the text after `Outcome:`; null without one. */
   readonly outcome: string | null;
+  /**
+   * Its comments (R-3.1.89): those of its `Log:` and `Comments:` lists, in line order (oldest
+   * first). The index in this list is what `edit_comment` and `delete_comment` take.
+   */
+  readonly comments: readonly TaskComment[];
   /** What each of its blockers that resolves answered, in `blocked_by` order (R-3.10.31). */
   readonly answers: readonly Answer[];
   /** The run it is in, the run's own task included (R-3.10.44); null outside a run. */
   readonly run: RunState | null;
   /** Its options when it is a decision (a direct subtask points at a section, R-3.1.77), in order; empty otherwise (R-3.10.44). */
   readonly options: readonly DecisionOption[];
+}
+
+/** format `Comment`: one comment of a task (R-3.1.89). */
+export interface TaskComment {
+  /** When it was written, as written: `YYYY-MM-DD HH:MM`, local in the vault's zone; null for a work log entry without a time. */
+  readonly at: string | null;
+  /** Who wrote it, the actor as written (`app`, `cli`, `agent:claude`, `user:…`); null for a work log entry without one. The app may edit and delete only those whose author is `app`. */
+  readonly author: string | null;
+  /** The text, its lines joined with `\n` (a blank line between paragraphs kept). */
+  readonly text: string;
+  /** The bullet's line in the note, 1-based. */
+  readonly line: number;
+  /** The comment's last line, 1-based. */
+  readonly last_line: number;
 }
 
 /** session::api `RunState`: a run as a task's panel shows it (R-3.10.44). */
@@ -1211,6 +1230,22 @@ export type Op =
    * `@id` in the same change.
    */
   | { readonly kind: "set_context"; readonly task: TaskRef; readonly add: readonly string[]; readonly add_text?: readonly string[]; readonly remove: readonly string[]; readonly assign?: string | null }
+  /**
+   * R-3.1.89, R-3.10.51: adds a comment to the task, a bullet of its `Comments:` list (made when
+   * missing) with the time now in the vault's zone and the app (`app`) as its author; several
+   * lines and paragraphs are kept. A blank text, or one that would read back as other markdown
+   * (a task, heading, table, quote, rule or code block), is `invalid`.
+   */
+  | { readonly kind: "add_comment"; readonly task: TaskRef; readonly text: string }
+  /**
+   * R-3.1.89, R-3.10.51: changes the text of comment `index` (its place in `TaskDetail.comments`).
+   * Only the app's own (`author` `app`): another's is `invalid` with the refusal `notOwnComment`;
+   * with `expected` (its text as read), a comment that says something else now is `conflict`;
+   * no comment at `index` is `notFound`. Its time and author stay as written.
+   */
+  | { readonly kind: "edit_comment"; readonly task: TaskRef; readonly index: number; readonly text: string; readonly expected?: string | null }
+  /** R-3.1.89, R-3.10.51: deletes comment `index`, checked as `edit_comment` checks it; the `Comments:` line goes with the last comment. */
+  | { readonly kind: "delete_comment"; readonly task: TaskRef; readonly index: number; readonly expected?: string | null }
   /** A new task with its tokens (`[key, value]`, null for a flag) at `target` (R-3.1.43). */
   | { readonly kind: "create_task"; readonly task: NewTask; readonly target: TaskTarget }
   /** Deletes the task line with its subtree, through history (undoable). */

@@ -95,6 +95,14 @@ pub enum Refusal {
     /// The collaborators file can't be read, so it is never saved over until "Start a new
     /// list" moves it aside (R-3.1.82, R-3.10.46).
     DamagedMembersFile,
+    /// A comment is edited or deleted only by its author (R-3.1.89, R-3.10.51): comment `index`
+    /// is `author`'s (`None` for a work log entry without one). Nothing was written.
+    NotOwnComment {
+        /// The comment's index.
+        index: usize,
+        /// Its author.
+        author: Option<String>,
+    },
 }
 
 /// Why the app's record of connections can't be changed now (R-3.6.77).
@@ -260,7 +268,17 @@ impl From<OpError> for ApiError {
             | OpError::NoSuchTask { .. }
             | OpError::NoTaskWithId(_)
             | OpError::UnknownProject(_) => Self::not_found(e.to_string()),
-            OpError::Exists(_) => Self::conflict(e.to_string()),
+            OpError::Exists(_) | OpError::CommentChanged(_) => Self::conflict(e.to_string()),
+            OpError::InvalidComment(crate::format::CommentError::NoSuchComment(_)) => {
+                Self::not_found(e.to_string())
+            }
+            OpError::NotOwnComment { index, ref author } => {
+                let refusal = Refusal::NotOwnComment {
+                    index,
+                    author: author.clone(),
+                };
+                Self::invalid(e.to_string()).with_refusal(refusal)
+            }
             OpError::NoTasks(_) => Self::invalid(e.to_string()).with_field("template"),
             OpError::NotAProcedure(_) => Self::invalid(e.to_string()).with_field("procedure"),
             OpError::IntoProcedure(_) => Self::invalid(e.to_string()).with_field("target"),

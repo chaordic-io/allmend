@@ -9,6 +9,7 @@
 //! hand (docs/decisions/2026-11-25-lossless-markdown-parsing-with-pulldown-cmark-offsets-and-a-.md).
 //! The binding rules are `docs/SPEC.md` R-3.1.4 to R-3.1.26 and R-3.1.31.
 
+mod comments;
 mod context;
 mod describe;
 mod edit;
@@ -28,6 +29,10 @@ pub(crate) use context::indent_width;
 pub(crate) use frontmatter::reads_back_plain;
 pub(crate) use task_line::{token_starts_if_escaped, token_value_end};
 
+pub use comments::{
+    COMMENTS_MARKER, Comment, CommentError, CommentList, CommentListKind, LOG_MARKER,
+    comment_stamp, comment_text, is_comment_stamp,
+};
 pub use context::{
     CONTEXT_MARKER, ContextError, ContextItem, ContextList, context_entries_with, context_entry,
     context_text, entry_link, link_key,

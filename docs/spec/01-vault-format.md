@@ -268,8 +268,31 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
 
   The marker is always the English word `Context:`; a bullet that starts with a link attaches
   it (an optional ` — ` and a reason after it), any other bullet is text, given word for word
-  (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links); the list never holds a copy of a note. Allmend writes it above `Log:` and `Outcome:` and
+  (decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links); the list never holds a copy of a note. Allmend writes it above `Log:`, `Comments:` and `Outcome:` and
   the first subtask, and replaces it in place, each bullet it keeps written as its line was.
+- **Comments:** a description line `Comments:` followed by one bullet per comment, one level
+  deeper, oldest first, each `<YYYY-MM-DD HH:MM> <author>: <text>`: the local date and time in the
+  vault's zone, the author as the actor is written (`agent:claude`, `app`, `cli`, `user:<id>`), a
+  colon and the text; further lines of a comment are indented under its bullet (SPEC R-3.1.89,
+  assumed 2026-12-06, not confirmed):
+
+  ```markdown
+  - [ ] Draft the venue shortlist @assign(agent:claude) @id(t-4k2m)
+    Comments:
+      - 2026-12-06 14:02 agent:claude: 5 venues found, 3 fit; see [[Venue shortlist]]
+      - 2026-12-06 15:10 app: Go with Hall B.
+
+        It is nearest to the station.
+  ```
+
+  The marker is always the English word `Comments:`. Allmend appends a comment after the last
+  one, and writes a new list after the description, the `Context:` and a `Log:` list, above the
+  `Outcome:` line and the first subtask, with a blank line around it where another editor would
+  otherwise join it to the line above or take the line below into its last bullet. Only a
+  comment's author edits or deletes it; deleting the last one removes the `Comments:` line. Links
+  in a comment are the task's links. An older work log (a `Log:` line and its bullets, the agent
+  guide's convention before version 23) is read as comments too; a bullet without a time and an
+  author is shown as written.
 - **Location vs. project:** every task is a line in some note (its *location*).
   Which project it belongs to is a separate question, answered by the rules under
   [Projects](#projects).

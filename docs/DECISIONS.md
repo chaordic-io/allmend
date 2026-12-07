@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-06 | [Task comments are a Comments: list under the task, written by the core with their author](decisions/2026-12-06-task-comments-are-a-comments-list-under-the-task-written-by-.md) | product | together (product owner) | format, mcp |  |
 | 2026-12-04 | [Whether git tracks .allmend/local is read from git's index file, and linted as a warning](decisions/2026-12-04-whether-git-tracks-allmend-local-is-read-from-git-s-index-fi.md) | technical | agent | sync, format |  |
 | 2026-12-04 | [Timing claims take the best run and run alone; app tests wait for React to be quiet](decisions/2026-12-04-timing-claims-take-the-best-run-and-run-alone.md) | technical | agent | ux |  |
 | 2026-12-04 | [Templates are no part of the link graph and its note stats](decisions/2026-12-04-templates-are-no-part-of-the-link-graph-and-its-note-stats.md) | product | together (product owner) | queries |  |

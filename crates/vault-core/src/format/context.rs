@@ -20,9 +20,13 @@ use crate::paths::VaultPath;
 /// as `Outcome:` and the token keys are, whatever language the note is in (R-3.1.72).
 pub const CONTEXT_MARKER: &str = "Context:";
 
-/// The markers of the description lines a new list goes above (R-3.1.72): the work log of the
-/// agent guide (R-3.3.80) and the Outcome (R-3.1.71).
-const BELOW_MARKERS: [&str; 2] = ["Log:", super::OUTCOME_MARKER];
+/// The markers of the description lines a new list goes above (R-3.1.72, R-3.1.89): the work log of the
+/// agent guide (R-3.3.80), the comments (R-3.1.89) and the Outcome (R-3.1.71).
+const BELOW_MARKERS: [&str; 3] = [
+    super::LOG_MARKER,
+    super::COMMENTS_MARKER,
+    super::OUTCOME_MARKER,
+];
 
 /// A task's context list as read (R-3.1.72).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -527,7 +531,7 @@ impl ParsedNote {
 
     /// Whether line `n` is text a bullet right above it would take in as its lazy continuation:
     /// a non-blank line that is no bullet, no task and no fence.
-    fn would_join_a_bullet(&self, n: u32) -> bool {
+    pub(super) fn would_join_a_bullet(&self, n: u32) -> bool {
         let Some(l) = self.line(n) else {
             return false;
         };

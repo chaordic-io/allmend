@@ -65,6 +65,14 @@ export type CoreRefusal =
   | {
       /** `damagedMembersFile`: the collaborators file can't be read, so nothing was written to it (R-3.10.46). */
       readonly kind: "damagedMembersFile";
+    }
+  | {
+      /** `notOwnComment`: a comment is edited and deleted only by its author (R-3.1.89, R-3.10.51); nothing was written. */
+      readonly kind: "notOwnComment";
+      /** The comment's index in `TaskDetail.comments`. */
+      readonly index: number;
+      /** Its author as written; null for a work log entry without one. */
+      readonly author: string | null;
     };
 
 /**
@@ -147,6 +155,9 @@ function refusalIn(raw: unknown): CoreRefusal | undefined {
     return { kind: "invalidInput", input: raw.input };
   }
   if (raw.kind === "syncedVault" || raw.kind === "damagedMembersFile") return { kind: raw.kind };
+  if (raw.kind === "notOwnComment" && "index" in raw && typeof raw.index === "number" && "author" in raw && (typeof raw.author === "string" || raw.author === null)) {
+    return { kind: "notOwnComment", index: raw.index, author: raw.author };
+  }
   if (raw.kind === "claimRefused") {
     const reason = claimRefusalIn(raw);
     return reason === undefined ? undefined : { kind: "claimRefused", reason };

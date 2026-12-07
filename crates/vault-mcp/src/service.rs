@@ -56,7 +56,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 33] = [
+pub const TOOLS: [ToolSpec; 36] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -77,7 +77,7 @@ pub const TOOLS: [ToolSpec; 33] = [
     },
     ToolSpec {
         name: "get_task",
-        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`. `blocked_by` lists what it waits on (id, state `open`, `done`, `cancelled` or `missing`, title, path, line) with each blocker's answer: its `outcome`, its `ticked` options (done subtasks) and the `notes` those link to (path, title, and the text of a note of at most 4 KiB); `blocks` lists the tasks waiting on it, `blocked` whether an open blocker blocks it, `outcome` its own Outcome, and `context` its `Context:` list's entries as written (null without one), the list `update_task`'s `context` replaces. `run` is the procedure run it is in (null outside one): the run's `task`, its `procedure`, `progress` (`done` of `total` steps), the decision it is `waiting` on, decisions whose steps are `pending` (decided by editing the file; `allmend lint --fix` adds them) and whether the procedure `changed` since the run started.",
+        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`. `blocked_by` lists what it waits on (id, state `open`, `done`, `cancelled` or `missing`, title, path, line) with each blocker's answer: its `outcome`, its `ticked` options (done subtasks) and the `notes` those link to (path, title, and the text of a note of at most 4 KiB); `blocks` lists the tasks waiting on it, `blocked` whether an open blocker blocks it, `outcome` its own Outcome, and `context` its `Context:` list's entries as written (null without one), the list `update_task`'s `context` replaces; `comments` its comments, oldest first (`at` local in the vault's timezone, `author`, `text`; a `Log:` entry without a time or author has them null), what `add_comment` adds to. `run` is the procedure run it is in (null outside one): the run's `task`, its `procedure`, `progress` (`done` of `total` steps), the decision it is `waiting` on, decisions whose steps are `pending` (decided by editing the file; `allmend lint --fix` adds them) and whether the procedure `changed` since the run started.",
         read_only: true,
         destructive: false,
     },
@@ -120,6 +120,24 @@ pub const TOOLS: [ToolSpec; 33] = [
     ToolSpec {
         name: "complete_task",
         description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day. `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has: the answer the tasks it blocks read in `get_task`.",
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "add_comment",
+        description: "Adds a comment to a task: what you did, found or decided, as you go, so people and other agents can follow the work where the task is. Written under the task as a bullet of its `Comments:` list (made when missing) with the time now, local in the vault's timezone, and you as its author: `- 2026-12-06 14:02 agent:<name>: <text>`. Several lines and paragraphs are kept; `[[Note]]` links a note (its backlinks then name the task). `get_task` gives the task's `comments`.",
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "edit_comment",
+        description: "Changes the text of one of your own comments on a task: `index` is its place in `get_task`'s `comments`, from 0. Only your own (`not_permitted` otherwise); with `expected` (its text as you read it), refused with `conflict` when it says something else now. Its time and author stay as written.",
+        read_only: false,
+        destructive: false,
+    },
+    ToolSpec {
+        name: "delete_comment",
+        description: "Deletes one of your own comments on a task: `index` is its place in `get_task`'s `comments`, from 0. Only your own (`not_permitted` otherwise); with `expected` (its text as you read it), refused with `conflict` when it says something else now. The version history keeps the text.",
         read_only: false,
         destructive: false,
     },
@@ -302,7 +320,14 @@ fn op_error(e: &OpError) -> ToolError {
         | OpError::NoSuchFile(_)
         | OpError::NoSuchTask { .. }
         | OpError::NoTaskWithId(_)
-        | OpError::UnknownProject(_) => not_found(e.to_string()),
+        | OpError::UnknownProject(_)
+        | OpError::InvalidComment(vault_core::format::CommentError::NoSuchComment(_)) => {
+            not_found(e.to_string())
+        }
+        // R-3.1.89: a comment is edited and deleted only by its author.
+        OpError::NotOwnComment { index, author } => ToolError::new("not_permitted", e.to_string())
+            .with_data(json!({ "index": index, "author": author })),
+        OpError::CommentChanged(_) => ToolError::new("conflict", e.to_string()),
         _ => invalid(e.to_string()),
     }
 }
@@ -623,6 +648,9 @@ impl VaultService {
             "capture" => capture(s, &parse_args(args)?, actor),
             "update_task" => update_task(s, &parse_args(args)?, actor),
             "complete_task" => complete_task(s, &parse_args(args)?, actor),
+            "add_comment" => add_comment(s, &parse_args(args)?, actor),
+            "edit_comment" => edit_comment(s, &parse_args(args)?, actor),
+            "delete_comment" => delete_comment(s, &parse_args(args)?, actor),
             "list_procedures" => Ok(list_procedures(s, &parse_args(args)?)),
             "start_procedure" => start_procedure(s, &parse_args(args)?, actor),
             "claim_task" => {
@@ -1040,6 +1068,9 @@ fn get_task(s: &Session, a: &args::TaskById) -> Result<Value, ToolError> {
         "outcome": note.outcome(r.index).map(|o| o.text),
         // Its `Context:` list's entries (R-3.1.72), null without one.
         "context": note.context(r.index).map(|c| c.entries()),
+        // Its comments (R-3.1.89), oldest first: `{at, author, text, line, last_line}`, a work
+        // log entry's `at` and `author` null when it names none.
+        "comments": note.comments(r.index),
         // The run it is in (R-3.10.44, R-3.3.104): how far along, the decision it waits on,
         // branches pending, whether the procedure changed since it started; null outside one.
         "run": s.run_state(note, r.index),
@@ -1310,6 +1341,52 @@ fn complete_task(
             Some(o) => ops::decide(set, &r, o, &when, &zone, outcome, g),
             None => ops::complete(set, &r, &when, &zone, outcome, g),
         }
+    })
+}
+
+/// A comment tool's write on the task `id` (R-3.3.123, R-3.1.89): `op` with the task and the
+/// caller as the author (the actor as written).
+fn comment_op(
+    s: &mut Session,
+    id: &str,
+    actor: &Actor,
+    op: &dyn Fn(&NoteSet<'_>, &TaskRef, &str) -> Result<ops::OpOutcome, OpError>,
+) -> Result<Value, ToolError> {
+    let id = task_id(id)?;
+    find_task(&note_set(s), &id)?;
+    let author = actor.to_string();
+    VaultService::run_op(s, actor, None, &|set, _| {
+        let r = set
+            .find_task(&id)
+            .ok_or_else(|| OpError::NoTaskWithId(id.to_string()))?;
+        op(set, &r, &author)
+    })
+}
+
+/// `add_comment` (R-3.3.123, R-3.1.89): a bullet of the task's `Comments:` list with the time now
+/// in the vault's zone and the caller as its author.
+fn add_comment(s: &mut Session, a: &args::AddComment, actor: &Actor) -> Result<Value, ToolError> {
+    let when = s.comment_time();
+    comment_op(s, &a.id, actor, &|set, r, author| {
+        ops::add_comment(set, r, &when, author, &a.text)
+    })
+}
+
+/// `edit_comment` (R-3.3.123, R-3.1.89): the caller's own comment only.
+fn edit_comment(s: &mut Session, a: &args::EditComment, actor: &Actor) -> Result<Value, ToolError> {
+    comment_op(s, &a.id, actor, &|set, r, author| {
+        ops::edit_comment(set, r, a.index, author, a.expected.as_deref(), &a.text)
+    })
+}
+
+/// `delete_comment` (R-3.3.123, R-3.1.89): the caller's own comment only.
+fn delete_comment(
+    s: &mut Session,
+    a: &args::DeleteComment,
+    actor: &Actor,
+) -> Result<Value, ToolError> {
+    comment_op(s, &a.id, actor, &|set, r, author| {
+        ops::delete_comment(set, r, a.index, author, a.expected.as_deref())
     })
 }
 
