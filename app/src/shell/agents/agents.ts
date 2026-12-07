@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Agents page's cards (R-3.6.82, R-3.10.33): the core lists each agent once per vault it is
 // known in; the page shows one card per name, its sections from every vault in the scope.
-import type { AgentColor, AgentPresence, AgentSummary, TaskRow, WaitingDecision } from "../../core/types";
+import type { AgentColor, AgentPresence, AgentSummary, TaskRow, VaultId, WaitingDecision } from "../../core/types";
 import { GLYPHS } from "../format";
 
 /**
@@ -118,6 +118,14 @@ export interface AgentIdentity {
 /** Each agent's identity by its folded name ({@link agentKey}), for marks shown elsewhere (the Changes feed, a note's "edited by"). */
 export function colorsByName(list: readonly AgentSummary[]): ReadonlyMap<string, AgentIdentity> {
   return new Map(groupAgents(list).map((card) => [agentKey(card.name), { name: card.name, color: card.color, label: card.label }]));
+}
+
+/**
+ * An agent named in `vault` (an actor's `agent:<name>`) as marks show it: as that vault names it,
+ * else as the cards do (the scope's list); undefined for an agent on no list.
+ */
+export function agentIn(list: readonly AgentSummary[], vault: VaultId, name: string): AgentIdentity | undefined {
+  return colorsByName(list.filter((a) => a.vault === vault)).get(agentKey(name)) ?? colorsByName(list).get(agentKey(name));
 }
 
 /** One "One agent" option of the Changes feed (R-3.6.83): the handle it filters by and the text it shows. */

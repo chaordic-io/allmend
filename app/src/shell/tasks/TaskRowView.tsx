@@ -77,6 +77,8 @@ export interface RowActions {
   readonly onLinkNote?: (() => void) | undefined;
   /** "New note for this task" (R-3.6.160): a note titled after it, linked into its `Context:` list, opened. */
   readonly onNewNote?: (() => void) | undefined;
+  /** "Comment…" (R-3.6.164): the task's details, the focus in its "Add a comment" box. */
+  readonly onComment?: (() => void) | undefined;
 }
 
 /**
@@ -330,6 +332,7 @@ export function TaskRowView({
             ...(actions.onGive !== undefined && row.status === "open" ? [{ key: "give", label: t("give.action"), onSelect: actions.onGive }] : []),
             ...(actions.onLinkNote === undefined ? [] : [{ key: "linkNote", label: t("taskNotes.link"), onSelect: actions.onLinkNote }]),
             ...(actions.onNewNote === undefined ? [] : [{ key: "newNote", label: t("taskNotes.new"), onSelect: actions.onNewNote }]),
+            ...(actions.onComment === undefined ? [] : [{ key: "comment", label: t("comments.menu"), onSelect: actions.onComment }]),
             { key: "note", label: t("detail.openNote"), onSelect: actions.onOpenNote },
             { key: "copyLink", label: t("link.copy"), onSelect: actions.onCopyLink },
             ...(actions.onCompleteSubtasks !== undefined && row.progress !== null && row.progress.done < row.progress.total

@@ -3981,6 +3981,43 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the field. Inside a `[[` no `>`, `@` or `#` picker opens. The link stays in the title as typed:
   the core's capture parser reads nothing inside `[[…]]` (R-3.7.2), so it is saved as written
   and is the task's link (R-3.2.23). The task's `Context:` list is not written.
+- **R-3.6.162** A task's comments in its detail panel (product owner, 2026-12-06: "adding
+  comments to a task. Having comments among others, would be a good way to record the outcome for
+  agents, rather than just having it as a random text field on the task that is difficult to
+  find"; docs/proposals/task-comments-and-notes.md step 4; assumed 2026-12-06, not confirmed): the
+  panel has a "Comments" section after Context, its comments (`TaskDetail.comments`, R-3.10.51) a
+  list under that heading, oldest first. Each shows its author, its time and its text: the app's
+  own (author `app`) as "You" (the local app has no person handle, R-3.2.13; assumed 2026-12-07,
+  not confirmed), an agent (`agent:<name>`) by its display name as "<name> (agent)" with its mark
+  in its colour (R-3.6.82), a history actor (`user:`, `cli`, …) as the history names it
+  (R-3.6.17), any other author as written; the time (`YYYY-MM-DD HH:MM`, the vault's local time as
+  written) as a due date and time are shown (R-3.6.13, R-3.6.7), not converted. A work log
+  entry without a time or author (a `Log:` bullet, R-3.1.89) shows its text alone. The text keeps
+  its lines and blank lines; its links (the core's `parseNote` of the text, so the UI reads no
+  markdown) are chips that open as a title's do (R-3.6.96, R-3.6.13). With none: "No comments
+  yet." Under the list an "Add a comment" box: several lines, Enter starts a new line and
+  Ctrl/Cmd+Enter or "Add comment" writes it (`add_comment`, R-3.10.51); `[[` offers the vault's
+  notes and headings as the Outcome field does (R-3.6.71, R-3.6.161: in a textarea, Enter and Tab
+  pick while the suggestions show); a blank text writes nothing. Not optimistic: the box empties
+  once the comment is written and the thread shows it when the task is read again (the
+  revision); a failed write keeps the text and says why in a toast (assumed 2026-12-06, not
+  confirmed).
+- **R-3.6.163** Editing and deleting a comment (same request; §Q3 (a); assumed 2026-12-06, not
+  confirmed): only the app's own comments (author `app`, R-3.10.51) offer **Edit** and
+  **Delete**, each named for the comment's time ("Edit your comment from <time>"). Edit puts the
+  text in a box as the add box (Ctrl/Cmd+Enter or Save writes `edit_comment`; Escape or Cancel
+  writes nothing); Delete writes `delete_comment` at once, with a "Comment deleted." toast and Undo
+  (as deleting a task, 06 "Task views"; no confirmation). Both send the text as read as
+  `expected`: a comment changed meanwhile (`conflict`) writes nothing and the section says so in
+  place ("Someone changed this comment in the meantime, so your change wasn’t saved. Here it is as
+  it reads now."), closes the edit and reads the task again. The core's `notOwnComment` refusal is
+  worded "Only whoever wrote this comment can change or delete it." (assumed 2026-12-06, not
+  confirmed).
+- **R-3.6.164** "Comment…" (same request; assumed 2026-12-06, not confirmed): a task row's "…"
+  menu, and so its right-click menu (R-3.6.148), offers **Comment…** on every task, after "New
+  note for this task" (R-3.6.160): it opens the task's detail panel with the focus in its "Add a
+  comment" box (once the details show), so the comment is typed where the thread is; no dialog of
+  its own.
 - **R-3.6.68** Every task list's bar has "Assigned to" beside "To do · Done · All" (R-3.6.45): a
   select of Anyone (the default), Me, Unassigned, then everyone assigned in the list's vaults
   (`listAssignees`, R-3.2.33), each named from the people list (R-3.10.45): a display name

@@ -63,6 +63,8 @@ export function errorReason(t: Translate, list: ListFormat, error: CoreError): s
   if (refusal?.kind === "claimRefused") return claimReason(t, list, refusal.reason);
   if (refusal?.kind === "syncedVault") return t("error.syncedVault");
   if (refusal?.kind === "damagedMembersFile") return t("error.damagedMembersFile");
+  // R-3.6.163: only a comment's author changes it; the app offers Edit and Delete only on its own.
+  if (refusal?.kind === "notOwnComment") return t("error.notOwnComment");
   if (refusal?.kind === "invalidInput") return refusal.input === "" ? t("procedure.inputsRefused") : t("procedure.inputRefusedNamed", { input: refusal.input });
   return t(ERROR_MESSAGES[error.code]);
 }

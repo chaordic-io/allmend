@@ -12,7 +12,7 @@ import { parseActor } from "../changes/describe";
 import { formatAgo } from "../format";
 import { useLoad } from "../useLoad";
 import { AgentMark } from "./AgentMark";
-import { agentKey, colorsByName, shownAgentName } from "./agents";
+import { agentIn, shownAgentName } from "./agents";
 import { useAgents } from "./SharedAgents";
 import { useNow } from "./useNow";
 
@@ -30,7 +30,7 @@ export function EditedBy({ vault, path }: { readonly vault: VaultId; readonly pa
   const { kind, name } = parseActor(entry.actor);
   // An agent as this vault names it, else as the cards do (the app's shared list).
   const list = agents.status === "ready" ? agents.value : [];
-  const identity = kind === "agent" ? (colorsByName(list.filter((a) => a.vault === vault)).get(agentKey(name)) ?? colorsByName(list).get(agentKey(name))) : undefined;
+  const identity = kind === "agent" ? agentIn(list, vault, name) : undefined;
   const shown = kind === "agent" ? shownAgentName({ name: identity?.name ?? name, label: identity?.label ?? null }) : name;
   const actor = t("note.editedBy.actor", { kind, name: shown });
   return (

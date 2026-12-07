@@ -24,6 +24,7 @@ import { canRelease, canTake, holdShown } from "./claims";
 import { HoldChip } from "./Hold";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { TaskContext } from "../give/TaskContext";
+import { TaskComments } from "./TaskComments";
 import { useCopyLink } from "../links/copyLink";
 
 /** Whether `task` is the address `before` with an `@id` it didn't have: the same place, an id given by a write. */
@@ -33,7 +34,7 @@ const gainedId = (before: TaskRef, task: TaskRef) => before.id === null && task.
  * 06 "Task detail panel": the editable fields (each saves as it changes, §Q9), description,
  * subtasks, "Blocked by" and "Blocks" (R-3.6.69), backlinks, history; who holds it and since when
  * (the row's chip, R-3.6.70), "Take this" or "Release claim", promote to note; its Context and
- * "Give this to an agent" (R-3.6.85).
+ * "Give this to an agent" (R-3.6.85); its comments (R-3.6.162).
  */
 export function TaskDetailPanel({
   task,
@@ -41,6 +42,8 @@ export function TaskDetailPanel({
   onClose,
   onNavigate,
   onOpenTask,
+  focusComment = false,
+  onCommentFocused,
 }: {
   readonly task: TaskRef;
   /** The task the panel was opened on: if what loads at `task` is another, it says so. */
@@ -49,6 +52,9 @@ export function TaskDetailPanel({
   readonly onNavigate: (hash: string) => void;
   /** Opens another task's details in the panel: a blocker, or a task it blocks (R-3.6.69). */
   readonly onOpenTask: (task: OpenedTask) => void;
+  /** "Comment…" in a task's menu (R-3.6.164): the add box takes the focus once it shows; `onCommentFocused` says it did. */
+  readonly focusComment?: boolean;
+  readonly onCommentFocused?: () => void;
 }) {
   const t = useT();
   const copyLink = useCopyLink();
@@ -153,6 +159,15 @@ export function TaskDetailPanel({
           )}
           <BlockerSections detail={detail.value} apply={apply} onOpenTask={onOpenTask} />
           <TaskContext row={detail.value.task} />
+          <TaskComments
+            row={detail.value.task}
+            comments={detail.value.comments}
+            focus={focusComment}
+            onFocused={onCommentFocused}
+            onLink={(link) => {
+              openTitleLink(detail.value.task, link);
+            }}
+          />
           {detail.value.attachments.length > 0 && (
             <section className="detail__section">
               <h3>{t("detail.attachments")}</h3>

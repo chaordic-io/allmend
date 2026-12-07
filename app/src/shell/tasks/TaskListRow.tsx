@@ -45,6 +45,8 @@ export interface RowHandlers {
   readonly linkNote: (row: TaskRow, index: number) => void;
   /** "New note for this task" (R-3.6.160). */
   readonly newNote: (row: TaskRow) => void;
+  /** "Comment…" (R-3.6.164): the row's details, focused on the add box. */
+  readonly comment: (row: TaskRow, index: number) => void;
   readonly completeSubtasks: (row: TaskRow) => void;
   /** Opens the "Add subtask" field under the row (R-3.6.158). */
   readonly addSubtask: (row: TaskRow, index: number) => void;
@@ -152,6 +154,9 @@ export const TaskListRow = memo(function TaskListRow({
     },
     onNewNote: () => {
       h().newNote(row);
+    },
+    onComment: () => {
+      h().comment(row, i);
     },
     onCompleteSubtasks: () => {
       h().completeSubtasks(row);

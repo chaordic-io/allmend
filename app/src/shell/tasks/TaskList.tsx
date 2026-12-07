@@ -301,6 +301,11 @@ export function TaskList({
   const [editing, setEditing] = useState<TaskRef | null>(null);
   const [overlay, setOverlay] = useState<Overlay>({ kind: "none" });
   const [detail, setDetail] = useState<OpenedTask | null>(null);
+  // "Comment…" (R-3.6.164): the task whose panel's add box takes the focus once it shows.
+  const [commentOn, setCommentOn] = useState<OpenedTask | null>(null);
+  const commentFocused = useCallback(() => {
+    setCommentOn(null);
+  }, []);
   const keyboard = useKeyboardPlatform();
   /** The PDF a title link opened in the in-app viewer (R-3.6.37). */
   const [viewing, setViewing] = useState<{ readonly vault: VaultId; readonly path: NotePath } | null>(null);
@@ -565,6 +570,13 @@ export function TaskList({
         void newNote(row).then((created) => {
           if (created !== null) navigate(formatHash({ section: "notes", path: created, ...inVault(row.vault) }));
         }),
+      // R-3.6.164: the details, the focus in the add box once they show.
+      comment: (row, i) => {
+        setSelected(i);
+        const opened = openedOf(row);
+        setDetail(opened);
+        setCommentOn(opened);
+      },
       // R-3.6.67: one change, undone by the toast's Undo.
       completeSubtasks: (row) =>
         void apply(row, [{ kind: "complete_subtasks", task: refOf(row) }]).then((result) => {
@@ -784,6 +796,8 @@ export function TaskList({
             }}
             onNavigate={navigate}
             onOpenTask={setDetail}
+            focusComment={commentOn !== null && commentOn === detail}
+            onCommentFocused={commentFocused}
           />
         )}
         {viewing !== null && (

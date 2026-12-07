@@ -154,6 +154,12 @@ export async function keep(app: AppDriver, testInfo: TestInfo, name: string): Pr
   writeFileSync(testInfo.outputPath(`${name.replaceAll(" ", "-")}.png`), await app.screenshot());
 }
 
+/** Opens the Inbox and waits for the task row whose name has `title`. */
+export async function showInboxTask(app: AppDriver, title: string): Promise<void> {
+  await app.click({ role: "link", name: "Inbox" });
+  await app.waitFor({ role: "treeitem", name: new RegExp(title) });
+}
+
 /** Right-clicks the task row titled `title` at (`x`, `y`), or at its title's start; the point it used. */
 export async function rightClickRow(app: AppDriver, title: string, at?: { readonly x: number; readonly y: number }): Promise<{ x: number; y: number }> {
   return app.evaluate<{ x: number; y: number }>(

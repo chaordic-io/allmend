@@ -3,6 +3,7 @@ import { use, useCallback } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { usePlatform } from "../../platform/PlatformProvider";
+import { toCoreError, type CoreError } from "../../core/errors";
 import type { ApplyResult, Op, TaskId, TaskRef, TaskRow, VaultId } from "../../core/types";
 import { useList, useT } from "../../i18n/useT";
 import { useAppState, type VaultChange } from "../AppState";
@@ -51,6 +52,9 @@ const LINES_ONLY: ReadonlySet<Op["kind"]> = new Set<Op["kind"]>([
   "move",
   "ensure_id",
   "update_task",
+  "add_comment",
+  "edit_comment",
+  "delete_comment",
 ]);
 
 /**
@@ -61,8 +65,14 @@ export function changeOf(ops: readonly Op[], result: Pick<ApplyResult, "files" |
   return { paths: result.files.map((f) => f.path), files: result.created !== null || ops.some((op) => !LINES_ONLY.has(op.kind)) };
 }
 
+/**
+ * Applies `ops` for `row`. A failure is said as a toast, unless `handled` (given the error) says
+ * it was said where it happened (a comment changed meanwhile, R-3.6.163): null either way.
+ */
+export type ApplyOps = (row: TaskRow, ops: readonly Op[], handled?: (error: CoreError) => boolean) => Promise<ApplyResult | null>;
+
 export function useTaskActions(own?: Optimism | null): {
-  apply: (row: TaskRow, ops: readonly Op[]) => Promise<ApplyResult | null>;
+  apply: ApplyOps;
   toggle: (row: TaskRow) => Promise<void>;
 } {
   // The list the row is shown in shows the write at once (./optimistic.ts): the list's own
@@ -77,8 +87,8 @@ export function useTaskActions(own?: Optimism | null): {
   const list = useList();
   const undoToast = useUndoToast();
 
-  const apply = useCallback(
-    async (row: TaskRow, ops: readonly Op[]) => {
+  const apply = useCallback<ApplyOps>(
+    async (row, ops, handled) => {
       const end = optimism?.begin(row, ops);
       try {
         // The row shows the change first (R-3.6.154): where the core works on the page's thread
@@ -98,7 +108,7 @@ export function useTaskActions(own?: Optimism | null): {
       } catch (raw: unknown) {
         // Taken back from the row: the file never changed (nothing to lose), the toast says why.
         end?.(false);
-        report(raw);
+        if (handled?.(toCoreError(raw)) !== true) report(raw);
         return null;
       }
     },

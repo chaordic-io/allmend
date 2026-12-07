@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// `[[` link suggestions in a one-line field (R-3.6.21, R-3.6.98): the Outcome field (R-3.6.71) and
-// a task title being edited (§Q13). Typing `[[` lists notes and headings from the core's
+// `[[` link suggestions in a field (R-3.6.21, R-3.6.98): the Outcome field (R-3.6.71), a task title
+// being edited (§Q13) and a task's comment box, a textarea (R-3.6.162). Typing `[[` lists notes and headings from the core's
 // `suggest`, `[[@` tasks where the field takes them; a pick completes the link through what the
 // core gave (`link_target`, a task's id given when it has none), so it points at what was picked.
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from "react";
@@ -26,7 +26,10 @@ export function insertLink(text: string, caret: number, insert: string): { text:
   return { text: `${before}${tail}`, caret: before.length };
 }
 
-export interface LinkSuggest {
+/** The fields that take suggestions: a one-line input, or a textarea (a comment, R-3.6.162). */
+type Field = HTMLInputElement | HTMLTextAreaElement;
+
+export interface LinkSuggest<E extends Field = HTMLInputElement> {
   readonly text: string;
   /** Sets the text and the caret, asking for suggestions when a `[[` is being typed. */
   readonly edit: (next: string, caret: number) => void;
@@ -34,7 +37,7 @@ export interface LinkSuggest {
   readonly focusAt: (caret: number | null) => void;
   /** The field's combobox attributes, its value and its change and caret handlers. */
   readonly field: {
-    readonly ref: RefObject<HTMLInputElement | null>;
+    readonly ref: RefObject<E | null>;
     readonly role: "combobox";
     readonly "aria-expanded": boolean;
     readonly "aria-controls": string;
@@ -42,20 +45,30 @@ export interface LinkSuggest {
     readonly "aria-activedescendant": string | undefined;
     readonly autoComplete: "off";
     readonly value: string;
-    readonly onChange: (event: ChangeEvent<HTMLInputElement>) => void;
-    readonly onSelect: (event: SyntheticEvent<HTMLInputElement>) => void;
+    readonly onChange: (event: ChangeEvent<E>) => void;
+    readonly onSelect: (event: SyntheticEvent<E>) => void;
   };
   /** The suggestions' keys while they show (arrows, Enter or Tab picks, Escape closes them): true when it took the key. */
-  readonly onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => boolean;
+  readonly onKeyDown: (event: KeyboardEvent<E>) => boolean;
   /** The suggestions' listbox. */
   readonly listbox: ReactNode;
 }
 
-export function useLinkSuggest({ vault, initial, tasks, label }: { readonly vault: VaultId; readonly initial: string; readonly tasks: boolean; readonly label: string }): LinkSuggest {
+export function useLinkSuggest<E extends Field = HTMLInputElement>({
+  vault,
+  initial,
+  tasks,
+  label,
+}: {
+  readonly vault: VaultId;
+  readonly initial: string;
+  readonly tasks: boolean;
+  readonly label: string;
+}): LinkSuggest<E> {
   const core = useCore();
   const reportError = useReportError();
   const listId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<E>(null);
   const [text, setText] = useState(initial);
   const [caret, setCaret] = useState(initial.length);
   const [hits, setHits] = useState<{ readonly query: string; readonly tasks: boolean; readonly list: readonly SearchHit[] }>({ query: "", tasks: false, list: [] });
@@ -125,7 +138,7 @@ export function useLinkSuggest({ vault, initial, tasks, label }: { readonly vaul
       },
     );
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): boolean => {
+  const onKeyDown = (event: KeyboardEvent<E>): boolean => {
     if (!open) return false;
     const next = arrowStep(event.key, selected, shown.length);
     if (next !== null) {
