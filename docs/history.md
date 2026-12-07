@@ -1,0 +1,167 @@
+# History, 2026-11-25 to 2026-11-30
+
+The older entries of `.agents/HISTORY.md`, moved here when it passed its budget (2026-12-07).
+
+- **2026-11-25, kickoff.** Product designed with the product owner (purpose, platforms, sharing,
+  hosting, projects, locales); detailed design in docs/spec/; stack chosen (Rust core, Tauri 2, React,
+  axum); discipline 0.5.0 set up with the gate and CI. Decisions: docs/decisions/2026-11-25-*.md.
+
+- **2026-11-27, MVP+ round (committed as c482b1b by the product owner).** 4 review answers; UX
+  feedback (Tasks · Notes tabs, date picker + Date format, one "+" control, project folders in the
+  tree, empty folders, capture date order, week_start); the Mimirbase rename; deploy/.env.example
+  tracked again; the editor round (toolbar, styling per keystroke, lists, Mermaid), CRLF kept,
+  Mermaid CSP errors gone, the 8 editor answers, the Swedish date order. Decisions:
+  docs/decisions/2026-11-27-*.md.
+
+- **2026-11-28, Round 2 and projects by marker (uncommitted on main).** Round 2 (AGENTS.md guide v2,
+  file names in the tree, Print/PDF, editor fixes, 15 code languages; folder click opens its
+  index.md) verified 00:45. Projects by marker (decision 2026-11-28-projects-are-folders-marked-…):
+  no projects folder, Mark/Unmark as project, New project asks for a folder; podman ran out of locks
+  from 1,692 volumes our test containers leaked since 11-25 (removed with the product owner's OK;
+  leak fixed in test-support engine.rs); review runs wf_221e622f-303 + wf_eb84732c-043; verified
+  10:20. Morning answers (decision 2026-11-28-morning-answers-…); procedures, project archiving,
+  claim modes, task-title links and insights decided.
+  Queue 2a (task-title links open, the rest edits, Mod+Enter; viewer skip of the AGENTS.md
+  refresh with the role kept in local sync state; review question closed) verified 11:15: review run
+  wf_57f84988-c8e (9 fixed), e2e web 77 + desktop 38 (the links journey fixed), AppImage 11:14.
+  Search step 1 (Tantivy ranked search, quick open, search page with Save as view, literal find and
+  replace; CLI and MCP) built by an agent 11:25–12:00, reviewed in runs wf_5f29b6eb-1e7 and
+  wf_399fbf81-94c (27 fixed); its web e2e found a quick-open Enter race (fixed with a test) and gaps
+  in the e2e locator; its desktop e2e found the note editor vanishing on desktop (being debugged).
+  The "vanishing editor" was the desktop driver's waitForText (editor is in a shadow root); `or` in
+  search became a ranked OR (decision 2026-11-28-or-in-search-…); review run wf_0dac8cb2-5fc fixed
+  the quick-open Enter fix's own gaps. Search step 1 verified 15:01: e2e web 83 + desktop 41,
+  AppImage 15:00.
+  Queue 2c (missing-link message, editor web links, key hint, empty `type:`, vault purge after 30
+  days with restore; decision 2026-11-28-the-vault-purge-runs-with-gc-…; migration 0005) verified
+  16:20: review runs wf_dc8e9de4-f17 + wf_cf8c546c-d42, e2e web 83 + desktop 41, smoke, AppImage.
+  Step 3 (statuses `@status`, priority high/medium/low, project archiving with a status filter;
+  new vaults write statuses in the creator's language; decisions 2026-11-28-tasks-get-in-between-…,
+  -done-and-archived-…, -new-vaults-write-their-statuses-…) built by agents, reviewed (4 runs), its
+  e2e found a pre-existing sidebar Projects-list bug (fixed) and two driver/helper gaps; verified
+  19:51. Test build 1 handed over for the product owner's commit.
+
+- 2026-11-28 22:12: test build 1b. The product owner's two faults in test build 1 fixed: the status
+  menu offered To do and Done against their 2026-11-27 words (decision 2026-11-28-the-status-menu-
+  offers-only-…), and the sidebar's Projects filter overflowed (now a menu button). Also: Tasks/Notes
+  tabs fit every locale; a ProjectStatus test race; desktop e2e builds its locales (LOCPATH).
+
+- 2026-11-29 00:48: step 3a verified (files in the notes tree, R-3.1.68, R-3.6.62–64, R-3.10.25–27;
+  proposal files-in-the-tree.md built). Product owner confirmed all open assumptions (decision
+  2026-11-28-the-statuses-and-files-in-the-tree-assumptions-…). NotesTree flake root-caused (act
+  scope after the move toast). Web storage read retry; a capture save failure (proptest) fixed.
+
+- 2026-11-29 03:40: test build 2 (no hold, product owner): step 3b tables verified (R-3.1.69,
+  R-3.6.65–66; proposal tables.md built). Also: capture escaping made linear (review finding),
+  table links/embeds clickable, desktop e2e driver retries stale elements, a flaky mimirbased
+  process test fixed.
+
+- 2026-11-29 05:42: step 4.1 verified (people + agents: nested subtasks in lists, Assigned to
+  filter, assignee identities; R-3.2.32–33, R-3.3.77, R-3.6.67–68, R-3.10.28; guide v8). Also:
+  narrow task rows no longer reserve hidden actions' width (R-3.6.47, assumed).
+
+- 2026-11-29 07:49: step 4.2 verified (blockers: `@blocked-by`, blocked as its own derived state
+  `is:blocked`, Blocked by / Blocks UI, get_task with blockers; R-3.1.70, R-3.2.34, R-3.3.78,
+  R-3.6.69, R-3.10.29; decision 2026-11-29-blocked-is-a-state-…). Duplicate blocker ids refused;
+  MCP fields / CLI --set can't write blocked-by (assumed, review questions open).
+
+- 2026-11-29 11:08: step 4.3 verified (claims: conditional claim as one compare-and-swap re-checked
+  under the lock, modes, instances, release, stale, `next`; server-confirmed through the sync
+  client; R-3.3.79, R-3.4.30, R-3.6.70, R-3.10.30, R-3.13.8; decision 2026-11-29-a-claim-is-one-
+  compare-and-swap-…). mimirbased tests run on a frozen clock (the purge test's flake).
+
+- 2026-11-29 16:07: TEST BUILD 3 (as Mimirbase), HOLD for the product owner's commit. Since f96482b:
+  files in the tree (3a), tables (3b), people + agents (4.1 subtasks + Assigned to, 4.2 blockers,
+  4.3 claims, 4.4 Outcome, 4.5 overwrite detection), the projects change, narrow rows. Verified:
+  review all units, 0 open; gate; e2e web 137, desktop 67; smoke; AppImage 16:06. Decided today:
+  rename to Allmend (next), agents in the app in the first release, AGPL-3.0-or-later.
+
+- 2026-11-29 17:27: TEST BUILD 3b, committed d0b86fd (as the product owner, by the main session):
+  the rename to Allmend (decision 2026-11-29-the-product-is-renamed-to-allmend). Verified: review
+  173/173, gate (1105 app), e2e web 137 + desktop 67, smoke, AppImage Allmend_0.1.0 (17:25).
+
+- 2026-11-29 18:55: agents in the app steps 0+1 verified and committed: `allmend mcp --as`, presence,
+  `allmend add --gui`, the CLI shipped in every bundle and copied per user, static Linux builds;
+  targets verified from each agent's docs. Fixed on the way: a search text-folding bug; an orphaned
+  test process from a crashed session that had slowed gates for two days.
+
+- 2026-11-29 20:05: one search field (decision 2026-11-29-one-search-field-…) verified and committed:
+  review 0 open; gate (1132 app); e2e web 139 + desktop 68; smoke; AppImage 20:03. Proposals written:
+  friendlier-linking (accepted), context-packs, agent-scorecards, agent-task-protocol.
+
+- 2026-11-29 20:58: step 1b, CLI note and file commands with --as (R-3.3.84–86, guide v13), verified
+  (review 0 open; gate 1134 app; e2e web 139 + desktop 68; smoke; AppImage 20:57) and committed.
+  Agent-task protocol deferred until after the release; its prior art reviewed.
+
+- 2026-11-30 00:06: agents in the app steps 2+3 (Connect engine, Settings → Agents; R-3.3.87,
+  R-3.6.75–81) verified after three review rounds (symlinks, non-UTF-8 profiles, damaged records,
+  unknown rows) and committed: gate 1193 app; e2e web 139 + desktop 69; smoke; AppImage 00:04.
+
+- 2026-11-30 03:19: agents step 4, the Agents page (R-3.3.88, R-3.6.82–84, R-3.10.33), committed
+  4fcea09 after 3 review rounds. Its desktop e2e found that the app never re-read files written by
+  other Allmend processes (CLI, `allmend mcp`): the watcher reported only changes it recorded itself
+  (decision 2026-11-30-the-watcher-reports-what-changed-on-disk); also a watcher busy loop on its
+  own reads. Gate 1235 app; e2e web 141 + desktop 70; smoke; AppImage 03:17.
+
+- 2026-11-30 09:45: agents step 5, "Give this to an agent" + context packs, verified after 4 review
+  rounds and committed. Owner decisions mid-step: a context pack is TEXT and LINKS (the agent follows
+  links; no budget, no secret check; decision 2026-11-30-a-context-pack-is-text-and-links-…); a write
+  lock that holds across VM mounts (lock folder with a lease; the step-7 spike reproduced lost edits
+  under Docker Desktop-like mounts: old 448/1800 adds lost in the race test, new 0; decision
+  2026-11-30-writers-also-take-a-lock-directory-…); Give/Edit context send add/remove so no bullet is
+  lost; agents add text bullets (MCP context_add_text, CLI --context-text); `--as` on add/done/edit
+  (R-3.3.92); README: the sync server is not in the first release; the pitch "a shared workspace that
+  works the way you already do"; the notes round queued. Gate green; e2e web 141 + desktop 71; smoke;
+  AppImage 09:41.
+
+- 2026-11-30 12:15: agents step 7, bring your own sandbox, committed after 2 review rounds. The spike
+  (docs/spikes/2026-11-30-sandbox-mounts.md) led to the lease lock in step 5. Built: "Use in your
+  sandbox" and Check connection (`allmend check`, a handshake through `.allmend/local/probe/`); the app
+  also checks for changes on a timer (history-log tail + mtime/size scan; Settings → Agents, Off/1/2/5/
+  10/30 s, default 2 s; owner); presence `mount` and a card note; a clearer ownership error. Found and
+  fixed: an editor save after an outside edit of a note history never saw was refused on every retry
+  (R-3.6.20). Gate green; e2e web 141 + desktop 72; smoke; AppImage 11:30.
+
+- 2026-11-30 (evening): the session moved to a new computer (Ubuntu 26.04 host, Podman 5.7.0). Setup
+  trap: a shell started before `mise trust` kept the global `RUSTUP_TOOLCHAIN`, which also skipped
+  rust-toolchain.toml's targets (ENVIRONMENT.md). Rust 1.100.0 → 1.100.1 (owner); the server image
+  installs it in the 1.100.0 base until an official image exists (decision 2026-11-30-rust-1-100-1-…).
+  Gate green (Rust 1870, app 1347, wasm-js 65); smoke.
+  Moved from the work file (already reported 2026-11-30): Decided on the owner's behalf earlier (told 2026-11-30): Wayland `--gui`; CLI token out of the
+  vault (publishing pass); deb/rpm put `allmend` in /usr/bin; `--as` records presence.
+
+- 2026-11-30 13:45: agents step 6, the activity of a change (R-3.3.95, R-3.3.96, R-3.10.35, R-3.6.89;
+  decision 2026-11-30-activity-is-computed-per-change-from-its-two-versions-cached): task events from
+  each record's two versions, matched by the merge's own matcher; cached per UTC day; the Changes
+  feed's task lines in 12 locales. Review loop: 9 found, 7 fixed (an unreadable version was cached as
+  "no events" for good), 2 rejected. Assumed: cold budget 400 ms (parsing alone ~210 ms), "asks" from
+  the vault now, 5 lines per change. The disk filled twice (98 GB); the owner extended it to 914 GB.
+  Gate green (Rust 1894, app 1373); e2e web 141 + desktop 72; smoke; bundles; AppImage.
+
+- 2026-11-30 15:00: the owner confirmed the open recommendations ("Otherwise, take your
+  recommendations": step 6's three assumptions, German "Agenten", the read log on by default;
+  decision 2026-11-30-the-owner-confirms-…). Context packs L1 + L2 (R-3.3.97, R-3.6.90, R-3.10.36,
+  the `context` activity event; decision 2026-11-30-the-read-log-is-written-by-the-stdio-mcp-…).
+  German declines "Agent" (about 30 strings); fr-FR's spaces before : ? ! ; fixed (75 strings); both
+  pinned by catalogue tests. Review: 15 found, 13 fixed (the Give dialog lacked the new reason's
+  wording; held_task ignored the identity), 1 rejected, 1 question taken as recommended (assumed).
+  Gate green (Rust 1918, app 1387); e2e web 141 + desktop 72; smoke; bundles; AppImage.
+
+- 2026-11-30 16:15: agents step 8, the Agents page part 2 (R-3.10.37, R-3.6.91–95):
+  `Session::agent_activity`, the today band, each card's today/this week, 7-day bars with summary
+  and table, the timeline (the feed's entries plus reads), polite live notices, and the Recommended
+  setup page `#/help/agents`. Review: 24 found, 24 fixed (edited counted renames twice and
+  attachments; week.asked double-counted; read groups of two vaults collided; standalone phrases
+  for "Today:" in fr/es/it/sv/da/nb), 1 rejected. Assumed: timeline place/limit, bar design, help
+  page place/content. Gate green (Rust 1926, app 1410, wasm-js 66); e2e web 141 + desktop 72; smoke;
+  bundles; AppImage; screenshots at three widths, both themes.
+
+- 2026-11-30 16:45: TEST BUILD 3c, agents in the app complete (steps 0–9). Step 9: e2e journeys
+  through the real core and CLI (agentsActivity.e2e.ts: an agent's `allmend done` worded in the
+  feed, counted and drawn, on the timeline; a read on the timeline; the read log's switch and
+  Forget; the help page). The first verification failed on `make dup` (the new journey repeated
+  the Agents page journey's opening; now `inboxTaskForAgent`). Gate green (Rust 1926, app 1410);
+  e2e web 143 + desktop 75; smoke; bundles (target/release/bundle: AppImage, deb, rpm); AppImage.
+  To try: connect an agent, let it work, watch Agents (band, bars, timeline) and Changes (task
+  lines); Settings → Agents → "What agents read"; "Why a sandbox?". macOS/Windows desktop e2e run
+  in CI after the owner's push.

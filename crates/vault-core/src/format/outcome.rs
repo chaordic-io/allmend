@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::describe::indent_width;
 use super::{Edit, ParsedNote};
 use crate::model::Span;
 
@@ -45,7 +46,7 @@ pub enum OutcomeError {
 
 /// The marker's byte offset in a description line's text: after at most three spaces (as a
 /// paragraph line may be indented, R-3.1.71), else `None`.
-fn marker_at(text: &str) -> Option<usize> {
+pub(super) fn marker_at(text: &str) -> Option<usize> {
     let lead = text.len() - text.trim_start_matches(' ').len();
     (lead <= 3 && text[lead..].starts_with(OUTCOME_MARKER)).then_some(lead)
 }
@@ -120,11 +121,12 @@ impl ParsedNote {
         let (mut indent, mut insert) = (place.indent, place.gap);
         // Right under a bullet of the description (a `Comments:`, `Log:` or `Context:` list,
         // R-3.1.89) the line would be that bullet's lazy continuation in other editors: a blank
-        // line keeps it out (R-3.1.71), and after it the line is at least at the checkbox column.
-        if insert.is_empty() && after > task.location.line && self.in_description_item(after, index)
-        {
+        // line keeps it out (R-3.1.71), and after it the line is at least at the checkbox column
+        // (by display width, as a tab-indented task's has fewer bytes than its width). After a
+        // last line without a terminator the gap holds that terminator, not yet a blank line.
+        if !place.blank && after > task.location.line && self.in_description_item(after, index) {
             insert.push('\n');
-            if indent.len() < place.checkbox.len() {
+            if indent_width(&indent) < indent_width(&place.checkbox) {
                 indent.clone_from(&place.checkbox);
             }
         }
@@ -330,6 +332,38 @@ mod tests {
             write("- [ ] Q\n  Text.\n", 0, "x"),
             "- [ ] Q\n  Text.\n  Outcome: x\n"
         );
+    }
+
+    #[test]
+    fn r_3_1_71_the_blank_line_under_a_bullet_is_kept_when_the_note_has_no_final_newline() {
+        // R-3.1.71 with R-3.1.89: the bullet is the note's last line, without a terminator (as
+        // Obsidian often saves): the terminator is not the blank line, which is still needed.
+        // Before, only the terminator was written and the Outcome joined the bullet.
+        for list in [
+            "  Comments:\n    - 2026-12-06 14:02 agent:claude: found it",
+            "  Log:\n    - did a thing",
+            "  Context:\n    - [[A]]",
+        ] {
+            let text = format!("- [ ] Q\n{list}");
+            let out = write(&text, 0, "done");
+            assert_eq!(out, format!("- [ ] Q\n{list}\n\n  Outcome: done\n"));
+            assert_eq!(parse(&out).outcome(0).unwrap().text, "done");
+        }
+    }
+
+    #[test]
+    fn r_3_1_71_a_tab_indented_task_keeps_its_outcome_after_the_blank_line() {
+        // R-3.1.71: the checkbox column of `\t- [ ] Q` is `\t  ` (3 bytes, 6 columns); its first
+        // description line, written lazily at 5 spaces, has more bytes but fewer columns. After
+        // the blank line under the bullet the Outcome goes at the checkbox column, compared by
+        // width, so it stays in Q's item. Before, it stayed at 5 columns and was refused.
+        let text = "- [ ] P\n\t- [ ] Q\n     text\n      - a bullet\n";
+        let out = write(text, 1, "done");
+        assert_eq!(
+            out,
+            "- [ ] P\n\t- [ ] Q\n     text\n      - a bullet\n\n\t  Outcome: done\n"
+        );
+        assert_eq!(parse(&out).outcome(1).unwrap().text, "done");
     }
 
     #[test]

@@ -31,6 +31,15 @@ import { useCopyLink } from "../links/copyLink";
 const gainedId = (before: TaskRef, task: TaskRef) => before.id === null && task.id !== null && before.vault === task.vault && before.path === task.path && before.line === task.line;
 
 /**
+ * Whether `task` is where the list followed the opened task to from `before` (TaskList's `follow`):
+ * the same note and `@id`, another line, and not the address it was opened at (opening another
+ * task shows it loading).
+ */
+const followed = (before: TaskRef, task: TaskRef, opened: OpenedTask) =>
+  before.vault === task.vault && before.path === task.path && before.id === task.id && before.line !== task.line && !sameRef(task, opened.ref);
+const sameRef = (a: TaskRef, b: TaskRef) => a.vault === b.vault && a.path === b.path && a.line === b.line && a.id === b.id;
+
+/**
  * 06 "Task detail panel": the editable fields (each saves as it changes, §Q9), description,
  * subtasks, "Blocked by" and "Blocks" (R-3.6.69), backlinks, history; who holds it and since when
  * (the row's chip, R-3.6.70), "Take this" or "Release claim", promote to note; its Context and
@@ -72,14 +81,18 @@ export function TaskDetailPanel({
   const loaded = useLoad(() => core.getTask(task).then((value) => ({ at, ref: task, value })), [core, at, taskRev]);
   // Never show (or act on) another task that now sits at the old address. The one task whose
   // address changed only by the `@id` a write gave it (Give, R-3.10.34) stays shown while it loads
-  // again, so what is open in the panel (the Give dialog's ready prompt) stays open.
+  // again, so what is open in the panel (the Give dialog's ready prompt) stays open. So does the
+  // opened task followed to another line of its note (a line added above it): what is being typed
+  // in the panel (a comment, R-3.6.162) stays, and its writes go to the line it is on now.
   const detail: Load<TaskDetail> =
     loaded.status !== "ready"
       ? loaded
       : loaded.value.at !== at
         ? gainedId(loaded.value.ref, task) && isOpened(opened, loaded.value.value.task)
           ? { status: "ready", value: loaded.value.value }
-          : { status: "loading" }
+          : followed(loaded.value.ref, task, opened) && isOpened(opened, loaded.value.value.task)
+            ? { status: "ready", value: { ...loaded.value.value, task: { ...loaded.value.value.task, line: task.line } } }
+            : { status: "loading" }
         : isOpened(opened, loaded.value.value.task)
           ? { status: "ready", value: loaded.value.value }
           : { status: "error", error: new CoreError("notFound") };

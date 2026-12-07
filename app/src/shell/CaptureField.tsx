@@ -126,7 +126,10 @@ export function useCaptureState(
   const [ignored, setIgnored] = useState<readonly Span[]>(initial?.ignored ?? []);
   const [preview, setPreview] = useState<CapturePreview | null>(null);
   const [caret, setCaret] = useState(0);
-  const [suggestions, setSuggestions] = useState<readonly Suggestion[]>([]);
+  // The suggestions with what they answer (the picker's or link's key): only the answer for what is
+  // typed now is offered, never the last picker's or query's while the new one loads, so Enter or
+  // Tab never picks a stale row (R-3.6.161), as useLinkSuggest offers only its query's hits.
+  const [suggested, setSuggested] = useState<{ readonly key: string; readonly list: readonly Suggestion[] }>({ key: "", list: [] });
   const request = useRef(0);
   /** The newest request answered (0: none) and its answer, kept together so a save never pairs
    * that request with an older preview a render has not caught up with yet. */
@@ -198,12 +201,13 @@ export function useCaptureState(
                 const closed = new Set(projects.filter((p) => isClosed(shownStatus(p, projects))).map((p) => `${p.vault}:${p.path}`));
                 return hits.filter((hit) => !closed.has(`${hit.vault}:${hit.path}`)).map((hit) => ({ key: `${hit.vault}:${hit.path}`, name: hit.label }));
               });
+    const key = pickerKey;
     load.then(
       (list) => {
-        if (current) setSuggestions(list.slice(0, 8));
+        if (current) setSuggested({ key, list: list.slice(0, 8) });
       },
       () => {
-        if (current) setSuggestions([]);
+        if (current) setSuggested({ key, list: [] });
       },
     );
     return () => {
@@ -227,7 +231,7 @@ export function useCaptureState(
     const result = link !== null ? insertLink(text, caret, name) : picker === null ? null : insertPick(text, caret, picker.from, SIGIL_OF[picker.kind], name);
     if (result === null) return null;
     change(result.text, result.caret);
-    setSuggestions([]);
+    setSuggested({ key: pickerKey, list: [] });
     return result.caret;
   };
 
@@ -240,10 +244,10 @@ export function useCaptureState(
     caret,
     grammar,
     dateOrder,
-    suggestions: picker === null && link === null ? [] : suggestions,
+    suggestions: (picker === null && link === null) || suggested.key !== pickerKey ? [] : suggested.list,
     picking: link !== null ? "link" : (picker?.kind ?? null),
     dismiss: () => {
-      setSuggestions([]);
+      setSuggested({ key: pickerKey, list: [] });
     },
     change,
     setCaret,

@@ -38,9 +38,10 @@ cargo-llvm-cov, wasm-bindgen); the Rust components and targets are in
    targets, the system libraries Tauri 2 needs (apt, dnf or pacman, through sudo), the npm
    packages, the Playwright browsers and tauri-driver, and then checks that everything is there
    (`sh scripts/setup.sh --check`). Every build target runs the same check first; when something is missing it
-   lists it with the command that installs it and asks "Install now? [Y/n]" (outside a terminal it
-   fails instead, unless `ALLMEND_AUTO_SETUP=1`), so a build never depends on what an earlier
-   command left behind.
+   lists it with the command that installs it and asks "Install what building needs now? [Y/n]"
+   (outside a terminal it fails instead, unless `ALLMEND_AUTO_SETUP=1`), so a build never depends
+   on what an earlier command left behind. That installs only what building needs; the tests' own
+   packages (Xvfb, the Playwright browsers, tauri-driver) come from `make setup`.
 3. Install Docker or Podman: the tests start real services (SeaweedFS as the S3-compatible store,
    Postgres) in containers.
 

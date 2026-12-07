@@ -4,12 +4,14 @@
 // task links to"): "Link a note…" (R-3.6.159) and "New note for this task" (R-3.6.160) in a task's
 // "…" and right-click menu and its detail panel, the Context list's notes as links, and `[[` in
 // the "Add task" field (R-3.6.161).
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
-import type { NotePath, Op, TaskRow } from "../../core/types";
+import { describe, expect, it, vi } from "vitest";
+import { CoreError } from "../../core/errors";
+import type { ApplyResult, NotePath, Op, SearchHit, TaskRow } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, withContextPack } from "../../test/demoData";
+import { deferred } from "../../test/deferred";
 import { okResult, refOf, type FakeCore } from "../../test/fakeCore";
 import { present, renderApp } from "../../test/render";
 
@@ -44,13 +46,29 @@ async function madeAndOpened(core: FakeCore, row: TaskRow) {
   expect(written(core)).toEqual([{ kind: "new_note_for_task", task: refOf(row) }]);
 }
 
+/** Opens "Link a note…" from the first task's "…" menu: the dialog and its search field. */
+async function openDialog() {
+  const opened = await openToday();
+  await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: TITLE }) }));
+  await userEvent.click(screen.getByRole("menuitem", { name: en["taskNotes.link"] }));
+  const dialog = await screen.findByRole("dialog", { name: say("taskNotes.linkTitle", { title: TITLE }) });
+  const field = within(dialog).getByRole("combobox", { name: en["taskNotes.search"] });
+  return { ...opened, dialog, field };
+}
+
+/** The link was refused: said, nothing written, the dialog open with the focus in its field. */
+async function refusedKeepingFocus(core: FakeCore, dialog: HTMLElement, field: HTMLElement) {
+  expect(await screen.findByText(en["error.io"])).toBeInTheDocument();
+  expect(written(core)).toEqual([]);
+  expect(dialog).toBeInTheDocument();
+  await waitFor(() => {
+    expect(field).toHaveFocus();
+  });
+}
+
 describe("R-3.6.159: Link a note… in a task's menu", () => {
   it("picks a note by its title and adds it to the task's Context list as the core writes the link", async () => {
-    const { core, row } = await openToday();
-    await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: TITLE }) }));
-    await userEvent.click(screen.getByRole("menuitem", { name: en["taskNotes.link"] }));
-    const dialog = await screen.findByRole("dialog", { name: say("taskNotes.linkTitle", { title: TITLE }) });
-    const field = within(dialog).getByRole("combobox", { name: en["taskNotes.search"] });
+    const { core, row, dialog, field } = await openDialog();
     expect(field).toHaveFocus();
     // With nothing typed, the vault's first notes.
     const list = within(dialog).getByRole("listbox", { name: en["taskNotes.suggestions"] });
@@ -83,7 +101,52 @@ describe("R-3.6.159: Link a note… in a task's menu", () => {
   });
 });
 
+describe("R-3.6.159: a link that fails", () => {
+  it("a refused write: says so, writes nothing, and keeps the dialog open with the focus in its field", async () => {
+    const { core, dialog, field } = await openDialog();
+    await within(dialog).findByText("Landing page");
+    // The write is held, then refused: while it runs the field keeps the focus (a browser takes
+    // it from a disabled field, and a focus() in the same tick as the re-enable does nothing).
+    const held = deferred<ApplyResult>();
+    const write = vi.spyOn(core, "applyOps").mockImplementationOnce(() => held.promise);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(write).toHaveBeenCalledTimes(1);
+    });
+    expect(field).not.toBeDisabled();
+    expect(field).toHaveAttribute("aria-disabled", "true");
+    expect(field).toHaveFocus();
+    held.reject(new CoreError("io"));
+    await refusedKeepingFocus(core, dialog, field);
+    expect(field).not.toHaveAttribute("aria-disabled", "true");
+    // Another try links it.
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(written(core).map((op) => op.kind)).toEqual(["set_context"]);
+  });
+
+  it("a link the core can't write: says so, writes nothing, and keeps the focus in the field", async () => {
+    const { core, dialog, field } = await openDialog();
+    core.failNext("linkFor", new CoreError("io"));
+    await userEvent.click(await within(dialog).findByText("Landing page"));
+    await refusedKeepingFocus(core, dialog, field);
+  });
+});
+
 describe("R-3.6.160: New note for this task in a task's menu", () => {
+  it("says so when the note can't be made, and stays where it was", async () => {
+    const { core } = await openToday();
+    core.failNext("applyOps", new CoreError("io"));
+    await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: TITLE }) }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["taskNotes.new"] }));
+    expect(await screen.findByText(en["error.io"])).toBeInTheDocument();
+    expect(written(core)).toEqual([]);
+    expect(window.location.hash).toBe("#/today");
+  });
+
+
   it("makes the note through the core and opens it", async () => {
     const { core, row } = await openToday();
     await userEvent.click(screen.getByRole("button", { name: say("task.action.more", { title: TITLE }) }));
@@ -164,5 +227,72 @@ describe("R-3.6.161: [[ in the Add task field", () => {
     await userEvent.type(field, "i");
     await userEvent.click(await within(list).findByRole("button", { name: "Landing page" }));
     expect(field).toHaveValue("See [[Landing page]]");
+  });
+
+  it("never offers the last query's notes while the new one loads: Enter then completes nothing", async () => {
+    const { core } = await openToday();
+    await userEvent.click(present(screen.getAllByRole("button", { name: en["addTask.open"] })[0]));
+    const field = await screen.findByRole("combobox", { name: en["addTask.label"] });
+    await userEvent.type(field, "See [[[[Land");
+    const list = await screen.findByRole("listbox", { name: en["capture.pickLink"] });
+    await within(list).findByRole("button", { name: "Landing page" });
+    // The core has not answered for `Landx` yet.
+    const held = deferred<SearchHit[]>();
+    const asked = vi.spyOn(core, "suggest").mockImplementationOnce(() => held.promise);
+    await userEvent.type(field, "x");
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+    expect(list).not.toBeVisible();
+    expect(field).not.toHaveAttribute("aria-activedescendant");
+    await userEvent.keyboard("{Enter}");
+    expect(field).not.toHaveValue("See [[Landing page]]");
+    await waitFor(() => {
+      expect(core.captured.map((c) => c.text)).toEqual(["See [[Landx"]);
+    });
+    await act(async () => {
+      held.resolve([]);
+      await Promise.resolve();
+    });
+  });
+
+  it("never offers another picker's list under Notes to link while the notes load", async () => {
+    const { core } = await openToday();
+    await userEvent.click(present(screen.getAllByRole("button", { name: en["addTask.open"] })[0]));
+    const field = await screen.findByRole("combobox", { name: en["addTask.label"] });
+    await userEvent.type(field, "Ask @sa");
+    const people = await screen.findByRole("listbox", { name: en["capture.pickAssignee"] });
+    await within(people).findByRole("button", { name: /sam/u });
+    const held = deferred<SearchHit[]>();
+    const asked = vi.spyOn(core, "suggest").mockImplementationOnce(() => held.promise);
+    await userEvent.type(field, " [[[[");
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /sam/u })).toBeNull();
+    await act(async () => {
+      held.resolve([]);
+      await Promise.resolve();
+    });
+  });
+
+  it("opens no >, @ or # picker inside a [[ (a [[Note #Heading offers headings), and offers no notes for a [[@", async () => {
+    await openToday();
+    await userEvent.click(present(screen.getAllByRole("button", { name: en["addTask.open"] })[0]));
+    const field = await screen.findByRole("combobox", { name: en["addTask.label"] });
+    for (const typed of ["Read [[[[Proj #", "Read [[[[Proj @", "Read [[[[Proj >", "Read [[[[@"]) {
+      await userEvent.clear(field);
+      await userEvent.type(field, typed);
+      // Give a picker the time to load, were one opened.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      for (const name of [en["capture.pickAssignee"], en["capture.pickProject"], en["capture.pickTarget"]]) {
+        expect(screen.queryByRole("listbox", { name })).toBeNull();
+      }
+    }
+    // `[[@` is a task link, which capture does not offer (R-3.6.161): no notes either.
+    expect(screen.queryByRole("listbox", { name: en["capture.pickLink"] })).toBeNull();
   });
 });

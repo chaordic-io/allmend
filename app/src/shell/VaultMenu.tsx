@@ -2,12 +2,13 @@
 // The vault menu (R-3.6.149; docs/proposals/vault-menu.md): the vault's name at the sidebar's top
 // is a menu button (the WAI-ARIA menu button pattern, as the projects filter is) with the open
 // vaults, "Open recent" (the vaults closed on this device, desktop only), "Open folder…" and
-// "Close". Mod+Shift+O opens it. Choosing a vault adds it to the open vaults and brings it into
-// view (Q1 (a), assumed 2026-12-03): every list spans it, and choosing an open vault shows its
-// notes tree. A plain folder becomes a vault only once the user says so (Q2 (a), MakeVaultDialog
-// below).
+// "Close". Mod+Shift+O opens it. Opening a vault adds it to the open vaults (Q1 (a), assumed
+// 2026-12-03). With several open, it chooses "All vaults" or one vault, and the choice holds in
+// every place and across restarts (assumed 2026-12-07,
+// docs/decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md).
+// A plain folder becomes a vault only once the user says so (Q2 (a), MakeVaultDialog below).
 import { useEffect, useId, useMemo, useState } from "react";
-import type { VaultSummary } from "../core/types";
+import type { VaultId, VaultSummary } from "../core/types";
 import { useT } from "../i18n/useT";
 import { usePlatform } from "../platform/PlatformProvider";
 import { formatHash, type Route } from "../routing/routes";
@@ -19,11 +20,32 @@ import { revealInTree } from "./notes/reveal";
 import type { ShortcutLabel } from "./Sidebar";
 import { AnchoredMenu, anchorOf } from "./ui/AnchoredPopover";
 
-/** The vault a route shows: the one it names, or the only one open; none for "All vaults". */
-export function vaultInView(route: Route, vaults: readonly VaultSummary[]): VaultSummary | undefined {
-  if (vaults.length === 1) return vaults[0];
-  const named = "vault" in route ? route.vault : undefined;
-  return named === undefined ? undefined : vaults.find((v) => v.id === named);
+/** The vault of the item a route shows (a note, a file, a view note, a project page): the one it names, else the first open; none for a place. */
+function itemVault(route: Route, vaults: readonly VaultSummary[]): string | undefined {
+  const first = vaults[0]?.id;
+  if (route.section === "notes" || route.section === "views") return route.path === undefined ? undefined : (route.vault ?? first);
+  if (route.section === "projects") return route.key === undefined ? undefined : (route.vault ?? first);
+  return undefined;
+}
+
+/**
+ * The vault a route makes the chosen one (R-3.6.149, assumed 2026-12-07), so the menu never
+ * contradicts what is shown: an item of another open vault than the chosen one (a link, a search
+ * hit, another tab), or the Notes place naming one (`#/notes?vault=<id>`, review question
+ * app-ui#8). Undefined when the choice stays: one vault open, "All vaults" chosen for an item, or
+ * a vault that isn't open.
+ */
+export function vaultToChoose(route: Route, vaults: readonly VaultSummary[], chosen: VaultSummary | null): VaultId | undefined {
+  if (vaults.length < 2) return undefined;
+  const named = route.section === "notes" && route.path === undefined ? route.vault : chosen === null ? undefined : itemVault(route, vaults);
+  const vault = vaults.find((v) => v.id === named);
+  return vault === undefined || vault.id === chosen?.id ? undefined : vault.id;
+}
+
+/** Whether the shown route is an item of a vault other than `id`: choosing `id` then leaves it for the Notes place. */
+function showsOther(route: Route, vaults: readonly VaultSummary[], id: string): boolean {
+  const vault = itemVault(route, vaults);
+  return vault !== undefined && vault !== id;
 }
 
 export function VaultMenu({
@@ -40,7 +62,7 @@ export function VaultMenu({
 }) {
   const t = useT();
   const platform = usePlatform();
-  const { vaults, openFolder, openBrowserVault, closeVault, recent, openRecent, clearRecent, refreshRecent } = useAppState();
+  const { vaults, chosen, choose, openFolder, openBrowserVault, closeVault, recent, openRecent, clearRecent, refreshRecent } = useAppState();
   // Whether each recent vault can be reached is read again as the menu opens: a drive unplugged
   // since it closed shows as out of reach.
   useEffect(() => {
@@ -52,9 +74,18 @@ export function VaultMenu({
   const menuId = useId();
   if (vaults === null) return null;
   const list = vaults;
-  const shown = vaultInView(route, list);
+  // The vault in view: the only one open, or the chosen one; none for "All vaults".
+  const shown = list.length === 1 ? list[0] : (chosen ?? undefined);
   // With none open (the last one closed) it stays, to open one again from Open recent.
   const name = list.length === 0 ? t("vaultMenu.none") : (shown?.name ?? t("search.allVaults"));
+  const several = list.length > 1;
+  /** Shows a vault's notes tree, its first row focused: from the Notes place, or (one vault open) wherever the menu was opened. */
+  const showTree = (id: string) => {
+    if (route.section !== "notes" || route.path !== undefined) go(formatHash({ section: "notes" }));
+    revealInTree(id, "");
+  };
+  // Close “<name>” for the vault in view; with "All vaults", one for each open vault.
+  const closing = shown === undefined ? list : [shown];
   // Ways to open another vault: the folder dialog, and on the web the browser's own storage
   // while no vault lives there.
   const opening: MenuItem[] = [
@@ -62,19 +93,35 @@ export function VaultMenu({
     ...(platform.browserStorage && !list.some((v) => v.location.kind === "browser") ? [{ key: "browser", label: t("vault.useBrowser"), onSelect: () => void openBrowserVault() }] : []),
   ];
   const listed: MenuItem[] = [
-    // The open vaults, the one in view checked; choosing one shows its notes.
+    // With several open, "All vaults" first: every list spans them (R-3.6.30).
+    ...(several
+      ? [
+          {
+            key: "vault:all",
+            label: t("search.allVaults"),
+            group: "vaults",
+            checked: shown === undefined,
+            heading: t("vaultMenu.open"),
+            onSelect: () => {
+              choose(null);
+            },
+          },
+        ]
+      : []),
+    // The open vaults, the one in view checked. Choosing one makes it the vault every place shows
+    // (R-3.6.149, assumed 2026-12-07): the place stays, unless it shows another vault's item, which
+    // gives way to the chosen vault's notes tree; with one open, choosing it shows its notes tree.
     ...list.map(
       (v, i): MenuItem => ({
         key: `vault:${v.id}`,
         label: v.name,
         group: "vaults",
         checked: v.id === shown?.id,
-        ...(i === 0 ? { heading: t("vaultMenu.open") } : {}),
+        ...(i === 0 && !several ? { heading: t("vaultMenu.open") } : {}),
         onSelect: () => {
-          // The Notes place with this vault in view (named on the route, so the button names it,
-          // its item is checked and Close is offered for it), its tree shown with the first row focused.
-          go(formatHash({ section: "notes", vault: v.id }));
-          revealInTree(v.id, "");
+          if (several) choose(v.id);
+          // The Notes place itself only reveals the tree; a note of the vault chosen stays open.
+          if (!several || (route.section === "notes" && route.path === undefined) || showsOther(route, list, v.id)) showTree(v.id);
         },
       }),
     ),
@@ -91,7 +138,8 @@ export function VaultMenu({
     ),
     ...(recent.length > 0 ? [{ key: "clearRecent", label: t("vaultMenu.clearRecent"), onSelect: () => void clearRecent() }] : []),
     ...opening.map((item, i) => (i === 0 ? { ...item, separator: true } : item)),
-    ...(shown === undefined ? [] : [{ key: "close", label: t("vaultMenu.close", { name: shown.name }), separator: true, onSelect: () => void closeVault(shown) }]),
+    // Closing keeps every file and puts the vault first in Open recent; a closed chosen vault gives way to "All vaults".
+    ...closing.map((v, i): MenuItem => ({ key: `close:${v.id}`, label: t("vaultMenu.close", { name: v.name }), ...(i === 0 ? { separator: true } : {}), onSelect: () => void closeVault(v) })),
   ];
   // No line above the first item (no vault open: Open recent or Open folder… comes first).
   const items = listed.map((item, i) => (i === 0 ? { ...item, separator: false } : item));

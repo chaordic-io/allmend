@@ -17,7 +17,7 @@ test("R-3.6.159 to R-3.6.161: a task's notes: [[ in Add task, Link a note… and
   await app.click({ role: "link", name: "Inbox" });
   await app.waitFor({ role: "treeitem", name: new RegExp(TASK) });
 
-  // `[[` in the Add task field offers the vault's notes; Enter completes the link, which the
+  // `[[` in the Add task field offers the vault's notes; picking one completes the link, which the
   // title keeps as typed.
   await app.click({ role: "button", name: "Add task" });
   const field = { role: "combobox", name: "New task" } as const;
@@ -25,7 +25,9 @@ test("R-3.6.159 to R-3.6.161: a task's notes: [[ in Add task, Link a note… and
   await app.type(field, "Read [[Land");
   await app.waitFor({ role: "option", name: /^Landing page/, within: { role: "listbox", name: "Notes to link" } }, 15_000);
   await keep(app, testInfo, "add task link suggestions");
-  await app.press("Enter");
+  // Suggestions are in path order (R-3.2.24): AGENTS.md ("Working in this vault") links Landing
+  // page in its text and comes first, so the journey picks the note by name.
+  await app.click({ role: "option", name: /^Landing page/, within: { role: "listbox", name: "Notes to link" } });
   await expect.poll(() => app.evaluate<string>("return document.activeElement.value;")).toBe("Read [[Landing page]]");
   await app.type(field, " again");
   await app.press("Enter");

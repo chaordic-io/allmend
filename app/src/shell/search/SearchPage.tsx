@@ -132,7 +132,8 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
     if ((q ?? "") !== words && (q ?? "") !== text) setText(q ?? "");
   }
   const [kind, setKind] = useState<SearchScope>("all");
-  const [vaultId, setVaultId] = useState<VaultId | "">("");
+  // The Vault field starts at the vault chosen in the vault menu (R-3.6.149, assumed 2026-12-07).
+  const [vaultId, setVaultId] = useState<VaultId | "">(() => app.chosen?.id ?? "");
   const [place, setPlace] = useState<Place>({ kind: "anywhere" });
   const [status, setStatus] = useState<StatusChoice>(() => rememberedStatus(STATUS_KEY));
   const [saving, setSaving] = useState(false);
@@ -257,7 +258,7 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
   const settling = words !== text.trim();
 
   const saveView = (name: string) => {
-    const target = scope.kind === "vault" ? scope.vault : app.vault?.id;
+    const target = scope.kind === "vault" ? scope.vault : app.target?.id;
     if (target === undefined) return;
     setSaveError(null);
     core.applyOps(target, [{ kind: "create_view", name, query: words }]).then(
@@ -394,7 +395,7 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
         <button
           type="button"
           className="button search__save"
-          disabled={words === "" || app.vault === null}
+          disabled={words === "" || app.target === null}
           onClick={() => {
             setSaveError(null);
             setBookmarkIt(false);
@@ -406,7 +407,7 @@ export function SearchPage({ q, onNavigate }: { readonly q?: string | undefined;
         <button
           type="button"
           className="button search__save"
-          disabled={words === "" || app.vault === null}
+          disabled={words === "" || app.target === null}
           onClick={() => {
             setSaveError(null);
             setBookmarkIt(true);

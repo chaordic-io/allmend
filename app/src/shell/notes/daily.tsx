@@ -18,11 +18,12 @@ import { useToast } from "../Toast";
  * Opens today's note, made first when missing; a toast says why it can't be. Null without a vault.
  * The app's state is passed in: the shell holds it before it provides it.
  */
-export function useOpenDailyNote({ vault, vaults, bump }: Pick<AppState, "vault" | "vaults" | "bump">): (() => void) | null {
+export function useOpenDailyNote({ target, vaults, bump }: Pick<AppState, "target" | "vaults" | "bump">): (() => void) | null {
   const t = useT();
   const core = useCore();
   const toast = useToast();
-  const id = vault?.id;
+  // The chosen vault's daily note, else the first open vault's (R-3.6.149, assumed 2026-12-07).
+  const id = target?.id;
   // The address names the vault only when several are open, as `useInVault` does.
   const several = (vaults?.length ?? 0) > 1;
   const open = useCallback(() => {

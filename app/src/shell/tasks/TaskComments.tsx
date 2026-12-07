@@ -53,6 +53,49 @@ export function commentMarks(parsed: Pick<ParsedNote, "links">): TitleMark[] {
 }
 
 /**
+ * The comment an edit is open on, as it was read when the edit began: its place then, its time,
+ * author and text. Another comment deleted, or lines moving above, must not move the edit onto
+ * another comment, so it is found again by these, never by its place alone.
+ */
+export interface EditedComment {
+  readonly index: number;
+  readonly at: string | null;
+  readonly author: string | null;
+  readonly text: string;
+}
+
+/**
+ * Where the edited comment is now in `comments`, or null when it is gone: one with its time and
+ * author and the text as read (the nearest to where it was), else the only one with its time and
+ * author (its text changed meanwhile: the save then meets the conflict, R-3.6.163).
+ */
+export function editedIndex(comments: readonly TaskComment[], edited: EditedComment): number | null {
+  const nearest = (indices: readonly number[]) =>
+    indices.reduce<number | null>((best, i) => (best === null || Math.abs(i - edited.index) < Math.abs(best - edited.index) ? i : best), null);
+  const same = comments.flatMap((c, i) => (c.at === edited.at && c.author === edited.author ? [i] : []));
+  const asRead = same.filter((i) => comments[i]?.text === edited.text);
+  if (asRead.length > 0) return nearest(asRead);
+  return same.length === 1 ? (same[0] ?? null) : null;
+}
+
+/**
+ * Each comment's key: its time, author and text with how many came before it alike, never its
+ * line or place, so lines moving above (a Context list added, R-3.1.89) or another comment
+ * deleted keep every box mounted. The one being edited is keyed apart, so its box keeps its draft
+ * even when its text changes underneath.
+ */
+export function commentKeys(comments: readonly TaskComment[], editing: number | null): string[] {
+  const seen = new Map<string, number>();
+  return comments.map((c, i) => {
+    if (i === editing) return "editing";
+    const base = JSON.stringify([c.at, c.author, c.text]);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${base}#${String(n)}`;
+  });
+}
+
+/**
  * The thread and the add box. `focus` asks for the focus in the add box ("Comment…" in a task's
  * menu, R-3.6.164); `onFocused` says it was given. `onLink` opens a link as the title's do.
  */
@@ -75,8 +118,23 @@ export function TaskComments({
   const { apply } = useTaskActions();
   const undoToast = useUndoToast();
   const headingId = useId();
-  const [editing, setEditing] = useState<number | null>(null);
+  const [edited, setEdited] = useState<EditedComment | null>(null);
+  const editing = edited === null ? null : editedIndex(comments, edited);
+  const setEditing = (i: number | null) => {
+    const comment = i === null ? undefined : comments[i];
+    setEdited(i === null || comment === undefined ? null : { index: i, at: comment.at, author: comment.author, text: comment.text });
+  };
   const [changed, setChanged] = useState(false);
+  // The edited comment is not found (deleted here or on another device, or changed while another
+  // of the app's comments has its time): the edit closes, set while rendering (React's pattern for
+  // state that follows props), so it never reopens on another. When comments with its time and
+  // author are still there, it was changed meanwhile, and that is said in place as a conflict is
+  // (R-3.6.163), so the draft never goes without a word.
+  if (edited !== null && editing === null) {
+    setEdited(null);
+    if (comments.some((c) => c.at === edited.at && c.author === edited.author)) setChanged(true);
+  }
+  const keys = commentKeys(comments, editing);
   // The links in each comment, from the core's parse of its text (only the core reads markdown).
   const texts = comments.map((c) => c.text);
   const parsed = useLoad(() => Promise.all(texts.map((text) => core.parseNote(row.path, text))), [core, row.path, texts.join("\u0000")]);
@@ -95,9 +153,9 @@ export function TaskComments({
     setChanged(false);
     return (await apply(row, [{ kind: "add_comment", task: refOf(row), text }])) !== null;
   };
-  const edit = async (index: number, comment: TaskComment, text: string) => {
+  const edit = async (index: number, expected: string, text: string) => {
     setChanged(false);
-    const result = await apply(row, [{ kind: "edit_comment", task: refOf(row), index, text, expected: comment.text }], conflicted);
+    const result = await apply(row, [{ kind: "edit_comment", task: refOf(row), index, text, expected }], conflicted);
     if (result !== null) setEditing(null);
     return result !== null;
   };
@@ -116,14 +174,15 @@ export function TaskComments({
         <TitleLinkStates states={states}>
           <ul className="comments__list" aria-labelledby={headingId}>
             {comments.map((comment, i) => (
-              <li key={`${String(comment.line)}:${comment.at ?? ""}:${comment.author ?? ""}`} className="comment">
-                {editing === i ? (
+              <li key={keys[i]} className="comment">
+                {editing === i && edited !== null ? (
                   <CommentBox
                     row={row}
-                    initial={comment.text}
+                    initial={edited.text}
                     label={t("comments.editField")}
                     submit={t("comments.save")}
-                    onSubmit={(text) => edit(i, comment, text)}
+                    // The text as read when the edit began is `expected` (R-3.6.163).
+                    onSubmit={(text) => edit(i, edited.text, text)}
                     onCancel={() => {
                       setEditing(null);
                     }}
@@ -276,9 +335,15 @@ function CommentBox({
     setBusy(true);
     void onSubmit(text).then((done) => {
       setBusy(false);
-      if (done && initial === "") {
+      if (!done || initial !== "") return;
+      // Only the comment written leaves the box: what was typed after it started stays.
+      const now = field.current?.value ?? text;
+      if (now === text) {
         suggest.edit("", 0);
         suggest.focusAt(0);
+      } else if (now.startsWith(text)) {
+        const rest = now.slice(text.length);
+        suggest.edit(rest, rest.length);
       }
     });
   };

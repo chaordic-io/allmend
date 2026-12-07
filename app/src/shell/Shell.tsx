@@ -51,7 +51,7 @@ import { KeyboardPlatform } from "../shortcuts/KeyboardPlatform";
 import { menuOwningCloseKey, useAppMenu } from "./appMenu";
 import { useContextCommands } from "./contextCommands";
 import { installContextMenuRule } from "./ui/contextMenu";
-import { MakeVaultDialog } from "./VaultMenu";
+import { MakeVaultDialog, vaultToChoose } from "./VaultMenu";
 
 const THEME_COMMANDS = { system: "command.themeSystem", light: "command.themeLight", dark: "command.themeDark" } as const;
 
@@ -88,7 +88,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const { navigate } = useRoute();
   const { setPreference } = useTheme();
   const state = useVaultState();
-  const { vaults, vault, vaultError, openFolder, openBrowserVault, scope, bump, recent, openRecent, clearRecent, makeVault } = state;
+  const { vaults, vault, target, vaultError, openFolder, openBrowserVault, scope, bump, recent, openRecent, clearRecent, makeVault } = state;
   // The main area's panes and tabs (R-3.6.107); the address is the active tab's route (R-3.6.110).
   const layoutModel = useLayoutModel({ core, vaults, platform: keyboardPlatform });
   const { route, narrow, room, tabCount, paneTabs, split, openTabs, actions: layoutActions, closeActive: closeTab, moveActive, cycle, toggleSplit, activate: activateTab } = layoutModel;
@@ -130,6 +130,17 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   useEffect(() => {
     writeDeviceSetting(SIDEBAR_TAB_KEY, tab);
   }, [tab]);
+  // An item of another open vault than the chosen one (a link, a search hit, another tab) makes
+  // its vault the chosen one, so the vault menu never contradicts what is shown (R-3.6.149,
+  // assumed 2026-12-07). Only as the route changes (and once the vaults are known): choosing a
+  // vault in the menu while such an item is shown goes to the Notes place first.
+  // Adjusted while rendering, as the sidebar's tab is.
+  const [chosenFor, setChosenFor] = useState<string | null>(null);
+  if (vaults !== null && chosenFor !== hash) {
+    setChosenFor(hash);
+    const next = vaultToChoose(route, vaults, state.chosen);
+    if (next !== undefined) state.choose(next);
+  }
   // The sidebar and the note's side panel come back at the widths kept on this device (R-3.6.150,
   // R-3.6.151), before the first paint (./layout/panelWidths.ts also draws them as it loads).
   useLayoutEffect(() => {
@@ -508,25 +519,25 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             />
           )}
           <PrintRoot />
-          {procedureCommand === "start" && vault !== null && (
+          {procedureCommand === "start" && target !== null && (
             <CommandStartProcedure
-              vault={vault.id}
+              vault={target.id}
               onClose={() => {
                 setProcedureCommand(null);
               }}
             />
           )}
-          {procedureCommand === "new" && vault !== null && (
+          {procedureCommand === "new" && target !== null && (
             <CommandNewProcedure
-              vault={vault.id}
+              vault={target.id}
               onClose={() => {
                 setProcedureCommand(null);
               }}
             />
           )}
-          {fromTemplate && vault !== null && (
+          {fromTemplate && target !== null && (
             <CommandNewNoteFromTemplate
-              vault={vault.id}
+              vault={target.id}
               onClose={() => {
                 setFromTemplate(false);
               }}
@@ -534,7 +545,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           )}
           {overlay === "capture" && (
             <CaptureDialog
-              vault={vault}
+              vault={target}
               initial={resume}
               onDraft={keepDraft}
               onClose={close}

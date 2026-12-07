@@ -3,16 +3,17 @@
 // 2026-12-06: "adding comments to a task ... a good way to record the outcome for agents"): the
 // thread in the detail panel (R-3.6.162), the app's own comments edited and deleted, a comment
 // changed meanwhile said in place (R-3.6.163), and "Comment…" in a task's menu (R-3.6.164).
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, Op, TaskComment } from "../../core/types";
+import type { ApplyResult, NotePath, Op, TaskComment } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
+import { deferred } from "../../test/deferred";
 import { agentOf, keyOf, okResult, refOf, VAULT, type FakeCore } from "../../test/fakeCore";
 import { present, renderApp } from "../../test/render";
-import { commentMarks, commentTime } from "./TaskComments";
+import { commentKeys, commentMarks, commentTime, editedIndex } from "./TaskComments";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const TITLE = "Pick a CMS #web";
@@ -21,6 +22,7 @@ const AGENT: TaskComment = { at: "2026-12-06 14:02", author: "agent:claude", tex
 const OWN: TaskComment = { at: "2026-12-06 15:10", author: "app", text: "Go with Hall B\n\nThe others are too small.", line: 11, last_line: 13 };
 const PERSON: TaskComment = { at: "2026-12-06 16:00", author: "wille", text: "Agreed", line: 14, last_line: 14 };
 const LOG: TaskComment = { at: null, author: null, text: "Started on the venue list", line: 9, last_line: 9 };
+const OWN_LATER: TaskComment = { at: "2026-12-06 15:40", author: "app", text: "Hall B confirmed", line: 14, last_line: 14 };
 
 function demo(comments: readonly TaskComment[] = [LOG, AGENT, OWN, PERSON]): FakeCore {
   const core = createDemoCore({ conflicts: false });
@@ -30,6 +32,40 @@ function demo(comments: readonly TaskComment[] = [LOG, AGENT, OWN, PERSON]): Fak
   core.data.agents = [agentOf("claude", { label: "Claude Code", color: "violet" })];
   core.data.links[`${VAULT.id}|${row.path}|Landing page`] = { note: "Landing page.md" as NotePath };
   return core;
+}
+
+/** Replaces the opened task's comments, as a write here or on another device would. */
+function setComments(core: FakeCore, comments: readonly TaskComment[]) {
+  const row = present(core.data.tasks["today"]?.[0]);
+  const key = keyOf(refOf(row));
+  core.data.details[key] = { ...present(core.data.details[key]), comments };
+}
+
+/** Tells the app the task's note changed on disk, so the panel reads it again. */
+function changed(core: FakeCore) {
+  const row = present(core.data.tasks["today"]?.[0]);
+  act(() => {
+    core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: [row.path] });
+  });
+}
+
+/** Holds the next write until `finish` is called with its result. */
+function holdNextWrite(core: FakeCore) {
+  const held = deferred<ApplyResult>();
+  const write = vi.spyOn(core, "applyOps").mockImplementationOnce((_vault, ops) => {
+    core.applied.push({ vault: VAULT.id, ops });
+    return held.promise;
+  });
+  return { write, finish: held.resolve };
+}
+
+/** Opens the edit of the app's comment written at `at` and types `typed` at its end; its field. */
+async function editAndType(section: HTMLElement, at: string | null, typed: string) {
+  const time = present(shownTime(section, at ?? ""));
+  await userEvent.click(within(section).getByRole("button", { name: say("comments.editLabel", { time }) }));
+  const field = within(section).getByRole("combobox", { name: en["comments.editField"] });
+  await userEvent.type(field, typed);
+  return field;
 }
 
 /** The ops written, all calls together. */
@@ -130,6 +166,48 @@ describe("R-3.6.162: Add a comment", () => {
     expect(box).toHaveValue("Keep me");
   });
 
+  it("keeps what was typed after Ctrl+Enter while the comment was being written", async () => {
+    const { core, row, section } = await openPanel();
+    const box = within(section).getByRole("combobox", { name: en["comments.add"] });
+    const held = holdNextWrite(core);
+    await userEvent.type(box, "Done{Control>}{Enter}{/Control}");
+    await waitFor(() => {
+      expect(held.write).toHaveBeenCalledTimes(1);
+    });
+    await userEvent.type(box, " Next one");
+    held.finish(okResult());
+    await waitFor(() => {
+      expect(box).toHaveValue(" Next one");
+    });
+    expect(written(core)).toEqual([{ kind: "add_comment", task: refOf(row), text: "Done" }]);
+  });
+
+  it("keeps a half-written comment when the task moves down a line in its note", async () => {
+    const { core, section } = await openPanel();
+    const box = within(section).getByRole("combobox", { name: en["comments.add"] });
+    await userEvent.type(box, "Half written");
+    // A line added above the task in its note: the task, its details and its comments move down.
+    const row = present(core.data.tasks["today"]?.[0]);
+    const moved = { ...row, line: row.line + 1 };
+    const detail = present(core.data.details[keyOf(refOf(row))]);
+    core.data.details[keyOf(refOf(moved))] = { ...detail, task: moved, comments: detail.comments.map((c) => ({ ...c, line: c.line + 1, last_line: c.last_line + 1 })) };
+    core.data.tasks["today"] = [moved, ...(core.data.tasks["today"] ?? []).slice(1)];
+    const asked = vi.spyOn(core, "getTask");
+    changed(core);
+    await waitFor(() => {
+      expect(asked.mock.calls.some(([ref]) => ref.line === moved.line)).toBe(true);
+    });
+    await waitFor(() => {
+      expect(within(screen.getByRole("complementary", { name: TITLE })).getByRole("combobox", { name: en["comments.add"] })).toHaveValue("Half written");
+    });
+    expect(screen.getByRole("complementary", { name: TITLE })).not.toHaveTextContent(en["list.loading"]);
+    // Its writes go to where it is now.
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => {
+      expect(written(core)).toEqual([{ kind: "add_comment", task: refOf(moved), text: "Half written" }]);
+    });
+  });
+
   it("offers notes on [[; Enter completes the link instead of a new line", async () => {
     const { section } = await openPanel();
     const box = within(section).getByRole("combobox", { name: en["comments.add"] });
@@ -194,10 +272,7 @@ describe("R-3.6.163: the app's own comments are edited and deleted, no one else'
 
   it("says in place when the comment was changed meanwhile, and reads the thread again", async () => {
     const { core, section } = await openPanel();
-    const time = present(shownTime(section, OWN.at ?? ""));
-    await userEvent.click(within(section).getByRole("button", { name: say("comments.editLabel", { time }) }));
-    const field = within(section).getByRole("combobox", { name: en["comments.editField"] });
-    await userEvent.type(field, " now");
+    await editAndType(section, OWN.at, " now");
     // Meanwhile another device changed it: the core finds another text than `expected`.
     const row = present(core.data.tasks["today"]?.[0]);
     const key = keyOf(refOf(row));
@@ -209,6 +284,78 @@ describe("R-3.6.163: the app's own comments are edited and deleted, no one else'
     expect(screen.queryByText(en["error.conflict"])).toBeNull();
     expect(within(section).queryByRole("combobox", { name: en["comments.editField"] })).toBeNull();
     expect(await within(thread(section)).findByText("Go with Hall C")).toBeInTheDocument();
+  });
+
+  it("keeps an open edit on its comment, with what was typed, when another of the app's comments is deleted", async () => {
+    const { core, row, section } = await openPanel(demo([LOG, AGENT, OWN, OWN_LATER, PERSON]));
+    await editAndType(section, OWN_LATER.at, " for Friday");
+    // Delete the earlier one while the edit is open: the thread is read again, one shorter.
+    core.result = () => {
+      setComments(core, [LOG, AGENT, OWN_LATER, PERSON]);
+      return okResult();
+    };
+    const time = present(shownTime(section, OWN.at ?? ""));
+    await userEvent.click(within(section).getByRole("button", { name: say("comments.deleteLabel", { time }) }));
+    await waitFor(() => {
+      expect(within(thread(section)).getAllByRole("listitem")).toHaveLength(4);
+    });
+    const box = within(section).getByRole("combobox", { name: en["comments.editField"] });
+    expect(box).toHaveValue(`${OWN_LATER.text} for Friday`);
+    // Still on its own comment: the person's comment is shown as read.
+    expect(within(thread(section)).getByText(PERSON.text)).toBeInTheDocument();
+    core.result = () => okResult();
+    await userEvent.click(within(section).getByRole("button", { name: en["comments.save"] }));
+    await waitFor(() => {
+      expect(written(core).at(-1)).toEqual({ kind: "edit_comment", task: refOf(row), index: 2, text: `${OWN_LATER.text} for Friday`, expected: OWN_LATER.text });
+    });
+  });
+
+  it("keeps an open edit's text when lines move above the comments (a Context link added)", async () => {
+    const { core, section } = await openPanel();
+    await editAndType(section, OWN.at, " now");
+    setComments(
+      core,
+      [LOG, AGENT, OWN, PERSON].map((c) => ({ ...c, line: c.line + 3, last_line: c.last_line + 3 })),
+    );
+    const asked = vi.spyOn(core, "getTask");
+    changed(core);
+    await waitFor(() => {
+      expect(asked).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(within(section).getByRole("combobox", { name: en["comments.editField"] })).toHaveValue(`${OWN.text} now`);
+    });
+  });
+
+  it("closes the edit when its comment is gone", async () => {
+    const { core, section } = await openPanel();
+    const time = present(shownTime(section, OWN.at ?? ""));
+    await userEvent.click(within(section).getByRole("button", { name: say("comments.editLabel", { time }) }));
+    setComments(core, [LOG, AGENT, PERSON]);
+    changed(core);
+    await waitFor(() => {
+      expect(within(section).queryByRole("combobox", { name: en["comments.editField"] })).toBeNull();
+    });
+    expect(within(thread(section)).getAllByRole("listitem")).toHaveLength(3);
+    // Gone, not changed: nothing to show as it reads now.
+    expect(within(section).queryByRole("alert")).toBeNull();
+  });
+
+  it("says in place when the edited comment changed on another device while another of the app's has its time", async () => {
+    const SAME_MINUTE: TaskComment = { ...OWN_LATER, at: OWN.at, line: 14, last_line: 14 };
+    const { core, section } = await openPanel(demo([LOG, AGENT, OWN, SAME_MINUTE, PERSON]));
+    // Both are the app's from the same minute: the later one's Edit.
+    const time = present(shownTime(section, OWN.at ?? ""));
+    const edits = within(section).getAllByRole("button", { name: say("comments.editLabel", { time }) });
+    await userEvent.click(present(edits[1]));
+    await userEvent.type(within(section).getByRole("combobox", { name: en["comments.editField"] }), " now");
+    setComments(core, [LOG, AGENT, OWN, { ...SAME_MINUTE, text: "Hall C confirmed" }, PERSON]);
+    changed(core);
+    await waitFor(() => {
+      expect(within(section).queryByRole("combobox", { name: en["comments.editField"] })).toBeNull();
+    });
+    expect(within(section).getByRole("alert")).toHaveTextContent(en["comments.changed"]);
+    expect(within(thread(section)).getByText("Hall C confirmed")).toBeInTheDocument();
   });
 
   it("words the core's refusal of another author's comment", async () => {
@@ -240,6 +387,33 @@ describe("R-3.6.164: Comment… in a task's menu", () => {
     await waitFor(() => {
       expect(within(screen.getByRole("complementary", { name: TITLE })).getByRole("combobox", { name: en["comments.add"] })).toHaveFocus();
     });
+  });
+});
+
+describe("editedIndex and commentKeys", () => {
+  const edited = (index: number, c: TaskComment) => ({ index, at: c.at, author: c.author, text: c.text });
+
+  it("finds the edited comment by its time, author and text, wherever it is now", () => {
+    expect(editedIndex([LOG, AGENT, OWN, PERSON], edited(2, OWN))).toBe(2);
+    expect(editedIndex([LOG, OWN, PERSON], edited(2, OWN))).toBe(1);
+    // Its text changed meanwhile: the only one with its time and author (the save meets the conflict).
+    expect(editedIndex([LOG, AGENT, { ...OWN, text: "Hall C" }, PERSON], edited(2, OWN))).toBe(2);
+    // Gone.
+    expect(editedIndex([LOG, AGENT, PERSON], edited(2, OWN))).toBeNull();
+    // Two alike: the nearest to where it was.
+    expect(editedIndex([OWN, AGENT, OWN, OWN], edited(2, OWN))).toBe(2);
+    expect(editedIndex([OWN, AGENT, PERSON, OWN], edited(2, OWN))).toBe(3);
+    // Two with its time and author, neither with its text: none is guessed.
+    expect(editedIndex([{ ...OWN, text: "a" }, { ...OWN, text: "b" }], edited(0, OWN))).toBeNull();
+  });
+
+  it("keys comments without their lines or places, alike ones apart, the edited one fixed", () => {
+    const keys = commentKeys([LOG, AGENT, OWN, PERSON], null);
+    const moved = commentKeys([LOG, AGENT, OWN, PERSON].map((c) => ({ ...c, line: c.line + 2 })), null);
+    expect(moved).toEqual(keys);
+    expect(commentKeys([LOG, OWN, PERSON], null)).toEqual([keys[0], keys[2], keys[3]]);
+    expect(new Set(commentKeys([OWN, OWN], null)).size).toBe(2);
+    expect(commentKeys([LOG, AGENT, OWN, PERSON], 2)[2]).toBe("editing");
   });
 });
 

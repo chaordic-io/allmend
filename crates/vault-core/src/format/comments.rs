@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::context::indent_width;
+use super::describe::{deeper, indent_width, is_marker, leading};
 use super::{Edit, ParsedNote, dominant_ending};
 use crate::model::{DescriptionLine, Span};
 
@@ -170,13 +170,6 @@ fn split_head(s: &str) -> (Option<String>, Option<String>, usize) {
     }
 }
 
-/// Whether a description line's text is `marker` after at most three spaces, trailing
-/// whitespace ignored.
-fn is_marker(text: &str, marker: &str) -> bool {
-    let lead = text.len() - text.trim_start_matches(' ').len();
-    lead <= 3 && text[lead..].trim_end() == marker
-}
-
 /// The text after a bullet marker (`-`, `*` or `+` and a space or tab) and its byte offset in
 /// `trimmed`, `None` for another line.
 fn bullet_start(trimmed: &str) -> Option<usize> {
@@ -186,11 +179,6 @@ fn bullet_start(trimmed: &str) -> Option<usize> {
     }
     let spaces = rest.len() - rest.trim_start_matches([' ', '\t']).len();
     Some(1 + spaces)
-}
-
-/// A line's indentation, as written.
-fn leading(raw: &str) -> &str {
-    &raw[..raw.len() - raw.trim_start_matches([' ', '\t']).len()]
 }
 
 /// `raw` without its indentation up to display column `cols` (a tab counting to the next
@@ -208,17 +196,6 @@ fn strip_cols(raw: &str, cols: usize) -> &str {
         }
     }
     ""
-}
-
-/// The bullets' indentation for a marker at `indent`: two spaces deeper, and at least at
-/// `content` (two past the checkbox).
-fn deeper(indent: &str, content: usize) -> String {
-    let b = format!("{indent}  ");
-    if indent_width(&b) < content {
-        " ".repeat(content)
-    } else {
-        b
-    }
 }
 
 /// A comment's lines as written: the bullet `- <at> <author>: <first line>` at `bullet`, each
@@ -248,11 +225,6 @@ fn said(c: &Comment) -> Said {
 }
 
 impl ParsedNote {
-    /// Whether the span lies in a code block.
-    fn span_in_code(&self, span: Span) -> bool {
-        self.code_blocks.iter().any(|c| c.span.contains(span))
-    }
-
     /// Task `index`'s list of `kind` (R-3.1.89): its first description line outside a code block
     /// whose text, after at most three spaces, is the marker, and the comments right below it.
     /// A comment is a bullet indented deeper than the marker (and no deeper than the list's
@@ -264,7 +236,7 @@ impl ParsedNote {
         let at = task
             .description
             .iter()
-            .position(|d| !self.span_in_code(d.span) && is_marker(&d.text, kind.marker()))?;
+            .position(|d| !self.in_code(d.span) && is_marker(&d.text, kind.marker(), false))?;
         Some(self.read_list(&task.description, at, kind))
     }
 
@@ -331,12 +303,6 @@ impl ParsedNote {
             last_line: last,
             items,
         }
-    }
-
-    /// Whether line `n` is there and blank.
-    fn blank(&self, n: u32) -> bool {
-        self.line(n)
-            .is_some_and(|l| self.source()[l.start..l.content_end].trim().is_empty())
     }
 
     /// Task `index`'s comment lists, the `Log:` one and the `Comments:` one, in line order.
@@ -482,12 +448,9 @@ impl ParsedNote {
         let task = &self.tasks[index];
         let content = indent_width(&self.checkbox_column(index)) + 2;
         let above_sub = self.description_above_subtasks(index);
-        let outcome = above_sub.iter().find(|d| {
-            !self.span_in_code(d.span) && {
-                let lead = d.text.len() - d.text.trim_start_matches(' ').len();
-                lead <= 3 && d.text[lead..].starts_with(super::OUTCOME_MARKER)
-            }
-        });
+        let outcome = above_sub
+            .iter()
+            .find(|d| !self.in_code(d.span) && super::outcome::marker_at(&d.text).is_some());
         let after = match outcome {
             Some(o) => o.line - 1,
             None => above_sub.last().map_or(task.location.line, |d| d.line),
@@ -497,8 +460,9 @@ impl ParsedNote {
             .ok_or(CommentError::NoRoom)?;
         let mut gap = place.gap.clone();
         // Right under another list's bullet (a `Context:` or `Log:` list) the marker would be
-        // that bullet's lazy continuation in other editors: a blank line keeps it out.
-        if gap.is_empty() && after > task.location.line && self.in_description_item(after, index) {
+        // that bullet's lazy continuation in other editors: a blank line keeps it out. After a
+        // last line without a terminator the gap holds that terminator, not yet a blank line.
+        if !place.blank && after > task.location.line && self.in_description_item(after, index) {
             gap.push_str(ending);
         }
         let indent = &place.indent;
@@ -655,15 +619,8 @@ impl ParsedNote {
         text: &str,
     ) -> Vec<Span> {
         let src = self.source();
-        let (Some(top), Some(bottom)) = (self.line(list.line), self.line(list.last_line)) else {
-            return Vec::new();
-        };
-        let blank = |n: u32| self.line(n).filter(|_| self.blank(n));
-        let before = list.line.checked_sub(1).and_then(blank).map(|l| l.start);
-        let after = blank(list.last_line + 1).map(|l| l.end);
-        [(before, after), (None, after), (before, None), (None, None)]
+        self.spans_with_blanks(list.line, list.last_line)
             .into_iter()
-            .map(|(b, a)| Span::new(b.unwrap_or(top.start), a.unwrap_or(bottom.end)))
             .filter(|span| {
                 let Ok(without) = super::apply_edits(src, &[Edit::delete(*span)]) else {
                     return false;

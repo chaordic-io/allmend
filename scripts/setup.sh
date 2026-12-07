@@ -11,7 +11,9 @@
 #   sh scripts/setup.sh --ensure     check what building needs; if something is missing, say what
 #                                    and how to install it, then ask "Install now? [Y/n]" (in a
 #                                    terminal) or, without one, install only with ALLMEND_AUTO_SETUP=1
-#                                    (never on CI: with CI set it only reports and fails)
+#                                    (never on CI: with CI set it only reports and fails); it installs
+#                                    only what building needs: no Xvfb, Playwright browsers or
+#                                    tauri-driver, which only the tests use (owner, 2026-12-07)
 #   sh scripts/setup.sh --check [build]  report what is missing (exit 1 if anything is), for the
 #                                    whole gate or (build) only for building the app; installs nothing
 #   sh scripts/setup.sh --list <pm>  print the build's system packages for apt, dnf or pacman
@@ -182,7 +184,8 @@ report() {
   say "Everything the build needs is installed."
 }
 
-install() {
+install() { # install build|all: what building needs (`--ensure`), or everything (`make setup`)
+  scope=${1:-all}
   if ! on_path mise; then
     # mise is packaged by Arch (extra/mise) and Homebrew; elsewhere it is installed by hand once.
     case "$(package_manager)" in
@@ -205,7 +208,9 @@ install() {
   case "$pm" in
     apt)
       # shellcheck disable=SC2086
-      need=$(missing_packages apt $APT_BUILD $APT_E2E)
+      e2e=$APT_E2E
+      [ "$scope" = build ] && e2e=""
+      need=$(missing_packages apt $APT_BUILD $e2e)
       if [ -n "$need" ]; then
         say "System packages (sudo apt-get):$need"
         sudo apt-get update
@@ -215,6 +220,7 @@ install() {
       ;;
     dnf | pacman)
       if [ "$pm" = dnf ]; then extra=$DNF_E2E; else extra=$PACMAN_E2E; fi
+      [ "$scope" = build ] && extra=""
       # shellcheck disable=SC2046,SC2086
       need=$(missing_packages "$pm" $(build_packages "$pm") $extra)
       if [ -n "$need" ]; then
@@ -228,7 +234,7 @@ install() {
           sudo pacman -S --needed --noconfirm $need
         fi
       fi
-      say "The end-to-end suites' system packages are set up for apt only; see .agents/ENVIRONMENT.md"
+      [ "$scope" = all ] && say "The end-to-end suites' system packages are set up for apt only; see .agents/ENVIRONMENT.md"
       ;;
     brew)
       xcode-select -p >/dev/null 2>&1 || { say "Xcode command line tools"; xcode-select --install || true; }
@@ -252,6 +258,13 @@ install() {
 
   say "npm dependencies"
   make --no-print-directory -C "$ROOT" app/node_modules/.package-lock.json crates/vault-wasm/js/node_modules/.package-lock.json
+
+  if [ "$scope" = build ]; then
+    check build
+    report
+    say "The tests' own packages (Xvfb, the Playwright browsers, tauri-driver) were left out: make setup installs them."
+    return
+  fi
 
   say "Playwright browsers (end-to-end suites)"
   (cd "$ROOT/app" && npx playwright install chromium webkit)
@@ -281,14 +294,14 @@ ensure() {
     exit 1
   fi
   if [ -t 0 ] && [ -t 2 ]; then
-    printf 'Install now (make setup; system packages need sudo)? [Y/n] ' >&2
+    printf 'Install what building needs now (system packages need sudo)? [Y/n] ' >&2
     read -r answer || answer=n
     case "$answer" in
-      "" | y | Y | yes | Yes) install ;;
+      "" | y | Y | yes | Yes) install build ;;
       *) exit 1 ;;
     esac
   elif [ "${ALLMEND_AUTO_SETUP:-}" = 1 ]; then
-    install
+    install build
   else
     echo "Not a terminal, so nothing was installed (ALLMEND_AUTO_SETUP=1 installs without asking)." >&2
     exit 1

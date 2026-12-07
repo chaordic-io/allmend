@@ -187,7 +187,11 @@ export function appStateOf(vault: VaultSummary, scope: VaultScope = { kind: "vau
   return {
     vaults: [vault],
     vault,
+    target: vault,
     scope,
+    chosen: null,
+    shown: scope,
+    choose: () => undefined,
     revision: 0,
     bump: () => undefined,
     vaultError: null,

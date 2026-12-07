@@ -25,7 +25,7 @@ mod task_line;
 pub mod template;
 #[cfg(test)]
 pub(crate) mod test_notes;
-pub(crate) use context::indent_width;
+pub(crate) use describe::indent_width;
 pub(crate) use frontmatter::reads_back_plain;
 pub(crate) use task_line::{token_starts_if_escaped, token_value_end};
 

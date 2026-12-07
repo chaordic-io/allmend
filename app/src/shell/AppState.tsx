@@ -2,7 +2,10 @@
 import { createContext, use, useCallback, useState, type ReactNode } from "react";
 import type { CoreError } from "../core/errors";
 import { usePane } from "./layout/pane";
-import type { RecentVault, VaultScope, VaultSummary, WeekdayName } from "../core/types";
+import type { RecentVault, VaultId, VaultScope, VaultSummary, WeekdayName } from "../core/types";
+
+/** Every open vault. */
+export const ALL_VAULTS: VaultScope = { kind: "all" };
 
 /**
  * What a load can read, so that it reloads only for a change of what it reads (R-3.6.154;
@@ -42,9 +45,25 @@ export function topicsOf(change: VaultChange | undefined): ReadonlySet<Topic> {
 export interface AppState {
   /** Null until the core has answered. */
   readonly vaults: readonly VaultSummary[] | null;
-  /** The vault new things are written to: the first mounted one. */
+  /** The first mounted vault: what a route without a vault names. */
   readonly vault: VaultSummary | null;
+  /**
+   * The vault new things are written to (quick capture, New project, new procedures, notes from a
+   * template, today's note): the chosen one, else the first mounted one (R-3.6.149, review
+   * question app-ui#3, assumed 2026-12-07). One value, so no action drifts to another vault.
+   */
+  readonly target: VaultSummary | null;
+  /** Every open vault: what the counts that call for attention (conflicts, agents, changes) and the pickers span. */
   readonly scope: VaultScope;
+  /**
+   * The vault chosen in the vault menu (R-3.6.149, assumed 2026-12-07): kept from place to place
+   * and on this device; null for "All vaults", and while one vault is open.
+   */
+  readonly chosen: VaultSummary | null;
+  /** What the built-in task views, the projects and views lists and the Notes tab show: the chosen vault, or every open vault. */
+  readonly shown: VaultScope;
+  /** Chooses a vault in the vault menu, or "All vaults" (null). */
+  readonly choose: (id: VaultId | null) => void;
   /** Changes whenever the core reports a change, or this app made one. */
   readonly revision: number;
   /** Each topic's own revision: it changes only with a change that touches the topic. */

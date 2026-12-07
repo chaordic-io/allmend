@@ -2,18 +2,20 @@
 // R-3.6.149 (docs/proposals/vault-menu.md): the vault menu at the sidebar's top, "Open recent",
 // "Open folder…" asking before a plain folder becomes a vault (Q2 (a), assumed 2026-12-03), Close,
 // Mod+Shift+O, the one field's commands and the macOS menu's "Open Recent".
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { CoreError } from "../core/errors";
-import type { RecentVault, VaultId, VaultSummary } from "../core/types";
+import type { Bookmark, NotePath, NoteSummary, ProcedureSummary, RecentVault, VaultId, VaultSummary } from "../core/types";
 import en from "../i18n/locales/en-US.json";
-import { createFakeCore, VAULT } from "../test/fakeCore";
+import { project } from "../test/demoData";
+import { createFakeCore, okResult, task, VAULT } from "../test/fakeCore";
 import { createFakePlatform, present, ready, renderApp } from "../test/render";
 import { settle } from "../test/settle";
 import { media } from "../test/setup";
-import { vaultInView } from "./VaultMenu";
-import { folderName as keyName } from "./useVaultState";
+import { rememberNote } from "./notes/recent";
+import { vaultToChoose } from "./VaultMenu";
+import { chosenVault, folderName as keyName, VAULT_CHOICE_KEY } from "./useVaultState";
 
 const say = (message: string, values: Record<string, string>) => Object.entries(values).reduce((text, [key, value]) => text.replace(`{${key}}`, value), message);
 const sidebar = () => present(document.getElementById("sidebar"));
@@ -28,10 +30,10 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-async function start(init: Parameters<typeof createFakeCore>[0] = {}, kind: "desktop" | "web" = "desktop") {
+async function start(init: Parameters<typeof createFakeCore>[0] = {}, kind: "desktop" | "web" = "desktop", hash = "#/today") {
   const core = createFakeCore({ vaults: [VAULT], ...init });
   const platform = createFakePlatform(kind);
-  window.location.hash = "#/today";
+  window.location.hash = hash;
   renderApp({ core, platform });
   await ready();
   await settle();
@@ -70,32 +72,162 @@ describe("R-3.6.149: the vault menu", () => {
     await waitFor(() => {
       expect(core.data.vaults.map((v) => v.name)).toEqual(["Personal", "Archive"]);
     });
-    // Two open: the button says "All vaults" (no vault in view), and Archive is no longer recent.
+    // Two open: the button says "All vaults", and Archive is no longer recent.
     await userEvent.click(await within(sidebar()).findByRole("button", { name: say(en["vaultMenu.button"], { name: en["search.allVaults"] }) }));
     expect(labels().filter((l) => l.startsWith("Archive/"))).toEqual([]);
-    expect(within(menu()).getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["Personal", "Archive"]);
-    expect(within(menu()).queryByRole("menuitem", { name: /^Close/ })).toBeNull();
+    // "All vaults" is one of the choices, and with it chosen each open vault can be closed
+    // (R-3.6.149, assumed 2026-12-07; docs/decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md).
+    expect(within(menu()).getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual([en["search.allVaults"], "Personal", "Archive"]);
+    expect(within(menu()).getAllByRole("menuitem", { name: /^Close/ }).map((i) => i.textContent)).toEqual([say(en["vaultMenu.close"], { name: "Personal" }), say(en["vaultMenu.close"], { name: "Archive" })]);
   });
 
-  it("shows an open vault's notes when it is chosen", async () => {
+  // The choice is the app's, not the Notes place's (owner, 2026-12-07; decision
+  // 2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and, replacing the
+  // `#/notes?vault=` route of review question app-ui#8 as what names the vault in view).
+  it("keeps the chosen vault in view from place to place, and shows only its tasks and projects", async () => {
+    await start({
+      vaults: [VAULT, TEAM],
+      tasks: { today: [task("Personal errand"), task("Team review", { vault: TEAM.id })], inbox: [task("Personal idea"), task("Team idea", { vault: TEAM.id })] },
+      projects: [project("website", "Website", "active"), { ...project("launch", "Launch", "active"), vault: TEAM.id }],
+    });
+    expect(await screen.findByText("Personal errand")).toBeInTheDocument();
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    expect(within(menu()).getByRole("menuitemradio", { name: en["search.allVaults"] })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Team" }));
+    // The place stays; its list shows the chosen vault's tasks only.
+    expect(window.location.hash).toBe("#/today");
+    await waitFor(() => {
+      expect(screen.queryByText("Personal errand")).toBeNull();
+    });
+    expect(screen.getByText("Team review")).toBeInTheDocument();
+    // The sidebar's projects are the chosen vault's.
+    expect(within(sidebar()).getByRole("link", { name: /Launch/ })).toBeInTheDocument();
+    expect(within(sidebar()).queryByRole("link", { name: /Website/ })).toBeNull();
+    // Another place (the task bar's Inbox) keeps the choice.
+    await userEvent.click(within(sidebar()).getByRole("link", { name: en["nav.inbox"] }));
+    expect(await screen.findByText("Team idea")).toBeInTheDocument();
+    expect(screen.queryByText("Personal idea")).toBeNull();
+    expect(menuButton("Team")).toBeInTheDocument();
+    await userEvent.click(menuButton("Team"));
+    expect(within(menu()).getByRole("menuitemradio", { name: "Team" })).toHaveAttribute("aria-checked", "true");
+    // Chosen, the vault is the one Close is offered for.
+    expect(within(menu()).getAllByRole("menuitem", { name: /^Close/ }).map((i) => i.textContent)).toEqual([say(en["vaultMenu.close"], { name: "Team" })]);
+    // "All vaults" brings every vault's tasks back (R-3.6.30).
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: en["search.allVaults"] }));
+    expect(await screen.findByText("Personal idea")).toBeInTheDocument();
+    expect(screen.getByText("Team idea")).toBeInTheDocument();
+    expect(window.localStorage.getItem(VAULT_CHOICE_KEY)).toBeNull();
+  });
+
+  it("captures into the chosen vault, and with All vaults into the first", async () => {
+    const { core, platform } = await start({ vaults: [VAULT, TEAM] });
+    const capture = async (text: string) => {
+      act(() => {
+        platform.fireQuickCapture();
+      });
+      const dialog = await screen.findByRole("dialog", { name: en["capture.title"] });
+      await userEvent.type(within(dialog).getByRole("combobox", { name: en["capture.label"] }), text);
+      await userEvent.click(within(dialog).getByRole("button", { name: en["capture.submit"] }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    };
+    await capture("Both");
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Team" }));
+    await capture("Team only");
+    expect(core.captured.map((c) => [c.vault, c.text])).toEqual([
+      [VAULT.id, "Both"],
+      [TEAM.id, "Team only"],
+    ]);
+  });
+
+  // Review question app-ui#3 (assumed 2026-12-07): every new thing goes to the chosen vault, so
+  // New project neither lands in another vault nor switches the choice to it.
+  it("makes a new project in the chosen vault, which stays chosen", async () => {
+    const { core } = await start({ vaults: [VAULT, TEAM] });
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Team" }));
+    await userEvent.click(within(sidebar()).getByRole("button", { name: en["project.new"] }));
+    await userEvent.type(within(screen.getByRole("dialog")).getByRole("textbox", { name: en["notes.name"] }), "Kitchen{Enter}");
+    await waitFor(() => {
+      expect(core.applied.at(-1)).toEqual({ vault: TEAM.id, ops: [{ kind: "create_project", name: "Kitchen", folder: "" }] });
+    });
+    await settle();
+    expect(menuButton("Team")).toBeInTheDocument();
+  });
+
+  // Owner, 2026-12-07: "On the notes view, it doesn't really obey the choice either, you can
+  // select, but both vaults are still visible."
+  it("shows only the chosen vault's notes tree in the Notes tab", async () => {
+    await start({ vaults: [VAULT, TEAM] });
+    await userEvent.click(within(sidebar()).getByRole("tab", { name: en["nav.notes"] }));
+    expect(await within(sidebar()).findByRole("heading", { name: "Personal" })).toBeInTheDocument();
+    expect(within(sidebar()).getByRole("heading", { name: "Team" })).toBeInTheDocument();
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Team" }));
+    await waitFor(() => {
+      expect(within(sidebar()).queryByRole("heading", { name: "Personal" })).toBeNull();
+    });
+    expect(within(sidebar()).getByRole("heading", { name: "Team" })).toBeInTheDocument();
+    await userEvent.click(menuButton("Team"));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: en["search.allVaults"] }));
+    expect(await within(sidebar()).findByRole("heading", { name: "Personal" })).toBeInTheDocument();
+  });
+
+  it("remembers the chosen vault on this device, across a restart", async () => {
     await start({ vaults: [VAULT, TEAM] });
     await userEvent.click(menuButton(en["search.allVaults"]));
     await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Team" }));
-    // The chosen vault comes into view: named on the route, so the button names it and its item
-    // is checked (R-3.6.149; review question app-ui#8, assumed 2026-12-03).
-    expect(window.location.hash).toBe("#/notes?vault=v-team");
-    await waitFor(() => {
-      expect(within(sidebar()).getByRole("tab", { name: en["nav.notes"] })).toHaveAttribute("aria-selected", "true");
-    });
-    await userEvent.click(menuButton("Team"));
-    expect(within(menu()).getByRole("menuitemradio", { name: "Team" })).toHaveAttribute("aria-checked", "true");
-    expect(within(menu()).getByRole("menuitem", { name: say(en["vaultMenu.close"], { name: "Team" }) })).toBeInTheDocument();
+    expect(window.localStorage.getItem(VAULT_CHOICE_KEY)).toBe(TEAM.id);
+    cleanup();
+    await start({ vaults: [VAULT, TEAM] }, "desktop", "#/inbox");
+    expect(menuButton("Team")).toBeInTheDocument();
   });
 
-  it("closes the vault in view, which then heads Open recent", async () => {
-    const { core } = await start({ vaults: [VAULT, TEAM] });
+  it("falls back to All vaults when the remembered vault is not open", async () => {
+    window.localStorage.setItem(VAULT_CHOICE_KEY, "v-gone");
+    await start({ vaults: [VAULT, TEAM] });
+    expect(menuButton(en["search.allVaults"])).toBeInTheDocument();
+    expect(window.localStorage.getItem(VAULT_CHOICE_KEY)).toBeNull();
+  });
+
+  it("makes an opened item's vault the chosen one, so the menu names what is shown", async () => {
+    window.localStorage.setItem(VAULT_CHOICE_KEY, VAULT.id);
+    await start({ vaults: [VAULT, TEAM] });
+    expect(menuButton("Personal")).toBeInTheDocument();
     window.location.hash = `#/notes/Inbox.md?vault=${TEAM.id}`;
-    await settle();
+    await waitFor(() => {
+      expect(menuButton("Team")).toBeInTheDocument();
+    });
+    // Choosing another vault while an item of this one is shown gives way to the Notes place.
+    await userEvent.click(menuButton("Team"));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Personal" }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes");
+    });
+    expect(menuButton("Personal")).toBeInTheDocument();
+  });
+
+  it("chooses a vault opened while one is chosen; with All vaults chosen, All vaults stays", async () => {
+    const { core } = await start({ vaults: [VAULT, TEAM], recent: [recent("Archive"), recent("Old")] });
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    await userEvent.click(within(menu()).getByRole("menuitem", { name: /^Archive/ }));
+    await waitFor(() => {
+      expect(core.data.vaults.map((v) => v.name)).toEqual(["Personal", "Team", "Archive"]);
+    });
+    expect(menuButton(en["search.allVaults"])).toBeInTheDocument();
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Team" }));
+    await userEvent.click(menuButton("Team"));
+    await userEvent.click(within(menu()).getByRole("menuitem", { name: /^Old/ }));
+    expect(await within(sidebar()).findByRole("button", { name: say(en["vaultMenu.button"], { name: "Old" }) })).toBeInTheDocument();
+  });
+
+  it("closes the chosen vault, which then heads Open recent; the remaining vault is in view", async () => {
+    const { core } = await start({ vaults: [VAULT, TEAM] });
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: "Team" }));
     await userEvent.click(menuButton("Team"));
     await userEvent.click(within(menu()).getByRole("menuitem", { name: say(en["vaultMenu.close"], { name: "Team" }) }));
     await waitFor(() => {
@@ -251,7 +383,8 @@ describe("R-3.6.149: the vault menu", () => {
     await waitFor(() => {
       expect(labels().filter((l) => l.startsWith("Archive/"))).toEqual([]);
     });
-    expect(within(menu()).getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["Personal", "Archive"]);
+    // "All vaults" is a choice of its own (R-3.6.149, assumed 2026-12-07).
+    expect(within(menu()).getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual([en["search.allVaults"], "Personal", "Archive"]);
   });
 
   it("says when a recent vault can't be reached after all", async () => {
@@ -271,6 +404,235 @@ describe("R-3.6.149: the vault menu", () => {
   });
 });
 
+describe("R-3.6.149: closing with All vaults chosen", () => {
+  it("closes any open vault, and All vaults stays chosen", async () => {
+    const ARCHIVE = { ...TEAM, id: "v-archive" as VaultId, name: "Archive" };
+    const { core } = await start({ vaults: [VAULT, TEAM, ARCHIVE] });
+    await userEvent.click(menuButton(en["search.allVaults"]));
+    await userEvent.click(within(menu()).getByRole("menuitem", { name: say(en["vaultMenu.close"], { name: "Team" }) }));
+    await waitFor(() => {
+      expect(core.data.vaults.map((v) => v.name)).toEqual(["Personal", "Archive"]);
+    });
+    expect(menuButton(en["search.allVaults"])).toBeInTheDocument();
+  });
+});
+
+// R-3.6.149 (assumed 2026-12-07; decision 2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and):
+// each place the chosen vault narrows, and what new things in them go to.
+describe("R-3.6.149: what the chosen vault narrows", () => {
+  const chooseTeam = () => {
+    window.localStorage.setItem(VAULT_CHOICE_KEY, TEAM.id);
+  };
+  const choose = async (from: string, to: string) => {
+    await userEvent.click(menuButton(from));
+    await userEvent.click(within(menu()).getByRole("menuitemradio", { name: to }));
+  };
+  const titled = (vault: VaultId, path: string, title: string): NoteSummary => ({ vault, path: path as NotePath, title });
+  const procedure = (vault: VaultId, title: string): ProcedureSummary => ({ vault, path: `procedures/${title}.md` as NotePath, title, project: null, inputs: [] });
+  const bookmark = (path: string, title: string): Bookmark => ({
+    line: 3,
+    link: { kind: "note", syntax: "wiki", target: title, heading: null },
+    text: null,
+    state: { kind: "note", path: path as NotePath, title, heading_found: null },
+  });
+  const linkNames = (region: HTMLElement) => within(region).getAllByRole("link").map((l) => l.textContent);
+
+  it("adds tasks from a template in the Inbox to the chosen vault's inbox, from its own templates", async () => {
+    chooseTeam();
+    const { core } = await start({ vaults: [VAULT, TEAM], templates: [titled(VAULT.id, "templates/Home.md", "Home chores"), titled(TEAM.id, "templates/Sprint.md", "Sprint start")] }, "desktop", "#/inbox");
+    await userEvent.click(await screen.findByRole("button", { name: en["print.listMenu"] }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["template.addTasks"] }));
+    await userEvent.click(await screen.findByRole("option", { name: /Sprint start/u }));
+    await waitFor(() => {
+      expect(core.applied.flatMap((a) => a.ops.filter((op) => op.kind === "add_tasks_from_template").map((op) => ({ vault: a.vault, op })))).toEqual([
+        { vault: TEAM.id, op: { kind: "add_tasks_from_template", template: "templates/Sprint.md", target: { kind: "inbox" } } },
+      ]);
+    });
+    await settle();
+  });
+
+  it("lists only the chosen vault's projects on the Projects page and its views on the Views page; All vaults brings both back", async () => {
+    chooseTeam();
+    await start(
+      {
+        vaults: [VAULT, TEAM],
+        projects: [project("website", "Website", "active"), { ...project("launch", "Launch", "active"), vault: TEAM.id }],
+        views: [titled(VAULT.id, "views/Errands.md", "Errands"), titled(TEAM.id, "views/Sprint.md", "Sprint board")],
+      },
+      "desktop",
+      "#/projects",
+    );
+    const main = () => present(document.querySelector("main"));
+    expect(await within(main()).findByRole("link", { name: /Launch/ })).toBeInTheDocument();
+    expect(within(main()).queryByRole("link", { name: /Website/ })).toBeNull();
+    window.location.hash = "#/views";
+    expect(await within(main()).findByRole("link", { name: "Sprint board" })).toBeInTheDocument();
+    expect(within(main()).queryByRole("link", { name: "Errands" })).toBeNull();
+    await choose("Team", en["search.allVaults"]);
+    expect(await within(main()).findByRole("link", { name: "Errands" })).toBeInTheDocument();
+    expect(within(main()).getByRole("link", { name: "Sprint board" })).toBeInTheDocument();
+    window.location.hash = "#/projects";
+    expect(await within(main()).findByRole("link", { name: /Website/ })).toBeInTheDocument();
+    expect(within(main()).getByRole("link", { name: /Launch/ })).toBeInTheDocument();
+  });
+
+  it("opens the chosen vault's Today's note", async () => {
+    chooseTeam();
+    const { core } = await start({ vaults: [VAULT, TEAM] }, "desktop", "#/notes");
+    core.result = () => okResult();
+    await userEvent.click(await screen.findByRole("button", { name: en["daily.title"] }));
+    await waitFor(() => {
+      expect(core.applied.filter((a) => a.ops.some((op) => op.kind === "open_daily_note")).map((a) => a.vault)).toEqual([TEAM.id]);
+    });
+  });
+
+  it("lists only the chosen vault's procedures, bookmarks and recent notes in the Notes tab", async () => {
+    chooseTeam();
+    rememberNote(VAULT.id, "Groceries.md");
+    rememberNote(TEAM.id, "Standup.md");
+    await start(
+      {
+        vaults: [VAULT, TEAM],
+        procedures: [procedure(VAULT.id, "Move house"), procedure(TEAM.id, "Onboarding")],
+        bookmarks: { [VAULT.id]: [bookmark("Garden.md", "Garden")], [TEAM.id]: [bookmark("Roadmap.md", "Roadmap")] },
+        noteList: [titled(VAULT.id, "Groceries.md", "Groceries"), titled(TEAM.id, "Standup.md", "Standup")],
+      },
+      "desktop",
+      "#/notes",
+    );
+    const procedures = await within(sidebar()).findByRole("region", { name: en["procedure.list"] });
+    expect(linkNames(procedures)).toEqual(["Onboarding"]);
+    const bookmarks = await within(sidebar()).findByRole("navigation", { name: en["bookmarks.title"] });
+    expect(linkNames(bookmarks)).toEqual(["Roadmap"]);
+    const recentList = await within(sidebar()).findByRole("list", { name: en["notes.recent"] });
+    await waitFor(() => {
+      expect(linkNames(recentList)).toEqual(["Standup"]);
+    });
+    await choose("Team", en["search.allVaults"]);
+    await waitFor(() => {
+      expect(linkNames(within(sidebar()).getByRole("navigation", { name: en["bookmarks.title"] }))).toEqual(["Garden", "Roadmap"]);
+    });
+    await waitFor(() => {
+      expect(linkNames(within(sidebar()).getByRole("list", { name: en["notes.recent"] }))).toEqual(["Standup", "Groceries"]);
+    });
+  });
+
+  // Review finding app-ui#3: the one field's Start procedure, New procedure and New note from
+  // template make their note in the chosen vault (decision 2026-12-07, amended), not the first.
+  describe("the one field's commands make their note in the chosen vault", () => {
+    const run = async (command: string) => {
+      chooseTeam();
+      const started = await start(
+        {
+          vaults: [VAULT, TEAM],
+          procedures: [procedure(VAULT.id, "Move house"), procedure(TEAM.id, "Onboarding")],
+          templates: [titled(VAULT.id, "templates/Home.md", "Home chores"), titled(TEAM.id, "templates/Sprint.md", "Sprint start")],
+        },
+        "desktop",
+        "#/inbox",
+      );
+      await userEvent.keyboard("{Control>}k{/Control}");
+      await userEvent.type(await screen.findByRole("combobox", { name: en["palette.title"] }), command);
+      await userEvent.click(await screen.findByRole("option", { name: command }));
+      return started;
+    };
+    const pick = async (title: string, name: string) => {
+      const picker = await screen.findByRole("dialog", { name: title });
+      const options = await within(picker).findAllByRole("option");
+      expect(options.map((o) => o.querySelector(".palette__hit-title")?.textContent)).toEqual([name]);
+      await userEvent.click(present(options[0]));
+    };
+    const madeIn = (core: Awaited<ReturnType<typeof start>>["core"], kind: string) => core.applied.filter((a) => a.ops.some((op) => op.kind === kind)).map((a) => a.vault);
+
+    it("Start procedure", async () => {
+      const { core } = await run(en["procedure.startCommand"]);
+      await pick(en["procedure.startCommand"], "Onboarding");
+      const dialog = await screen.findByRole("dialog", { name: say(en["procedure.startTitle"], { title: "Onboarding" }) });
+      await userEvent.click(within(dialog).getByRole("button", { name: en["procedure.startButton"] }));
+      await waitFor(() => {
+        expect(madeIn(core, "start_procedure")).toEqual([TEAM.id]);
+      });
+      await settle();
+    });
+
+    it("New procedure", async () => {
+      const { core } = await run(en["procedure.new"]);
+      await userEvent.type(await screen.findByRole("textbox", { name: en["notes.name"] }), "Hand-over{Enter}");
+      await waitFor(() => {
+        expect(madeIn(core, "mark_procedure")).toEqual([TEAM.id]);
+      });
+      expect(madeIn(core, "create_note")).toEqual([TEAM.id]);
+      await settle();
+    });
+
+    it("New note from template", async () => {
+      const { core } = await run(en["template.newNoteCommand"]);
+      await pick(en["template.newNoteCommand"], "Sprint start");
+      await userEvent.type(await screen.findByRole("textbox", { name: en["notes.name"] }), "Retro{Enter}");
+      await waitFor(() => {
+        expect(madeIn(core, "create_note")).toEqual([TEAM.id]);
+      });
+      await settle();
+    });
+  });
+
+  // Review finding app-ui#1: the Agents page's starter tasks make their project in the chosen vault.
+  it("adds the starter tasks' project to the chosen vault", async () => {
+    chooseTeam();
+    const { core } = await start({ vaults: [VAULT, TEAM] }, "desktop", "#/agents");
+    const offer = await screen.findByRole("region", { name: en["agentsPage.starter.title"] });
+    await userEvent.click(within(offer).getByRole("button", { name: en["agentsPage.starter.add"] }));
+    await waitFor(() => {
+      expect(core.applied.map((a) => a.vault)).toEqual([TEAM.id, TEAM.id]);
+    });
+    expect(core.applied[0]?.ops[0]?.kind).toBe("create_project");
+    await settle();
+  });
+
+  // Review finding app-ui#2: a view saved with the Vault field on All vaults has no vault of its
+  // own, so it goes to the chosen vault, where the Views page shows it.
+  it("saves a search over All vaults as a view in the chosen vault", async () => {
+    chooseTeam();
+    const { core } = await start({ vaults: [VAULT, TEAM] }, "desktop", "#/search");
+    const field = await screen.findByRole("combobox", { name: en["search.vault"] });
+    await userEvent.selectOptions(field, en["search.allVaults"]);
+    await userEvent.type(screen.getByRole("searchbox", { name: en["search.field"] }), "errand");
+    await userEvent.click(screen.getByRole("button", { name: en["search.saveView"] }));
+    const dialog = await screen.findByRole("dialog", { name: en["search.saveViewTitle"] });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: en["notes.name"] }), "Errands");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.save"] }));
+    await waitFor(() => {
+      expect(core.applied.at(-1)).toEqual({ vault: TEAM.id, ops: [{ kind: "create_view", name: "Errands", query: "errand" }] });
+    });
+    await settle();
+  });
+
+  it("starts the search page's Vault field at the chosen vault", async () => {
+    chooseTeam();
+    await start({ vaults: [VAULT, TEAM] }, "desktop", "#/search");
+    expect(await screen.findByRole("combobox", { name: en["search.vault"] })).toHaveValue(TEAM.id);
+  });
+
+  // Regression: choosing the vault of the note shown closed it for the Notes place.
+  it("keeps a note open when its own vault is chosen", async () => {
+    await start({ vaults: [VAULT, TEAM] }, "desktop", `#/notes/Inbox.md?vault=${TEAM.id}`);
+    await choose(en["search.allVaults"], "Team");
+    await settle();
+    expect(window.location.hash).toBe(`#/notes/Inbox.md?vault=${TEAM.id}`);
+    expect(menuButton("Team")).toBeInTheDocument();
+  });
+
+  // Regression: a vault opened again with Try again stayed out of view while another was chosen.
+  it("chooses a vault opened again with Try again while one is chosen", async () => {
+    const USB = "/media/usb/Archive";
+    chooseTeam();
+    await start({ vaults: [VAULT, TEAM], unavailable: [USB] }, "desktop", "#/settings");
+    expect(menuButton("Team")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: en["settings.retryVault"] }));
+    expect(await within(sidebar()).findByRole("button", { name: say(en["vaultMenu.button"], { name: "Archive" }) })).toBeInTheDocument();
+  });
+});
+
 describe("R-3.6.149: names", () => {
   it("names a picked folder by its last folder, or the web's picked folder by its own name", () => {
     expect(keyName("/home/me/Plain")).toBe("Plain");
@@ -280,11 +642,29 @@ describe("R-3.6.149: names", () => {
     expect(keyName("folder:Notes#1")).toBe("Notes");
   });
 
-  it("knows the vault in view: the only one, or the one the route names", () => {
+  it("knows the chosen vault: one of several open, else none", () => {
+    expect(chosenVault(TEAM.id, [VAULT, TEAM])).toBe(TEAM);
+    expect(chosenVault(TEAM.id, [TEAM])).toBeNull();
+    expect(chosenVault("gone", [VAULT, TEAM])).toBeNull();
+    expect(chosenVault(null, [VAULT, TEAM])).toBeNull();
+    expect(chosenVault(TEAM.id, null)).toBeNull();
+  });
+
+  it("knows which vault a route makes the chosen one", () => {
     const both = [VAULT, TEAM];
-    expect(vaultInView({ section: "today" }, [VAULT])).toBe(VAULT);
-    expect(vaultInView({ section: "today" }, both)).toBeUndefined();
-    expect(vaultInView({ section: "notes", vault: TEAM.id }, both)).toBe(TEAM);
-    expect(vaultInView({ section: "projects", vault: "gone" }, both)).toBeUndefined();
+    // Places never change the choice.
+    expect(vaultToChoose({ section: "today" }, both, TEAM)).toBeUndefined();
+    expect(vaultToChoose({ section: "projects" }, both, TEAM)).toBeUndefined();
+    // An item of another vault does, its vault named or the first one's.
+    expect(vaultToChoose({ section: "notes", path: "Inbox.md", vault: TEAM.id }, both, VAULT)).toBe(TEAM.id);
+    expect(vaultToChoose({ section: "projects", key: "Launch" }, both, TEAM)).toBe(VAULT.id);
+    expect(vaultToChoose({ section: "views", path: "views/Mine.md", vault: TEAM.id }, both, VAULT)).toBe(TEAM.id);
+    // Not with All vaults chosen, the item's own vault, one vault open or a vault not open.
+    expect(vaultToChoose({ section: "notes", path: "Inbox.md", vault: TEAM.id }, both, null)).toBeUndefined();
+    expect(vaultToChoose({ section: "notes", path: "Inbox.md", vault: TEAM.id }, both, TEAM)).toBeUndefined();
+    expect(vaultToChoose({ section: "notes", path: "Inbox.md" }, [VAULT], null)).toBeUndefined();
+    expect(vaultToChoose({ section: "notes", path: "Inbox.md", vault: "gone" }, both, VAULT)).toBeUndefined();
+    // The Notes place naming a vault (an older link, review question app-ui#8) chooses it.
+    expect(vaultToChoose({ section: "notes", vault: TEAM.id }, both, null)).toBe(TEAM.id);
   });
 });

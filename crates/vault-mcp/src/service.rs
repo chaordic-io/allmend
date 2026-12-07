@@ -596,8 +596,9 @@ impl VaultService {
     /// A [`ToolError`] with a stable code: `invalid_input`, `invalid_query`, `not_found`,
     /// `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`;
     /// for claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30);
-    /// `not_permitted` (an agent's undo or restore of another actor's change, R-3.10.42) and
-    /// `unavailable` (a version whose text history no longer has, R-3.10.41).
+    /// `not_permitted` (an agent's undo or restore of another actor's change, R-3.10.42, or an
+    /// edit or deletion of another author's comment, R-3.3.123) and `unavailable` (a version
+    /// whose text history no longer has, R-3.10.41).
     pub fn call(
         &self,
         name: &str,

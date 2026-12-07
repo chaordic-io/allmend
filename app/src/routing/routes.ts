@@ -24,8 +24,8 @@ const isInsightsTab = (tab: string): tab is InsightsTab => (INSIGHTS_TABS as rea
  * A route to something inside a vault carries the vault (`?vault=<id>`) when it was opened from a
  * list that spans vaults, so a note of the second open vault never opens in the first one. Without
  * it, the route means the vault new things go to (the first open one). The bare Notes place is the
- * exception: there `vault` names the vault in view, and without it no vault is in view ("All vaults"
- * when several are open, R-3.6.149).
+ * exception: there `vault` chooses that vault in the vault menu (an older link; the choice itself
+ * is the app's, not the route's, R-3.6.149).
  */
 export type Route =
   | { readonly section: "inbox" | "today" | "upcoming" | "agents" | "conflicts" | "settings" | "deleted" }
@@ -40,8 +40,8 @@ export type Route =
   | { readonly section: "views"; readonly path?: string; readonly vault?: string }
   /**
    * A note, optionally scrolled to a 1-based line (task `o`, 06); a PDF, optionally at a 1-based page
-   * (R-3.6.63, R-3.2.48). Without a path, the Notes place itself, and `vault` names the vault in view:
-   * the vault menu's choice, which names its button and decides which vault is checked (R-3.6.149).
+   * (R-3.6.63, R-3.2.48). Without a path, the Notes place itself; a `vault` there chooses that
+   * vault in the vault menu (R-3.6.149).
    */
   | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly page?: number; readonly vault?: string }
   | { readonly section: "projects"; readonly key?: string; readonly tab?: ProjectTab; readonly vault?: string };
@@ -145,7 +145,7 @@ export function parseHash(hash: string): Route | null {
       if (rest.length === 0) return vault === undefined ? { section: head } : null;
       return tail === "" ? null : { section: head, path: tail, ...inVault };
     case "notes": {
-      // The Notes place may name the vault in view (the vault menu's choice, R-3.6.149).
+      // The Notes place may name a vault to choose (R-3.6.149).
       if (rest.length === 0) return others === 0 ? { section: head, ...inVault } : null;
       if (tail === "") return null;
       const line = params.get("line");

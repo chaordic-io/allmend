@@ -66,6 +66,9 @@ SPEC R-3.6.149, with Q1–Q3 marked `(assumed 2026-12-03, not confirmed)`.
   (`?vault=`), else "All vaults"; Close is offered only for a vault in view.
 - Choosing an open vault goes to the Notes place and focuses that vault's tree's first row: the
   routes carry a vault only with a note's path, so "its notes" is the tree.
+- Both conventions above were replaced on 2026-12-07 by
+  2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md: the chosen vault is
+  the app's, kept from place to place, and Close is offered for each open vault with "All vaults".
 - A debug build's folder dialog answers with `ALLMEND_TEST_PICKED_FOLDER` (empty: cancelled), for
   the end-to-end journeys, which can't drive the system's dialog; release builds have no such
   answer.

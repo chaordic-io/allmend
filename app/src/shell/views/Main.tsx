@@ -240,19 +240,21 @@ export function Main({ route }: { readonly route: Route }) {
   const t = useT();
   const headingId = usePane().headingId;
   const core = useCore();
-  const { scope, vault } = useAppState();
+  // The vault chosen in the vault menu, or every open vault (R-3.6.149, assumed 2026-12-07).
+  const { shown, target } = useAppState();
   const inVault = useInVault();
   const groupOf = useVaultGroup();
-  // "Add tasks from template…" in the Inbox's "…" (R-3.6.104): to the inbox of the vault new tasks go to.
-  const inboxTemplate = useAddTasksFromTemplate(route.section === "inbox" ? (vault?.id ?? null) : null, { kind: "inbox" });
+  // "Add tasks from template…" in the Inbox's "…" (R-3.6.104): to the inbox of the vault new tasks go
+  // to, the chosen one while one is (R-3.6.149), else the first.
+  const inboxTemplate = useAddTasksFromTemplate(route.section === "inbox" ? (target?.id ?? null) : null, { kind: "inbox" });
   // Each row names its open tasks, which a tick in any of the project's notes changes.
   const projectsRev = useRevision("projects", "notes");
-  const projects = useLoad(() => (route.section === "projects" ? core.listProjects(scope) : Promise.resolve([])), [core, scope, projectsRev, route.section]);
+  const projects = useLoad(() => (route.section === "projects" ? core.listProjects(shown) : Promise.resolve([])), [core, shown, projectsRev, route.section]);
   // R-3.6.60: the Projects page's own filter, and each project's status menu.
   const [projectFilter, setProjectFilter] = useProjectFilter();
   const projectMenu = useProjectMenu();
   const viewsRev = useRevision("notes", "files");
-  const views = useLoad(() => (route.section === "views" ? core.listViews(scope) : Promise.resolve([])), [core, scope, viewsRev, route.section]);
+  const views = useLoad(() => (route.section === "views" ? core.listViews(shown) : Promise.resolve([])), [core, shown, viewsRev, route.section]);
   const heading = <SectionHeading route={route} />;
   switch (route.section) {
     case "inbox":
@@ -263,6 +265,7 @@ export function Main({ route }: { readonly route: Route }) {
           {heading}
           <TaskQueryView
             query={{ kind: "builtin", view: route.section }}
+            scope={shown}
             label={t(TITLES[route.section])}
             listKey={route.section}
             reschedule={route.section === "upcoming"}

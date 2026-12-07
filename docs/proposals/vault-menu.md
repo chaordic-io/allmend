@@ -126,5 +126,7 @@ Built in step 12g (2026-12-03), SPEC R-3.6.149, decision
   changes.
 - The one field's "Open recent vault: <name>" and "Clear recent vaults".
 - Conventions: with several vaults open the button names the vault the route names, else "All
-  vaults", and Close is offered only for a vault in view; a debug build's folder dialog answers
+  vaults", and Close is offered only for a vault in view (replaced 2026-12-07: the chosen vault is
+  the app's, "All vaults" is a choice of its own, and with it chosen each open vault can be
+  closed; decision 2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and); a debug build's folder dialog answers
   with `ALLMEND_TEST_PICKED_FOLDER` for the e2e journeys.

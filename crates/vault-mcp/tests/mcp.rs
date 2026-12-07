@@ -1550,6 +1550,64 @@ fn r_3_3_123_an_agent_comments_as_it_goes_and_edits_only_its_own() {
 }
 
 #[test]
+fn r_3_3_123_every_comment_refusal_writes_nothing() {
+    // R-3.3.123 (review finding vault-mcp#1): each refusal of `edit_comment` and
+    // `delete_comment` over MCP, with its code and `data`, and the file unchanged after each.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let inbox = "# Inbox\n- [ ] Draft the shortlist @id(t-6a1a)\n  Log:\n    - Read the brief\n\n  Comments:\n    - 2026-12-06 14:02 agent:claude: Found 5 venues\n";
+    std::fs::write(dir.join("Inbox.md"), inbox).unwrap();
+    let service = service_in(dir);
+    let claude = Actor::Agent("claude".into());
+    let refused = |name: &str, args: Value, actor: &Actor| {
+        let e = service.call(name, args, actor, false).unwrap_err();
+        assert_eq!(read(dir, "Inbox.md"), inbox, "{name}: {e:?}");
+        e
+    };
+    // Another author's: `index` and `author` in `data`; a work log entry's author is null.
+    let other = Actor::Agent("other".into());
+    let e = refused(
+        "delete_comment",
+        json!({"id": "t-6a1a", "index": 1}),
+        &other,
+    );
+    assert_eq!(e.code, "not_permitted");
+    assert_eq!(
+        e.data.unwrap(),
+        json!({"index": 1, "author": "agent:claude"})
+    );
+    let e = refused(
+        "edit_comment",
+        json!({"id": "t-6a1a", "index": 0, "text": "x"}),
+        &claude,
+    );
+    assert_eq!(e.code, "not_permitted");
+    assert_eq!(e.data.unwrap(), json!({"index": 0, "author": null}));
+    // Its own, changed since it was read: a deletion with `expected` is a conflict too.
+    let e = refused(
+        "delete_comment",
+        json!({"id": "t-6a1a", "index": 1, "expected": "something else"}),
+        &claude,
+    );
+    assert_eq!(e.code, "conflict");
+    // No comment at the index: not found for an edit as for a deletion.
+    let e = refused(
+        "edit_comment",
+        json!({"id": "t-6a1a", "index": 7, "text": "x"}),
+        &claude,
+    );
+    assert_eq!(e.code, "not_found");
+    // A blank text for its own comment: invalid, not a deletion.
+    let e = refused(
+        "edit_comment",
+        json!({"id": "t-6a1a", "index": 1, "text": " "}),
+        &claude,
+    );
+    assert_eq!(e.code, "invalid_input");
+}
+
+#[test]
 fn r_3_3_80_complete_task_with_an_outcome_on_a_done_task_writes_only_the_outcome() {
     // R-3.3.80, R-3.1.71: a task already done gets only the Outcome: its line, `@done` stamp
     // included, stays byte for byte, and a recurring one gets no next instance.

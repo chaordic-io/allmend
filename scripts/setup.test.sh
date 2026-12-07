@@ -67,6 +67,16 @@ if [ "$(uname -s)" = Linux ]; then
   (unset CI; ALLMEND_AUTO_SETUP=1 OS_RELEASE="$dir/os-release-auto" PATH="$dir/bin" sh "$setup" --ensure </dev/null >/dev/null 2>&1) &&
     fail "--ensure with ALLMEND_AUTO_SETUP=1 passed although the stub sudo failed"
   grep -q "^apt-get" "$dir/sudo.log" 2>/dev/null || fail "--ensure with ALLMEND_AUTO_SETUP=1 did not start the install"
+  # It installs only what building needs; make setup (no argument) adds the tests' packages
+  # (owner, 2026-12-07: `make bundles` installed Xvfb and xauth). A stub sudo that succeeds lets
+  # the system-package step run to its install line; the steps after it fail on the stubs.
+  printf '#!/bin/sh\necho "$*" >> "%s"\nexit 0\n' "$dir/sudo-ok.log" > "$dir/bin/sudo"
+  (unset CI; ALLMEND_AUTO_SETUP=1 OS_RELEASE="$dir/os-release-auto" PATH="$dir/bin" sh "$setup" --ensure </dev/null >/dev/null 2>&1) || true
+  grep -q "^apt-get install -y libwebkit2gtk-4.1-dev" "$dir/sudo-ok.log" || fail "--ensure did not install the build packages: $(cat "$dir/sudo-ok.log")"
+  grep -q "xvfb" "$dir/sudo-ok.log" && fail "--ensure installed the tests' packages: $(cat "$dir/sudo-ok.log")"
+  rm "$dir/sudo-ok.log"
+  (unset CI; OS_RELEASE="$dir/os-release-auto" PATH="$dir/bin" sh "$setup" </dev/null >/dev/null 2>&1) || true
+  grep -q "^apt-get install -y .* xvfb " "$dir/sudo-ok.log" || fail "make setup did not install Xvfb: $(cat "$dir/sudo-ok.log")"
   rm "$dir/bin/sudo"
 fi
 
@@ -98,7 +108,7 @@ echo "$out" | grep -q "Unknown Linux distribution" && fail "--ensure on Windows 
 if [ "$(uname -s)" = Linux ] && command -v script >/dev/null 2>&1; then
   out=$(printf 'n\n' | script -qec "env -u CI -u ALLMEND_AUTO_SETUP PATH='$dir/bin' sh '$setup' --ensure" /dev/null 2>&1) &&
     fail "--ensure answered no passed"
-  echo "$out" | grep -q "Install now (make setup; system packages need sudo)? \[Y/n\]" ||
+  echo "$out" | grep -q "Install what building needs now (system packages need sudo)? \[Y/n\]" ||
     fail "--ensure in a terminal does not ask: $out"
   echo "$out" | grep -q "==> Pinned tools" && fail "--ensure installed after no: $out"
 fi

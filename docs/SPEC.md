@@ -2233,7 +2233,10 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `comments`, each `{at, author, text, line, last_line}`. The CLI's `allmend comment <id> <text…>`
   adds one (as `cli`, or the agent with `--as`), `--edit <n> <text…>` and `--delete <n>` take the
   caller's own comment number n, from 1 as `allmend show` numbers them (`comment 1 (2026-12-06 14:02,
-  agent:claude): …`, further lines indented under it), exit 1 for another's and 4 for a changed one; it
+  agent:claude): …`, further lines indented under it), exit 1 for another's; with `--expected <text>`
+  (the comment as read) a comment number that no longer has that text (changed, or renumbered by a
+  deletion) writes nothing and exits 4 (review question vault-cli#1, recommended answer, assumed 2026-12-07,
+  not confirmed); without it the number alone is used; it
   prints `Comments of <id> saved`, or `unchanged` (assumed 2026-12-06, not confirmed).
 - **R-3.3.81** Overwrite detection (docs/proposals/agent-collaboration.md "Direct edits to the
   markdown files", step 5; docs/decisions/2026-11-29-overwrite-detection-compares-line-multisets-of-versions-hist.md).
@@ -3231,8 +3234,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   parses decides the grouping and the sort for every row, whether or not it has matching tasks: the
   headings don't come and go with the data (`merge::task_results`, docs/decisions/2026-11-27-all-vaults-lists-merge-by-the-first-vault-s-view-and-keep-ot.md).
   A view note (a note under `views/` opened from the sidebar) runs over the vault it is stored in,
-  as a project page runs over its route's vault; "All vaults" spans the built-in Inbox, Today and
-  Upcoming (docs/decisions/2026-11-27-a-view-note-runs-over-the-vault-it-is-stored-in.md).
+  as a project page runs over its route's vault; the built-in Inbox, Today and Upcoming span "All
+  vaults" until the user chooses one vault in the vault menu, which they then show alone
+  (R-3.6.149, assumed 2026-12-07, not confirmed)
+  (docs/decisions/2026-11-27-a-view-note-runs-over-the-vault-it-is-stored-in.md).
 - **R-3.6.31** In a list over several vaults, a vault whose query doesn't parse (a broken
   `views/Today.md`) is named above the other vaults' tasks with its error, in the words of R-3.6.26
   ("In Team, this query doesn't work: …"); the other vaults' tasks are listed as usual. Only when no
@@ -4385,16 +4390,39 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   docs/decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md): the
   vault's name at the sidebar's top (R-3.6.1) is a menu button (the WAI-ARIA menu button pattern,
   as the projects filter's; Mod+Shift+O opens it, on a phone with the drawer). It reads the vault's
-  name, or with several open the vault the shown place names, else "All vaults". Its menu, in
-  order: **the open vaults** (the one in view checked; choosing one shows its notes tree, its first
-  row focused, and makes it the vault in view: the Notes place names it, `#/notes?vault=<id>`, so the
-  button names it, its item is checked and Close is offered for it (review question app-ui#8;
-  assumed 2026-12-03, not confirmed)); **Open recent** (desktop): the vaults closed on this device, newest first, each by
+  name, or with several open the chosen vault's, else "All vaults". Its menu, in
+  order: **the open vaults**, with several open after **All vaults** (the choice checked; with one
+  open, that one, and choosing it shows its notes tree, its first row focused); **Open recent** (desktop): the vaults closed on this device, newest first, each by
   name with its folder below, one whose `.allmend/` can't be seen dimmed with "Can't be reached:
   <path>" and never opened, then **Clear recent**; **Open folder…** (where a folder can be picked)
   and, on the web while no vault is in the browser's storage, "Keep a vault in this browser"; and
-  **Close “<name>”** for the vault in view. Choosing a vault adds it to the open vaults, and every
-  list spans it (Q1 (a), assumed 2026-12-03, not confirmed). A picked folder in no vault becomes
+  **Close “<name>”** for the vault in view, or with "All vaults" chosen one for each open vault
+  (closing as R-3.6.33 says: no file is touched, text an editor holds is saved first, the vault
+  heads Open recent). Opening a vault adds it to the open vaults, and every
+  list spans it (Q1 (a), assumed 2026-12-03, not confirmed).
+  **The chosen vault** (owner, 2026-12-07; assumed 2026-12-07, not confirmed;
+  docs/decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md): with
+  several vaults open, the choice of one vault or "All vaults" is the app's, not a place's: it
+  holds in every place until the user chooses again, and is kept per device (`vault-choice` in the
+  webview's storage, never in a vault), so it comes back after a restart. While one vault is
+  chosen, the built-in Inbox, Today and Upcoming, the Projects page and the sidebar's projects, the
+  Views page, and the Notes tab (Today's note, Bookmarks, Recent, Procedures and the notes tree)
+  show that vault only, new tasks in those lists go to it, and the search page's Vault field
+  starts at it; "All vaults" shows every open vault, as R-3.6.30 and R-3.6.31 say. The Changes
+  feed, Agents, Conflicts, Insights and the sidebar's counts keep spanning every open vault: they
+  call for attention wherever it is needed. New things go to the chosen vault, and with "All
+  vaults" to the first open one: quick capture, New project, Start procedure and New procedure,
+  New note from template, today's note and the Inbox's "Add tasks from template…", so nothing made
+  lands in another vault than the one in view or switches the choice (review question app-ui#3,
+  recommended answer, assumed 2026-12-07, not confirmed). Choosing a vault keeps the place shown, unless it shows an item (a note, a
+  file, a view note, a project page) of another vault, which gives way to the Notes place with the
+  chosen vault's tree. Opening an item of another open vault than the chosen one (a link, a search
+  hit, another tab) makes its vault the chosen one, so the menu never contradicts what is shown;
+  with "All vaults" chosen the choice stays. The Notes place naming a vault (`#/notes?vault=<id>`,
+  review question app-ui#8) chooses it. A chosen vault that is no longer open (closed, or not
+  reachable at start) gives way to "All vaults" (with one vault left, that one); a vault opened
+  while one is chosen becomes the chosen one, and with "All vaults" chosen, "All vaults" stays.
+  With one vault open nothing changes. A picked folder in no vault becomes
   one only once the user answers "Make “<folder>” a vault?" ("Allmend adds a .allmend folder,
   AGENTS.md, Inbox.md and three views in a views folder. Files already in the folder stay as they
   are.", Cancel or "Make it a vault"), wherever it was picked: this menu, the one field, Settings

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// R-3.6.149 (docs/proposals/vault-menu.md §3): the vault menu through the real shell: a closed vault
+// R-3.6.149 (docs/proposals/vault-menu.md §3): the vault menu through the real shell: the chosen
+// vault held from place to place, a closed vault
 // reopens from Open recent, Open folder asks before a plain folder becomes a vault, and a recent
 // vault that can't be reached is shown so and never made a vault again. Desktop only: the web
 // keeps no recent vaults (R-3.6.29), and its picker can't be answered without a person.
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import type { AppDriver } from "./app";
+import { showNotes, type AppDriver } from "./app";
 import { expect, test } from "./fixtures";
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -97,4 +98,64 @@ test("R-3.6.149: a recent vault that can't be reached is shown so and never made
   await app.waitFor(entry);
   expect(await app.exists({ role: "button", name: "Open a vault" })).toBe(true);
   expect(existsSync(join(root, ".allmend"))).toBe(false);
+});
+
+/** Whether the main area shows this text now. */
+const shows = (app: AppDriver, text: string) => app.evaluate<boolean>(`var main = document.querySelector("main"); return main !== null && main.innerText.indexOf(${JSON.stringify(text)}) >= 0;`);
+
+// Owner, 2026-12-07: the vault chosen in the menu was lost on going to the task bar, both vaults'
+// notes stayed in the Notes tab, and a vault could not be closed from "All vaults"
+// (docs/decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md).
+test("R-3.6.149: the chosen vault holds in every place, narrows the notes tree, and closes", async ({ launch }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop only: the journey answers the shell's folder dialog to open a second vault");
+  const second = mkdtempSync(join(tmpdir(), "vault-e2e-second-"));
+  writeFileSync(join(second, "Inbox.md"), "# Inbox\n\n- [ ] Errand from the second vault\n");
+  const name = basename(second);
+  try {
+    const { app } = await launch({ pickedFolder: second });
+    await app.waitFor({ role: "heading", name: "Today" });
+    await openMenu(app);
+    await app.click({ role: "menuitem", name: "Open folder…" });
+    await app.click({ role: "button", name: "Make it a vault", within: { role: "dialog", name: `Make “${name}” a vault?` } });
+    await app.waitFor({ role: "button", name: "Vault: All vaults" }, 15_000);
+    // All vaults: the Inbox lists both vaults' tasks (R-3.6.30).
+    await app.click({ role: "link", name: "Inbox" });
+    await app.waitForText("Errand from the second vault", 15_000);
+    await app.waitForText("Buy a birthday present for Mia");
+    // Chosen, the second vault is the only one the Inbox shows, and it stays chosen in Today and
+    // back in the Inbox.
+    await openMenu(app);
+    await app.click({ role: "menuitemradio", name });
+    await app.waitFor({ role: "button", name: `Vault: ${name}` });
+    await expect.poll(() => shows(app, "Buy a birthday present for Mia"), { timeout: 15_000 }).toBe(false);
+    expect(await shows(app, "Errand from the second vault")).toBe(true);
+    await app.click({ role: "link", name: "Today" });
+    await app.waitFor({ role: "heading", name: "Today" });
+    await app.click({ role: "link", name: "Inbox" });
+    await app.waitForText("Errand from the second vault", 15_000);
+    expect(await shows(app, "Buy a birthday present for Mia")).toBe(false);
+    expect(await app.exists({ role: "button", name: `Vault: ${name}` })).toBe(true);
+    // The Notes tab shows the chosen vault's tree only.
+    await showNotes(app);
+    await app.waitFor({ role: "heading", name }, 15_000);
+    expect(await app.exists({ role: "treeitem", name: "Landing page" })).toBe(false);
+    // After the window reloads, the choice is still there.
+    await app.reload();
+    await app.waitFor({ role: "button", name: `Vault: ${name}` }, 20_000);
+    // "All vaults" brings the first vault's notes back, and offers Close for each open vault.
+    await openMenu(app);
+    await app.click({ role: "menuitemradio", name: "All vaults" });
+    await app.waitFor({ role: "button", name: "Vault: All vaults" });
+    await showNotes(app);
+    await app.waitFor({ role: "treeitem", name: "Landing page" }, 15_000);
+    await openMenu(app);
+    await app.click({ role: "menuitem", name: `Close “${name}”` });
+    // One vault left: the button names it; the closed one heads Open recent, its files untouched.
+    await expect.poll(() => app.exists({ role: "button", name: "Vault: All vaults" }), { timeout: 15_000 }).toBe(false);
+    await openMenu(app);
+    await app.waitFor(recentEntry(second));
+    expect(existsSync(join(second, "Inbox.md"))).toBe(true);
+  } finally {
+    rmSync(second, { recursive: true, force: true });
+  }
 });

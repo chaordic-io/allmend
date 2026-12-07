@@ -62,7 +62,7 @@ export function StarterTasks() {
   const core = useCore();
   const toast = useToast();
   const report = useReportError();
-  const { vault, bump } = useAppState();
+  const { target: vault, bump } = useAppState();
   const headingId = useId();
   const fieldId = useId();
   const errorId = useId();

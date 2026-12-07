@@ -4,16 +4,31 @@ import { useIntl } from "react-intl";
 import { useCore } from "../core/CoreProvider";
 import { saveKeptVault } from "./editor/unsaved";
 import { toCoreError, type CoreError } from "../core/errors";
-import type { NewVault, RecentVault, VaultScope, VaultSummary } from "../core/types";
+import type { NewVault, RecentVault, VaultId, VaultScope, VaultSummary } from "../core/types";
 import { BROWSER_VAULT } from "../core/webStorage";
+import { readDeviceSetting, removeDeviceSetting, writeDeviceSetting } from "../platform/deviceSettings";
 import { usePlatform } from "../platform/PlatformProvider";
-import { topicsOf, TOPICS, type AppState, type MakeVault, type Topic, type VaultChange } from "./AppState";
+import { ALL_VAULTS, topicsOf, TOPICS, type AppState, type MakeVault, type Topic, type VaultChange } from "./AppState";
 import { useReportError } from "./CoreErrorMessage";
 import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
 import { useToast } from "./Toast";
 
-const ALL_VAULTS: VaultScope = { kind: "all" };
+/**
+ * The vault chosen in the vault menu, kept on this device (R-3.6.149;
+ * docs/decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md): none
+ * kept means "All vaults".
+ */
+export const VAULT_CHOICE_KEY = "vault-choice";
+
+/**
+ * The chosen vault (R-3.6.149, assumed 2026-12-07): the one chosen while it is one of several
+ * open; else none ("All vaults"; with one open, that one is all there is).
+ */
+export function chosenVault(choice: string | null, vaults: readonly VaultSummary[] | null): VaultSummary | null {
+  if (choice === null || vaults === null || vaults.length < 2) return null;
+  return vaults.find((v) => v.id === choice) ?? null;
+}
 
 /**
  * The name a picked folder goes by in the question before it becomes a vault (R-3.6.149): a
@@ -44,6 +59,35 @@ export function useVaultState(): AppState {
   const [recent, setRecent] = useState<readonly RecentVault[]>([]);
   // A picked plain folder the user is asked about before it becomes a vault (R-3.6.149).
   const [asking, setAsking] = useState<string | null>(null);
+  // The vault menu's choice (R-3.6.149, assumed 2026-12-07): it stays from place to place and
+  // across restarts, until the user chooses again or the vault closes.
+  const [choice, setChoice] = useState<string | null>(() => readDeviceSetting(VAULT_CHOICE_KEY));
+  const choose = useCallback((id: VaultId | null) => {
+    setChoice(id);
+  }, []);
+  useEffect(() => {
+    if (choice === null) removeDeviceSetting(VAULT_CHOICE_KEY);
+    else writeDeviceSetting(VAULT_CHOICE_KEY, choice);
+  }, [choice]);
+  const chosen = chosenVault(choice, vaults);
+  // Read by the openers below without making them new callbacks with every choice.
+  const chosenNow = useRef(chosen);
+  useEffect(() => {
+    chosenNow.current = chosen;
+  }, [chosen]);
+  // A chosen vault that is no longer open (closed, or not reachable at start) falls back to "All
+  // vaults", once the open vaults are known (adjusted while rendering, so no frame shows it chosen).
+  if (vaults !== null && choice !== null && !vaults.some((v) => v.id === choice)) setChoice(null);
+  /**
+   * A vault opened: while one of several is chosen, the new one is (it comes into view); else
+   * "All vaults", and every list spans it (Q1 (a)).
+   */
+  const follow = useCallback(
+    (vault: VaultSummary) => {
+      choose(chosenNow.current === null ? null : vault.id);
+    },
+    [choose],
+  );
   const [vaultError, setError] = useState<CoreError | null>(null);
   // The app-wide revision and each topic's own (R-3.6.154): a change names what it touched, and
   // only the loads that read that load again.
@@ -136,6 +180,7 @@ export function useVaultState(): AppState {
         const vault = await core.openVault(key, created);
         setError(null);
         setVaults((list) => [...(list ?? []).filter((v) => v.id !== vault.id), vault]);
+        follow(vault);
         // An unavailable remembered folder that opened this way is no longer unavailable in the
         // core (R-3.6.33): the list is read again, or the folder at least leaves it here.
         const opened = vault.location.kind === "folder" ? vault.location.path : null;
@@ -149,7 +194,7 @@ export function useVaultState(): AppState {
         if (mounted.current) report(error);
       }
     },
-    [core, report, created, setVaults, loadRecent],
+    [core, report, created, setVaults, loadRecent, follow],
   );
   const openWith = useCallback(
     async (folder: () => Promise<string | null>) => {
@@ -198,8 +243,9 @@ export function useVaultState(): AppState {
     (vault: VaultSummary) => {
       setError(null);
       setVaults((list) => [...(list ?? []).filter((v) => v.id !== vault.id), vault]);
+      follow(vault);
     },
-    [setVaults],
+    [setVaults, follow],
   );
   const openRecent = useCallback(
     async (folder: string) => {
@@ -257,6 +303,8 @@ export function useVaultState(): AppState {
         setError(null);
         setUnavailable((list) => list.filter((f) => f !== folder));
         setVaults((list) => [...(list ?? []).filter((v) => v.id !== vault.id), vault]);
+        // Opened again, it comes into view as any vault opened does (R-3.6.149).
+        follow(vault);
       } catch (raw: unknown) {
         const error = toCoreError(raw);
         // Still out of reach: expected, said in words; it stays listed to try again.
@@ -264,7 +312,7 @@ export function useVaultState(): AppState {
         else setError(error);
       }
     },
-    [core, t, toast, setVaults],
+    [core, t, toast, setVaults, follow],
   );
   const forgetVault = useCallback(
     async (folder: string) => {
@@ -278,8 +326,9 @@ export function useVaultState(): AppState {
     [core],
   );
 
+  const shown = useMemo((): VaultScope => (chosen === null ? ALL_VAULTS : { kind: "vault", vault: chosen.id }), [chosen]);
   return useMemo(
-    () => ({ vaults, vault: vaults?.[0] ?? null, scope: ALL_VAULTS, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault }),
-    [vaults, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault],
+    () => ({ vaults, vault: vaults?.[0] ?? null, target: chosen ?? vaults?.[0] ?? null, scope: ALL_VAULTS, chosen, shown, choose, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault }),
+    [vaults, chosen, shown, choose, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault],
   );
 }

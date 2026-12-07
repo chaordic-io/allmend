@@ -212,6 +212,29 @@ fn r_3_1_89_adding_appends_a_bullet_or_makes_the_list() {
 }
 
 #[test]
+fn r_3_1_89_the_blank_line_under_a_bullet_is_kept_when_the_note_has_no_final_newline() {
+    // R-3.1.89: the bullet above is the note's last line, without a terminator (as Obsidian often
+    // saves): the terminator is not the blank line that keeps `Comments:` out of the bullet.
+    // Before, only the terminator was written and the list joined the bullet in other editors.
+    for list in ["  Context:\n    - [[A]]", "  Log:\n    - did a thing"] {
+        let out = add(&format!("- [ ] Q\n{list}"), 0, "app", "x");
+        assert_eq!(
+            out,
+            format!("- [ ] Q\n{list}\n\n  Comments:\n    - 2026-12-06 14:02 app: x\n")
+        );
+        assert_eq!(
+            texts(&out, 0).last().unwrap(),
+            &said(Some(AT), Some("app"), "x")
+        );
+    }
+    // A CRLF note the same, with its own ending.
+    assert_eq!(
+        add("- [ ] Q\r\n  Context:\r\n    - [[A]]", 0, "app", "x"),
+        "- [ ] Q\r\n  Context:\r\n    - [[A]]\r\n\r\n  Comments:\r\n    - 2026-12-06 14:02 app: x\r\n"
+    );
+}
+
+#[test]
 fn r_3_1_89_comments_go_above_the_outcome() {
     // R-3.1.89: above `Outcome:`, a blank line keeping it out of the last bullet.
     assert_eq!(
@@ -426,7 +449,18 @@ fn comment() -> impl Strategy<Value = String> {
         Just("para\n\nnext para".to_owned()),
         Just("steps:\n- one\n- two".to_owned()),
         Just("Outcome: not the outcome".to_owned()),
+        // Continuation lines indented past the text column, tabs and CRLF, kept as written.
+        Just("a\n    b".to_owned()),
+        Just("a\r\n\tb\r\n".to_owned()),
+        Just("  lead\ttab  \n\n  ".to_owned()),
+        Just("Grüße — 東京 😀\n  ünïcode".to_owned()),
     ]
+}
+
+/// Any text a person may type or paste into a comment box: line breaks of every kind, tabs,
+/// spaces and other whitespace anywhere, non-ASCII, markdown punctuation.
+fn raw_text() -> impl Strategy<Value = String> {
+    "[ \t\r\na-zA-Z0-9éßü東😀\u{a0}\u{3000}\\[\\]#>*`|:-]{0,40}"
 }
 
 /// Whether the lines of `a` are those of `b` with lines added between them: no line lost.
@@ -436,6 +470,30 @@ fn keeps_every_line(a: &str, b: &str) -> bool {
 }
 
 proptest! {
+    #[test]
+    fn r_3_1_89_a_text_is_normalised_once(raw in raw_text()) {
+        // R-3.1.89: `comment_text` is idempotent (an edit compares the text as read with the
+        // normalised `expected`), and a text it accepts is written to a task with nothing else
+        // and reads back as exactly that text, unless it is refused as not being plain text or
+        // having no room.
+        let Ok(body) = comment_text(&raw) else {
+            prop_assert!(raw.trim().is_empty(), "{raw:?}");
+            return Ok(());
+        };
+        prop_assert_eq!(comment_text(&body), Ok(body.clone()));
+        prop_assert!(!body.contains('\r'));
+        prop_assert!(body.lines().all(|l| l == l.trim_end()));
+        prop_assert_eq!(body.trim_start(), body.as_str());
+        let bare = "- [ ] T\n";
+        match parse(bare).comment_add_edit(0, AT, "app", &body) {
+            Ok(edit) => {
+                let after = apply_edits(bare, &[edit]).unwrap();
+                prop_assert_eq!(texts(&after, 0), vec![said(Some(AT), Some("app"), &body)]);
+            }
+            Err(e) => prop_assert!(matches!(e, CommentError::NoRoom | CommentError::NotText(_)), "{e}"),
+        }
+    }
+
     #[test]
     fn r_3_1_89_adding_never_drops_text_and_reads_back(text in note_text(), raw in comment(), pick in 0usize..8) {
         // R-3.1.89: a comment added reads back as given, after the comments there were; every
@@ -540,4 +598,29 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn r_3_1_89_a_lazy_first_line_left_of_a_tab_indented_checkbox_sets_no_indentation() {
+    // The first description line is taken into Q's item lazily, at 4 or 5 spaces: left of Q's
+    // checkbox column (a tab and two spaces) by display width though it has more bytes. The
+    // marker goes at the checkbox column, so the list stays in Q's item (R-3.1.20, R-3.1.89).
+    for lazy in ["    ", "     "] {
+        let text = format!("- [ ] P\n\t- [ ] Q\n{lazy}text\n");
+        let out = add(&text, 1, "app", "Hi");
+        assert_eq!(
+            out,
+            format!("{text}\t  Comments:\n\t    - {AT} app: Hi\n"),
+            "{lazy:?}"
+        );
+        assert_eq!(texts(&out, 1), vec![said(Some(AT), Some("app"), "Hi")]);
+    }
+    // After a quote as Q's last description line: a blank line, then the checkbox column.
+    let text = "- [ ] P\n\t- [ ] Q\n     text\n\t  > quote\n";
+    let out = add(text, 1, "app", "Hi");
+    assert_eq!(
+        out,
+        format!("{text}\n\t  Comments:\n\t    - {AT} app: Hi\n")
+    );
+    assert_eq!(texts(&out, 1), vec![said(Some(AT), Some("app"), "Hi")]);
 }

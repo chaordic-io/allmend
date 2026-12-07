@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::describe::{deeper, indent_width, is_marker, leading};
 use super::{Edit, ParsedNote, dominant_ending, with_ending};
 use crate::ids::TaskId;
 use crate::model::{Link, LinkKind, Span};
@@ -234,55 +235,12 @@ fn unlinked_entries(list: Option<&ContextList>) -> Vec<String> {
     })
 }
 
-/// The display width of a line's indentation: a tab to the next multiple of four.
-pub(crate) fn indent_width(raw: &str) -> usize {
-    let mut w = 0;
-    for c in raw.chars() {
-        match c {
-            ' ' => w += 1,
-            '\t' => w += 4 - w % 4,
-            _ => break,
-        }
-    }
-    w
-}
-
-/// A line's indentation, as written.
-fn leading(raw: &str) -> &str {
-    &raw[..raw.len() - raw.trim_start_matches([' ', '\t']).len()]
-}
-
-/// Whether a description line's text is `marker` after at most three spaces (R-3.1.72), or,
-/// with `prefix`, starts with it.
-fn is_marker(text: &str, marker: &str, prefix: bool) -> bool {
-    let lead = text.len() - text.trim_start_matches(' ').len();
-    let rest = &text[lead..];
-    lead <= 3
-        && if prefix {
-            rest.starts_with(marker)
-        } else {
-            rest.trim_end() == marker
-        }
-}
-
 /// The text after a bullet marker (`-`, `*` or `+` and a space), `None` for another line.
 fn bullet_text(trimmed: &str) -> Option<&str> {
     ["- ", "* ", "+ "]
         .iter()
         .find_map(|m| trimmed.strip_prefix(m))
         .map(str::trim)
-}
-
-/// The bullets' indentation for a marker at `indent`: two spaces deeper, and at least at
-/// `content` (two past the checkbox), so a marker the task took in lazily still has its bullets
-/// in the item.
-fn deeper(indent: &str, content: usize) -> String {
-    let b = format!("{indent}  ");
-    if indent_width(&b) < content {
-        " ".repeat(content)
-    } else {
-        b
-    }
 }
 
 /// The list's text: the marker, then each entry on a line of its own at `bullets`.
@@ -316,11 +274,6 @@ impl ParsedNote {
         self.headings
             .iter()
             .position(|h| crate::model::fold::fold(h.text.trim()) == want)
-    }
-
-    /// Whether the span lies in a code block.
-    fn in_code(&self, span: Span) -> bool {
-        self.code_blocks.iter().any(|c| c.span.contains(span))
     }
 
     /// Task `index`'s context list (R-3.1.72): its first description line outside a code block
@@ -549,18 +502,14 @@ impl ParsedNote {
     /// decide.
     fn list_with_its_blanks(&self, index: usize, c: &ContextList) -> Option<(usize, usize)> {
         let src = self.source();
-        let blank = |n: u32| {
-            self.line(n)
-                .filter(|l| src[l.start..l.content_end].trim().is_empty())
-        };
-        let (first, last) = (self.line(c.line)?, self.line(c.last_line)?);
-        let before = c.line.checked_sub(1).and_then(blank).map(|l| l.start);
-        let after = blank(c.last_line + 1).map(|l| l.end);
         let entries = c.entries();
-        [(before, after), (None, after), (before, None)]
+        let mut spans = self.spans_with_blanks(c.line, c.last_line);
+        // The lines alone are not removed this way: only with a blank line beside them.
+        let bare = spans.pop()?;
+        spans
             .into_iter()
-            .filter(|(b, a)| b.is_some() || a.is_some())
-            .map(|(b, a)| (b.unwrap_or(first.start), a.unwrap_or(last.end)))
+            .filter(|span| *span != bare)
+            .map(|span| (span.start, span.end))
             .find(|&(from, to)| {
                 let Ok(without) = super::apply_edits(src, &[Edit::delete(Span::new(from, to))])
                 else {
@@ -863,6 +812,28 @@ mod tests {
             out,
             "- [ ] Q\n  ---\n  Context:\n    - [[A]]\n\nParagraph\n"
         );
+    }
+
+    #[test]
+    fn r_3_1_72_a_lazy_first_line_left_of_a_tab_indented_checkbox_sets_no_indentation() {
+        // Q's first description line is lazy at 4 or 5 spaces, left of its checkbox column (a
+        // tab and two spaces) by display width though it has more bytes: the marker goes at the
+        // checkbox column, so the list reads back in Q's item (R-3.1.20, R-3.1.72).
+        for lazy in ["    ", "     "] {
+            let text = format!("- [ ] P\n\t- [ ] Q\n{lazy}text\n");
+            let out = write(&text, 1, &["[[A]]"]);
+            assert_eq!(
+                out,
+                format!("{text}\t  Context:\n\t    - [[A]]\n"),
+                "{lazy:?}"
+            );
+            assert_eq!(entries(&out, 1), Some(vec!["[[A]]".to_owned()]));
+        }
+        // After a quote as Q's last description line: a blank line, then the checkbox column.
+        let text = "- [ ] P\n\t- [ ] Q\n     text\n\t  > quote\n";
+        let out = write(text, 1, &["[[A]]"]);
+        assert_eq!(out, format!("{text}\n\t  Context:\n\t    - [[A]]\n"));
+        assert_eq!(entries(&out, 1), Some(vec!["[[A]]".to_owned()]));
     }
 
     #[test]

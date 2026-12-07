@@ -115,7 +115,10 @@ export function LinkNoteDialog({ row, onClose }: { readonly row: TaskRow; readon
         aria-autocomplete="list"
         aria-activedescendant={shown.length > 0 ? optionId(selected) : undefined}
         value={text}
-        disabled={busy}
+        // Read-only, not disabled, while the link is written: a disabled field loses the focus,
+        // and a failed link leaves it in the field to try another (R-3.6.159).
+        readOnly={busy}
+        aria-disabled={busy}
         onChange={(event) => {
           setText(event.target.value);
           setActive(0);

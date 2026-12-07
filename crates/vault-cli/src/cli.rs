@@ -140,6 +140,11 @@ pub enum Command {
         /// Delete your own comment number n (from 1, as `show` numbers them).
         #[arg(long, value_name = "N", conflicts_with = "text")]
         delete: Option<usize>,
+        /// With --edit or --delete: the comment's text as you read it; when the comment number
+        /// n no longer has it (changed, or another comment moved into its place), nothing is
+        /// written and the exit code is 4.
+        #[arg(long, value_name = "TEXT")]
+        expected: Option<String>,
         #[command(flatten)]
         who: AsArgs,
     },

@@ -277,7 +277,8 @@ export function BookmarksSection({ route, onNavigate }: { readonly route: Route;
   const t = useT();
   const core = useCore();
   const inVault = useInVault();
-  const { scope, vaults, vault } = useAppState();
+  // The chosen vault's bookmarks, or every open vault's (R-3.6.149, assumed 2026-12-07).
+  const { shown: scope, vaults, vault } = useAppState();
   const headingId = useId();
   const list = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState<Dragged | null>(null);

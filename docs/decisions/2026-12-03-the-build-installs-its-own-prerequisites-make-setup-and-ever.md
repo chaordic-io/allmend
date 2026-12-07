@@ -83,3 +83,15 @@ machine!" (2026-12-03).
   build list without it.
 - The dnf and pacman lists follow Tauri's prerequisites page (https://v2.tauri.app/start/prerequisites/,
   read 2026-12-03). They have not been run on those distributions here.
+
+## Amended 2026-12-07
+
+Product owner: "Why is xorg and xauth-server dependencies installed during make bundles?", then
+"make bundles installs only what building needs: yes". A build target's `--ensure` used to run
+the whole of `make setup` when anything was missing, so `make bundles` installed the test
+packages too (Xvfb, which brings X and xauth; the Playwright browsers and their system packages;
+tauri-driver). Now `--ensure` installs only what building needs (`install build` in
+scripts/setup.sh: the build's system packages, the pinned tools, the toolchain, the npm
+packages) and asks "Install what building needs now? [Y/n]"; `make setup` still installs
+everything. Turned down: leaving it as it was (a packager's machine gets an X server it never
+uses). Test: scripts/setup.test.sh (`--ensure` installs no xvfb; `make setup` does).

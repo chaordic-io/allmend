@@ -443,6 +443,7 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             text,
             edit,
             delete,
+            expected,
             who,
         } => {
             // `show` numbers comments from 1; the tools take their index from 0 (R-3.3.123).
@@ -451,11 +452,17 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
                     .ok_or_else(|| fail(1, "comments are numbered from 1, as `show` lists them"))
             };
             let (name, a) = match (edit, delete) {
-                (_, Some(n)) => ("delete_comment", json!({ "id": id, "index": index(n)? })),
+                (_, Some(n)) => (
+                    "delete_comment",
+                    json!({ "id": id, "index": index(n)?, "expected": expected }),
+                ),
                 (Some(n), None) => (
                     "edit_comment",
-                    json!({ "id": id, "index": index(n)?, "text": text.join(" ") }),
+                    json!({ "id": id, "index": index(n)?, "text": text.join(" "), "expected": expected }),
                 ),
+                (None, None) if expected.is_some() => {
+                    return Err(fail(1, "--expected goes with --edit or --delete"));
+                }
                 (None, None) => ("add_comment", json!({ "id": id, "text": text.join(" ") })),
             };
             call_as(given, &who, name, a, json, out, output::commented)

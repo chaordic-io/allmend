@@ -123,7 +123,7 @@ allmend project unmark <folder>         # removes the marker; the note stays
 allmend project status <project> <active|paused|done|archived> [--complete-open]   # done and archived leave the task lists
 allmend ls [query] [--json]             # query tasks (assignees as assign: terms, a parent's subtasks 1/3, a subtask's parent)
 allmend show <id> | allmend done <id> [--outcome "…"] | allmend edit <id> --due 2026-12-01 --status Blocked --p high   # show lists each blocker's outcome, ticked options and notes, and the task's comments numbered from 1
-allmend comment <id> "<text>" [--as agent:claude] | --edit <n> "<text>" | --delete <n>   # a comment under the task; edit or delete only your own (SPEC R-3.3.123)
+allmend comment <id> "<text>" [--as agent:claude] | --edit <n> "<text>" | --delete <n> [--expected "<text as read>"]   # a comment under the task; edit or delete only your own (SPEC R-3.3.123)
 allmend add|done|edit … --as agent:claude [--instance laptop-1]   # the write recorded as the agent (SPEC R-3.3.92)
 allmend claim <id> --as agent:claude [--instance laptop-1] [--force]   # the conditional claim (exit 7: refused, with who holds it; 6: the server can't confirm it)
 allmend release <id> [--as agent:claude --instance laptop-1]           # a person releases any claim, an agent only its own

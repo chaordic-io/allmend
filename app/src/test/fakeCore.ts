@@ -806,9 +806,11 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         );
         return { ...pack, items };
       }),
-    listProjects: () => answer("listProjects", () => data.projects),
+    // As the core: the scope's vaults' projects.
+    listProjects: (scope) => answer("listProjects", () => data.projects.filter((p) => scope.kind === "all" || p.vault === scope.vault)),
     listNotes: (_scope, limit) => answer("listNotes", () => (limit === undefined ? data.noteList : data.noteList.slice(0, limit))),
-    listViews: () => answer("listViews", () => data.views),
+    // As the core: the scope's vaults' views.
+    listViews: (scope) => answer("listViews", () => data.views.filter((v) => scope.kind === "all" || v.vault === scope.vault)),
     listFolders: (vault, root) => answer("listFolders", () => listFolders(data, vault, root)),
     listAssignees: () => answer("listAssignees", () => data.assignees),
     listAgents: (scope) => answer("listAgents", () => data.agents.filter((a) => scope.kind === "all" || a.vault === scope.vault)),

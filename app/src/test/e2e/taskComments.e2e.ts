@@ -24,13 +24,15 @@ test("R-3.6.162 to R-3.6.164: comment on a task from its menu, edit and delete i
   await app.waitFor(box, 15_000);
   await expect.poll(() => app.evaluate<string>("return document.activeElement.tagName;")).toBe("TEXTAREA");
 
-  // Enter starts a new line; `[[` offers the vault's notes, and Enter completes the link.
+  // Enter starts a new line; `[[` offers the vault's notes, and picking one completes the link.
   await app.type(box, "Booked an appointment");
   await app.press("Enter");
   await app.type(box, "for Friday, see [[Land");
   await app.waitFor({ role: "option", name: /^Landing page/, within: { role: "listbox", name: "Notes to link" } }, 15_000);
   await keep(app, testInfo, "comment link suggestions");
-  await app.press("Enter");
+  // Suggestions are in path order (R-3.2.24): AGENTS.md ("Working in this vault") links Landing
+  // page in its text and comes first, so the journey picks the note by name.
+  await app.click({ role: "option", name: /^Landing page/, within: { role: "listbox", name: "Notes to link" } });
   await expect.poll(() => app.evaluate<string>("return document.activeElement.value;")).toBe("Booked an appointment\nfor Friday, see [[Landing page]]");
   // Ctrl/Cmd+Enter adds it, in the file under the task, two lines.
   await app.press(`${MOD}+Enter`);

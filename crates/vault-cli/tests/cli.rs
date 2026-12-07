@@ -1540,20 +1540,110 @@ fn r_3_3_123_comment_adds_edits_and_deletes_and_show_prints_them() {
     let r = vault(dir, &["comment", "t-1a1a", "--edit", "2", "mine"]);
     assert_eq!(r.code, 1, "{}", r.err);
     assert!(r.err.contains("only its author"), "{}", r.err);
+    assert!(
+        test_support::error_log_lines(&r.err).is_empty(),
+        "{}",
+        r.err
+    );
     let r = vault(dir, &["comment", "t-1a1a", "--delete", "0"]);
     assert_eq!(r.code, 1, "{}", r.err);
+    // No comment 9 of the two: refused, nothing written.
+    let r = vault(dir, &["comment", "t-1a1a", "--delete", "9"]);
+    assert_eq!(r.code, 1, "{}", r.err);
     assert_eq!(read(dir, "Inbox.md"), text);
-    // One's own.
-    ok(
+    // A refusal is an expected outcome: no error logged (E9).
+    assert!(
+        test_support::error_log_lines(&r.err).is_empty(),
+        "{}",
+        r.err
+    );
+    // One's own; `--json` gives the tool's result.
+    let json = ok(
         dir,
-        &["comment", "t-1a1a", "--edit", "1", "Tested on macOS"],
+        &[
+            "--json",
+            "comment",
+            "t-1a1a",
+            "--edit",
+            "1",
+            "Tested on macOS",
+        ],
+    );
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["task_id"], "t-1a1a", "{json}");
+    assert!(
+        v["changes"].as_array().is_some_and(|c| !c.is_empty()),
+        "{json}"
     );
     assert!(read(dir, "Inbox.md").contains(" cli: Tested on macOS\n"));
+    // The same text again: nothing written.
+    let edited = read(dir, "Inbox.md");
+    assert_eq!(
+        ok(
+            dir,
+            &["comment", "t-1a1a", "--edit", "1", "Tested on macOS"],
+        ),
+        "Comments of t-1a1a unchanged\n"
+    );
+    assert_eq!(read(dir, "Inbox.md"), edited);
     ok(
         dir,
         &["comment", "t-1a1a", "--delete", "2", "--as", "agent:claude"],
     );
     ok(dir, &["comment", "t-1a1a", "--delete", "1"]);
+    assert_eq!(read(dir, "Inbox.md"), "# Inbox\n- [ ] Ship @id(t-1a1a)\n");
+}
+
+#[test]
+fn r_3_3_123_expected_guards_a_comment_number_that_moved() {
+    // Review question vault-cli#1 (R-3.3.123): with `--expected`, a comment number that no
+    // longer has the text read (another comment was deleted, so the numbers moved) writes
+    // nothing and exits 4; the text it still has is written; `--expected` alone is refused.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Inbox.md"), "# Inbox\n- [ ] Ship @id(t-1a1a)\n").unwrap();
+    ok(dir, &["comment", "t-1a1a", "First"]);
+    ok(dir, &["comment", "t-1a1a", "Second"]);
+    ok(dir, &["comment", "t-1a1a", "--delete", "1"]);
+    let before = read(dir, "Inbox.md");
+    let delete = ["comment", "t-1a1a", "--delete", "1", "--expected", "First"];
+    let edit = [
+        "comment",
+        "t-1a1a",
+        "--edit",
+        "1",
+        "x",
+        "--expected",
+        "First",
+    ];
+    for args in [&delete[..], &edit[..]] {
+        let r = vault(dir, args);
+        assert_eq!(r.code, 4, "{args:?}: {}", r.err);
+        assert_eq!(read(dir, "Inbox.md"), before);
+    }
+    let r = vault(dir, &["comment", "t-1a1a", "more", "--expected", "x"]);
+    assert_eq!(r.code, 1, "{}", r.err);
+    assert_eq!(read(dir, "Inbox.md"), before);
+    let edit = [
+        "comment",
+        "t-1a1a",
+        "--edit",
+        "1",
+        "Second, edited",
+        "--expected",
+        "Second",
+    ];
+    ok(dir, &edit);
+    assert!(read(dir, "Inbox.md").contains(" cli: Second, edited\n"));
+    let delete = [
+        "comment",
+        "t-1a1a",
+        "--delete",
+        "1",
+        "--expected",
+        "Second, edited",
+    ];
+    ok(dir, &delete);
     assert_eq!(read(dir, "Inbox.md"), "# Inbox\n- [ ] Ship @id(t-1a1a)\n");
 }
 

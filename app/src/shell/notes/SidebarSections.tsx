@@ -43,7 +43,8 @@ export function NewProjectButton({ onNavigate, add = false }: { readonly onNavig
   const core = useCore();
   const toast = useToast();
   const inVault = useInVault();
-  const { vault, bump } = useAppState();
+  // The project goes to the vault new things go to: the chosen one, else the first (R-3.6.149).
+  const { target: vault, bump } = useAppState();
   const [asking, setAsking] = useState(false);
   if (vault === null) return null;
   return (
@@ -190,7 +191,8 @@ function SidebarProject({
 export function SidebarProjects({ route, onNavigate, icon }: { readonly route: Route; readonly onNavigate: () => void; readonly icon: ReactNode }) {
   const t = useT();
   const core = useCore();
-  const { scope, vault } = useAppState();
+  // The chosen vault's projects, or every open vault's (R-3.6.149, assumed 2026-12-07).
+  const { shown: scope, vault } = useAppState();
   // Each row ends with its open tasks (R-3.6.60), which a tick in any of the project's notes changes.
   const projectsRev = useRevision("projects", "notes");
   const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
@@ -242,7 +244,8 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
   const intl = useIntl();
   const core = useCore();
   const inVault = useInVault();
-  const { scope, vault } = useAppState();
+  // The chosen vault's recent notes, or every open vault's (R-3.6.149, assumed 2026-12-07).
+  const { shown: scope, vault } = useAppState();
   const recent = useRecentNotes();
   const headingId = useId();
   const inScope = useMemo(() => recent.filter((n) => scope.kind === "all" || n.vault === scope.vault), [recent, scope]);
@@ -327,7 +330,7 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
  * from a tree's filter icon, narrows them all, its chip above them. */
 export function SidebarNotes({ route, onNavigate }: { readonly route: Route; readonly onNavigate: () => void }) {
   const t = useT();
-  const { vaults, vault } = useAppState();
+  const { vaults, vault, chosen } = useAppState();
   const filter = useTreeFilter();
   const container = useRef<HTMLDivElement>(null);
   const several = (vaults?.length ?? 0) > 1;
@@ -349,7 +352,8 @@ export function SidebarNotes({ route, onNavigate }: { readonly route: Route; rea
       <RecentNotes route={route} filter={filter.text} onNavigate={onNavigate} />
       {/* The vault-wide procedures (R-3.6.117). */}
       <SidebarProcedures route={route} onNavigate={onNavigate} />
-      {(vaults ?? []).map((v) => (
+      {/* The chosen vault's tree only, or every open vault's (R-3.6.149, assumed 2026-12-07). */}
+      {(chosen === null ? (vaults ?? []) : [chosen]).map((v) => (
         <NotesTree
           key={v.id}
           vault={v}

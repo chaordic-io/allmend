@@ -474,7 +474,10 @@ function ProcedureRow({
 export function SidebarProcedures({ route, onNavigate }: { readonly route: Route; readonly onNavigate: () => void }) {
   const t = useT();
   const core = useCore();
-  const { vault, revision } = useAppState();
+  // The chosen vault's procedures, else the first open vault's (R-3.6.149, assumed 2026-12-07).
+  const app = useAppState();
+  const { revision } = app;
+  const vault = app.target;
   const headingId = useId();
   const starting = useStartProcedure();
   const making = useNewProcedure();
