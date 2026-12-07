@@ -92,18 +92,28 @@ pub fn run(cli: &Cli) -> ExitCode {
         }
     };
     let outcome = runtime.block_on(async {
-        match &cli.command {
-            Command::Serve => server::run(&config, server::shutdown_signal())
-                .await
-                .map_err(|e| e.to_string()),
+        let outcome = match &cli.command {
+            Command::Serve => {
+                // The handlers first, so a stop during startup is graceful too (R-3.8.16).
+                let shutdown = server::shutdown_signal();
+                tracing::info!("allmend-server starting");
+                server::run(&config, shutdown)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
             Command::Migrate => migrate(&config).await,
             Command::Verify { vault_id } => verify(&config, vault_id).await,
             Command::Healthcheck { .. } => Ok(()),
+        };
+        // Flush buffered spans and metrics before exiting, inside the runtime: the listener for
+        // a second stop signal keeps running while an unreachable collector holds the flush up
+        // (R-3.8.16, "at any point"). Regression: the flush ran after the runtime was dropped,
+        // so a second signal during it was ignored (2026-12-07).
+        if let Err(e) = tokio::task::spawn_blocking(move || telemetry.shutdown()).await {
+            std::panic::resume_unwind(e.into_panic());
         }
+        outcome
     });
-    // Flush buffered spans and metrics before exiting.
-    drop(runtime);
-    telemetry.shutdown();
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

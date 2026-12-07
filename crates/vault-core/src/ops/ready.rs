@@ -12,9 +12,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
-use super::OpError;
-use super::set::{NoteSet, TaskRef};
-use crate::model::{DateValue, Task, TaskStatus};
+use crate::model::{DateValue, Task};
 
 /// Which of a task's values it is ready from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,21 +110,6 @@ impl ReadyClock {
             timezone: self.zone_name.clone(),
             from,
         })
-    }
-}
-
-/// Refuses an agent's completion of the task at `r` while it is open and not ready
-/// ([`ReadyClock::not_ready`]; R-3.3.79, assumed 2026-12-07, not confirmed): the loop breaker for
-/// an agent that completes a repeating task's next occurrence without claiming it. A task
-/// already done or cancelled passes (completing it again only writes an Outcome, R-3.3.80).
-///
-/// # Errors
-/// [`OpError::NotReady`]; a missing task.
-pub fn require_ready(set: &NoteSet<'_>, r: &TaskRef, clock: &ReadyClock) -> Result<(), OpError> {
-    let (_, task) = set.task(r)?;
-    match clock.not_ready(task) {
-        Some(n) if task.status == TaskStatus::Open => Err(OpError::NotReady(Box::new(n))),
-        _ => Ok(()),
     }
 }
 

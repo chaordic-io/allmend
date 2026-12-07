@@ -271,29 +271,76 @@ enum PurgeError {
     Store(#[from] vault_store::StoreError),
 }
 
-/// Completes on SIGTERM or Ctrl-C.
-pub async fn shutdown_signal() {
-    let ctrl_c = async {
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    };
+/// Installs the SIGTERM and Ctrl-C (SIGINT) handlers now, and returns a future that completes on
+/// the first of them, including one that arrived before it was first polled (R-3.8.16). Call it
+/// before startup: a handler installed only when the future is first polled (once serving) left a
+/// signal during startup to the default action, which killed the process without a word
+/// (2026-12-07). A handler that cannot be installed leaves that signal to its default action.
+///
+/// A second signal stops the process at once, logging one line and exiting with
+/// [`STOPPED_AT_ONCE`]: startup can sit on a store's or database's retries for a minute, and a
+/// second Ctrl-C is the way out (review question vaultd#1, recommended answer, assumed 2026-12-07,
+/// not confirmed).
+///
+/// Must be called inside a Tokio runtime with signals enabled.
+pub fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
     #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
-        }
+    let (mut terminate, mut interrupt) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        (
+            signal(SignalKind::terminate()).ok(),
+            signal(SignalKind::interrupt()).ok(),
+        )
     };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
+    #[cfg(windows)]
+    let (mut terminate, mut interrupt) = (
+        None::<tokio::signal::windows::CtrlC>,
+        tokio::signal::windows::ctrl_c().ok(),
+    );
+    let (stop, mut stopping) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        tokio::select! {
+            () = received(terminate.as_mut()) => {},
+            () = received(interrupt.as_mut()) => {},
+        }
+        tracing::info!("shutting down");
+        let _ = stop.send(true);
+        tokio::select! {
+            () = received(terminate.as_mut()) => {},
+            () = received(interrupt.as_mut()) => {},
+        }
+        tracing::warn!("a second stop signal: stopping at once");
+        std::process::exit(STOPPED_AT_ONCE);
+    });
+    async move {
+        // The sender lives as long as the listening task, which ends only with the process.
+        let _ = stopping.wait_for(|stop| *stop).await;
     }
-    tracing::info!("shutting down");
+}
+
+/// The exit code of a stop at once on a second signal (128 + SIGINT, as shells report Ctrl-C).
+pub const STOPPED_AT_ONCE: i32 = 130;
+
+/// Completes when `signal` is received; never when there is no handler.
+#[cfg(unix)]
+async fn received(signal: Option<&mut tokio::signal::unix::Signal>) {
+    match signal {
+        Some(signal) => {
+            signal.recv().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// Completes when `signal` is received; never when there is no handler.
+#[cfg(windows)]
+async fn received(signal: Option<&mut tokio::signal::windows::CtrlC>) {
+    match signal {
+        Some(signal) => {
+            signal.recv().await;
+        }
+        None => std::future::pending().await,
+    }
 }
 
 #[cfg(test)]

@@ -2653,6 +2653,7 @@ mod blockers;
 mod bulk_undo;
 mod claims;
 mod comments;
+mod completion;
 mod context;
 mod embeds;
 mod file_ops;

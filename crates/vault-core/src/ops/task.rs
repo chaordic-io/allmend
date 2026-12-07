@@ -520,6 +520,20 @@ fn status_edits(
     Ok(id)
 }
 
+/// The indexes of the open subtasks, at any depth, of the task at `index` of `note`, in note
+/// order: the subtree follows the task, every later task whose parent is in it, up to the first
+/// that is not (R-3.1.19).
+pub(crate) fn open_subtasks(note: &crate::format::ParsedNote, index: usize) -> Vec<usize> {
+    note.tasks
+        .iter()
+        .enumerate()
+        .skip(index + 1)
+        .take_while(|(_, sub)| sub.parent.is_some_and(|p| p >= index))
+        .filter(|(_, sub)| sub.status == TaskStatus::Open)
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// Completes every open subtask of a task, at any depth, as [`complete`] completes one, in one
 /// change of its note (R-3.10.28, "Complete all subtasks"); the task itself is left as it is,
 /// and so are its done and cancelled subtasks. A task without open subtasks changes nothing.
@@ -540,17 +554,7 @@ pub fn complete_subtasks(
         task_id: t.id(),
         ..OpOutcome::default()
     };
-    // The subtree follows the task: every later task whose parent is in it, up to the first that
-    // is not (R-3.1.19).
-    let mut open = Vec::new();
-    for (i, sub) in note.tasks.iter().enumerate().skip(task.index + 1) {
-        if sub.parent.is_none_or(|p| p < task.index) {
-            break;
-        }
-        if sub.status == TaskStatus::Open {
-            open.push(i);
-        }
-    }
+    let open = open_subtasks(note, task.index);
     if open.is_empty() {
         return Ok(out);
     }

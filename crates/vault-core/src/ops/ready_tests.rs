@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::format::ParsedNote;
-use crate::ops::{ClaimRefusal, ClaimRules, Claimant, decide_claim};
+use crate::ops::{ClaimRefusal, ClaimRules, Claimant, NoteSet, OpError, TaskRef, decide_claim};
 use crate::paths::VaultPath;
 use crate::vault::ClaimMode;
 
@@ -127,26 +127,35 @@ fn r_3_3_79_a_day_a_clock_change_starts_late_is_ready_from_its_first_instant() {
 #[test]
 fn r_3_3_79_require_ready_refuses_only_an_open_task_not_ready() {
     // R-3.3.79 (assumed 2026-12-07): an agent's completion; a closed task passes (its
-    // completion again only writes an Outcome, R-3.3.80).
+    // completion again only writes an Outcome, R-3.3.80). Checked by the agent's completion
+    // gate since an agent completes only a task it holds
+    // (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md), so the
+    // ready task is held here.
     let notes = [ParsedNote::parse(
         VaultPath::new("Inbox.md").unwrap(),
-        "- [ ] Later @due(2027-01-01)\n- [x] Done @due(2027-01-01)\n- [ ] Now @due(2026-12-01)\n"
+        "- [ ] Later @due(2027-01-01)\n- [x] Done @due(2027-01-01)\n- [ ] Now @due(2026-12-01) @status(In progress) @assign(agent:claude)\n"
             .to_owned(),
     )];
     let set = NoteSet::from_refs(notes.iter(), VaultPath::new("Inbox.md").unwrap());
-    let c = clock("UTC", "2026-12-07T12:00:00Z");
+    let gate = crate::ops::AgentCompletion {
+        agent: "agent:claude".into(),
+        clock: clock("UTC", "2026-12-07T12:00:00Z"),
+        claim_status: Some("In progress".into()),
+        statuses: vec!["In progress".into()],
+        standing: std::collections::HashMap::new(),
+    };
     let at = |index| TaskRef {
         path: VaultPath::new("Inbox.md").unwrap(),
         index,
     };
     assert!(matches!(
-        require_ready(&set, &at(0), &c),
+        gate.check(&set, &at(0)),
         Err(OpError::NotReady(n)) if n.local == "2027-01-01"
     ));
-    assert!(require_ready(&set, &at(1), &c).is_ok());
-    assert!(require_ready(&set, &at(2), &c).is_ok());
+    assert!(gate.check(&set, &at(1)).is_ok());
+    assert!(gate.check(&set, &at(2)).is_ok());
     assert!(matches!(
-        require_ready(&set, &at(9), &c),
+        gate.check(&set, &at(9)),
         Err(OpError::NoSuchTask { .. })
     ));
 }

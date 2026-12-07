@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `allmend-server` binary: config, migrate, serve, JSON logs with trace ids, graceful shutdown.
 
-use std::io::Read as _;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -51,11 +50,10 @@ pub async fn the_binary_migrates_serves_and_stops_gracefully(ctx: Ctx) {
     let (db, accounts, _keep) = ctx.fresh_db().await;
     db.close().await;
     let dir = tempfile::tempdir().unwrap();
-    let port = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
     let (collector, received) = fake_collector().await;
+    // `listen` stays on port 0: the server binds a free port itself and logs it. Regression: a
+    // port chosen here and released was taken by a parallel case's server, which answered
+    // `/healthz`, so the SIGTERM reached a binary still starting and killed it (2026-12-07).
     let text = config_text(
         &accounts,
         &ctx.vaults_toml(None),
@@ -63,11 +61,8 @@ pub async fn the_binary_migrates_serves_and_stops_gracefully(ctx: Ctx) {
             "[log]\nformat = \"json\"\nlevel = \"info,allmend_server=debug\"\n\
              [telemetry]\notlp_endpoint = \"http://{collector}\"\nmetrics_interval_secs = 3600"
         ),
-    )
-    .replace(
-        "listen = \"127.0.0.1:0\"",
-        &format!("listen = \"127.0.0.1:{port}\""),
     );
+    assert!(text.contains("listen = \"127.0.0.1:0\""), "{text}");
     let config = dir.path().join("allmend-server.toml");
     std::fs::write(&config, &text).unwrap();
 
@@ -87,25 +82,12 @@ pub async fn the_binary_migrates_serves_and_stops_gracefully(ctx: Ctx) {
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("migrations applied"));
 
-    let mut child = Command::new(BIN)
-        .env_remove("RUST_LOG")
-        .arg("--config")
-        .arg(&config)
-        .arg("serve")
-        .stderr(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = Serving::spawn(&config);
+    let port = child.listening_port().await;
     let trace = format!("{}{}", ctx.prefix, "ab".repeat(12));
-    let mut answer = None;
-    for _ in 0..100 {
-        if let Some(r) = get(port, "/healthz", &trace).await {
-            answer = Some(r);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let answer = answer.expect("allmend-server answered /healthz");
+    let answer = get(port, "/healthz", &trace)
+        .await
+        .expect("allmend-server answered /healthz");
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     let missing = get(port, "/nope", &trace).await.unwrap();
     assert!(
@@ -113,26 +95,7 @@ pub async fn the_binary_migrates_serves_and_stops_gracefully(ctx: Ctx) {
         "{missing}"
     );
 
-    let status = Command::new("kill")
-        .arg("-TERM")
-        .arg(child.id().to_string())
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let exit = tokio::task::spawn_blocking(move || {
-        let status = child.wait().unwrap();
-        let mut stderr = String::new();
-        child
-            .stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut stderr)
-            .unwrap();
-        (status, stderr)
-    })
-    .await
-    .unwrap();
-    let (status, stderr) = exit;
+    let (status, stderr) = child.terminate().await;
     assert!(status.success(), "graceful exit; logs:\n{stderr}");
     check_logs(&stderr, &trace, &text, &accounts);
     verify_command(&config).await;
@@ -145,6 +108,254 @@ pub async fn the_binary_migrates_serves_and_stops_gracefully(ctx: Ctx) {
                 .any(|r| r.starts_with(path) && r.contains("application/x-protobuf")),
             "{path} in {received:?}"
         );
+    }
+}
+
+/// R-3.8.16: SIGTERM while the binary is still starting (connecting the store and the database,
+/// migrating) stops it gracefully: exit 0 and the lifecycle log, not death by the signal.
+/// Regression: the handler was installed only once serving began, so a SIGTERM during startup
+/// killed it without a log line (2026-12-07).
+pub async fn a_stop_while_starting_is_graceful(ctx: Ctx) {
+    let (db, accounts, _keep) = ctx.fresh_db().await;
+    db.close().await;
+    let dir = tempfile::tempdir().unwrap();
+    let text = config_text(
+        &accounts,
+        &ctx.vaults_toml(None),
+        "[log]\nformat = \"json\"",
+    );
+    let config = dir.path().join("allmend-server.toml");
+    std::fs::write(&config, &text).unwrap();
+    let mut child = Serving::spawn(&config);
+    // The first line it logs, before it connects anything: from here on a stop is graceful.
+    child.wait_for("allmend-server starting").await;
+    let (status, stderr) = child.terminate().await;
+    assert!(
+        status.success(),
+        "graceful exit ({status}); logs:\n{stderr}"
+    );
+    let lines: Vec<Value> = stderr
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("every log line is JSON"))
+        .collect();
+    assert!(
+        lines.iter().all(|l| l["level"] != "ERROR"),
+        "no error logs:\n{stderr}"
+    );
+    let messages: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| l["fields"]["message"].as_str())
+        .collect();
+    let at = |m: &str| {
+        messages
+            .iter()
+            .position(|x| *x == m)
+            .unwrap_or_else(|| panic!("{m} in {messages:?}"))
+    };
+    assert!(at("allmend-server starting") < at("shutting down"));
+    assert!(at("shutting down") < at("allmend-server stopped"));
+}
+
+/// Review question vaultd#1 (recommended answer, assumed 2026-12-07, not confirmed): while
+/// startup sits on an unreachable store's retries, a first SIGTERM waits for it, and a second
+/// stops the process at once (exit 130), with one line saying so.
+pub async fn a_second_stop_while_starting_stops_at_once(ctx: Ctx) {
+    let (db, accounts, _keep) = ctx.fresh_db().await;
+    db.close().await;
+    let dir = tempfile::tempdir().unwrap();
+    // Nothing listens on port 1: the store's probe retries for about a minute.
+    let text = config_text(
+        &accounts,
+        &ctx.vaults_toml(Some("http://127.0.0.1:1")),
+        "[log]\nformat = \"json\"",
+    );
+    let config = dir.path().join("allmend-server.toml");
+    std::fs::write(&config, &text).unwrap();
+    let mut child = Serving::spawn(&config);
+    child.wait_for("allmend-server starting").await;
+    child.signal();
+    child.wait_for("shutting down").await;
+    let started = std::time::Instant::now();
+    let (status, stderr) = child.terminate().await;
+    assert_eq!(status.code(), Some(130), "{status}; logs:\n{stderr}");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "stopped at once, not after the retries ({:?})",
+        started.elapsed()
+    );
+    assert!(
+        stderr.contains("a second stop signal: stopping at once"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("\"level\":\"ERROR\""),
+        "no error logs:\n{stderr}"
+    );
+}
+
+/// R-3.8.16, "at any point": a second Ctrl-C while the exit flushes the telemetry to a collector
+/// that accepts connections but never answers stops the process at once (exit 130), well before
+/// the export timeouts. Regression: the flush ran after the runtime, and with it the listener for
+/// a second signal, was gone, so the signal was ignored (2026-12-07).
+pub async fn a_second_ctrl_c_while_flushing_stops_at_once(ctx: Ctx) {
+    let (db, accounts, _keep) = ctx.fresh_db().await;
+    db.close().await;
+    let dir = tempfile::tempdir().unwrap();
+    // Accepts and then holds every connection without answering.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let collector = silent.local_addr().unwrap();
+    let held = tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = silent.accept().await {
+            open.push(stream);
+        }
+    });
+    let text = config_text(
+        &accounts,
+        &ctx.vaults_toml(None),
+        &format!(
+            "[log]\nformat = \"json\"\n\
+             [telemetry]\notlp_endpoint = \"http://{collector}\"\nmetrics_interval_secs = 3600"
+        ),
+    );
+    let config = dir.path().join("allmend-server.toml");
+    std::fs::write(&config, &text).unwrap();
+    let mut child = Serving::spawn(&config);
+    let port = child.listening_port().await;
+    // A request, so there are spans to flush.
+    let trace = format!("{}{}", ctx.prefix, "cd".repeat(12));
+    assert!(get(port, "/healthz", &trace).await.is_some());
+    child.send("-INT");
+    child.wait_for("allmend-server stopped").await;
+    let started = std::time::Instant::now();
+    child.send("-INT");
+    let (status, stderr) = child.exited().await;
+    held.abort();
+    assert_eq!(status.code(), Some(130), "{status}; logs:\n{stderr}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "stopped at once, not after the export timeouts ({:?})",
+        started.elapsed()
+    );
+    assert!(
+        stderr.contains("a second stop signal: stopping at once"),
+        "{stderr}"
+    );
+}
+
+/// `allmend-server serve` as a child process, its stderr (the JSON log) read line by line.
+struct Serving {
+    child: std::process::Child,
+    lines: tokio::sync::mpsc::UnboundedReceiver<String>,
+    seen: Vec<String>,
+}
+
+impl Serving {
+    fn spawn(config: &std::path::Path) -> Self {
+        let mut child = Command::new(BIN)
+            .env_remove("RUST_LOG")
+            .arg("--config")
+            .arg(config)
+            .arg("serve")
+            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let (tx, lines) = tokio::sync::mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufRead::lines(std::io::BufReader::new(stderr)) {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            child,
+            lines,
+            seen: Vec::new(),
+        }
+    }
+
+    /// Waits (up to 60 s) for the log line whose message is `message`, and returns it.
+    async fn wait_for(&mut self, message: &str) -> Value {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let line = tokio::time::timeout_at(deadline, self.lines.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no {message:?} in time; logs:\n{}", self.log()));
+            let Some(line) = line else {
+                panic!("exited before {message:?}; logs:\n{}", self.log());
+            };
+            self.seen.push(line);
+            let parsed: Value = serde_json::from_str(self.seen.last().unwrap()).unwrap_or_default();
+            if parsed["fields"]["message"] == message {
+                return parsed;
+            }
+        }
+    }
+
+    /// The port its own "listening" line names: the one it bound, which no other server can
+    /// answer for.
+    async fn listening_port(&mut self) -> u16 {
+        let line = self.wait_for("allmend-server listening").await;
+        let addr: std::net::SocketAddr = line["fields"]["addr"]
+            .as_str()
+            .and_then(|a| a.parse().ok())
+            .unwrap_or_else(|| panic!("an address in {line}"));
+        addr.port()
+    }
+
+    /// Sends SIGTERM and goes on.
+    fn signal(&self) {
+        self.send("-TERM");
+    }
+
+    /// Sends `signal` (`-TERM`, `-INT`) and goes on.
+    fn send(&self, signal: &str) {
+        let pid = self.child.id().to_string();
+        let killed = Command::new("kill").args([signal, &pid]).status().unwrap();
+        assert!(killed.success());
+    }
+
+    /// Sends SIGTERM, waits for the exit, and returns its status and the whole log.
+    async fn terminate(self) -> (std::process::ExitStatus, String) {
+        self.signal();
+        self.exited().await
+    }
+
+    /// Waits for the exit and returns its status and the whole log.
+    async fn exited(mut self) -> (std::process::ExitStatus, String) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no exit after the signal; logs:\n{}",
+                self.log()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        // The reader ends at the end of stderr, after the exit.
+        while let Some(line) = self.lines.recv().await {
+            self.seen.push(line);
+        }
+        (status, self.log())
+    }
+
+    fn log(&self) -> String {
+        self.seen.join("\n")
+    }
+}
+
+impl Drop for Serving {
+    /// A failed case leaves no server running.
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

@@ -119,6 +119,12 @@ pub enum ClaimRefusal {
     /// An agent claims a task only once it is ready (R-3.3.79, owner 2026-12-07): from its
     /// start, else its due; claimable before that only with `force`.
     NotReady(NotReady),
+    /// An agent completes only a task it holds (R-3.3.79, owner 2026-12-07: "We should require
+    /// claim for agents"); completable otherwise only with `force`.
+    NotClaimed {
+        /// Who holds it, when anyone does (someone else, or nobody: `None`).
+        hold: Option<Hold>,
+    },
     /// With a sync server, a claim that would change nothing in the file (a vault without
     /// statuses, the claimant already assigned or without a handle): the server, which settles
     /// claims between devices by the file, could not confirm it (R-3.4.30).
@@ -450,9 +456,20 @@ impl std::fmt::Display for ClaimRefusal {
                 assignees.join(", ")
             ),
             Self::NotReady(n) => n.fmt(f),
+            Self::NotClaimed { hold } => f.write_str(&not_claimed_text(hold.as_ref())),
             Self::Unconfirmable => f.write_str(
                 "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server",
             ),
         }
     }
+}
+
+/// Why an agent's completion of a task it does not hold is refused (R-3.3.79): who holds it,
+/// if anyone. Each surface adds how to claim it (`claim_task`, `allmend claim`).
+pub(crate) fn not_claimed_text(hold: Option<&Hold>) -> String {
+    let who = match hold {
+        Some(hold) => format!("the task is held by {hold}, not by this agent"),
+        None => "nobody has claimed the task".to_owned(),
+    };
+    format!("{who}: an agent completes only a task it has claimed (force overrides this)")
 }

@@ -303,15 +303,22 @@ impl From<OpError> for ApiError {
             }
             // R-3.3.79: an agent's completion of a task not ready yet, refused as its claim
             // would be.
-            OpError::NotReady(n) => {
-                let reason = crate::ops::ClaimRefusal::NotReady(*n);
-                Self::conflict(reason.to_string()).with_refusal(Refusal::ClaimRefused {
-                    reason: Box::new(reason),
-                })
-            }
+            OpError::NotReady(n) => claim_refused(crate::ops::ClaimRefusal::NotReady(*n)),
+            // R-3.3.79: an agent's completion of a task it has not claimed.
+            OpError::NotClaimed(hold) => claim_refused(crate::ops::ClaimRefusal::NotClaimed {
+                hold: hold.map(|h| *h),
+            }),
             _ => Self::invalid(e.to_string()),
         }
     }
+}
+
+/// An agent's completion refused as its claim would be (R-3.3.79): `conflict`, with the claim
+/// refusal.
+fn claim_refused(reason: crate::ops::ClaimRefusal) -> ApiError {
+    ApiError::conflict(reason.to_string()).with_refusal(Refusal::ClaimRefused {
+        reason: Box::new(reason),
+    })
 }
 
 #[cfg(test)]

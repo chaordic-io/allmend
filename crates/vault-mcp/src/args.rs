@@ -171,8 +171,9 @@ pub struct CompleteTask {
     /// or title. It is ticked in the same change and the other direct subtasks are cancelled;
     /// in a procedure's run the chosen branch's steps are added after the task.
     pub option: Option<String>,
-    /// Complete it although it is not ready yet (before its start, else its due), which an
-    /// agent is otherwise refused (`claim_refused`, reason `not_ready`).
+    /// Complete it although it is not ready yet (before its start, else its due) or not
+    /// claimed by you, which an agent is otherwise refused (`claim_refused`, reason
+    /// `not_ready` or `not_claimed`). For the person running you: don't pass it on your own.
     #[serde(default)]
     pub force: bool,
 }

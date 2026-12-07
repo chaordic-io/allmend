@@ -8,6 +8,7 @@
 //! files and recording the actor is the IO layer's job (`vault`); the indexer's own writes
 //! ([`generate_missing_instances`], [`dedup_recurrence`]) are attributed to the actor `system`.
 
+mod agent_completion;
 mod blockers;
 mod bookmarks;
 mod claim;
@@ -27,10 +28,12 @@ mod series;
 mod set;
 mod task;
 
+pub use agent_completion::AgentCompletion;
 pub use blockers::{add_blocker, blocker_changes, check_blocker_id, remove_blocker};
 pub use bookmarks::{
     BOOKMARKS_HEADING, add_bookmark, bookmark_lines, move_bookmark, remove_bookmark,
 };
+pub(crate) use claim::not_claimed_text;
 pub use claim::{
     ClaimPlan, ClaimRefusal, ClaimRules, Claimant, Hold, ReleasePlan, StandingClaim, claim_task,
     decide_claim, decide_release, hold_of, release_task, still_stands,
@@ -50,7 +53,7 @@ pub use procedure::{
 pub use project::{
     NewProject, create_project, mark_project, plan_project, set_project_status, unmark_project,
 };
-pub use ready::{NotReady, ReadyClock, ReadyFrom, ready_at, ready_instant, require_ready};
+pub use ready::{NotReady, ReadyClock, ReadyFrom, ready_at, ready_instant};
 pub use relocate::{TriageMode, move_task, new_note_for_task, promote_to_note, triage};
 pub(crate) use relocate::{UNTITLED, free_path, portable_stem};
 pub use remove::{delete_task, set_description};
@@ -62,6 +65,7 @@ pub(crate) use series::prev_targets;
 pub use series::{dedup_recurrence, generate_missing_instances, next_instance_line};
 pub(crate) use series::{needs_next_instance, next_instance_step};
 pub use set::{NoteSet, TaskRef};
+pub(crate) use task::open_subtasks;
 pub use task::{
     FieldChange, cancel, complete, complete_subtasks, ensure_id, reopen, set_due, set_due_time,
     set_status, set_task_status, stored_changes, stored_value, update_task,
@@ -240,6 +244,10 @@ pub enum OpError {
     /// due. Nothing was written.
     #[error("{0}")]
     NotReady(Box<NotReady>),
+    /// An agent completes a task it does not hold (R-3.3.79): who holds it, if anyone.
+    /// Nothing was written.
+    #[error("{}", not_claimed_text(.0.as_deref()))]
+    NotClaimed(Option<Box<Hold>>),
     /// A file already exists at the path.
     #[error("`{0}` already exists")]
     Exists(VaultPath),

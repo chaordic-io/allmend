@@ -102,7 +102,8 @@ pub enum Command {
         /// The task id.
         id: String,
     },
-    /// Complete a task (a recurring task gets its next instance).
+    /// Complete a task (a recurring task gets its next instance). An agent (`--as
+    /// agent:<name>`) completes only a task it has claimed, once it is ready (exit 7).
     Done {
         /// The task id.
         id: String,
@@ -120,9 +121,10 @@ pub enum Command {
         /// run, the chosen branch's steps are added after the task.
         #[arg(long)]
         option: Option<String>,
-        // R-3.3.79 (assumed 2026-12-07, not confirmed: an agent's completion before ready).
-        /// Complete it although it is not ready yet: an agent (`--as agent:<name>`) completes a
-        /// task only from its start date, else its due date (exit 7 before that).
+        // R-3.3.79 (assumed 2026-12-07, not confirmed: `force` on an agent's completion).
+        /// Complete it although it is not ready yet or not claimed: an agent (`--as
+        /// agent:<name>`) completes only a task it has claimed (`allmend claim`), and only from
+        /// its start date, else its due date (exit 7 otherwise).
         #[arg(long)]
         force: bool,
         #[command(flatten)]

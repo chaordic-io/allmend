@@ -158,10 +158,25 @@ impl Session {
             // Last first: a next instance goes in above its task (R-3.1.47), so the tasks
             // before it keep their places.
             open.sort_by(|a, b| (&b.path, b.index).cmp(&(&a.path, a.index)));
+            // An agent completes only tasks it holds, once they are ready (R-3.3.79): every
+            // one is checked before the first is written, and again in its own write.
+            let gate = self.agent_completion(actor, &open);
+            if let Some(gate) = &gate {
+                let set =
+                    ops::NoteSet::from_refs(self.notes.values(), self.vault.config().inbox.clone());
+                for at in &open {
+                    gate.check(&set, at)?;
+                }
+            }
             for at in open {
                 self.run_on(
                     &at,
-                    &|s, g| ops::complete(s, &at, &stamp, &zone, None, g),
+                    &|s, g| {
+                        if let Some(gate) = &gate {
+                            gate.check(s, &at)?;
+                        }
+                        ops::complete(s, &at, &stamp, &zone, None, g)
+                    },
                     actor,
                     result,
                 )?;

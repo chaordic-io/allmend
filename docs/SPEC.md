@@ -1921,7 +1921,7 @@ routes write the same way. Text output is English.
   stayed busy; 5 `lint` found errors or warnings; 6 the server cannot be reached or failed (a
   server that refuses the request, such as a wrong password, is 1; a claim the vault's server
   cannot confirm, R-3.4.30); 7 a claim or release was refused, or an agent's `done` of a task not
-  ready yet (R-3.3.79). Errors go to stderr as
+  ready yet or not claimed by it (R-3.3.79). Errors go to stderr as
   `error: <message>`.
 - **R-3.3.119** `allmend merge-driver <base> <ours> <theirs> <path>` is git's merge driver for
   notes (git's `%O %A %B %P`; gitattributes(5); docs/proposals/bring-your-own-sync.md §3.4): it
@@ -2198,6 +2198,28 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   agent that completes without claiming can't loop through the occurrences either (assumed
   2026-12-07, not confirmed). People (a handle, the app's person) are not restricted (assumed
   2026-12-07, not confirmed).
+  An agent completes an open task only while it holds it (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md:
+  "We should require claim for agents", owner 2026-12-07): the holder above is that agent, by any
+  of its instances (assumed 2026-12-07, not confirmed), a hold set by hand counting for the task's
+  assignees. Otherwise the completion is refused and writes nothing: `claim_refused` with reason
+  `not_claimed` and `hold`, who holds it (`{by, instance, since, stale}`, `stale` not worked out,
+  `false`), or `null` when nobody does; MCP's message adds "claim it first (claim_task)" or "claim
+  it once it is released (claim_task)", the CLI exits 7 adding "claim it first (allmend claim <id>
+  --as agent:<name>)" or "claim it once it is released (…)". Every agent completion checks it, on
+  the note's current text inside the write: MCP `complete_task` (with `option` too, so an agent
+  claims a procedure's decision before deciding it), `allmend done --as agent:<name>`, the
+  server's `/mcp`, and the session's `Complete`, `CompleteSubtasks` (each open subtask held) and
+  `SetProjectStatus` with `complete_open` (each open task held, all checked before the first is
+  written) as an agent. The checks in order: a task already done or cancelled passes (a done one
+  only takes its Outcome, R-3.3.80); then `not_ready`; then `not_claimed`. `force` overrides both,
+  the operator's escape hatch the guide tells agents not to use on their own (assumed 2026-12-07,
+  not confirmed). A subtask is completed only when it is held itself; its parent's claim does not
+  cover it (assumed 2026-12-07, not confirmed). Completing a task closes its open subtasks with it
+  (R-3.2.41), so an agent's completion of a task with an open subtask held by anyone else is
+  refused `not_claimed`, naming that holder; open subtasks nobody holds close with it (review
+  question vault-core-format#1, recommended answer, assumed 2026-12-07, not confirmed). Completing a held task ends the claim (a closed
+  task is held by nobody); a repeating task's next occurrence is a new, unclaimed task. A line
+  ticked by editing the file is not refused (the files are the source of truth).
   A *release* removes the claim status and takes off the assignee the claim added (none it found
   there); a task nobody holds writes nothing.
   A person releases any claim, an agent only its own instance's standing claim (or, with none in history, a hold whose assignees include it) (assumed 2026-11-29, not confirmed).
@@ -2206,7 +2228,7 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   `{claimed, already, id, title, path, line, rev, change}`, `release_task {id}` returns
   `{released, held_by, change}`; a refusal is `claim_refused` with `data` `{reason, …}`: `held`
   (with `hold: {by, instance, since, stale}`), `done`, `cancelled`, `blocked`, `has_status`
-  (`status`), `not_ready` (`ready_at`, `local`, `timezone`, `from`), `not_assigned`,
+  (`status`), `not_ready` (`ready_at`, `local`, `timezone`, `from`), `not_claimed` (`hold` or null; an agent's completion), `not_assigned`,
   `assigned_to_others` (`assignees`).
   With a sync server, a claim that would change nothing in the file is refused as `unconfirmable` (R-3.4.30) (assumed 2026-11-29, not confirmed).
   The instance is `allmend mcp
@@ -2225,7 +2247,10 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   claiming before starting, `next --claim`, the modes, instances and releasing; version 24 adds
   not claiming, working on or completing a task before it is ready (`next` offers only ready
   ones, so a repeating task's next occurrence waits for its day), and the full guide's rules a
-  "Don't" for it.
+  "Don't" for it; version 25 adds "claim, work, complete" as enforced (completion refuses a task
+  you haven't claimed, each subtask included; `force` is for the person running you), completing
+  through `allmend done` or `complete_task` rather than ticking the line, claiming a procedure's
+  decision before deciding it, and a "Don't" for completing unclaimed or passing `force`.
 - **R-3.3.80** The decision handoff through MCP and the CLI (docs/proposals/agent-collaboration.md
   "Summary" 5 and 9, steps 4 and 5): `complete_task` takes `outcome`, written as R-3.1.71 says in
   the same change as the completion (R-3.10.31); a task already done gets only the Outcome.
@@ -5619,6 +5644,15 @@ OIDC (05 "Identity and auth") comes later.
   is not an owner is refused with 422 `validation_failed` on `user_id`, anyone else with 404. Only
   the account owner may transfer. Vaults show their
   `account_owner_id` (docs/decisions/2026-11-27-the-account-owner-stays-until-a-transfer.md).
+- **R-3.8.16** `allmend-server serve` installs its SIGTERM and Ctrl-C (SIGINT) handlers before it
+  starts anything, then logs `allmend-server starting`. From that line on, either signal stops it
+  gracefully, during startup too: it finishes starting (store probe, database, migrations; a
+  migration is never cut off), ends event streams, finishes the requests in flight, logs `shutting
+  down` and `allmend-server stopped`, and exits 0. A second signal stops it at once, at any point,
+  logging `a second stop signal: stopping at once` and exiting 130, so an operator is never stuck
+  while startup waits on an unreachable store's or database's retries (review question vaultd#1,
+  recommended answer, assumed 2026-12-07, not confirmed). It logs `allmend-server listening` with the
+  address it bound (`addr`), so with port 0 in `listen` the log names the port it chose.
 
 ### 3.9 Sync API
 `allmend-server`'s sync API on the vault store (`crates/allmend-server/src/sync.rs`, routes in

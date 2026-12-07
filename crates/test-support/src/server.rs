@@ -65,6 +65,16 @@ impl Drop for Server {
     }
 }
 
+/// How often [`Server::start_with`] tries another port when its port was taken.
+pub const PORT_ATTEMPTS: usize = 5;
+
+/// A port free at the moment: bound to port 0 and released.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map_or_else(|e| panic!("free port: {e}"), |a| a.port())
+}
+
 fn ready(url: &str) -> bool {
     let addr = url.trim_start_matches("http://");
     let Ok(mut s) = TcpStream::connect(addr) else {
@@ -106,15 +116,33 @@ impl Server {
     /// `rest(dir)`, `dir` being the server's own temporary folder; waits up to 60 s until it is
     /// ready: it logged that it listens and `/readyz` answers 200 while it runs.
     ///
+    /// The port is chosen here (`public_url` names it), so another process can take it before
+    /// the server binds it: then the server is started again on another port, up to
+    /// [`PORT_ATTEMPTS`] times (regression: the case failed with "exited before it was ready").
+    ///
     /// # Panics
     /// When `allmend-server` exits (at once, showing its log) or does not become ready in time.
     #[must_use]
     pub fn start_with(rest: &dyn Fn(&Path) -> String) -> Self {
+        Self::start_on(rest, &mut free_port)
+    }
+
+    /// [`Server::start_with`] on the ports `port` gives, one per attempt.
+    fn start_on(rest: &dyn Fn(&Path) -> String, port: &mut dyn FnMut() -> u16) -> Self {
+        let mut taken = Vec::new();
+        for _ in 0..PORT_ATTEMPTS {
+            match Self::try_start(rest, port()) {
+                Ok(server) => return server,
+                Err(log) => taken.push(log),
+            }
+        }
+        panic!("allmend-server found its port taken {PORT_ATTEMPTS} times: {taken:?}");
+    }
+
+    /// Starts `allmend-server` on `port`; `Err` with its log when the port was taken.
+    fn try_start(rest: &dyn Fn(&Path) -> String, port: u16) -> Result<Self, String> {
         let binary = server_binary();
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .map_or_else(|e| panic!("free port: {e}"), |a| a.port());
         let url = format!("http://127.0.0.1:{port}");
         let config = format!(
             "listen = \"127.0.0.1:{port}\"\npublic_url = \"{url}\"\n[log]\nlevel = \"info\"\nformat = \"json\"\n[gc]\nenabled = false\n{}",
@@ -146,7 +174,10 @@ impl Server {
             // choosing it and binding it, and that server would answer `/readyz` too.
             let log = fs::read_to_string(&server.log).unwrap_or_default();
             if let Ok(Some(status)) = server.child.try_wait() {
-                panic!("allmend-server exited ({status}) before it was ready: {log}");
+                // Read again: it may have logged its last lines and exited after the read above,
+                // and now that it has exited its log is complete (review finding test-support#1).
+                let log = fs::read_to_string(&server.log).unwrap_or_default();
+                return Err(exited(&status.to_string(), log));
             }
             if log.contains("allmend-server listening") && ready(&server.url) {
                 break;
@@ -157,7 +188,7 @@ impl Server {
             );
             std::thread::sleep(Duration::from_millis(200));
         }
-        server
+        Ok(server)
     }
 
     /// The server's temporary folder (config, logs, SQLite).
@@ -187,6 +218,79 @@ impl Server {
         assert!(
             errors.is_empty(),
             "allmend-server logged errors: {errors:?}"
+        );
+    }
+}
+
+/// What `allmend-server`'s exit before it was ready means, from its complete log: `log` back when
+/// its port was taken, so it is started on another one.
+///
+/// # Panics
+/// On any other exit, showing `status` and the log.
+fn exited(status: &str, log: String) -> String {
+    // Binding is the only way to fail with "cannot serve on" before "listening".
+    if log.contains("cannot serve on") && !log.contains("allmend-server listening") {
+        return log;
+    }
+    panic!("allmend-server exited ({status}) before it was ready: {log}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Path, Seaweed, Server, TcpListener, exited, free_port, ready};
+
+    // Regression: a port chosen free and taken by another process before allmend-server bound it
+    // failed the case ("exited before it was ready"); it is now started on another port.
+    #[test]
+    fn a_taken_port_is_replaced_by_another() {
+        let store = Seaweed::start(false);
+        let storage = store.server_storage(&format!("port-{}", std::process::id()));
+        let taken = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+        let taken_port = taken
+            .local_addr()
+            .map_or_else(|e| panic!("{e}"), |a| a.port());
+        let mut ports = [taken_port, free_port()].into_iter();
+        let mut next = || ports.next().unwrap_or_else(free_port);
+        let server = Server::start_on(
+            &|dir: &Path| {
+                format!(
+                    "{storage}[storage.accounts]\nkind = \"sqlite\"\npath = \"{}\"\n",
+                    dir.join("accounts.db").display()
+                )
+            },
+            &mut next,
+        );
+        assert!(
+            !server.url.ends_with(&format!(":{taken_port}")),
+            "{}",
+            server.url
+        );
+        assert!(ready(&server.url));
+        server.assert_no_error_lines();
+        drop(taken);
+    }
+
+    // Review finding test-support#1: the exit is judged on the log read after it, which holds the
+    // server's last line; a taken port is retried, anything else fails the case.
+    #[test]
+    fn an_exit_on_a_taken_port_is_retried() {
+        let log =
+            "{\"level\":\"ERROR\",\"message\":\"cannot serve on 127.0.0.1:1: Address in use\"}\n";
+        assert_eq!(exited("exit status: 1", log.to_owned()), log);
+    }
+
+    #[test]
+    #[should_panic(expected = "exited (exit status: 1) before it was ready: store unreachable")]
+    fn any_other_exit_fails_the_case() {
+        let _ = exited("exit status: 1", "store unreachable".to_owned());
+    }
+
+    #[test]
+    #[should_panic(expected = "before it was ready")]
+    fn an_exit_after_listening_fails_the_case() {
+        let _ = exited(
+            "exit status: 1",
+            "allmend-server listening\ncannot serve on 127.0.0.1:1".to_owned(),
         );
     }
 }

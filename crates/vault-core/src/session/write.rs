@@ -490,13 +490,21 @@ impl Session {
             } => {
                 let at = self.locate(task)?;
                 let outcome = outcome.as_deref();
+                // An agent completes only a task it holds, once it is ready (R-3.3.79); the
+                // app's person is never restricted.
+                let gate = self.agent_completion(actor, std::slice::from_ref(&at));
                 // With an option, it is ticked and the decision completed in one change, which
                 // continues a run (R-3.1.79, R-3.10.43).
                 let applied = self.run_on(
                     &at,
-                    &|s, g| match option.as_deref() {
-                        Some(o) => ops::decide(s, &at, o, stamp, zone, outcome, g),
-                        None => ops::complete(s, &at, stamp, zone, outcome, g),
+                    &|s, g| {
+                        if let Some(gate) = &gate {
+                            gate.check(s, &at)?;
+                        }
+                        match option.as_deref() {
+                            Some(o) => ops::decide(s, &at, o, stamp, zone, outcome, g),
+                            None => ops::complete(s, &at, stamp, zone, outcome, g),
+                        }
                     },
                     actor,
                     result,
@@ -509,9 +517,17 @@ impl Session {
             Op::CompleteSubtasks { task } => {
                 // "Complete all subtasks" (R-3.10.28): every open subtask in one change.
                 let at = self.locate(task)?;
+                // An agent completes only subtasks it holds itself (R-3.3.79; a parent's claim
+                // does not cover its subtasks, assumed 2026-12-07, not confirmed).
+                let gate = self.agent_completion(actor, std::slice::from_ref(&at));
                 self.run_on(
                     &at,
-                    &|s, g| ops::complete_subtasks(s, &at, stamp, zone, g),
+                    &|s, g| {
+                        if let Some(gate) = &gate {
+                            gate.check_subtasks(s, &at)?;
+                        }
+                        ops::complete_subtasks(s, &at, stamp, zone, g)
+                    },
                     actor,
                     result,
                 )?;

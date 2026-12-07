@@ -61,3 +61,10 @@ end-to-end and smoke numbers). Example:
   unrestricted; refusal `claim_refused` `not_ready` with `ready_at`, CLI exit 7, `force` overrides;
   guide v24 (R-3.3.79; decision 2026-12-07-agents-claim-take-next-and-complete-…). Verified 17:33:
   review loop clean; check; e2e web 211, desktop 118; smoke; bundles; bundle-smoke; AppImage 124.
+- (same day, night) An agent completes only a task it has claimed (owner): `not_claimed` with the
+  holder, CLI exit 7, `force` overrides; a subtask needs its own claim, and a parent is refused
+  while anyone else holds an open subtask; guide v25 (R-3.3.79; decision
+  2026-12-07-an-agent-completes-only-a-task-it-has-claimed). allmend-server installs its signal
+  handlers before startup and a second signal stops it at once (R-3.8.16); the flaky process test's
+  root cause (port handed over, lazy handlers) fixed. Verified 20:59: review loops clean; check;
+  e2e web 211, desktop 118; smoke; bundles; bundle-smoke; AppImage 124.

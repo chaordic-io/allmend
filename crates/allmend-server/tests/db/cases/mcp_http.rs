@@ -183,7 +183,12 @@ pub async fn every_tool_works_over_http(ctx: Ctx) {
     let listed = ok(call(&c, "list_vaults", json!({})).await);
     assert_eq!(listed["vaults"][0]["id"], vault.to_string(), "{listed}");
     assert_eq!(listed["vaults"][0]["read_only"], false);
-    let created = ok(call(&c, "create_task", json!({ "text": "Draft copy #writing" })).await);
+    let created = ok(call(
+        &c,
+        "create_task",
+        json!({ "text": "Draft copy #writing @assign(agent:claude)" }),
+    )
+    .await);
     let id = created["task_id"].as_str().expect("a task id").to_owned();
     ok(call(&c, "query_tasks", json!({ "query": "is:open" })).await);
     ok(call(&c, "get_task", json!({ "id": id })).await);
@@ -195,6 +200,9 @@ pub async fn every_tool_works_over_http(ctx: Ctx) {
     )
     .await);
     ok(call(&c, "move_task", json!({ "id": id, "note": "notes/a.md" })).await);
+    // An agent completes only a task it has claimed (R-3.3.79;
+    // docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md).
+    ok(call(&c, "claim_task", json!({ "id": id })).await);
     ok(call(&c, "complete_task", json!({ "id": id })).await);
     ok(call(&c, "search", json!({ "query": "Bob" })).await);
     let note = ok(call(&c, "read_note", json!({ "path": "notes/a.md" })).await);
@@ -717,6 +725,51 @@ pub async fn mcp_sessions_are_claim_instances(ctx: Ctx) {
     );
     let _ = one.cancel().await;
     let _ = two.cancel().await;
+}
+
+// R-3.3.79 (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md) over
+// `/mcp`: an unclaimed `complete_task` is `claim_refused` / `not_claimed` and writes nothing;
+// a claim the server's copy committed for one session of the token counts for another session
+// of it (any instance of the agent; assumed 2026-12-07, not confirmed), without `force`.
+pub async fn mcp_completes_only_a_claimed_task(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (vault, editor, token) = synced(&app, "editor").await;
+    app.write(
+        &editor,
+        &vault,
+        "Tasks.md",
+        "# Tasks\n- [ ] Fix bug @assign(agent:claude) @id(t-bugs)\n",
+        None,
+    )
+    .await
+    .expect(201);
+    let one = connect(&app, &token).await;
+    let two = connect(&app, &token).await;
+    let before = tasks(&one).await;
+    let (failed, e) = call(&two, "complete_task", json!({ "id": "t-bugs" })).await;
+    assert!(failed, "{e}");
+    assert_eq!(e["error"]["code"], "claim_refused", "{e}");
+    assert_eq!(
+        e["error"]["data"],
+        json!({ "reason": "not_claimed", "hold": null }),
+        "{e}"
+    );
+    assert_eq!(tasks(&one).await, before, "nothing written");
+    let v = ok(call(&one, "claim_task", json!({ "id": "t-bugs" })).await);
+    assert_eq!(v["claimed"], true, "{v}");
+    ok(call(&two, "complete_task", json!({ "id": "t-bugs" })).await);
+    let after = tasks(&one).await;
+    assert!(after.contains("- [x] Fix bug"), "{after}");
+    let _ = one.cancel().await;
+    let _ = two.cancel().await;
+}
+
+/// The text of Tasks.md as the tools read it.
+async fn tasks(c: &Client) -> String {
+    ok(call(c, "read_note", json!({ "path": "Tasks.md" })).await)["content"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 /// R-3.3.112: the model an agent states with `set_model` holds for its own MCP session only:

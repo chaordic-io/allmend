@@ -20,7 +20,10 @@ test("R-3.6.89, R-3.6.91 to R-3.6.93: an agent's completion through the CLI is c
   test.skip(testInfo.project.name !== "desktop", "desktop only: the CLI writes the vault's folder");
   const { app, vault } = await launch();
   const root = await inboxTaskForAgent(app, vault, "- [ ] Ship the release notes @assign(agent:scout) @id(t-ship)", "Ship the release notes");
-  // The agent completes it as an agent does without MCP (R-3.3.92).
+  // The agent claims and completes it as an agent does without MCP (R-3.3.92); an agent
+  // completes only a task it has claimed (R-3.3.79,
+  // docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md).
+  execFileSync(cliBinary, ["claim", "t-ship", "--as", "agent:scout", "--vault", root], { encoding: "utf8" });
   execFileSync(cliBinary, ["done", "t-ship", "--as", "agent:scout", "--vault", root], { encoding: "utf8" });
   await expect.poll(() => vault.read("Inbox.md")).toMatch(/^- \[x\] Ship the release notes/m);
 

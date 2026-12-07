@@ -16,9 +16,9 @@ use crate::history::{Actor, ChangeFilter, ChangeId, ChangeRecord, ClaimAction, C
 use crate::ids::TaskId;
 use crate::model::{Task, TaskStatus};
 use crate::ops::{
-    ClaimPlan, ClaimRefusal, ClaimRules, Claimant, FileChange, Hold, NoteSet, OpError, ReleasePlan,
-    StandingClaim, TaskRef, claim_task, decide_claim, decide_release, hold_of, release_task,
-    still_stands,
+    AgentCompletion, ClaimPlan, ClaimRefusal, ClaimRules, Claimant, FileChange, Hold, NoteSet,
+    OpError, ReleasePlan, StandingClaim, TaskRef, claim_task, decide_claim, decide_release,
+    hold_of, release_task, still_stands,
 };
 use crate::paths::VaultPath;
 use crate::query::TaskView;
@@ -401,6 +401,48 @@ impl Session {
             claimed.last = read.last;
         }
         Some(f(&claimed.tasks))
+    }
+
+    /// The gate an agent's completion of the tasks `at` passes (R-3.3.79;
+    /// docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md): ready, and
+    /// held by the agent; `None` for anyone else (people are never restricted). The standing
+    /// claims of each task and its open subtasks are read now, from history; the gate checks
+    /// them against the note's text inside the write.
+    #[must_use]
+    pub fn agent_completion(&self, actor: &Actor, at: &[TaskRef]) -> Option<AgentCompletion> {
+        let Actor::Agent(name) = actor else {
+            return None;
+        };
+        let (claim_status, statuses) = self.claim_settings();
+        let rules = ClaimRules {
+            claim_status: claim_status.as_deref(),
+            statuses: &statuses,
+        };
+        let mut standing = HashMap::new();
+        for r in at {
+            let Some(note) = self.notes.get(&r.path) else {
+                continue;
+            };
+            let subtasks = crate::ops::open_subtasks(note, r.index);
+            for task in std::iter::once(r.index)
+                .chain(subtasks)
+                .filter_map(|i| note.tasks.get(i))
+            {
+                let Some(id) = task.id().filter(|id| self.has_claim_note(id)) else {
+                    continue;
+                };
+                if let Some(claim) = self.standing_claim(&r.path, &id, note, &rules) {
+                    standing.insert(id, claim);
+                }
+            }
+        }
+        Some(AgentCompletion {
+            agent: format!("agent:{name}"),
+            clock: self.ready_clock(),
+            claim_status,
+            statuses,
+            standing,
+        })
     }
 
     /// The open task the identity `by` (`agent:claude`, in any letter case) holds as `instance`

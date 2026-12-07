@@ -16,7 +16,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 24;
+pub const GUIDE_VERSION: u32 = 25;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -63,8 +63,9 @@ A task is a list item with a checkbox:
 - Never remove or change `@id(...)` (or a note's `id:`): the app, links and sync follow a task
   by it. Keep it when you edit, move or reword a line, and never copy it onto a new task. New
   tasks may go without one; the app adds it.
-- To complete a recurring task (`@every`), change `[ ]` to `[x]`: the app adds the next
-  instance above it, with `@prev(...)` pointing at the done one. Don't add it yourself.
+- Complete a task you have claimed with `allmend done <id> --as agent:<your name>` (MCP
+  `complete_task`) rather than by changing `[ ]` to `[x]`. A recurring task (`@every`) then gets
+  its next instance above it, with `@prev(...)` pointing at the done one. Don't add it yourself.
 
 ## Projects and where to put things
 
@@ -140,7 +141,11 @@ People and agents share this vault as equals: assign, track and hand over work t
   (`@start`), else its due date (`@due`), from the start of that day in the vault's timezone (or
   from its time, when it has one); a task with neither is ready. `next` offers only ready tasks,
   and a claim or completion before then is refused (`not_ready`, saying when), so a repeating
-  task's next occurrence waits for its day. You claim tasks assigned to you; the vault's `config.toml` can let you take tasks
+  task's next occurrence waits for its day. Claim, work, complete: `allmend done` and MCP
+  `complete_task` refuse a task you haven't claimed (`not_claimed`, saying who holds it, if
+  anyone), whichever copy of you claimed it, and that goes for each subtask too: a parent's
+  claim doesn't cover its subtasks. Their `force` is for the person running you; don't pass it
+  on your own. You claim tasks assigned to you; the vault's `config.toml` can let you take tasks
   nobody is assigned to as well (`[agents.<your name>]` with `claim = "unassigned"`). Several
   copies of you each pass their own `--instance <name>`: one copy's claim is refused to the
   others. Claims don't expire: when you stop without finishing, release it
@@ -194,7 +199,7 @@ subtask is an option, and the `## Section` it names holds the steps that follow 
   writes one task for the run with the steps as subtasks, `@procedure(<path>)` on it; don't
   write a run by hand, and don't edit the procedure to change one run.
 - Work through the steps as any tasks. The steps after a decision are blocked by it. To decide,
-  complete the decision with the option chosen: `allmend done <id> --option <number or label>`
+  claim the decision and complete it with the option chosen: `allmend done <id> --option <number or label>`
   (MCP `complete_task` with `option`), and an `--outcome` saying why. The chosen option's steps
   are added to the run in the same change; the others never appear. Don't tick an option by
   editing the line: if one was ticked in a file, `allmend lint` reports the run and
@@ -285,13 +290,13 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 24 -->\n",
+    "<!-- allmend:guide-version 25 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
 
 /// The guide in a few sentences, for the MCP server's `instructions` (R-3.3.74).
-pub const GUIDE_ESSENTIALS: &str = "Tasks and notes in markdown vaults (Allmend). Read the resource allmend://guide for the full guide: the file format, every task token, the query language and the tools. Call set_model once with the model you are. Pass the rev from read_note or get_task back as expected_rev when writing, and prefer edit_note over write_note. Never remove or change @id tokens, and never copy one onto a new task. To complete a recurring task use complete_task; don't add its next instance yourself. Don't claim, work on or complete a task before its start date, else its due date: its next occurrence waits for its day.";
+pub const GUIDE_ESSENTIALS: &str = "Tasks and notes in markdown vaults (Allmend). Read the resource allmend://guide for the full guide: the file format, every task token, the query language and the tools. Call set_model once with the model you are. Pass the rev from read_note or get_task back as expected_rev when writing, and prefer edit_note over write_note. Never remove or change @id tokens, and never copy one onto a new task. To complete a recurring task use complete_task; don't add its next instance yourself. Don't claim, work on or complete a task before its start date, else its due date: its next occurrence waits for its day. Claim a task with claim_task before you complete it: complete_task refuses a task you haven't claimed.";
 
 /// The reference the full guide adds after [`GUIDE_BODY`] (R-3.3.73): every token, dates and
 /// times, recurrence, links, projects and the query language (docs/spec/01-vault-format.md,
@@ -422,6 +427,8 @@ pub const GUIDE_RULES: &str = r"## Dos and don'ts
 - Don't add the next instance of a recurring task; complete it and the app adds it.
 - Don't claim, work on or complete a task before its start date, else its due date: a repeating
   task's next occurrence waits for its day.
+- Don't complete a task you haven't claimed, and don't pass `force` unless the person running
+  you asks.
 - Don't edit `.allmend/local/`, and don't write membership, passwords or tokens into the
   vault.
 - Don't resolve a sync conflict callout (`> [!conflict]`) by deleting one side without
@@ -497,7 +504,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 24] = [
+    const BODY_HASHES: [(u32, &str); 25] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -637,6 +644,13 @@ mod tests {
         (
             24,
             "5042a155a82d9133893d93cf65bdfe2e07d8d80a292e03614d62250e2265cc78",
+        ),
+        // An agent completes only a task it has claimed: claim, work, complete; complete
+        // through the CLI or MCP, not by ticking the line (R-3.3.79; decision 2026-12-07,
+        // owner).
+        (
+            25,
+            "a6918f368b61d7ab5b85f5935f2e4deac9f88b81ac000399a257de57cdb2f44d",
         ),
     ];
 

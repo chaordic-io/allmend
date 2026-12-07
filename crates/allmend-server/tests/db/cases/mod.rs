@@ -42,6 +42,12 @@ pub fn all() -> Vec<(String, CaseFn)> {
         mcp_http::a_stray_session_header_keeps_a_stateless_model,
         mcp_http::a_session_s_model_is_not_kept_for_stateless_requests,
     ]);
+    // R-3.8.16: stopping on SIGTERM or Ctrl-C, and at once on a second signal.
+    all.extend(cases![
+        process::a_stop_while_starting_is_graceful,
+        process::a_second_stop_while_starting_stops_at_once,
+        process::a_second_ctrl_c_while_flushing_stops_at_once,
+    ]);
     all
 }
 
@@ -132,6 +138,7 @@ fn core() -> Vec<(String, CaseFn)> {
         oauth::cors_is_limited_to_configured_origins,
         mcp_http::every_tool_works_over_http,
         mcp_http::mcp_sessions_are_claim_instances,
+        mcp_http::mcp_completes_only_a_claimed_task,
         mcp_http::viewer_tokens_get_read_only_tools,
         mcp_http::mcp_never_crosses_vaults,
         mcp_http::mcp_requires_a_bearer,

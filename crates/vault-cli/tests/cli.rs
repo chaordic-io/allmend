@@ -2791,9 +2791,12 @@ fn r_3_3_92_add_done_and_edit_write_as_the_agent_as_names() {
         ]),
     );
     assert_eq!(after_first(dir), ["agent:scout", "agent:scout"]);
+    // `--force`: the agent holds no claim on it, and an agent completes only a task it has
+    // claimed (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md; the call
+    // had no `--force` before that rule).
     ok(
         dir,
-        &with(&["done", "t-plan", "--outcome", "Booked the hall"]),
+        &with(&["done", "t-plan", "--outcome", "Booked the hall", "--force"]),
     );
     assert_eq!(
         after_first(dir),
@@ -3792,7 +3795,8 @@ fn r_3_3_108_stats_text_and_flags_with_history() {
     )
     .unwrap();
     ok(d, &["add", "--as", "agent:claude", "Draft the copy"]);
-    ok(d, &["done", "t-lnch", "--as", "agent:claude"]);
+    // `--force`: unclaimed (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md; no `--force` before that rule).
+    ok(d, &["done", "t-lnch", "--as", "agent:claude", "--force"]);
     // Solo.md was last changed 60 days ago.
     let old = (jiff::Timestamp::now() - jiff::SignedDuration::from_hours(60 * 24)).to_string();
     let solo = std::fs::read_to_string(d.join("Solo.md")).unwrap();
@@ -3859,7 +3863,8 @@ fn r_3_3_110_stats_agents_from_the_command_line() {
     .unwrap();
     ok(d, &["claim", "t-writ", "--as", "agent:claude"]);
     ok(d, &["done", "t-writ", "--as", "agent:claude"]);
-    ok(d, &["done", "t-test", "--as", "agent:claude"]);
+    // `--force`: unclaimed (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md; no `--force` before that rule).
+    ok(d, &["done", "t-test", "--as", "agent:claude", "--force"]);
     let text = ok(d, &["stats", "agents"]);
     assert!(text.starts_with("Agents from "), "{text}");
     assert!(

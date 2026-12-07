@@ -119,7 +119,7 @@ pub const TOOLS: [ToolSpec; 36] = [
     },
     ToolSpec {
         name: "complete_task",
-        description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day. An agent completes a task only once it is ready: from its start (`@start`), else its due (`@due`), a date from the start of that day in the vault's timezone; before that it is `claim_refused` with reason `not_ready` and `ready_at` (pass `force` to complete it anyway). `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has: the answer the tasks it blocks read in `get_task`.",
+        description: "Marks a task done, stamped with the moment in UTC (or the `date` given); a recurring task gets its next instance above it, counted from that day in the vault's timezone, its times keeping their local time of day. An agent completes only an open task it has claimed (`claim_task`; any copy of the agent counts, and each subtask is claimed itself), once it is ready: from its start (`@start`), else its due (`@due`), a date from the start of that day in the vault's timezone. Otherwise it is `claim_refused`: first `not_ready` with `ready_at`, then `not_claimed` with `hold` (who holds it, `{by, instance, since, stale}`, or null); nothing is written. `force` overrides both, for the person running the agent: don't pass it on your own. A done task takes an `outcome` without a claim. `outcome` (one line) is written under the task as `Outcome: …` in the same change, replacing one it has: the answer the tasks it blocks read in `get_task`.",
         read_only: false,
         destructive: false,
     },
@@ -314,6 +314,16 @@ fn vault_error(e: &VaultError) -> ToolError {
     }
 }
 
+/// How an agent gets the claim a completion needs (R-3.3.79): nobody holds the task, so claim
+/// it first; someone else does, so once they release it.
+fn claim_first(nobody: bool) -> &'static str {
+    if nobody {
+        "; claim it first (claim_task), then complete it"
+    } else {
+        "; claim it once it is released (claim_task), or leave it to its holder"
+    }
+}
+
 fn op_error(e: &OpError) -> ToolError {
     match e {
         OpError::NoSuchNote(_)
@@ -330,6 +340,14 @@ fn op_error(e: &OpError) -> ToolError {
         OpError::CommentChanged(_) => ToolError::new("conflict", e.to_string()),
         // R-3.3.79: an agent's completion before the task is ready, refused as a claim is.
         OpError::NotReady(n) => refused(&ClaimRefusal::NotReady((**n).clone())),
+        // R-3.3.79: an agent's completion of a task it has not claimed.
+        OpError::NotClaimed(hold) => {
+            let mut e = refused(&ClaimRefusal::NotClaimed {
+                hold: hold.as_deref().cloned(),
+            });
+            e.message.push_str(claim_first(hold.is_none()));
+            e
+        }
         _ => invalid(e.to_string()),
     }
 }
@@ -1330,21 +1348,25 @@ fn complete_task(
         Some(day) => DateValue::Date(day),
         None => s.completion_stamp(),
     };
-    find_task(&note_set(s), &id)?;
+    let at = find_task(&note_set(s), &id)?;
     let zone = s.zone();
     let outcome = a.outcome.as_deref();
     let option = a.option.as_deref();
-    // An agent completes a task only once it is ready, as it claims one (R-3.3.79, assumed
-    // 2026-12-07, not confirmed): what stops a loop of completing each next instance of a
-    // repeating task. People are not restricted; `force` overrides. Checked on the note as each
+    // An agent completes an open task only once it is ready (R-3.3.79, assumed 2026-12-07, not
+    // confirmed) and only while it holds it (decision 2026-12-07, "We should require claim for
+    // agents"). People are not restricted; `force` overrides both. Checked on the note as each
     // attempt reads it.
-    let clock = (matches!(actor, Actor::Agent(_)) && !a.force).then(|| s.ready_clock());
+    let gate = if a.force {
+        None
+    } else {
+        s.agent_completion(actor, std::slice::from_ref(&at))
+    };
     VaultService::run_op(s, actor, None, &|set, g| {
         let r = set
             .find_task(&id)
             .ok_or_else(|| OpError::NoTaskWithId(id.to_string()))?;
-        if let Some(clock) = &clock {
-            ops::require_ready(set, &r, clock)?;
+        if let Some(gate) = &gate {
+            gate.check(set, &r)?;
         }
         // With an option, it is ticked and the task completed in one change, which continues
         // a procedure's run (R-3.1.79, R-3.3.103).

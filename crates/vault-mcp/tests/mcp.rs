@@ -327,7 +327,15 @@ async fn r_3_3_40_every_tool_through_mcp() {
 
     // complete_task with recurrence: stamped with the moment of the call in UTC (R-3.1.46 as
     // decided 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md).
-    let v = ok(&client, "complete_task", json!({"id": "t-0002"})).await;
+    // The agent holds no claim on it: `force`, the operator's override, since an agent
+    // completes only a task it has claimed (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md;
+    // the call had no `force` before that rule).
+    let v = ok(
+        &client,
+        "complete_task",
+        json!({"id": "t-0002", "force": true}),
+    )
+    .await;
     let next = v["created_id"].as_str().unwrap();
     assert!(read(dir, "daily/2026-11-25.md").contains(&format!("- [ ] Weekly sync @due(2026-11-30) @every(monday) @prev(t-0002) @id({next})\n- [x] Weekly sync @every(monday) @due(2026-11-23) @done(2026-11-25T10:00Z) @id(t-0002)\n")));
     // Due 2026-11-27 and now 2026-11-25: an agent completes it only with `force`
@@ -2057,6 +2065,108 @@ async fn r_3_3_79_an_agent_claims_and_completes_a_task_only_once_it_is_ready() {
     assert!(line.starts_with("- [x] Rent"), "{text}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_79_an_agent_completes_only_a_task_it_has_claimed() {
+    // R-3.3.79 (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md):
+    // "We should require claim for agents" (owner 2026-12-07). Unclaimed: `claim_refused`,
+    // `not_claimed`, `hold` null; held by another agent: its hold; another instance of the
+    // same agent: completes (assumed 2026-12-07, not confirmed); `force` overrides; a person
+    // is not restricted; nothing is written on a refusal.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(
+        dir.join("Inbox.md"),
+        "# Inbox\n- [ ] Write docs @assign(agent:test-agent) @id(t-docs)\n- [ ] Fix bug @assign(agent:test-agent) @id(t-bugs)\n- [ ] Plan party @assign(agent:other) @id(t-prty)\n- [ ] Tidy up @assign(agent:test-agent) @id(t-tidy)\n- [ ] Which venue? @assign(agent:test-agent) @id(t-venu)\n  - [ ] Hall\n  - [ ] Garden\n",
+    )
+    .unwrap();
+    let one = connect_as(dir, "test agent", "one").await;
+    let before = read(dir, "Inbox.md");
+    let e = err(&one, "complete_task", json!({ "id": "t-docs" })).await;
+    assert_eq!(e["code"], "claim_refused");
+    assert_eq!(e["data"], json!({ "reason": "not_claimed", "hold": null }));
+    let message = e["message"].as_str().unwrap();
+    assert!(
+        message.contains("nobody has claimed the task")
+            && message.contains("claim it first (claim_task)"),
+        "{e}"
+    );
+    assert_eq!(read(dir, "Inbox.md"), before);
+    // Held by another agent: the refusal names it.
+    let other = VaultService::shared(service_in(dir).handle());
+    other
+        .call_as(
+            "claim_task",
+            json!({ "id": "t-prty" }),
+            &Actor::Agent("other".into()),
+            Some("o1"),
+            false,
+        )
+        .unwrap();
+    let before = read(dir, "Inbox.md");
+    let e = err(&one, "complete_task", json!({ "id": "t-prty" })).await;
+    assert_eq!(e["data"]["reason"], "not_claimed");
+    assert_eq!(e["data"]["hold"]["by"], json!(["agent:other"]));
+    assert_eq!(e["data"]["hold"]["instance"], "o1");
+    assert!(e["data"]["hold"]["since"].is_string(), "{e}");
+    assert_eq!(e["data"]["hold"]["stale"], false);
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("claim it once it is released"),
+        "{e}"
+    );
+    assert_eq!(read(dir, "Inbox.md"), before);
+    // Claimed by this instance, or another instance of the same agent: completes.
+    ok(&one, "claim_task", json!({ "id": "t-docs" })).await;
+    ok(&one, "complete_task", json!({ "id": "t-docs" })).await;
+    let two = connect_as(dir, "test agent", "two").await;
+    ok(&two, "claim_task", json!({ "id": "t-bugs" })).await;
+    ok(&one, "complete_task", json!({ "id": "t-bugs" })).await;
+    let text = read(dir, "Inbox.md");
+    assert!(
+        text.contains("- [x] Write docs") && text.contains("- [x] Fix bug"),
+        "{text}"
+    );
+    // `force`: the operator's override.
+    ok(
+        &one,
+        "complete_task",
+        json!({ "id": "t-tidy", "force": true }),
+    )
+    .await;
+    // A person: no claim needed, whoever holds it.
+    service_in(dir)
+        .call(
+            "complete_task",
+            json!({ "id": "t-prty" }),
+            &Actor::Cli,
+            false,
+        )
+        .unwrap();
+    let text = read(dir, "Inbox.md");
+    assert!(
+        text.contains("- [x] Tidy up") && text.contains("- [x] Plan party"),
+        "{text}"
+    );
+    // With an `option` too: a decision is claimed before it is decided (the decision's "with
+    // or without `option`").
+    let before = read(dir, "Inbox.md");
+    let decide = json!({ "id": "t-venu", "option": "Garden" });
+    let e = err(&one, "complete_task", decide.clone()).await;
+    assert_eq!(e["code"], "claim_refused");
+    assert_eq!(e["data"], json!({ "reason": "not_claimed", "hold": null }));
+    assert_eq!(read(dir, "Inbox.md"), before);
+    ok(&one, "claim_task", json!({ "id": "t-venu" })).await;
+    ok(&one, "complete_task", decide).await;
+    let text = read(dir, "Inbox.md");
+    assert!(
+        text.contains("- [x] Which venue?") && text.contains("  - [x] Garden"),
+        "{text}"
+    );
+}
+
 /// Calls each of `tools` on `service` for `t-mine` and asserts each fails with `sync_error`
 /// naming `why` and leaves Inbox.md as it was.
 fn assert_claims_refused_as_sync_error(
@@ -2984,7 +3094,13 @@ fn r_3_3_103_start_procedure_places_the_run_and_complete_task_names_the_chosen_o
     );
     assert_eq!(read(dir, "Inbox.md"), inbox);
     let decision = id_on_line(&plan, "Carrier?");
-    let done = call("complete_task", json!({ "id": decision, "option": "2" })).unwrap();
+    // `force`: the agent holds no claim on the decision (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md;
+    // the call had no `force` before that rule).
+    let done = call(
+        "complete_task",
+        json!({ "id": decision, "option": "2", "force": true }),
+    )
+    .unwrap();
     let plan = read(dir, "Plan.md");
     assert!(
         plan.contains("Book a pickup") && !plan.contains("Stamp"),
@@ -3052,9 +3168,11 @@ fn r_3_3_103_list_procedures_start_procedure_and_decide_with_an_option() {
     // R-3.3.104: `get_task` gives the run: how far along, the decision it waits on.
     assert_eq!(v["run"]["progress"], json!({ "done": 0, "total": 3 }));
     assert_eq!(v["run"]["waiting"]["id"], decision.as_str());
+    // `force`: the agent holds no claim on the decision (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md;
+    // the call had no `force` before that rule).
     let done = call(
         "complete_task",
-        json!({ "id": decision, "option": "Standard", "outcome": "Small team" }),
+        json!({ "id": decision, "option": "Standard", "outcome": "Small team", "force": true }),
     )
     .unwrap();
     assert_eq!(done["changes"].as_array().unwrap().len(), 1);
@@ -3080,7 +3198,12 @@ fn r_3_3_103_list_procedures_start_procedure_and_decide_with_an_option() {
     ] {
         assert_eq!(call("start_procedure", args).unwrap_err().code, code);
     }
-    let e = call("complete_task", json!({ "id": run, "option": "9" })).unwrap_err();
+    // `force`, so the option is what is refused, not the missing claim (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md).
+    let e = call(
+        "complete_task",
+        json!({ "id": run, "option": "9", "force": true }),
+    )
+    .unwrap_err();
     assert_eq!(e.code, "invalid_input");
     assert_eq!(read(dir, "Runs.md"), before);
     // A read-only caller has no write.

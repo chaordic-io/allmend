@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::lint::{self, Severity};
 use vault_core::model::KnownKey;
-use vault_core::ops::NoteSet;
 use vault_core::ops::OpError;
+use vault_core::ops::{ClaimRefusal, NoteSet};
 use vault_core::paths::VaultPath;
 use vault_core::project::ProjectStatus;
 use vault_core::session::api::{ApplyResult, Op};
@@ -430,14 +430,12 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             option,
             force,
             who,
-        } => call_as(
+        } => done(
             given,
             &who,
-            "complete_task",
             json!({ "id": id, "date": date, "outcome": outcome, "option": option, "force": force }),
             json,
             out,
-            output::done,
         ),
         Command::Comment {
             id,
@@ -639,6 +637,45 @@ fn call_as(
     let v = service.call(name, a, &actor, false)?;
     print(out, json, &v, text)?;
     Ok(0)
+}
+
+/// `allmend done` (R-3.3.79): `complete_task` as the actor `who` names. An agent's completion
+/// of a task it has not claimed is refused (exit 7) with the command that claims it.
+fn done(
+    given: Option<&Path>,
+    who: &AsArgs,
+    a: Value,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let actor = crate::notes::acting(&service.session(), who)?;
+    let id = a["id"].as_str().unwrap_or("<id>").to_owned();
+    let v = service
+        .call("complete_task", a, &actor, false)
+        .map_err(|e| claim_first(e, &id, &actor))?;
+    print(out, json, &v, output::done)?;
+    Ok(0)
+}
+
+/// A `not_claimed` refusal with how to claim the task (R-3.3.79): nobody holds it, so claim
+/// it first; someone else does, so claim it once they release it. Any other error as it is.
+fn claim_first(e: ToolError, id: &str, actor: &Actor) -> Failure {
+    let refusal = e
+        .data
+        .clone()
+        .and_then(|d| serde_json::from_value::<ClaimRefusal>(d).ok());
+    let Some(refusal @ ClaimRefusal::NotClaimed { .. }) = refusal else {
+        return e.into();
+    };
+    let command = format!("allmend claim {id} --as {actor}");
+    let hint = match &refusal {
+        ClaimRefusal::NotClaimed { hold: None } => format!("claim it first ({command})"),
+        _ => format!("claim it once it is released ({command})"),
+    };
+    let mut failure = Failure::from(e);
+    failure.message = format!("{refusal}; {hint}");
+    failure
 }
 
 /// `allmend edit` with no change (R-3.3.57).

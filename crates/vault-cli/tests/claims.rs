@@ -616,6 +616,48 @@ fn r_3_3_79_an_agent_claims_and_completes_only_from_the_start_or_due() {
 }
 
 #[test]
+fn r_3_3_79_an_agent_s_done_needs_its_claim() {
+    // R-3.3.79, R-3.3.53 (docs/decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md):
+    // "We should require claim for agents" (owner 2026-12-07). Unclaimed: exit 7 with the
+    // command that claims it; held by another agent: exit 7 naming it; claimed (by any
+    // instance): done; `--force` overrides; a person is not restricted.
+    let (home, dir) = local_vault();
+    let (h, d) = (home.path(), dir.path());
+    fs::write(
+        d.join("Inbox.md"),
+        "# Inbox\n- [ ] Write docs @assign(agent:claude) @id(t-docs)\n- [ ] Plan party @assign(agent:codex) @id(t-prty)\n- [ ] Tidy up @assign(agent:claude) @id(t-tidy)\n",
+    )
+    .unwrap();
+    let before = inbox(d);
+    let o = run(h, d, &["done", "t-docs", "--as", "agent:claude"]);
+    assert_eq!(o.status.code(), Some(7), "{}", err(&o));
+    assert_eq!(
+        err(&o),
+        "error: nobody has claimed the task: an agent completes only a task it has claimed (force overrides this); claim it first (allmend claim t-docs --as agent:claude)\n"
+    );
+    ok(h, d, &["claim", "t-prty", "--as", "agent:codex"]);
+    let o = run(h, d, &["done", "t-prty", "--as", "agent:claude"]);
+    assert_eq!(o.status.code(), Some(7), "{}", err(&o));
+    assert!(
+        err(&o).contains("the task is held by agent:codex (instance cli-")
+            && err(&o)
+                .contains("claim it once it is released (allmend claim t-prty --as agent:claude)"),
+        "{}",
+        err(&o)
+    );
+    let held = inbox(d);
+    assert!(held.contains("- [ ] Write docs @assign(agent:claude) @id(t-docs)"));
+    assert_eq!(held.replace(" @status(In progress)", ""), before);
+    // Claimed in one run, completed in another (each run its own instance).
+    ok(h, d, &["claim", "t-docs", "--as", "agent:claude"]);
+    ok(h, d, &["done", "t-docs", "--as", "agent:claude"]);
+    ok(h, d, &["done", "t-tidy", "--as", "agent:claude", "--force"]);
+    ok(h, d, &["done", "t-prty"]);
+    let text = inbox(d);
+    assert!(!text.contains("- [ ] "), "{text}");
+}
+
+#[test]
 fn r_3_3_79_a_next_claim_and_done_loop_on_a_monthly_task_stops_after_one_occurrence() {
     // Regression for the owner's report (2026-12-07): "if I have a task marked '1st day of the
     // month, every month', I don't want it to start an infinite loop of taking each subsequent
