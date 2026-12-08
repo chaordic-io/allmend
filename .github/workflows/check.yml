@@ -16,6 +16,17 @@ jobs:
         with:
           fetch-depth: 0 # discipline check reads git history
           persist-credentials: false # nothing later needs the token in .git/config
+      # The runner's disk ran out while the coverage build compiled vault-core's tests
+      # (2026-12-08, "No space left on device"). The image's SDKs this job never uses (.NET,
+      # Android, Haskell, CodeQL) and its cached Docker images take about 30 GB; removed here with
+      # plain commands rather than a third-party action (E6). The sizes are printed so a shrinking
+      # margin shows in the log before it fails again.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h /
       - name: Tauri system libraries
         run: |
           sudo apt-get update

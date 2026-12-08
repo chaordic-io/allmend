@@ -204,6 +204,8 @@ fn owner_only(path: &Path) -> Result<(), Failure> {
     let sid = sid_from_whoami(&who.stdout)
         .filter(|_| who.status.success())
         .ok_or_else(|| refused(&who.stderr))?;
+    let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let names = sddl_names(&sid, &who.stdout, &computer);
     let grant = [
         path.into(),
         "/inheritance:r".into(),
@@ -232,7 +234,8 @@ fn owner_only(path: &Path) -> Result<(), Failure> {
     let bytes = std::fs::read(&saved).unwrap_or_default();
     let _ = std::fs::remove_file(&saved); // Best effort: the saved list holds no secret.
     let out = out?;
-    read_back(out.status.success(), &out.stderr, &bytes, &sid).map_err(|reason| {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    read_back(out.status.success(), &out.stderr, &bytes, &names).map_err(|reason| {
         fail(
             1,
             format!(
@@ -260,13 +263,41 @@ fn sid_from_whoami(stdout: &[u8]) -> Option<String> {
     valid.then(|| sid.to_owned())
 }
 
+/// The names the user's own entry can carry in the SDDL `icacls /save` writes (R-3.3.61): their
+/// SID, and for this computer's own Administrator (RID 500) or Guest (RID 501) the alias SDDL
+/// writes instead (`LA`, `LG`; GitHub's Windows runners run as that Administrator, 2026-12-08).
+/// The alias stands for this computer's account only, so it is taken only when `whoami` names
+/// this computer (`computer`, from `COMPUTERNAME`) as the account's domain: the Administrator of
+/// a domain has the same RID but is another account. A name `whoami` garbled in the console's
+/// code page never matches, which refuses rather than passes.
+#[cfg(any(windows, test))]
+fn sddl_names(sid: &str, whoami: &[u8], computer: &str) -> Vec<String> {
+    let text = String::from_utf8_lossy(whoami);
+    let domain = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| l.trim().strip_prefix('"'))
+        .and_then(|l| l.split_once('\\'))
+        .map(|(domain, _)| domain);
+    let local = !computer.is_empty() && domain.is_some_and(|d| d.eq_ignore_ascii_case(computer));
+    let alias = match sid.rsplit_once('-') {
+        Some((head, "500")) if local && head.starts_with("S-1-5-21-") => Some("LA"),
+        Some((head, "501")) if local && head.starts_with("S-1-5-21-") => Some("LG"),
+        _ => None,
+    };
+    std::iter::once(sid.to_owned())
+        .chain(alias.map(str::to_owned))
+        .collect()
+}
+
 /// Checks the access list `icacls <path> /save` wrote (R-3.3.61): the call succeeded, the saved
 /// file (UTF-16LE, a line with the file name, then its SDDL) has a DACL, and that DACL holds the
-/// user's own full control (`A`, no flags, `FA`, `sid`) and no other entry, whether an allow or
-/// a deny, inherited or not. The error names the reason: the call's stderr, an unreadable list,
+/// user's own full control (`A`, no flags, `FA`, one of `names` from [`sddl_names`]) and no other
+/// entry, whether an allow or a deny, inherited or not. The error names the reason: the call's stderr, an unreadable list,
 /// no entry for the user, or the other entries.
 #[cfg(any(windows, test))]
-fn read_back(success: bool, stderr: &[u8], saved: &[u8], sid: &str) -> Result<(), String> {
+fn read_back(success: bool, stderr: &[u8], saved: &[u8], names: &[&str]) -> Result<(), String> {
     if !success {
         return Err(String::from_utf8_lossy(stderr).trim().to_owned());
     }
@@ -291,7 +322,7 @@ fn read_back(success: bool, stderr: &[u8], saved: &[u8], sid: &str) -> Result<()
             fields.as_slice(),
             ["A", "", rights, "", "", who]
                 if (rights.eq_ignore_ascii_case("FA") || rights.eq_ignore_ascii_case("0x1f01ff"))
-                    && who.eq_ignore_ascii_case(sid)
+                    && names.iter().any(|n| who.eq_ignore_ascii_case(n))
         )
     };
     let others: Vec<String> = aces
@@ -1166,14 +1197,17 @@ mod tests {
     fn r_3_3_61_the_read_back_names_everyone_but_the_user() {
         let runner = saved_acl(&format!("D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{ME})"));
         assert_eq!(
-            read_back(true, b"", &runner, ME),
+            read_back(true, b"", &runner, &[ME]),
             Err("others still have access ((A;;FA;;;SY), (A;;FA;;;BA))".to_owned())
         );
         let fixed = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
-        assert_eq!(read_back(true, b"", &fixed, ME), Ok(()));
-        assert_eq!(read_back(true, b"", &fixed, &ME.to_lowercase()), Ok(()));
+        assert_eq!(read_back(true, b"", &fixed, &[ME]), Ok(()));
+        assert_eq!(
+            read_back(true, b"", &fixed, &[ME.to_lowercase().as_str()]),
+            Ok(())
+        );
         let hex = saved_acl(&format!("O:{ME}D:P(A;;0x1F01FF;;;{ME})S:AI"));
-        assert_eq!(read_back(true, b"", &hex, ME), Ok(()));
+        assert_eq!(read_back(true, b"", &hex, &[ME]), Ok(()));
         // Inherited, or less than full control, or a deny is not the user's own entry.
         for ace in [
             format!("(A;ID;FA;;;{ME})"),
@@ -1181,16 +1215,57 @@ mod tests {
             format!("(D;;FA;;;{ME})"),
         ] {
             let saved = saved_acl(&format!("D:PAI{ace}(A;;FA;;;{ME})"));
-            assert!(read_back(true, b"", &saved, ME).is_err(), "{ace}");
+            assert!(read_back(true, b"", &saved, &[ME]).is_err(), "{ace}");
         }
         // A same-named account of another domain has another SID: before the fix names were
         // compared without their domain, so `CORP\\runneradmin` passed as the user, though
         // R-3.3.61 says any other entry left is an error.
         let corp = saved_acl(&format!("D:PAI(A;;FA;;;S-1-5-21-9-9-9-1001)(A;;FA;;;{ME})"));
         assert_eq!(
-            read_back(true, b"", &corp, ME),
+            read_back(true, b"", &corp, &[ME]),
             Err("others still have access ((A;;FA;;;S-1-5-21-9-9-9-1001))".to_owned())
         );
+    }
+
+    /// R-3.3.61: on GitHub's Windows runner, which runs as the computer's own Administrator,
+    /// `icacls /save` wrote the user's own entry as `LA`, SDDL's alias for that account, and
+    /// before the fix the read-back refused it as someone else's (2026-12-08). The alias counts
+    /// only for this computer's Administrator (RID 500) or Guest (RID 501), never for a domain's.
+    #[test]
+    fn r_3_3_61_the_computer_s_own_administrator_is_known_by_sddl_s_alias() {
+        const ADMIN: &str = "S-1-5-21-1004336348-1177238915-682003330-500";
+        let runner =
+            b"\"runnervm1\\runneradmin\",\"S-1-5-21-1004336348-1177238915-682003330-500\"\r\n";
+        let names = sddl_names(ADMIN, runner, "RUNNERVM1");
+        assert_eq!(names, [ADMIN, "LA"]);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let saved = saved_acl("D:PAI(A;;FA;;;LA)");
+        assert_eq!(read_back(true, b"", &saved, &names), Ok(()));
+        // Before the fix: the SID alone did not match the alias.
+        assert_eq!(
+            read_back(true, b"", &saved, &[ADMIN]),
+            Err("others still have access ((A;;FA;;;LA))".to_owned())
+        );
+        let guest = "S-1-5-21-1-2-3-501";
+        let whoami = format!("\"PC\\Guest\",\"{guest}\"\r\n");
+        assert_eq!(sddl_names(guest, whoami.as_bytes(), "pc"), [guest, "LG"]);
+        // A domain's Administrator, an ordinary user, an unknown computer, a garbled name or a
+        // well-known SID ending in 500 get no alias, so a computer's LA entry stays someone else's.
+        let domain = format!("\"CORP\\Administrator\",\"{ADMIN}\"\r\n");
+        let user = format!("\"RUNNERVM1\\me\",\"{ME}\"\r\n");
+        for (sid, whoami, computer) in [
+            (ADMIN, domain.as_bytes(), "RUNNERVM1"),
+            (ME, user.as_bytes(), "RUNNERVM1"),
+            (ADMIN, &runner[..], ""),
+            (ADMIN, b"\"R\x81\\a\",\"S-1-5-21-1-2-3-500\"", "R\u{fc}"),
+            ("S-1-5-32-500", b"\"PC\\x\",\"S-1-5-32-500\"", "PC"),
+            (ADMIN, b"garbage", "RUNNERVM1"),
+        ] {
+            assert_eq!(sddl_names(sid, whoami, computer), [sid], "{computer}");
+            let names = sddl_names(sid, whoami, computer);
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            assert!(read_back(true, b"", &saved, &names).is_err(), "{sid}");
+        }
     }
 
     /// R-3.3.61: a read-back that cannot read the list fails, never passes as owner-only. Before
@@ -1199,24 +1274,27 @@ mod tests {
     fn r_3_3_61_a_read_back_that_cannot_read_the_list_fails() {
         let fixed = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
         assert_eq!(
-            read_back(false, b"Access is denied.\r\n", &fixed, ME),
+            read_back(false, b"Access is denied.\r\n", &fixed, &[ME]),
             Err("Access is denied.".to_owned())
         );
         let unreadable = Err("cannot read back the access list".to_owned());
-        assert_eq!(read_back(true, b"", b"", ME), unreadable);
+        assert_eq!(read_back(true, b"", b"", &[ME]), unreadable);
         assert_eq!(
-            read_back(true, b"", &[0x00, 0xd8, 0x41, 0x00], ME),
+            read_back(true, b"", &[0x00, 0xd8, 0x41, 0x00], &[ME]),
             unreadable
         );
-        assert_eq!(read_back(true, b"", &saved_acl("O:BAG:SY"), ME), unreadable);
         assert_eq!(
-            read_back(true, b"", &saved_acl("D:PAI(A;;FA;;;SY"), ME),
+            read_back(true, b"", &saved_acl("O:BAG:SY"), &[ME]),
+            unreadable
+        );
+        assert_eq!(
+            read_back(true, b"", &saved_acl("D:PAI(A;;FA;;;SY"), &[ME]),
             unreadable
         );
         let nobody = Err("the access list has no entry for the current user".to_owned());
-        assert_eq!(read_back(true, b"", &saved_acl("D:PAI"), ME), nobody);
+        assert_eq!(read_back(true, b"", &saved_acl("D:PAI"), &[ME]), nobody);
         assert_eq!(
-            read_back(true, b"", &saved_acl("D:NO_ACCESS_CONTROL"), ME),
+            read_back(true, b"", &saved_acl("D:NO_ACCESS_CONTROL"), &[ME]),
             nobody
         );
     }
@@ -1232,7 +1310,12 @@ mod tests {
         assert_eq!(sid_from_whoami(&out).as_deref(), Some(ME));
         let saved = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
         assert_eq!(
-            read_back(true, b"", &saved, &sid_from_whoami(&out).unwrap()),
+            read_back(
+                true,
+                b"",
+                &saved,
+                &[sid_from_whoami(&out).unwrap().as_str()]
+            ),
             Ok(())
         );
         for bad in [
@@ -1264,8 +1347,8 @@ mod tests {
             let dacl: String = picks.iter().map(|&i| entries[i].as_str()).collect();
             let saved = saved_acl(&format!("D:PAI{dacl}"));
             let only_mine = !picks.is_empty() && picks.iter().all(|&i| i == 0);
-            proptest::prop_assert_eq!(read_back(true, b"", &saved, ME).is_ok(), only_mine);
-            proptest::prop_assert!(read_back(false, b"", &saved, ME).is_err());
+            proptest::prop_assert_eq!(read_back(true, b"", &saved, &[ME]).is_ok(), only_mine);
+            proptest::prop_assert!(read_back(false, b"", &saved, &[ME]).is_err());
         }
     }
 

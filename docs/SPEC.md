@@ -2007,7 +2007,9 @@ routes write the same way. Text output is English.
   and Everyone by their SIDs (a new file can carry them as explicit entries of its own), and read
   back: any other entry left is an error, before the token is written; nothing is written if any
   of it fails, the read-back included; the user is named by their SID from `whoami /user` and
-  the list is read back as SDDL with `icacls /save`, never by account names), with
+  the list is read back as SDDL with `icacls /save`, never by account names; SDDL writes the
+  computer's own Administrator and Guest accounts as `LA` and `LG`, which count as the user only
+  when `whoami` names this computer as the account's domain and the SID ends in 500 or 501), with
   a warning on stderr: the user's file `$XDG_CONFIG_HOME/allmend/credentials`, else
   `%APPDATA%\allmend\credentials` on Windows, else `~/.config/allmend/credentials` (an empty variable
   counts as unset). Never in a vault folder, where agents work, inside a vault or not. Lookup tries

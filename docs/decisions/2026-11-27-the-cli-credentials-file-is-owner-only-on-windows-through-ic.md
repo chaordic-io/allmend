@@ -65,3 +65,17 @@ own full control and no other entry. Turned down: the Win32 security API (`unsaf
 forbidden in the workspace, and a Windows ACL crate was turned down above); decoding the printed
 listing with the OEM code page (still matches by name and domain).
 
+
+## Amended 2026-12-08 (SDDL's aliases for the computer's own accounts)
+
+CI's cli-windows job failed: "others still have access ((A;;FA;;;LA))". GitHub's Windows runner
+runs as the computer's own Administrator, and `icacls /save` writes that account's SID as SDDL's
+alias `LA` (and the Guest's as `LG`), so the read-back took the user's own entry for someone
+else's: a false refusal, never a leak. The read-back now accepts the alias as the user only when
+the SID is an account SID (`S-1-5-21-…`) ending in 500 (`LA`) or 501 (`LG`) and `whoami` names
+this computer (`COMPUTERNAME`) as the account's domain (`sddl_names`): a domain's Administrator has
+the same RID but is another account, and a name garbled in the console's code page never matches,
+which refuses. Turned down: resolving the alias through the machine's SID (another program or the
+Win32 API, forbidden as above); accepting `LA` for any SID ending in 500 (would pass a file the
+computer's Administrator can read when the user is a domain's Administrator). R-3.3.61; test
+`r_3_3_61_the_computer_s_own_administrator_is_known_by_sddl_s_alias`.
