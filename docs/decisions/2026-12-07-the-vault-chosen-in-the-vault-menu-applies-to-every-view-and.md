@@ -60,7 +60,7 @@ SPEC R-3.6.149 ("The chosen vault"), R-3.6.30 and 06-ux "All vaults", marked `(a
 - Quick capture writes to the chosen vault, and with "All vaults" to the vault new things go to
   (the first open one). The build first kept the first vault always; the main session changed it
   before the commit: a task captured while another vault is chosen would not show in the Inbox in
-  view, and would look lost (assumed 2026-12-07, not confirmed). The add-task row of a list narrowed to the chosen vault adds to that vault, as a
+  view, and would look lost (assumed 2026-12-07, confirmed by the owner 2026-12-08). The add-task row of a list narrowed to the chosen vault adds to that vault, as a
   list over one vault always did.
 - With one vault open, choosing it shows its notes tree, as before.
 - No new catalogue text: "All vaults" (`search.allVaults`) and "Close “<name>”" are the menu's

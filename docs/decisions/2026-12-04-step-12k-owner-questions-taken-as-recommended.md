@@ -2,8 +2,8 @@
 title: 'Step 12k''s seven questions taken as recommended: shorter card delay, search without a pause, changes shown at once, the local graph drawn at once, recent tabs kept'
 date: 2026-12-04
 kind: product                # product | technical
-decided-by: agent            # agent | together | people
-people: []                   # who decided (names or roles); empty when an agent decided alone
+decided-by: together         # agent | together | people
+people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.154, R-3.6.97, R-3.6.125, R-3.6.54, R-3.6.55, R-3.6.109]
 tests:
@@ -24,7 +24,7 @@ standing mandate (coordinator, 2026-12-04, phase 3) is to take the recommended a
 mark it assumed in the spec, and make each easy to go back on. Each is listed among the
 assumptions (`discipline assumptions`) until the owner confirms or changes it.
 
-## Decision (each assumed 2026-12-04, not confirmed)
+## Decision (each assumed 2026-12-04, confirmed by the owner 2026-12-08)
 
 1. **Link card delay 250 ms** (was 400 ms; closing still waits 300 ms). R-3.6.97. To go back:
    `CARD_DELAY_MS` in app/src/shell/editor/linkCard.ts.
@@ -64,6 +64,9 @@ assumptions (`discipline assumptions`) until the owner confirms or changes it.
    947 MB and 886 MB, its collector having run between; perf.e2e.ts measures it on every
    `make perf`).
    To go back: `keptTabs.count = 1` in app/src/shell/layout/Workspace.tsx.
+
+Confirmed by the product owner on 2026-12-08 ("agree to all assumptions"; decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08).
 
 ## Alternatives turned down
 

@@ -16,7 +16,7 @@ attach/create notes that the task links to + adding comments to a task. Having c
 others, would be a good way to record the outcome for agents, rather than just having it as a
 random text field on the task that is difficult to find. What do you think?" (product owner,
 2026-12-06). After the reply below (§Q with recommendations): "go" (product owner, 2026-12-06), so
-every §Q answer is the recommended one, assumed 2026-12-06, not confirmed.
+every §Q answer is the recommended one, confirmed 2026-12-08.
 
 ## Summary
 
@@ -52,7 +52,7 @@ every §Q answer is the recommended one, assumed 2026-12-06, not confirmed.
 
 ## Assumptions
 
-All five §Q answers are the recommended ones, assumed 2026-12-06, not confirmed.
+All five §Q answers are the recommended ones, confirmed 2026-12-08.
 
 ## Purpose fit
 

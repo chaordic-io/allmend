@@ -68,7 +68,7 @@ docs/decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with
 
 - Names also lose `#`, `[`, `]`, `^` and backticks (they would break the wiki link), and white
   space at both ends (a wiki target is trimmed, so `\u{a0}x.png` would not name its file); a Windows device name gets a `_` (`CON.txt` → `CON_.txt`); a name with nothing left is
-  `attachment` (assumed 2026-11-27, not confirmed).
+  `attachment` (assumed 2026-11-27, confirmed by the owner 2026-12-08).
 - Reuse compares the bytes themselves, not only the SHA-256, and only files under the attachments
   folder; a size that differs rules a file out without reading it.
 - `LinkTarget` gained `{ file: path }`, and the core's error JSON an optional `field`.
@@ -76,8 +76,7 @@ docs/decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with
   the plugin would add 34 crates to the app (zbus and an async runtime) for features the app does not
   use, and its JavaScript commands are never needed. `core_open_file` refuses notes, `.vault/`, paths
   that leave the vault (symlinks resolved) and programs and scripts (`exe`, `bat`, `sh`, `js`,
-  `desktop`, `lnk`, … ) so a file synced into a shared vault never runs on a click (assumed
-  2026-11-27, not confirmed).
+  `desktop`, `lnk`, … ) so a file synced into a shared vault never runs on a click (assumed 2026-11-27, confirmed by the owner 2026-12-08).
 - Bytes cross the Tauri bridge raw: an add sends the file as the request body with the vault, note
   and file name percent-encoded in headers; a read answers with an `ArrayBuffer`.
 - Renaming an attachment is an operation (`ops::rename_file_links`), like renaming a note; no client

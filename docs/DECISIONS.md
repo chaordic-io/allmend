@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-08 | [The owner confirms every assumption made up to 2026-12-08](decisions/2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08.md) | product | people (product owner) | agents, format |  |
 | 2026-12-07 | [The vault chosen in the vault menu applies to every view and is remembered](decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md) | product | together (product owner) | ux |  |
 | 2026-12-07 | [Signal handlers before startup; tests take the port the server bound](decisions/2026-12-07-signal-handlers-before-startup-tests-take-the-port-the-serve.md) | technical | agent | server |  |
 | 2026-12-07 | [An agent completes only a task it has claimed](decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md) | product | together (product owner) | agents, mcp |  |
@@ -18,7 +19,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-04 | [Timing claims take the best run and run alone; app tests wait for React to be quiet](decisions/2026-12-04-timing-claims-take-the-best-run-and-run-alone.md) | technical | agent | ux |  |
 | 2026-12-04 | [Templates are no part of the link graph and its note stats](decisions/2026-12-04-templates-are-no-part-of-the-link-graph-and-its-note-stats.md) | product | together (product owner) | queries |  |
 | 2026-12-04 | [Task rows are memoised, the list hands them stable handlers, and the press hold applies only where rows move](decisions/2026-12-04-task-rows-are-memoised-the-list-hands-them-stable-handlers.md) | technical | agent | ux |  |
-| 2026-12-04 | [Step 12k's seven questions taken as recommended: shorter card delay, search without a pause, changes shown at once, the local graph drawn at once, recent tabs kept](decisions/2026-12-04-step-12k-owner-questions-taken-as-recommended.md) | product | agent | ux |  |
+| 2026-12-04 | [Step 12k's seven questions taken as recommended: shorter card delay, search without a pause, changes shown at once, the local graph drawn at once, recent tabs kept](decisions/2026-12-04-step-12k-owner-questions-taken-as-recommended.md) | product | together (product owner) | ux |  |
 | 2026-12-04 | [Sidebar projects show their open tasks](decisions/2026-12-04-sidebar-projects-show-their-open-tasks.md) | product | together (product owner) | ux |  |
 | 2026-12-04 | [Sidebar project rows are as high as their names](decisions/2026-12-04-sidebar-project-rows-are-as-high-as-their-names.md) | product | people (product owner) | ux |  |
 | 2026-12-04 | [Rendering budgets, measured in the release builds on a large vault, and what meets them](decisions/2026-12-04-rendering-budgets-and-what-meets-them.md) | technical | agent | ux |  |
@@ -33,7 +34,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-04 | [Add subtask in a task's menu: an inline field under the task](decisions/2026-12-04-add-subtask-in-a-task-s-menu-an-inline-field-under-the-task.md) | product | together (product owner) | ux, format |  |
 | 2026-12-04 | [A right-click's menu opens where the pointer was](decisions/2026-12-04-a-right-click-s-menu-opens-where-the-pointer-was.md) | product | together (product owner) | ux |  |
 | 2026-12-04 | [A project's open-task count counts top-level tasks only](decisions/2026-12-04-a-project-s-open-task-count-counts-top-level-tasks-only.md) | product | people (product owner) | ux |  |
-| 2026-12-03 | [The vault menu: open recent, open folder, ask before making a vault](decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md) | product | agent | ux |  |
+| 2026-12-03 | [The vault menu: open recent, open folder, ask before making a vault](decisions/2026-12-03-the-vault-menu-open-recent-open-folder-ask-before-making-a-v.md) | product | together (product owner) | ux |  |
 | 2026-12-03 | [The start-failure test answers the native box with a real key press through x11rb's XTEST](decisions/2026-12-03-the-start-failure-test-answers-the-native-box-with-a-real-ke.md) | technical | agent | infra, ux |  |
 | 2026-12-03 | [The publishing pass's assumed answers are confirmed: holder, SPDX lines, trademarks, crate names, CLA, repository URL, old vault token deleted](decisions/2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s.md) | product | people (product owner) | release, security |  |
 | 2026-12-03 | [The device is the computer's user account, and a lock record of another device is stale at once](decisions/2026-12-03-the-device-is-the-computer-s-user-account-and-a-lock-record-.md) | technical | agent | sync, format |  |
@@ -66,8 +67,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-02 | [NCSA is allowed for libfuzzer-sys only](decisions/2026-12-02-ncsa-is-allowed-for-libfuzzer-sys-only.md) | technical | agent | search |  |
 | 2026-12-02 | [Lists become tasks through a command and a tip beside the selection](decisions/2026-12-02-lists-become-tasks-through-a-command-and-a-tip-beside-the-se.md) | product | together (product owner) | ux, format |  |
 | 2026-12-02 | [An agent's identity is who, client and version, and the model it states](decisions/2026-12-02-an-agent-s-identity-is-who-client-and-version-and-the-model-.md) | product | together (product owner) | agents, history |  |
-| 2026-12-02 | [Agent models: client rows named by client version, and a stated model kept per token without a session](decisions/2026-12-02-agent-models-client-rows-named-by-client-version-and-a-state.md) | product | agent | agents, mcp |  |
-| 2026-12-02 | [A PDF page cut short by a text cap is listed as skipped for too much text](decisions/2026-12-02-a-pdf-page-cut-short-by-a-text-cap-is-listed-as-skipped-for-.md) | product | agent | search |  |
+| 2026-12-02 | [Agent models: client rows named by client version, and a stated model kept per token without a session](decisions/2026-12-02-agent-models-client-rows-named-by-client-version-and-a-state.md) | product | together (product owner) | agents, mcp |  |
+| 2026-12-02 | [A PDF page cut short by a text cap is listed as skipped for too much text](decisions/2026-12-02-a-pdf-page-cut-short-by-a-text-cap-is-listed-as-skipped-for-.md) | product | together (product owner) | search |  |
 | 2026-12-02 | [A merge conflict inside a pipe table puts its callout after the table](decisions/2026-12-02-a-merge-conflict-inside-a-pipe-table-puts-its-callout-after-.md) | technical | agent | sync |  |
 | 2026-12-01 | [Who a task can be assigned to: one people list from members.json, agents and handles in use](decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md) | product | people (product owner) | ux, agents, format |  |
 | 2026-12-01 | [The outline is in the formatting toolbar, at its end, apart from the styles](decisions/2026-12-01-the-outline-is-in-the-formatting-toolbar-at-its-end-apart-fr.md) | product | people (product owner) | ux, notes |  |
@@ -103,7 +104,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-30 | [KaTeX becomes a direct dependency, drawing formulas as MathML](decisions/2026-11-30-katex-becomes-a-direct-dependency-drawing-formulas-as-mathml.md) | technical | agent | ux, notes |  |
 | 2026-11-30 | [Give and Edit context send what to add and remove](decisions/2026-11-30-give-and-edit-context-send-what-to-add-and-remove.md) | technical | agent | ux, format |  |
 | 2026-11-30 | [First release adds templates, a daily-note button, note embeds, an outline panel, bookmarks, math and tabs](decisions/2026-11-30-first-release-adds-templates-a-daily-note-button-note-embeds.md) | product | people (product owner) | ux, notes |  |
-| 2026-11-30 | [Context packs are assembled by fixed rules and the chosen context is written into the task as a Context list](decisions/2026-11-30-context-packs-are-assembled-by-fixed-rules-and-the-chosen-co.md) | product | agent | mcp, ux, format |  |
+| 2026-11-30 | [Context packs are assembled by fixed rules and the chosen context is written into the task as a Context list](decisions/2026-11-30-context-packs-are-assembled-by-fixed-rules-and-the-chosen-co.md) | product | together (product owner) | mcp, ux, format |  |
 | 2026-11-30 | [Check connection for a sandbox is a handshake through two files in the vault](decisions/2026-11-30-check-connection-for-a-sandbox-is-a-handshake-through-two-fi.md) | technical | agent | agents, ux |  |
 | 2026-11-30 | [Back and forward retrace the window's steps across tabs](decisions/2026-11-30-back-and-forward-retrace-the-window-s-steps-across-tabs.md) | technical | agent | ux, notes |  |
 | 2026-11-30 | [Agent names and colours are edited in config.toml in place, through toml_edit in vault-core](decisions/2026-11-30-agent-names-and-colours-are-edited-in-config-toml-in-place-t.md) | technical | agent | ux, agents |  |
@@ -134,7 +135,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-11-28 | [The vault purge runs with GC and claims the vault before it deletes](decisions/2026-11-28-the-vault-purge-runs-with-gc-and-claims-the-vault-before-it-.md) | technical | agent | server |  |
 | 2026-11-28 | [The statuses and files-in-the-tree assumptions are confirmed as built](decisions/2026-11-28-the-statuses-and-files-in-the-tree-assumptions-are-confirmed.md) | product | people (product owner) | ux, format |  |
 | 2026-11-28 | [The status menu offers only the in-between statuses and Cancelled](decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md) | product | people (product owner) | ux |  |
-| 2026-11-28 | [The sidebar's Projects filter is a menu button](decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md) | product | agent | ux | superseded |
+| 2026-11-28 | [The sidebar's Projects filter is a menu button](decisions/2026-11-28-the-sidebar-s-projects-filter-is-a-menu-button.md) | product | together (product owner) | ux | superseded |
 | 2026-11-28 | [The search assumptions of step 1 are confirmed as built](decisions/2026-11-28-the-search-assumptions-of-step-1-are-confirmed-as-built.md) | product | people (product owner) | queries, ux |  |
 | 2026-11-28 | [Tasks get in-between statuses and a three-level priority](decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md) | product | together (product owner) | format, ux |  |
 | 2026-11-28 | [Second answers: attachments, capture, history, vault purge, title links, tables, first release](decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md) | product | people (product owner) | ux, server |  |

@@ -48,12 +48,12 @@ an overdue one is ready. One function in vault-core decides it (`ops::ReadyClock
   still come first.
 - **`next`** (owner): `allmend next --for agent:<name> [--claim]` offers an agent only ready tasks.
   MCP has no `next` tool; `claim_task` refuses as above.
-- **Completions** (assumed 2026-12-07, not confirmed): an agent's completion of an open task not
+- **Completions** (assumed 2026-12-07, confirmed by the owner 2026-12-08): an agent's completion of an open task not
   ready yet (MCP `complete_task`, `allmend done --as agent:<name>`) is refused the same way, so an
   agent that completes without claiming can't loop through the occurrences either. `complete_task`
   gets `force` and `allmend done` gets `--force`, consistent with `claim_task`; completing a task
   already done or cancelled (which only writes an Outcome, R-3.3.80) is not checked.
-- **People** (assumed 2026-12-07, not confirmed): a person (a handle, the app's person, the CLI
+- **People** (assumed 2026-12-07, confirmed by the owner 2026-12-08): a person (a handle, the app's person, the CLI
   without `--as agent:…`) is never refused for this.
 - **The guide** (version 24): "Don't claim, work on or complete a task before it is ready …; a
   repeating task's next occurrence waits for its day", in the AGENTS.md block, and a "Don't" in the

@@ -121,10 +121,11 @@ Everything the protocol would specify is built and specified, with tests:
 What is missing: the rules written for implementers rather than for our code, a version for the
 rules as a set, fixtures any implementation can run, a licence for the text, a name and a home.
 
-**Not yet fit to freeze:** several of these rules carry `(assumed 2026-11-29, not confirmed)` in the
-spec: the cancelled blocker, missing blockers, cycles, the Outcome's shape, `force`, release rules,
-claims under renames (`discipline assumptions`). A `1.0` must not freeze an assumption, so the
-protocol stays `0.x` until they are confirmed (§3.4, §Q3).
+**Not yet fit to freeze (2026-11-29):** several of these rules were assumed in the spec: the
+cancelled blocker, missing blockers, cycles, the Outcome's shape, `force`, release rules, claims
+under renames. A `1.0` must not freeze an assumption, so the protocol stayed `0.x` until they were
+confirmed (§3.4, §Q3). The owner confirmed them all on 2026-12-08; when to freeze is still the
+owner's call.
 
 ## 2. Requirements and sources
 

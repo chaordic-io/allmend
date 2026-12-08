@@ -2,8 +2,8 @@
 title: 'Agent models: client rows named by client version, and a stated model kept per token without a session'
 date: 2026-12-02
 kind: product                # product | technical
-decided-by: agent            # agent | together | people
-people: []                   # who decided (names or roles); empty when an agent decided alone
+decided-by: together         # agent | together | people
+people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [agents, mcp]          # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.3.112, R-3.6.134]
 tests: [app/src/shell/insights/Scorecards.test.tsx, crates/vault-mcp/tests/models.rs, crates/allmend-server/tests/db/cases/mcp_http.rs]
@@ -33,6 +33,9 @@ Both are therefore `(assumed 2026-12-02, not confirmed)` in the spec.
 - A request's `_meta` key `app.allmend/model` (a string, cleaned like every agent part) is the model
   of that request only, over `set_model`, the token's kept model and `allmend mcp --model`, on
   every transport (R-3.3.112; proposal agent-models.md §4).
+
+Confirmed by the product owner on 2026-12-08 ("agree to all assumptions"; decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08).
 
 ## Alternatives turned down
 

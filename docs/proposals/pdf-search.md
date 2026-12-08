@@ -580,7 +580,7 @@ publishing pass (owner, 2026-12-01; `.agents/work/main.md` row 11b). Each step g
 ## Q. Questions for the user
 
 Each recommended answer is built as an assumption unless the owner answers first. It is written into
-the spec marked `(assumed 2026-12-01, not confirmed)` and listed in the work file.
+the spec marked as assumed on 2026-12-01 (confirmed 2026-12-08) and listed in the work file.
 
 **How it works**
 
@@ -636,7 +636,7 @@ Accepted for the pre-sync-server scope by the product owner on 2026-12-01 ("Let'
 add it to the scope of pre-sync server."). The owner was away while it was built; their standing
 rule (USER.md, "Autonomous mode") is that every open question takes the recommended answer, built
 as an assumption. **Of §Q1–9 the owner has answered §Q8** (2026-12-02); the others are written
-into the spec marked `(assumed 2026-12-02, not confirmed)` (R-3.2.48, R-3.3.76, R-3.6.54, R-3.6.55,
+into the spec marked as assumed on 2026-12-02 (confirmed 2026-12-08) (R-3.2.48, R-3.3.76, R-3.6.54, R-3.6.55,
 R-3.6.135):
 
 1. **Assumed (a):** the same Rust extractor compiled to WASM, in a worker. The spike measured the

@@ -15,7 +15,7 @@ superseded-by:               # set later: the file of the decision that replaced
 Two recommendations put to the product owner while the notes navigation tab and Settings → Date
 format were built, and accepted on 2026-11-27: "Accept all three recommendations." (1) "New
 folder" should create a real, empty folder instead of the assumed `index.md` (R-3.10.15 carried
-that as *assumed 2026-11-27, not confirmed*); (2) numeric dates typed in quick capture should
+that as *assumed 2026-11-27, confirmed by the owner 2026-12-08*); (2) numeric dates typed in quick capture should
 follow the user's date format, not only the locale's grammar. A further request the same day:
 "Project folders should be first class notes in our new notes navigation tab."
 

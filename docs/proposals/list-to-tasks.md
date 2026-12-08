@@ -178,7 +178,7 @@ disabled reason).
   and become subtasks at every depth (§3.1).
 - On macOS the tip's announcement names the key Option+Return, Apple's name, matching the `⌥↩` the
   tip shows, not Option+Enter; elsewhere Alt+Enter (review question app-ui-core#1, decided on its
-  recommendation; assumed 2026-12-02, not confirmed; see "Built").
+  recommendation; confirmed 2026-12-08; see "Built").
 
 
 ## Built
@@ -224,7 +224,7 @@ and the screen-reader, touch and axe passes, are the main session's.
 - The command is in the one field's Actions group (there is no "Note" group); "Made 3 tasks" is
   announced after it runs. The announcement names the key as Option+Return on macOS, as Apple
   does and matching the tip's `⌥↩` (review question app-ui-core#1, decided on its recommendation;
-  assumed 2026-12-02, not confirmed), and Alt+Enter elsewhere (its words in each language: catalogue
+  confirmed 2026-12-08), and Alt+Enter elsewhere (its words in each language: catalogue
   keys `shortcut.enter`, `shortcut.option`, `shortcut.return`; the macOS names are those of Apple's
   "Mac keyboard shortcuts" page (support.apple.com/<locale>/102650) in each language).
 - The core's hierarchy is checked through its parse of the note (`ParsedNote.tasks`' parent and

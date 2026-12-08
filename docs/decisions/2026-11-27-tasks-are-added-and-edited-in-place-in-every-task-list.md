@@ -65,7 +65,6 @@ as they change.
   chosen days, every N days/weeks/months/years, monthly on a day, yearly on a date, counted from
   completion) that writes the canonical `@every` value; reminders are added with the platform's date
   and time field. Neither depends on the capture grammar, so they work the same in every locale.
-- The project field has no "None": a task leaves a project by being moved, as triage does *(assumed
-  2026-11-27, not confirmed)*.
+- The project field has no "None": a task leaves a project by being moved, as triage does *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*.
 - Delete, the row actions and the `#` picker stay out of the tab order inside the listbox, as the row's
   checkbox does; the keys (R-3.6.14) remain the keyboard path.

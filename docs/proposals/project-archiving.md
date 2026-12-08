@@ -56,4 +56,4 @@ Built 2026-11-28 in the statuses + priority round: SPEC R-3.1.67 (the status, `s
 R-3.3.58 (`allmend project status`), R-3.6.60 (the filter, the notes tree, pickers, labels),
 R-3.6.61 (menus and confirmations), R-3.10.24 (the shapes). Sub-projects inside a done or archived
 project count as closed with it, and "Archive project" is offered on a done project too
-(both assumed 2026-11-28, not confirmed).
+(both confirmed 2026-12-08).

@@ -58,11 +58,10 @@ this round, LikeC4 as a later step.
   release desktop builds and web Chromium and WebKit); `![[x.png|alt]]` did not, because `|` had no
   meaning and the target became `x.png|alt`, and a remote `![alt](https://…)` showed nothing, because
   the parse did not say an external link was an image. Now, in an embed only, the first `|` ends the
-  target and the rest is the alt text (renames keep it) *(assumed 2026-11-27, not confirmed)*;
+  target and the rest is the alt text (renames keep it) *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*;
   external image links carry `image: true`; a remote image is never loaded and shows as "Image from
   <host> (not loaded)", a plain link for http(s) only, until the product owner chooses between a
-  "Load image from <host>" button, always loading and never loading *(assumed 2026-11-27, not
-  confirmed)*.
+  "Load image from <host>" button, always loading and never loading *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*.
 - **Mermaid diagrams (R-3.6.48).** A `mermaid` block, known from the core's `code_blocks`, renders as
   the diagram off the cursor's lines and as highlighted code on them or after a click. `mermaid`
   12.3.0, pinned exactly (12.4.0 was published that day and is excluded by the one-week rule;
@@ -71,7 +70,7 @@ this round, LikeC4 as a later step.
   known vulnerabilities, about 4.1 MB (1.1 MB gzip) of lazy chunks loaded only when a note shows a
   diagram. Its optional ELK layout needs elkjs (EPL-2.0 or GPL-3.0, not on the licence allow list), so
   elkjs is replaced by a stub and diagrams use the classic dagre layout; whether to accept elkjs is
-  open *(assumed 2026-11-27, not confirmed)*. `securityLevel: "strict"`, SVG labels only, those keys
+  open *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*. `securityLevel: "strict"`, SVG labels only, those keys
   locked against a diagram's `%%{init}%%`, and the SVG shown as an `<img>` from a `blob:` URL, so
   nothing in it runs and both content security policies stay unchanged.
 

@@ -30,7 +30,7 @@ GPL-3.0-or-later), kept out of the bundle only by a Vite alias found by hand (R-
 - Exceptions now: elkjs 0.12.1 (never ships; guarded by the alias in `app/vite.config.ts`,
   R-3.6.48); khroma 2.1.0 (its package.json names no licence; the licence file it ships is MIT);
   robust-predicates 3.0.3 (Unlicense, a public-domain dedication as CC0-1.0, which deny.toml allows;
-  *(assumed 2026-11-27, not confirmed)*, pending the product owner's licence call, as MPL-2.0 is).
+  *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*, pending the product owner's licence call, as MPL-2.0 is).
 
 ## Alternatives turned down
 

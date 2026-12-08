@@ -38,8 +38,7 @@ priority." (product owner, 2026-11-28)
   editor, "Add attachment", MCP `add_attachment`) goes into the attachments folder at the note's own
   folder path: a note `Work/Clients/Acme.md` attaches to `attachments/Work/Clients/<file>`; a note at
   the root to `attachments/<file>`, as now.
-- **A moved or renamed note leaves its attachments where they are** *(assumed 2026-11-28, not
-  confirmed: the conservative choice; its links keep resolving, as links by path are rewritten and
+- **A moved or renamed note leaves its attachments where they are** *(confirmed 2026-12-08: the conservative choice; its links keep resolving, as links by path are rewritten and
   links by file name still find the file)*.
 - **When:** after statuses + priority, before the test build. About a day.
 

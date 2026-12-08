@@ -98,7 +98,7 @@ panel too (12j).
 
 - The arrow step is 16 px for the edges (5 % for the divider, as before); a double click on the
   divider centres it. The side panel's limits are 200 px to min(600 px, 35 % of the window); its
-  default stays 260 px (assumed 2026-12-03, not confirmed).
+  default stays 260 px (assumed 2026-12-03, confirmed by the owner 2026-12-08).
 - The room for two panes (R-3.6.107: a window at least 1,360 px wide) is still judged by the
   window, whatever the sidebar's width.
 - The handles exist only where they act: the sidebar's not on a phone (the drawer), the side
@@ -112,7 +112,7 @@ panel too (12j).
   gap, down to the panel's 200 px least, in CSS (`min(600px, 35vw, 100% - 392px)` in `.note`,
   `100%` being the note's width) and in the handle, whose limits are measured from `.note`
   (a ResizeObserver, its changes during a drag taken at the drag's end) rather than the window
-  (R-3.6.151, assumed 2026-12-03, not confirmed). Turned down: keeping each panel limited by the
+  (R-3.6.151, assumed 2026-12-03, confirmed by the owner 2026-12-08). Turned down: keeping each panel limited by the
   window alone (the text could become unreadably narrow), and putting the panel under the note
   when the text would fall below the minimum (a new layout rule; the 1,100 px rule stays the only
   one). Known gap, reported: with the sidebar at its widest, a window from 1,100 to about

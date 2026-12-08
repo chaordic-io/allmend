@@ -52,7 +52,7 @@ After the ideas in this proposal: "Linking proposal: as recommended." (product o
 Every point the request, the spec and the decisions left open is a question in §Q with a recommended
 answer; the product owner took all the recommendations, so none is still an assumption. The one
 point this proposal inherits unsettled is R-3.1.69's "`[[Note\|text]]` in a cell is no link"
-(assumed 2026-11-29, not confirmed; listed in `.agents/work/main.md`); §Q11 works around it without
+(confirmed 2026-12-08; listed in `.agents/work/main.md`); §Q11 works around it without
 changing the format.
 
 ## Purpose fit

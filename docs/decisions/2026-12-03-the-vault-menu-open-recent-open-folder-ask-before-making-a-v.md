@@ -2,8 +2,8 @@
 title: 'The vault menu: open recent, open folder, ask before making a vault'
 date: 2026-12-03
 kind: product                # product | technical
-decided-by: agent            # agent | together | people
-people: []                   # who decided (names or roles); empty when an agent decided alone
+decided-by: together         # agent | together | people
+people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
 spec: ["3.6"]                # the docs/SPEC.md section(s)
 tests:
@@ -50,6 +50,9 @@ SPEC R-3.6.149, with Q1–Q3 marked `(assumed 2026-12-03, not confirmed)`.
   the shell builds the menu again whenever the list changes.
 - The one field lists "Open recent vault: <name>" for each that can be reached, and "Clear recent
   vaults".
+
+Confirmed by the product owner on 2026-12-08 ("agree to all assumptions"; decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08).
 
 ## Alternatives turned down
 

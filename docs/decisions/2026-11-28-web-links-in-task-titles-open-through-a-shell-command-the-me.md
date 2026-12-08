@@ -56,7 +56,7 @@ tasks and files), and the core did not know the member's role.
 ## Conventions taken during the build
 
 - A web link of another scheme (`mailto:`, `file:`) in a title stays marked text that edits on a
-  click (assumed 2026-11-28, not confirmed; R-3.6.13).
+  click (assumed 2026-11-28, confirmed by the owner 2026-12-08; R-3.6.13).
 - An unresolved title link opens nothing, as the editor's Ctrl+click does.
 - A failed `openWebLink` shows the attachments' "Couldn't open {name}. {reason}" toast with the
   address as the name.

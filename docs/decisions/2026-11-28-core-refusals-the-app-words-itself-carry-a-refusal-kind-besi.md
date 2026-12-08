@@ -14,8 +14,7 @@ superseded-by:               # set later: the file of the decision that replaced
 
 Review question vault-core-session#2: renaming or moving a file onto the name a dangling link
 already uses was refused with the false reason that a link "can't be rewritten". The product owner
-was away, so it was built on the conservative option (keep refusing, with a true message, assumed
-2026-11-28, not confirmed). The app only had the error's code to word it with, so every `invalid`
+was away, so it was built on the conservative option (keep refusing, with a true message, assumed 2026-11-28, confirmed by the owner 2026-12-08). The app only had the error's code to word it with, so every `invalid`
 showed "the input isn't valid"; a true message has to name the note and the link.
 
 ## Decision

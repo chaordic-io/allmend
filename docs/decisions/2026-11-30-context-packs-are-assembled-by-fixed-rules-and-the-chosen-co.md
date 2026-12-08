@@ -2,8 +2,8 @@
 title: Context packs are assembled by fixed rules and the chosen context is written into the task as a Context list
 date: 2026-11-30
 kind: product                # product | technical
-decided-by: agent            # agent | together | people
-people: []                   # who decided (names or roles); empty when an agent decided alone
+decided-by: together         # agent | together | people
+people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [mcp, ux, format]      # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.1.72, R-3.3.89, R-3.3.90, R-3.3.91, R-3.10.34, R-3.6.85, R-3.6.86]
 tests:
@@ -63,6 +63,9 @@ marked `(assumed 2026-11-30, not confirmed)` in the spec.
   `claude --help`); Copilot CLI's flags could not be checked here (its docs name only the
   non-interactive `--prompt`), so it gets the prompt alone. A sandboxed agent gets the same prompt
   (decision 2026-11-29-sandboxed-agents-mean-bring-your-own-sandbox-no-generated-sa).
+
+Confirmed by the product owner on 2026-12-08 ("agree to all assumptions"; decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08).
 
 ## Alternatives turned down
 

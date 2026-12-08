@@ -29,7 +29,7 @@ add research and 1:1 to the list as well." (docs/proposals/starter-templates.md,
   which writes only those the vault lacks and never overwrites.
 - The daily-note button uses the Daily note template (by file name, any locale) when no
   `daily_template` is set.
-- Timing: before 0.1.0 *(assumed 2026-12-03, not confirmed; proposal §Q1 (a))*.
+- Timing: before 0.1.0 *(assumed 2026-12-03, confirmed by the owner 2026-12-08; proposal §Q1 (a))*.
 
 ## Alternatives turned down
 

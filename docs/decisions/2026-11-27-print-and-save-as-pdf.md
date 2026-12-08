@@ -57,7 +57,7 @@ layout of its own) was accepted: "that sounds reasonable."
 
 - "Save as PDF…" opens the same dialog as "Print…": no web engine lets a page preselect PDF; a native
   print operation that preselects "Print to File"/"Microsoft Print to PDF" on Linux and Windows was
-  not built (assumed 2026-11-27, not confirmed; R-3.6.52).
+  not built (assumed 2026-11-27, confirmed by the owner 2026-12-08; R-3.6.52).
 - Printing waits at most 10 seconds for images, diagrams and embedded task lists to load.
 - Diagrams print in the light theme whatever the app's theme; colours print as shown
   (`print-color-adjust: exact`), with the light theme's tokens.

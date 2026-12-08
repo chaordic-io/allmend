@@ -24,7 +24,7 @@ muted number, nothing when there are none. A screen reader hears it as the row's
 before the row's "…" (decision 2026-12-04-sidebar-project-rows-are-as-high-as-their-names).
 
 The placement, the muted number and nothing at zero are the agent's recommendation, told to the
-owner as the default (assumed 2026-12-04, not confirmed).
+owner as the default (assumed 2026-12-04, confirmed by the owner 2026-12-08).
 
 The sidebar's project list now reloads on the `notes` topic too, as the Projects page does: a tick
 in a project note other than its `index.md` changes the count but is not a change of the projects

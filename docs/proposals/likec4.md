@@ -61,7 +61,7 @@ row 7 of the queue at 8 h (.agents/work/main.md).
 ## Assumptions
 
 None beyond the questions in §Q. Each recommended answer will be built as an assumption, marked
-`(assumed 2026-12-01, not confirmed)` in the spec, unless the owner answers first (the standing rule
+as assumed on 2026-12-01 (confirmed 2026-12-08) in the spec, unless the owner answers first (the standing rule
 in .agents/work/main.md). The licence point in §Q1 is not one an agent may settle alone (CLAUDE.md:
 "The user decides anything … legal"). If §Q1 is unanswered when step 1 starts, the build takes the
 option that adds no new licence: (a) with the two BlueOak packages left out of the shipped chunk and

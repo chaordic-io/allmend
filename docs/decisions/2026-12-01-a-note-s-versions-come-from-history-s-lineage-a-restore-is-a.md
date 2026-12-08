@@ -75,5 +75,5 @@ against the code of 2026-11-27; by 2026-12-01 several of its assumptions no long
 
 - The History panel opens from the note's "…" menu (the toolbar's overflow), at the top of the
   side panel; its version view is a dialog; Restore's confirmation sits on top of it and Cancel
-  goes back to the version (R-3.6.112, assumed 2026-12-01, not confirmed).
+  goes back to the version (R-3.6.112, assumed 2026-12-01, confirmed by the owner 2026-12-08).
 - Settings offers 30, 60, 90, 180 and 365 days, after the agents (R-3.6.113, assumed).

@@ -244,8 +244,7 @@ the build's screenshots or in a vault.
 ## Q-a. Answers
 
 - The set: the six suggested plus 1:1 notes and Research note (product owner, 2026-12-03).
-- Timing: before 0.1.0, with the other refinements (the agent's recommendation; *(assumed
-  2026-12-03, not confirmed)*).
+- Timing: before 0.1.0, with the other refinements (the agent's recommendation; *(confirmed 2026-12-08)*).
 
 ## Built
 

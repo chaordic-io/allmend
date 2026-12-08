@@ -58,6 +58,6 @@ of a decision ticked in a plain editor, none of which the UI may work out by par
 
 - The token's name `@procedure-version`, its 8 hex digits, and its place before `@procedure` (the
   canonical order of unknown keys). Runs started before this change have none and are never
-  "changed" (assumed 2026-12-01, not confirmed).
+  "changed" (assumed 2026-12-01, confirmed by the owner 2026-12-08).
 - The "Continue the run" notice is on the run's panel, not a vault-wide banner; the decision dialog
-  requires an option (assumed 2026-12-01, not confirmed; SPEC R-3.6.120, R-3.6.121).
+  requires an option (assumed 2026-12-01, confirmed by the owner 2026-12-08; SPEC R-3.6.120, R-3.6.121).

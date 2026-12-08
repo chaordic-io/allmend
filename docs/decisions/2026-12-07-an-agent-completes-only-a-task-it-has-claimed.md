@@ -54,17 +54,17 @@ The order of the checks (documented in `ops::AgentCompletion` and R-3.3.79):
 3. not held by this agent (`not_claimed`).
 
 `force` (`complete_task`'s `force`, `allmend done --force`) skips both 2 and 3: the operator's
-escape hatch (assumed 2026-12-07, not confirmed). The guide tells agents not to pass it on their
+escape hatch (assumed 2026-12-07, confirmed by the owner 2026-12-08). The guide tells agents not to pass it on their
 own. People (a handle, the app's person, the CLI without `--as agent:…`) are never restricted.
 
 Completing a task the agent holds works as before and ends the claim (the task is closed, so
 nobody holds it). A repeating task's next occurrence is a new, unclaimed task: the agent claims it
 when it is ready. `next --claim` then `done` passes.
 
-- **Any instance counts** (assumed 2026-12-07, not confirmed): a task claimed by one copy of the
+- **Any instance counts** (assumed 2026-12-07, confirmed by the owner 2026-12-08): a task claimed by one copy of the
   agent (`--instance`, an MCP session) may be completed by another copy of the same agent. A claim
   keeps copies from taking each other's tasks; completing is the same agent finishing its work.
-- **Subtasks** (assumed 2026-12-07, not confirmed): a subtask is completed only when it is held
+- **Subtasks** (assumed 2026-12-07, confirmed by the owner 2026-12-08): a subtask is completed only when it is held
   itself; the parent's claim does not cover it. The conservative reading, and one rule for every
   task. And since completing a task closes its open subtasks (R-3.2.41), an agent completing a
   task with an open subtask someone else holds is refused `not_claimed`, naming that holder, so

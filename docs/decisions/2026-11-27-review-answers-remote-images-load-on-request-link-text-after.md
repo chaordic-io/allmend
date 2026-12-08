@@ -24,7 +24,7 @@ button" in the desktop AppImage.
   on its own: the placeholder "Image from <host> (not loaded)" links to the image and, for an
   `https` address, has a "Load image from <host>" button. A click loads that image and shows it
   until the note is closed (kept by the open editor, so it survives the widget being drawn again);
-  it is not remembered *(assumed 2026-11-27, not confirmed)*. `http:` images get no button.
+  it is not remembered *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*. `http:` images get no button.
   - **Desktop:** the shell fetches the bytes (`fetch_remote_image`, app/src-tauri/src/remote.rs,
     with the workspace's `reqwest`, already in the build through vault-core's `http` feature):
     `https` only, every redirect on `https`, at most 5 redirects and 30 s, an `image/*` content

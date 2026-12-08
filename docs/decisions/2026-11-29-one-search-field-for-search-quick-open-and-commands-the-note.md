@@ -53,9 +53,9 @@ this, I think it's an improvement."
   left the commands (it would open the field it is listed in); "Search" stays, with its shortcut.
 - **Tasks in the field** are the open ones (as the search page starts at To do), at most 5 after
   at most 10 notes; Enter on a task opens its note at its line, the one place a task can be
-  addressed (assumed 2026-11-29, not confirmed; the search page opens its details).
+  addressed (assumed 2026-11-29, confirmed by the owner 2026-12-08; the search page opens its details).
 - **Typing in the tree** moves into the chip's own field (a real field: IME, Backspace, selection
   work as in any field). The tree's keys are none of them printable, so nothing clashes; `q`
   (quick capture outside fields) types into the filter on a row, as it would in a field
-  (assumed 2026-11-29, not confirmed). A project's Notes tab gets the same, its chip in the
+  (assumed 2026-11-29, confirmed by the owner 2026-12-08). A project's Notes tab gets the same, its chip in the
   tree's bar.

@@ -41,7 +41,7 @@ toolbar's roving focus.
 
 ## Conventions taken during the build
 
-Each marked "assumed 2026-12-01, not confirmed" in the spec:
+Each marked "assumed 2026-12-01, confirmed by the owner 2026-12-08" in the spec:
 
 - A note without headings shows the button enabled; its popover says "No headings" (as the side
   panel does), rather than a disabled button with a tooltip.

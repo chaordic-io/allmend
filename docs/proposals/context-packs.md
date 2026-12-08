@@ -434,7 +434,7 @@ L1 and L2 follow step 8 and come before scorecards, which use them.
 Not answered by the owner. Under the autonomous rule (product owner, 2026-11-29: "If decisions are
 needed that are blocking progress, take your recommendation, but keep going"), each of these is the
 **recommended answer taken under the autonomous rule, not confirmed by the owner** (2026-11-30); the
-spec rules they create are marked `(assumed 2026-11-30, not confirmed)`:
+spec rules they create are marked as assumed on 2026-11-30 (confirmed 2026-12-08):
 
 1. (a) the chosen context is written into the task as a `Context:` list (R-3.1.72).
 2. (a) `Context:` and one bullet per link (R-3.1.72).

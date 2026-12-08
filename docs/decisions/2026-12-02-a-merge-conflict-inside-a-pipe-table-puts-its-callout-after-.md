@@ -15,7 +15,7 @@ superseded-by:               # set later: the file of the decision that replaced
 
 docs/proposals/visual-tables.md §3.7 and §Q7, accepted by the product owner on 2026-12-01 ("This is
 the right shape. Pre-release."); §Q7 is unanswered and is built on its recommended answer (a),
-assumed 2026-12-02, not confirmed. Two writers changing the same table row clash in the line merge,
+assumed 2026-12-02, confirmed by the owner 2026-12-08. Two writers changing the same table row clash in the line merge,
 and the callout went "after the local text of the stretch" (R-3.4.13): between two rows, where its
 quote line ends the table, so the rows below it read as text until the conflict was resolved.
 

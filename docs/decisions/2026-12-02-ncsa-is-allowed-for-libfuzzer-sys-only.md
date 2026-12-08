@@ -18,7 +18,7 @@ libfuzzer-sys, licensed "(MIT OR Apache-2.0) AND NCSA" (libFuzzer is LLVM's, und
 of Illinois/NCSA licence). deny.toml's allow list has no NCSA, so `make deny` checked that
 workspace for advisories, bans and sources but not licences: a licence change in its tree would
 have gone unnoticed. Whether to allow NCSA is a licence call, which is the product owner's; this is
-the recommended answer, built as an assumption (assumed 2026-12-02, not confirmed).
+the recommended answer, built as an assumption (assumed 2026-12-02, confirmed by the owner 2026-12-08).
 
 ## Decision
 

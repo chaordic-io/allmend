@@ -41,7 +41,7 @@ system's app keep only their "Open".
 ## Conventions taken during the build
 
 - A task's card opens the note the task is written in, at its line, in the new tab or the other
-  pane, as its "Open note" does (assumed 2026-12-03, not confirmed).
+  pane, as its "Open note" does (assumed 2026-12-03, confirmed by the owner 2026-12-08).
 - The one field's link commands and the touch behaviour above are marked assumed in R-3.6.97.
 - One opener (`useOpenLinkIn`, app/src/shell/openLink.ts) resolves the link through the core and
   hands the route to the layout's actions; the card calls it itself, so its hosts only close it.

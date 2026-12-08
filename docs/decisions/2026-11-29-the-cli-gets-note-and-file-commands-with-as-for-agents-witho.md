@@ -43,7 +43,7 @@ actor is `cli`, as for other CLI writes.
 - `<note>` is resolved as a wiki link (path, file name, then title); a write to an unknown name
   creates a note only when the name is a vault path ending in `.md`.
 - `--as` with an agent also notes the agent's presence (R-3.3.83), with `--instance`, so a
-  CLI-only agent shows as seen on this device (assumed 2026-11-29, not confirmed). `--instance`
+  CLI-only agent shows as seen on this device (assumed 2026-11-29, confirmed by the owner 2026-12-08). `--instance`
   without `--as` is invalid usage.
 - `--as` takes only `agent:<name>`, as `allmend mcp --as` does (R-3.3.82).
 

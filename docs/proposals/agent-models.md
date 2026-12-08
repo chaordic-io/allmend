@@ -52,7 +52,7 @@ On the second change offered with it (an undo counted as undone, reopened and re
 Checked first: `discipline decisions search agent identity`, `… scorecard`, `… model` find the
 scorecard decisions (2026-12-01-agent-scorecards-are-built-on-…, 2026-12-01-scorecards-keep-a-
 lifecycle-table-…) and the people list; none settles the model. Each point below is a question in §Q,
-built on its recommended answer and marked `(assumed 2026-12-02, not confirmed)` in the spec.
+built on its recommended answer and marked as assumed on 2026-12-02 (confirmed 2026-12-08) in the spec.
 
 ## Purpose fit
 
@@ -154,7 +154,7 @@ stays by agent name: the same agent under another model is the same actor.
 - **A per-request `_meta` key (`app.allmend/model`)** — first kept for later ("when stateless HTTP
   clients appear"). They had appeared already: rmcp 3.11 serves clients of protocol 2026-07-28
   statelessly, so on `allmend-server` a `set_model` was lost with the request (review question
-  vault-mcp#1). Now added (assumed 2026-12-02, not confirmed): the key is the model of its request
+  vault-mcp#1). Now added (confirmed 2026-12-08): the key is the model of its request
   and wins over `set_model`; and without a session `allmend-server` keeps the stated model per
   agent token until that token's next `set_model`. Turned down there: refusing `set_model` without
   a session (agents would lose the model for nothing), and advertising only the session-ful
@@ -240,7 +240,7 @@ Open questions for then:
 - §Q6: "your recommendation" (product owner, 2026-12-02): an undo's lines are not rework.
 - The design (who, client and version, model stated by the agent; results in Insights; sharing after
   sync): "I agree. Scorecards are useless without a model." (product owner, 2026-12-01).
-- §Q1–5: not yet answered; built on (a), assumed 2026-12-02, not confirmed.
+- §Q1–5: not yet answered; built on (a), confirmed 2026-12-08.
 
 ## Built
 

@@ -37,8 +37,7 @@ vault) 404; a caller who is not the account owner 403 `forbidden`. Vaults show
 
 ## Conventions taken during the build
 
-- Only the current account owner may transfer, because the transfer moves the account (assumed
-  2026-11-27, not confirmed; the alternative is any owner of the vault).
+- Only the current account owner may transfer, because the transfer moves the account (assumed 2026-11-27, confirmed by the owner 2026-12-08; the alternative is any owner of the vault).
 - The error code `account_owner`, the route `/vaults/{id}/transfer` and the field
   `account_owner_id`.
 - No migration: vaults whose creator was already demoted or removed before this change keep that

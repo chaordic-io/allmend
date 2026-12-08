@@ -68,3 +68,11 @@ end-to-end and smoke numbers). Example:
   handlers before startup and a second signal stops it at once (R-3.8.16); the flaky process test's
   root cause (port handed over, lazy handlers) fixed. Verified 20:59: review loops clean; check;
   e2e web 211, desktop 118; smoke; bundles; bundle-smoke; AppImage 124.
+
+## 2026-12-08: every assumption confirmed by the owner
+
+The owner: "agree to all assumptions." The 184 `(assumed …, not confirmed)` markers in docs/SPEC.md,
+docs/spec/ and docs/proposals/ now read `confirmed 2026-12-08`; decisions say `assumed <date>, confirmed
+by the owner 2026-12-08`; the six agent-alone product decisions are `decided-by: together`. Decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08. Docs only; verified 10:24
+(review loop clean, make check, e2e web 211 and desktop 118, smoke, bundles, bundle-smoke, AppImage).

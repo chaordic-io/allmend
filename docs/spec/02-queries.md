@@ -87,8 +87,7 @@ and comes from counters kept as files change, never from re-reading files.
   *backlinks* count links from other notes to it or its tasks; links to itself, external links and
   the bookmarks note's links count for nothing. A link naming nothing (and no attachment) is
   *broken*. Templates (notes in the templates folder) are no part of the graph: no node, no edge
-  either way, never broken, in no count or health list (SPEC R-3.2.36; assumed 2026-12-04, not
-  confirmed); a template's neighbourhood is the template alone.
+  either way, never broken, in no count or health list (SPEC R-3.2.36; confirmed 2026-12-08); a template's neighbourhood is the template alone.
 - **Neighbourhood** (the local graph): `centre`, `depth` 1–3, `max_nodes` up to 2,000, `tasks`.
   Each depth's notes are admitted most backlinks first until the bound, so a hub's neighbourhood
   shows its best-linked neighbours.

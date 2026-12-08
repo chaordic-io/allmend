@@ -32,7 +32,7 @@ the core's history query and page the feed ("load more"), recorded in R-3.6.23.
 - The history query's actor kinds (`HistoryFilter.actorKind`): `people` = `user:` actors plus `app`
   and `cli` (a person drove them); `agents`; `devices`; `apps` = other apps (`external`). `system`
   (the core's own maintenance) matches no filter and is listed only unfiltered: the answer did not
-  place it, so this is the conservative reading (assumed 2026-11-27, not confirmed, R-3.10.7).
+  place it, so this is the conservative reading (assumed 2026-11-27, confirmed by the owner 2026-12-08, R-3.10.7).
 - `HistoryFilter.unreviewed`: only changes in review mode not yet reviewed; the core applies it, and
   every other filter, before `limit`.
 - The feed asks for 200 changes (one more, to know whether older ones exist) and "Show older

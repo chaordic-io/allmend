@@ -45,7 +45,7 @@ text). R-3.7.14, R-3.10.8 (and R-3.7.2's pointer); docs/spec/06-ux.md "Quick cap
 ## Conventions taken during the build
 
 - A typed single-valued token wins over a phrase for the same field whichever comes first
-  (assumed 2026-11-27, not confirmed): R-3.7.10's "first phrase wins" is about phrases; a typed
+  (assumed 2026-11-27, confirmed by the owner 2026-12-08): R-3.7.10's "first phrase wins" is about phrases; a typed
   token is the explicit form, and saving both would write two tokens for one field.
 - Typed tokens are passed through as the MCP `create_task` tool already does, including `@id`.
 - `ops::create_task` now gives a key listed more than once a token for each value (it replaced

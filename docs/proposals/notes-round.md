@@ -61,7 +61,7 @@ the owner answers first. Queue place: after friendlier linking, before LikeC4.
 None is taken silently: every point the decision, the spec and the earlier decisions leave open and
 that a user would see is a question in §Q with a recommended answer. Under the decision's
 autonomous rule the recommendations are built as answers unless the owner answers first, each
-written into the spec marked `(assumed 2026-11-30, not confirmed)` and listed in the work file.
+written into the spec marked as assumed on 2026-11-30 (confirmed 2026-12-08) and listed in the work file.
 
 Checked first (`discipline decisions search` for template, daily, embed, outline, bookmark, pin,
 math, katex, tab, split, obsidian): nothing turned down any of the seven. Bound by:

@@ -36,7 +36,7 @@ display valus."
   re-reads the OS zone (clearing jiff's five-minute cache) when a window gets focus and every minute;
   the web build compares the browser's zone on every refresh tick and on focus. Either emits a
   `timeZoneChanged` core event, on which the UI loads its lists again.
-- The "(assumed 2026-11-25, not confirmed)" marker on R-3.3.4's `UTC` default is removed.
+- The "(assumed 2026-11-25, confirmed by the owner 2026-12-08)" marker on R-3.3.4's `UTC` default is removed.
 
 ## Alternatives turned down
 

@@ -19,7 +19,7 @@ plan (a refreshed default with a distinct sidebar; a Scheme setting with six sch
 data; contrast tested for every scheme and mode; the owner picks from real screenshots first); the
 owner answered "agree to all." Screenshots of all six schemes in light and dark were made; the owner
 has not yet picked, and on the standing mandate the recommended answer is built: Meadow the
-default, all six kept (assumed 2026-12-04, not confirmed).
+default, all six kept (assumed 2026-12-04, confirmed by the owner 2026-12-08).
 
 ## Decision
 

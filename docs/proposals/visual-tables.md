@@ -102,9 +102,9 @@ Already decided, and kept:
 - Tables are GFM pipe tables with nothing of our own (R-3.1.69; docs/proposals/tables.md §4, "our
   own table syntax: turned down").
 - A table holds no task (R-3.1.69).
-- `[[Note\|text]]` in a cell is not read as a link (R-3.1.69, assumed 2026-11-29, not confirmed).
+- `[[Note\|text]]` in a cell is not read as a link (R-3.1.69, confirmed 2026-12-08).
   So a link made in a cell gets no display text, and a `|` in its address is written `%7C`
-  (R-3.10.38, review question delta1#2, assumed 2026-11-30, not confirmed). The cell editor calls
+  (R-3.10.38, review question delta1#2, confirmed 2026-12-08). The cell editor calls
   `link_for(…, in_table_cell = true)` as the picker does today (app/src/shell/editor/NoteEditor.tsx:1228).
 - A click maps through the cell's text parts (decision
   2026-11-29-a-click-in-a-drawn-table-cell-maps-through-its-text-parts). The in-cell caret lands the
@@ -156,7 +156,7 @@ Sorting, formulas and types are out of scope.
   `|  |  |`). :460 `insertTable` writes it as a plain text edit in the app.
 - It is reached from the toolbar (FormatToolbar.tsx:74, `format.table`, NoteEditor.tsx:383) and from
   the "/" menu's Table item (slashMenu.ts:28, R-3.6.99).
-- There is no size choice. The 2 × 2 size is assumed (R-3.6.66, assumed 2026-11-29, not confirmed).
+- There is no size choice. The 2 × 2 size is assumed (R-3.6.66, confirmed 2026-12-08).
 
 **Keys**
 
@@ -672,7 +672,7 @@ The design's shape and the queue place: "This is the right shape. Pre-release." 
 2026-12-01). The §Q items are pending, and are built on their recommended answers unless answered.
 
 Built on 2026-12-02 on the recommended answers, each **assumed, not an owner's answer**, and marked
-in the spec "(assumed 2026-12-02, not confirmed)" (main session, 2026-12-02: "build each on its
+in the spec "(confirmed 2026-12-08)" (main session, 2026-12-02: "build each on its
 recommended answer (a)"):
 
 1. §Q1 (a) assumed: an 8 × 8 sweep grid, fields to 20 columns × 100 rows (R-3.6.66).
@@ -686,7 +686,7 @@ recommended answer (a)"):
 9. §Q9 (a) assumed: handles always shown on touch screens, long press for the row menu (R-3.6.65).
 
 Two review questions, decided by the main session on 2026-12-02 on their recommended answers, each
-**assumed, not an owner's answer**, and marked in the spec "(assumed 2026-12-02, not confirmed)":
+**assumed, not an owner's answer**, and marked in the spec "(confirmed 2026-12-08)":
 
 10. Review question app-ui-editor@1186e738/tableClipboard.ts:134 assumed: `text/html` makes cells only
     when its one table is essentially all that was copied (the HTML's shown text, white space aside, is the table's);

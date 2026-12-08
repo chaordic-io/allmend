@@ -55,8 +55,7 @@ projects folder, `views/` and `attachments/`; §Q11 (a) deleting asks first and 
 - Rename, new note, new folder and new project ask for the name in a small dialog rather than
   editing in the row.
 - A new folder is stored with an `index.md` titled after it (an empty folder can't be stored or
-  synced; the core's convention), which the tree shows as a note in the folder *(assumed 2026-11-27,
-  not confirmed)*.
+  synced; the core's convention), which the tree shows as a note in the folder *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*.
 - A move and a delete show a toast with Undo; a rename or a new note or folder doesn't (Changes has
   them).
 - Dropping a note onto the tree outside any folder moves it to the tree's top level.

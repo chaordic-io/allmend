@@ -2,8 +2,8 @@
 title: 'The sidebar''s Projects filter is a menu button'
 date: 2026-11-28
 kind: product                # product | technical
-decided-by: agent            # agent | together | people
-people: []                   # who decided (names or roles); empty when an agent decided alone
+decided-by: together         # agent | together | people
+people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.60]             # the docs/SPEC.md section(s)
 tests: [app/src/shell/notes/ProjectStatus.test.tsx]
@@ -31,6 +31,9 @@ ragged rows (measured in Chromium in all 12 locales).
   room for it. Both are one remembered choice, as before.
 - The button never grows past the sidebar; a label too long for it ends in an ellipsis (none does
   today: the longest, Finnish "Arkistoidut", leaves room at 220px).
+
+Confirmed by the product owner on 2026-12-08 ("agree to all assumptions"; decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08).
 
 ## Alternatives turned down
 

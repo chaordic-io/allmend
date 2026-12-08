@@ -295,9 +295,8 @@ Current state checked against the code on 2026-12-01, before step 1; §1 had mov
   the e2e screenshots, where "Standard → …" stayed an open to-do after "Enterprise" was chosen):
   `complete` with `option` (the dialog, `allmend done --option`, MCP `complete_task`) ticks the
   option and cancels every other option not cancelled already, in the same change as the
-  completion and the branch; inside a run and outside one alike (R-3.1.79, R-3.6.121; assumed
-  2026-12-01, not confirmed).
+  completion and the branch; inside a run and outside one alike (R-3.1.79, R-3.6.121; confirmed 2026-12-08).
 - **Built (2026-12-01): a run's steps are always written open** (review question
   vault-core-format#6): a run and a branch copy every step as `[ ]` without `@done` or
   `@cancelled`, whatever the procedure note says, so a step written ticked there never makes a
-  decision pending or a loop run on (R-3.1.78, R-3.1.79; assumed 2026-12-01, not confirmed).
+  decision pending or a loop run on (R-3.1.78, R-3.1.79; confirmed 2026-12-08).

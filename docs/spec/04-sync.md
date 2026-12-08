@@ -82,7 +82,7 @@ head, apply the edit, push with CAS, and retry on conflict.
 ```
 
 A conflict inside a pipe table puts its callout after the table's last line, so the table still
-reads as one (SPEC R-3.4.13, assumed 2026-12-02, not confirmed).
+reads as one (SPEC R-3.4.13, confirmed 2026-12-08).
 
 The UI shows conflict callouts with "keep mine", "keep theirs" and "keep both". `vault
 lint` lists them.
@@ -96,7 +96,7 @@ side, `@assign` is a set, R-3.4.6, R-3.4.7). So with a sync server a claim succe
 the server has committed it (SPEC R-3.4.30): the client pulls, claims locally, pushes that one
 file at once; a push the server refuses as out of date puts the claim back, pulls and decides
 again on the server's version; offline, a claim is refused ("can't claim while offline").
-The server settles claims by the file, so with a server a claim that would change nothing in it (a vault without statuses, and the claimant already assigned or a person without a handle) is refused before it writes (`unconfirmable`), and a claim or other write with nothing to push never counts as committed; a release with nothing to push ends the claim locally (its release note kept), as the claim it ends never reached the server either (SPEC R-3.4.30; assumed 2026-11-29, not confirmed).
+The server settles claims by the file, so with a server a claim that would change nothing in it (a vault without statuses, and the claimant already assigned or a person without a handle) is refused before it writes (`unconfirmable`), and a claim or other write with nothing to push never counts as committed; a release with nothing to push ends the claim locally (its release note kept), as the claim it ends never reached the server either (SPEC R-3.4.30; confirmed 2026-12-08).
 Without
 a server there is nothing to merge: claims are reliable in the one folder. A folder that
 another tool syncs between devices (a file-sync service) is outside this, as every write is

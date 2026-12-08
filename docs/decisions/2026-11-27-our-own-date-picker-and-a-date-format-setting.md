@@ -59,7 +59,7 @@ recommendations." (2026-11-27), among them our own date picker and a "Date forma
 
 - With a fixed format, a chip shows the weekday and the full date in digits with its year
   (`Sat, 28.11.2026`), also for a date this year (the year-only-outside-this-year rule of R-3.6.13
-  applies to the language's written form) *(assumed 2026-11-27, not confirmed)*.
+  applies to the language's written form) *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*.
 - The reminder control is the date picker plus a time field; "Add reminder" needs both.
 - `week_start` comes with the vault summary (`VaultSummary.week_start`) once the core sends it;
   until then the grid starts on Monday, the config's default.

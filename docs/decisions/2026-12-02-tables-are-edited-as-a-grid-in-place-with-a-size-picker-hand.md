@@ -38,7 +38,7 @@ written up in docs/proposals/visual-tables.md: "This is the right shape. Pre-rel
 - The file stays a standard GFM pipe table, changed by the core's table ops (R-3.1.69).
 
 The proposal's detail questions (§Q1–§Q9) were not answered; they are built on their recommended
-answers and marked in the spec "(assumed 2026-12-02, not confirmed)" (main session's instruction,
+answers and marked in the spec "(assumed 2026-12-02, confirmed by the owner 2026-12-08)" (main session's instruction,
 2026-12-02): §Q1 (a) an 8 × 8 picker grid and fields to 20 × 100; §Q2 (a) padding only where an op
 rewrites every line; §Q3 (a) the header row always there; §Q4 (a) Enter moves down a cell; §Q5 (a)
 HTML and tab-separated cells paste as text only; §Q6 (a) typing undoes in bursts, each structural

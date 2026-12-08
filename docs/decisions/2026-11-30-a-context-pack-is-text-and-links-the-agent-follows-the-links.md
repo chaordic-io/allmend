@@ -121,7 +121,7 @@ rules' share at every budget) and app-ui-core#3's `--allow-secret` half are moot
   written as a link: before, the app's `add_text` "[[Budget]] has the numbers" attached `Budget`.
   The guide's text says so, still version 15. SPEC R-3.1.72, R-3.3.89, R-3.3.90, R-3.10.34.
 - "Add a note for the agent" checks a text before listing it (review question app-ui#2, the
-  reviewer's recommendation, assumed 2026-11-30, not confirmed): the app asks vault-core
+  reviewer's recommendation, assumed 2026-11-30, confirmed by the owner 2026-12-08): the app asks vault-core
   (`session::context_text_check`, `CoreApi.contextText`), so it parses no markdown; a text the
   core would refuse or that would write nothing is not listed, and the field says why. Turned
   down: accepting any text and failing Give with the generic "the input isn't valid" (the

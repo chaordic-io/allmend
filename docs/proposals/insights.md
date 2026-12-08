@@ -186,8 +186,7 @@ Every recommendation (product owner, 2026-11-28: "your recommendations.").
   factor; the 100,000-note one could not, hence `make scale`.
 - **Conventions (step 1):** an overview clusters one folder level under its filter; the starter
   notes are notes like any other in health lists; a month in "untouched" is 30 days, default 6
-  (assumed 2026-12-01, not confirmed); actor stats use UTC days (assumed 2026-12-01, not
-  confirmed).
+  (confirmed 2026-12-08); actor stats use UTC days (confirmed 2026-12-08).
 - **Step 2 (local graph, note health), 2026-12-01:** R-3.6.125, R-3.6.126, R-3.6.128. d3-force
   3.0.1 is a direct, pinned dependency (it and its three packages were already in the lockfile
   through mermaid; decision 2026-12-01-graphs-are-drawn-with-d3-force-…, "The dependency"). The
@@ -207,7 +206,7 @@ Every recommendation (product owner, 2026-11-28: "your recommendations.").
   the per-week actor filter beyond a window. "Oldest open tasks" is a query (`is:open
   sort:created`), not a stats kind, and is not built here. The scorecards' "Agents" comparison
   joins the People and agents tab (R-3.6.130).
-- **Conventions (steps 2 and 3), assumed 2026-12-01, not confirmed** (user-visible): Insights sits
+- **Conventions (steps 2 and 3), confirmed 2026-12-08** (user-visible): Insights sits
   below Changes under both sidebar tabs; its tabs are Graph, Notes, Tasks, People and agents; the
   local graph is below "Linked from" in the note's side panel, depth 1 with a "Two links away"
   toggle and at most 300 nodes; the stats windows offered are 7, 28, 90 and 365 days; the

@@ -627,7 +627,7 @@ Queue place: next, before insights. Each step gates on its own.
 ## Q. Questions for the user
 
 Each recommended answer is built as an assumption unless the owner answers first, written into the
-spec marked `(assumed 2026-12-01, not confirmed)` and listed in the work file. §Q1–§Q5 restate the
+spec marked as assumed on 2026-12-01 (confirmed 2026-12-08) and listed in the work file. §Q1–§Q5 restate the
 owner's own direction of 2026-12-01 and only need a confirmation.
 
 **Where people live**
@@ -729,9 +729,9 @@ R-3.3.88, R-3.6.17, R-3.6.18, R-3.6.68, R-3.6.78 and R-3.7.9 amended.
   of another shape, without `version` 1 or of a newer version is damaged.
 - **A remote** is `.allmend/local/remote.json` (R-3.3.62).
 - **Damaged file:** "Start a new list" moves it aside as `.allmend/members.json.damaged-<YYYYMMDDTHHMMSSZ>`
-  (UTC), recorded in history (assumed 2026-12-01, not confirmed).
+  (UTC), recorded in history (confirmed 2026-12-08).
 - **Synced vault:** add and rename are refused (refusal `syncedVault`); remove is allowed for
-  leftovers, and the last one removes the file (assumed 2026-12-01, not confirmed). "Members as
+  leftovers, and the last one removes the file (confirmed 2026-12-08). "Members as
   of" reads the cache's `as_of`.
 - **Handles:** the rule is vault-core's `PersonHandle::parse`, which the server's `Handle::parse`
   calls (one implementation, E2); both are tested on the case table
@@ -744,14 +744,14 @@ R-3.3.88, R-3.6.17, R-3.6.18, R-3.6.68, R-3.6.78 and R-3.7.9 amended.
 - **Lint:** `invalid-members-file`, `invalid-member-entry`, `members-file-on-server`, warnings
   (R-3.1.84).
 - **CLI and MCP:** `allmend people [add|rename|remove]` with the text output of R-3.3.105 (its
-  wording assumed 2026-12-01, not confirmed); `list_people` read-only; the agent guide is version
+  wording confirmed 2026-12-08); `list_people` read-only; the agent guide is version
   20.
 - **App:** the `AssigneePicker` combobox in the detail panel also opens on a click, listing
-  everyone before anything is typed (assumed 2026-12-01, not confirmed); the capture `@` picker
+  everyone before anything is typed (confirmed 2026-12-08); the capture `@` picker
   lists the people list with names; the filter's options are named from it; Settings → People is
   one block per mounted vault, after Agents.
 - **Connect** registers the agent as soon as the setup is given: Connect done, or the sandbox or
-  Copy setup shown (assumed 2026-12-01, not confirmed).
+  Copy setup shown (confirmed 2026-12-08).
 - **Not built this round:** "Give this to an agent" (R-3.6.85) still lists agents as before, not
   through the picker.
 - **e2e:** the journeys in `app/src/test/e2e/people.e2e.ts` (connect then assign by typing,

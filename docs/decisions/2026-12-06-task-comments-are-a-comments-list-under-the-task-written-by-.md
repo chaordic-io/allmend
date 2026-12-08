@@ -23,7 +23,7 @@ attach/create notes that the task links to + adding comments to a task. Having c
 others, would be a good way to record the outcome for agents, rather than just having it as a
 random text field on the task that is difficult to find." The reply (docs/proposals/task-comments-and-notes.md
 §Q) recommended an answer to each question; the product owner said "go", so every §Q answer is
-the recommended one, assumed 2026-12-06, not confirmed. It builds on decision
+the recommended one, assumed 2026-12-06, confirmed by the owner 2026-12-08. It builds on decision
 2026-11-25-inline-task-comments-local-reminders-read-only-calendar-feed (comments live inline in
 the markdown, attributed).
 

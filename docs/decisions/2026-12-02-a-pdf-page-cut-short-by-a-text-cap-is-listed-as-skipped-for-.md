@@ -2,8 +2,8 @@
 title: A PDF page cut short by a text cap is listed as skipped for too much text
 date: 2026-12-02
 kind: product                # product | technical
-decided-by: agent            # agent | together | people
-people: []                   # who decided (names or roles); empty when an agent decided alone
+decided-by: together         # agent | together | people
+people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [search]               # one or two of the spec's areas, e.g. invoicing
 spec: ["R-3.2.48", "R-3.3.76", "R-3.6.135"]
 tests:
@@ -22,7 +22,7 @@ Review question delta1#3 (2026-12-02), on decision
 `MAX_PAGE_TEXT_BYTES`) and the per-file cap (64 MiB, `MAX_FILE_TEXT_BYTES`) dropped text silently,
 and a PDF that lost text to them still counted as fully read, so a user could never learn that
 search misses part of it. The question waits for the product owner; this is the recommended answer,
-built as an assumption (assumed 2026-12-02, not confirmed).
+built as an assumption (assumed 2026-12-02, confirmed by the owner 2026-12-08).
 
 ## Decision
 
@@ -38,6 +38,9 @@ built as an assumption (assumed 2026-12-02, not confirmed).
   status` adds ", N for too much text" after the skipped pages; `--json` and MCP carry the reason.
 - The extractor's name became `lopdf 0.47.0 + allmend walk 3`, so entries written before are read
   again and a page capped then is reported now.
+
+Confirmed by the product owner on 2026-12-08 ("agree to all assumptions"; decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08).
 
 ## Alternatives turned down
 

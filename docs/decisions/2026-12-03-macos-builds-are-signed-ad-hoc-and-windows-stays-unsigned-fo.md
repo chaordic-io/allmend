@@ -48,4 +48,4 @@ Linux stay unsigned as that decision said.
 ## Conventions taken during the build
 
 - The help page is a page in the repository (docs/help/if-allmend-doesnt-start.md), in English,
-  since it must be readable when the app is not (assumed 2026-12-03, not confirmed).
+  since it must be readable when the app is not (assumed 2026-12-03, confirmed by the owner 2026-12-08).

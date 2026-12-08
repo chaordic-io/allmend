@@ -34,22 +34,22 @@ built and now reads "(product owner, 2026-11-28)". Also review question app-ui-t
 
 The marked lines as they stood:
 
-- *(assumed 2026-11-28, not confirmed: only under that folder)*. The link for an added file is the embed of its full path,
-- `![[attachments/Work/Clients/receipt.pdf]]`. A moved or renamed note leaves its attachments where they are; its links keep resolving, as links by path are rewritten and links by file name still find the file *(assumed 2026-11-28, not confirmed)*. Deleting a note never deletes a file. Renaming a file rewrites
-- *(assumed 2026-11-28, not confirmed)*). A folder named on the desktop app's command line that
-- *(assumed 2026-11-28, not confirmed)*. A file whose name, or a folder above it, starts with `.` is hidden, as hidden folders are: never listed, never written by the file ops (R-3.10.25)
-- *(assumed 2026-11-28, not confirmed)*. A file never becomes a note: no file op gives it a name ending in `.md` (R-3.10.10).
-- keys do (R-3.6.59): `set_status` with `null`, which on a cancelled task reopens it *(assumed 2026-11-28, not confirmed)*. Each is undoable as any change (R-3.6.47). It moves and closes as
-- no button in a vault with `statuses = []` *(assumed 2026-11-28, not confirmed)*; a
-- closed tasks (R-3.6.45), "Done" and "Cancelled" for the checkbox's ends *(assumed 2026-11-28, not confirmed)*; a group's "+" adds a task with that status (none under No status, Done and
-- radio items, moved through with the arrow keys *(assumed 2026-11-28, not confirmed)*
-- without `.md`, a file with its extension) *(assumed 2026-11-28, not confirmed)*, each with an icon by kind (PDF, image, other file); the
-- for a note, so every file action has a key (R-3.6.41) *(assumed 2026-11-28, not confirmed)*; dragging a file onto a folder, or onto the
-- open or download button *(assumed 2026-11-28, not confirmed)*. The Notes tab's "Recent" (R-3.6.1) stays a list of notes: a file page is not remembered in it *(assumed 2026-11-28, not confirmed)*.
-- line) makes the op `invalid`, naming the note, and what was written is undone *(assumed 2026-11-28, not confirmed)*; the folder a
-- nothing is overwritten *(assumed 2026-11-28, not confirmed)*; a folder in another spelling of one that holds files where storage folds case is `invalid`, as R-3.10.16 says for notes.
-- and nothing is written *(assumed 2026-11-28, not confirmed)*. A name that ends in `.md` in any letter case is `invalid` with `field` `file_name` (notes are made as notes, R-3.10.15) *(assumed 2026-11-28, not confirmed)*;
-- `field` `bytes`, on every platform, the web build included, as for attachments (R-3.10.10) *(assumed 2026-11-28, not confirmed)*.
+- *(assumed 2026-11-28, confirmed by the owner 2026-12-08: only under that folder)*. The link for an added file is the embed of its full path,
+- `![[attachments/Work/Clients/receipt.pdf]]`. A moved or renamed note leaves its attachments where they are; its links keep resolving, as links by path are rewritten and links by file name still find the file *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*. Deleting a note never deletes a file. Renaming a file rewrites
+- *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*). A folder named on the desktop app's command line that
+- *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*. A file whose name, or a folder above it, starts with `.` is hidden, as hidden folders are: never listed, never written by the file ops (R-3.10.25)
+- *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*. A file never becomes a note: no file op gives it a name ending in `.md` (R-3.10.10).
+- keys do (R-3.6.59): `set_status` with `null`, which on a cancelled task reopens it *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*. Each is undoable as any change (R-3.6.47). It moves and closes as
+- no button in a vault with `statuses = []` *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*; a
+- closed tasks (R-3.6.45), "Done" and "Cancelled" for the checkbox's ends *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*; a group's "+" adds a task with that status (none under No status, Done and
+- radio items, moved through with the arrow keys *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*
+- without `.md`, a file with its extension) *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*, each with an icon by kind (PDF, image, other file); the
+- for a note, so every file action has a key (R-3.6.41) *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*; dragging a file onto a folder, or onto the
+- open or download button *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*. The Notes tab's "Recent" (R-3.6.1) stays a list of notes: a file page is not remembered in it *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*.
+- line) makes the op `invalid`, naming the note, and what was written is undone *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*; the folder a
+- nothing is overwritten *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*; a folder in another spelling of one that holds files where storage folds case is `invalid`, as R-3.10.16 says for notes.
+- and nothing is written *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*. A name that ends in `.md` in any letter case is `invalid` with `field` `file_name` (notes are made as notes, R-3.10.15) *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*;
+- `field` `bytes`, on every platform, the web build included, as for attachments (R-3.10.10) *(assumed 2026-11-28, confirmed by the owner 2026-12-08)*.
 
 ## Alternatives turned down
 

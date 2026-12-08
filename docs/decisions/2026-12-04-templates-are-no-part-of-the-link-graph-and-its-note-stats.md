@@ -19,7 +19,7 @@ in the graphs as nodes, as orphans and in the counts, though nobody writes in th
 ## Decision
 
 The principle (templates out of the insight graphs) is the owner's; the details below were told
-to the owner as the default and are marked "(assumed 2026-12-04, not confirmed)" in the spec.
+to the owner as the default and are marked "(assumed 2026-12-04, confirmed by the owner 2026-12-08)" in the spec.
 
 - A note in the vault's templates folder (R-3.1.75: the `templates` setting, default `templates`,
   any depth, letter case ignored), starter or not, is no part of the link graph's answers
@@ -53,5 +53,4 @@ to the owner as the default and are marked "(assumed 2026-12-04, not confirmed)"
   untouched list walks it instead of every indexed path.
 - The local graph of a template says "Templates aren't part of the link graph." (twelve locales)
   and asks the core for nothing (R-3.6.125); the empty-graph line ("No links to or from this note
-  yet.") would not be true of a template that has links (main session, assumed 2026-12-04, not
-  confirmed).
+  yet.") would not be true of a template that has links (main session, assumed 2026-12-04, confirmed by the owner 2026-12-08).

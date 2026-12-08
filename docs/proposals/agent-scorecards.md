@@ -396,7 +396,7 @@ assumed (2026-12-01, not confirmed); no decision is recorded until the owner con
   catch-up keeps them; medians are exact from the table, so no quantile sketch; the table keeps only
   tasks agents touched, tasks with blocker events and the blockers named; a task without `@id` is
   kept by note and title; lines hashed with FNV-1a; buckets absorbed 5,000 records at a time.
-- **Conventions (user-visible, assumed 2026-12-01, not confirmed):**
+- **Conventions (user-visible, confirmed 2026-12-08):**
   - the MCP and CLI arguments follow `vault_stats`' existing ones: `actor` (not §3.5's `agent`),
     `days` (not `window`), plus `tag` and `same_work` (`--all-work`);
   - windows: the card shows 30 days; the comparison uses the tab's Period (7, 28, 90, 365);

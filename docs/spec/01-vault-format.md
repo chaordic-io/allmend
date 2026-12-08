@@ -57,13 +57,13 @@ characters. Its `color` is one of `red`, `orange`, `amber`, `lime`, `green`, `te
 first four bytes of the SHA-256 of the name (big-endian) give modulo 12, in that order, so every
 device shows the same. A `label` or `color` that breaks these rules is ignored (the agent shows
 its name and its generated colour) and kept in the file; unlike a bad `claim`, it doesn't make
-the config invalid (SPEC R-3.3.88; assumed 2026-11-30, not confirmed).
+the config invalid (SPEC R-3.3.88; confirmed 2026-12-08).
 
 `claim_status` must name one of `statuses` (case aside) and `claim_stale_minutes` be a whole
 number of 1 or more (SPEC R-3.3.79); `overwrite_minutes` a whole number from 0 to 1440
-(SPEC R-3.3.81; the default of 10 assumed 2026-11-29, not confirmed); `history_days` a whole number
-from 30 to 3650 (SPEC R-3.3.100; the range assumed 2026-12-01, not confirmed).
-The claim status is the first of `statuses` unless `claim_status` names another, and with `statuses = []` a claim only assigns (SPEC R-3.3.79; assumed 2026-11-29, not confirmed). In a shared vault the server reads no mode from this file: an agent
+(SPEC R-3.3.81; the default of 10 confirmed 2026-12-08); `history_days` a whole number
+from 30 to 3650 (SPEC R-3.3.100; the range confirmed 2026-12-08).
+The claim status is the first of `statuses` unless `claim_status` names another, and with `statuses = []` a claim only assigns (SPEC R-3.3.79; confirmed 2026-12-08). In a shared vault the server reads no mode from this file: an agent
 token claims in the default `assigned` mode until tokens carry a mode (SPEC R-3.13.8).
 
 **Portable paths.** Vaults sync between Linux, macOS, Windows and mobile, so paths must
@@ -137,7 +137,7 @@ $$
   `tasks`, the default, or `actors`), `days:` (the window, a whole number), `project:` (with
   `tasks`) and `actor:` (with `actors`). Any other line is an error the app shows; nothing is
   guessed. The app draws the block read-only (SPEC R-3.1.85; 02-queries.md "Insights";
-  assumed 2026-12-01, not confirmed).
+  confirmed 2026-12-08).
 
 ````markdown
 ```stats
@@ -274,7 +274,7 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
   deeper, oldest first, each `<YYYY-MM-DD HH:MM> <author>: <text>`: the local date and time in the
   vault's zone, the author as the actor is written (`agent:claude`, `app`, `cli`, `user:<id>`), a
   colon and the text; further lines of a comment are indented under its bullet (SPEC R-3.1.89,
-  assumed 2026-12-06, not confirmed):
+  confirmed 2026-12-08):
 
   ```markdown
   - [ ] Draft the venue shortlist @assign(agent:claude) @id(t-4k2m)
@@ -472,16 +472,14 @@ pattern invalid, which `allmend lint` reports as `daily-note-pattern` (SPEC R-3.
 note" in the app and `allmend daily` open the day's note, creating it with its date as its title
 (`# 2026-11-30`) only when it is missing, so it is never made twice (SPEC R-3.3.98, R-3.6.103).
 With `daily_template` set, a new daily note is that template filled in for its day, still titled
-with its date (SPEC R-3.3.98; assumed 2026-11-30, not confirmed); without it, the starter Daily note
+with its date (SPEC R-3.3.98; confirmed 2026-12-08); without it, the starter Daily note
 template is used when the templates folder has it under its name (`Daily note.md`, `Tagesnotiz.md`, …).
 
 ## Templates
 
 A template is a normal note in the templates folder (`templates/` unless `templates` in
 `config.toml` says otherwise). Its tasks are not tasks: they are in no list, query or reminder,
-and lint leaves them alone; its links count as any note's (SPEC R-3.1.75; assumed 2026-11-30, not
-confirmed), but templates are left out of the link graph and its stats (SPEC R-3.2.36; assumed
-2026-12-04, not confirmed). When a note, text or tasks are made from it, `{{title}}`, `{{date}}`, `{{time}}`,
+and lint leaves them alone; its links count as any note's (SPEC R-3.1.75; confirmed 2026-12-08), but templates are left out of the link graph and its stats (SPEC R-3.2.36; confirmed 2026-12-08). When a note, text or tasks are made from it, `{{title}}`, `{{date}}`, `{{time}}`,
 `{{date+3d}}`/`{{date-1w}}`/`{{date+2m}}` and `{{cursor}}` are filled in (ISO dates, 24-hour
 times), any other `{{…}}` stays as written, and the template's `id:` and `@id(…)` are left out of
 the copy (SPEC R-3.1.76):
@@ -533,7 +531,7 @@ inputs: [client, plan owner]
 ```
 
 A run is ordinary tasks (SPEC R-3.1.78, R-3.1.79; the `Inputs:` lines, the ids on every task and
-`@continued` assumed 2026-12-01, not confirmed):
+`@continued` confirmed 2026-12-08):
 
 ```markdown
 - [ ] Client onboarding: Acme [[Client onboarding]] @id(t-4k2p) @procedure-version(8aea93b8) @procedure(procedures/Client onboarding.md)
@@ -549,14 +547,13 @@ A run is ordinary tasks (SPEC R-3.1.78, R-3.1.79; the `Inputs:` lines, the ids o
 
 `@procedure(<path>)` marks the run's task and names its procedure; a rename rewrites it.
 `@procedure-version(<hash>)` records the procedure's version the run started from (its steps and
-inputs, SPEC R-3.1.81; assumed 2026-12-01, not confirmed), so the app can say when the procedure
+inputs, SPEC R-3.1.81; confirmed 2026-12-08), so the app can say when the procedure
 changed since. `procedure:` in a query finds the runs (SPEC R-3.2.35). Completing a
 decision with one option ticked adds that option's section after it in the same change, marks the
 option `@continued`, and moves the steps waiting on the decision onto the branch's last step; the
 branches not chosen never appear. Completing it with an option (`allmend done --option`, the app's
-decision dialog) ticks that option and cancels the others (SPEC R-3.1.79; assumed 2026-12-01, not
-confirmed). A run's and a branch's steps are always written open, whatever the procedure says
-(SPEC R-3.1.78; assumed 2026-12-01, not confirmed). `allmend lint` reports a decision ticked without its branch
+decision dialog) ticks that option and cancels the others (SPEC R-3.1.79; confirmed 2026-12-08). A run's and a branch's steps are always written open, whatever the procedure says
+(SPEC R-3.1.78; confirmed 2026-12-08). `allmend lint` reports a decision ticked without its branch
 (`procedure-branch-pending`, which `lint --fix` adds), an option naming no section, a `{{…}}` that is
 no input, a `@procedure` naming no procedure, and a section added more than ten times (SPEC R-3.1.80).
 
@@ -565,7 +562,7 @@ no input, a `@procedure` naming no procedure, and a section added more than ten 
 `Bookmarks.md` (the `bookmarks` key) holds the bookmarks the app shows in the Notes tab: each list
 item with a link is one bookmark (its first link); other lines are kept and ignored. The app
 appends, removes and moves one line at a time; renames rewrite the links as in any note
-(SPEC R-3.3.99; assumed 2026-11-30, not confirmed):
+(SPEC R-3.3.99; confirmed 2026-12-08):
 
 ```markdown
 # Bookmarks

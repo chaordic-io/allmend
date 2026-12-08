@@ -54,7 +54,7 @@ Five open review questions, answered by the product owner on 2026-11-27: "as rec
    open one, or any folder with a `.vault/` found by a breadth-first walk of at most 8 folder levels
    and 20,000 entries read, not following symbolic links, not looking into `.vault/`, passing over
    folders it can't read (R-3.6.28). When the walk reaches its bound without finding one, the folder
-   becomes a vault: *(assumed 2026-11-27, not confirmed)*, the conservative reading of a walk that is
+   becomes a vault: *(assumed 2026-11-27, confirmed by the owner 2026-12-08)*, the conservative reading of a walk that is
    bounded so a home folder doesn't stall the open.
 4. A remembered folder whose `.vault/` can't be seen at start (unplugged drive, share not
    connected, folder deleted or no longer a vault), or that fails to open, stays in `mounts.json`

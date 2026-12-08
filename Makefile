@@ -154,7 +154,7 @@ portability:
 # The fuzz targets are their own workspace (nightly, libFuzzer), outside the root's lockfile:
 # their Cargo.lock is checked against the same deny.toml for licences, advisories, bans and
 # sources. libfuzzer-sys is "(MIT OR Apache-2.0) AND NCSA": deny.toml allows NCSA for that crate
-# alone (assumed 2026-12-02, not confirmed; decision 2026-12-02-ncsa-is-allowed-for-libfuzzer-sys-only).
+# alone (assumed 2026-12-02, confirmed by the owner 2026-12-08; decision 2026-12-02-ncsa-is-allowed-for-libfuzzer-sys-only).
 # The product's workspace never links libfuzzer-sys, so its run is told the exception is not
 # encountered there by design; the fuzz run, which does, fails if the exception goes stale (a new
 # libfuzzer-sys is then NCSA without an exception).

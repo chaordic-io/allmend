@@ -55,7 +55,7 @@ product owner on 2026-11-27:
 
 - A plain folder that holds an open vault (opening `/Notes` while `/Notes/projects` is an open vault)
   is refused with `invalid` rather than made a vault around it. Not covered by the answers: recorded
-  in R-3.6.28 as assumed 2026-11-27, not confirmed.
+  in R-3.6.28 as assumed 2026-11-27, confirmed by the owner 2026-12-08.
 - A remembered folder whose `.vault/` was removed is dropped rather than made a vault again.
 - An unreadable `mounts.json` is logged as a warning and treated as empty; a failed write is logged
   once at error level.

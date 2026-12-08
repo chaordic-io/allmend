@@ -38,8 +38,7 @@ the core half; its §Q2, §Q3 and §Q8 are unanswered and built on their recomme
   table_line, op) -> TableEdit { span, insert, caret }` and `new_table(columns, rows)`, pure
   functions over the note's text. Exposed as `session::edit_table` / `new_table`, the WASM
   `editTable` / `newTable`, the desktop `core_edit_table` / `core_new_table`, and
-  `CoreApi.editTable` / `newTable`. Not MCP or CLI tools (§Q8 (a), assumed 2026-12-02, not
-  confirmed).
+  `CoreApi.editTable` / `newTable`. Not MCP or CLI tools (§Q8 (a), assumed 2026-12-02, confirmed by the owner 2026-12-08).
 - One replacement over the smallest run of whole lines that changes, every byte outside it as it
   was (R-3.1.25). The parse locates the table and its cells; the ops split each line at its
   unescaped pipes and refuse a table whose pipes and the parse's cells disagree. Every edit is
@@ -48,12 +47,12 @@ the core half; its §Q2, §Q3 and §Q8 are unanswered and built on their recomme
   (a list marker at the start of a row without outer pipes, a trailing `\` before a pipe) is written
   as the whole row instead, and anything that still would not read back is refused
   (`Unrepresentable`).
-- Padding policy (§Q2 (a), assumed 2026-12-02, not confirmed): an op that rewrites every line (a
+- Padding policy (§Q2 (a), assumed 2026-12-02, confirmed by the owner 2026-12-08): an op that rewrites every line (a
   column op, `tidy`, a `fill` that adds columns, a new table) pads each column to its widest cell
   (display width, at least three); a cell or row op pads only the row it writes, to the columns'
   width when the table is aligned, with single spaces otherwise; a cell wider than its column gets
   one space each side and the other rows stay as they are.
-- The header row is never deleted or moved (§Q3 (a), assumed 2026-12-02, not confirmed); the last
+- The header row is never deleted or moved (§Q3 (a), assumed 2026-12-02, confirmed by the owner 2026-12-08); the last
   column is never deleted; refusals are `FormatError::InvalidTable` naming the field, `invalid`
   across the bridges.
 
