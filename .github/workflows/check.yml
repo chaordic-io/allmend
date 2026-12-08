@@ -41,7 +41,13 @@ jobs:
       # The toolchain's components the gate runs (rust-toolchain.toml): mise installs the toolchain
       # without them, so `cargo fmt` was missing once Rust moved to 1.100.1 (2026-12-04).
       - run: rustup component add rustfmt clippy llvm-tools-preview
+      # The scale benchmarks' results are checked here, their time budgets only reported: this
+      # shared runner was 1.2 to 2 times slower than the machine they were set on (2026-12-08).
+      # They are enforced in `make check` on the reference machine at every verified point
+      # (decision 2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc).
       - run: make check
+        env:
+          ALLMEND_SCALE_BUDGETS: report
 
   # The desktop shell must build on every OS the product supports
   # (docs/decisions/2026-11-25-desktop-app-on-linux-macos-and-windows.md).

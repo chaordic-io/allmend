@@ -608,7 +608,7 @@ fn scale_r_3_2_48_search_with_a_thousand_pdfs_and_fifty_thousand_pages() {
             (r.total, hits.len(), hits.first().cloned())
         },
     );
-    assert!(t.warm < Duration::from_millis(50), "search took {t:?}");
+    test_support::bench::within("search (warm)", t.warm, Duration::from_millis(50));
 }
 
 #[test]

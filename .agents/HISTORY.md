@@ -92,3 +92,12 @@ overflowing Windows' 1 MiB main-thread stack (clap's derived parser took 942 KiB
 release about 110 KiB). The CLI now runs on its own 8 MiB thread named `main`; regression test
 under `ulimit -s 1024`; the tests' environment is one helper (`pinned`). Decision
 2026-12-08-the-cli-runs-on-a-thread-with-an-8-mib-stack-on-every-os. Verified 13:28.
+
+## 2026-12-08: CI reports the scale budgets; the reference machine enforces them
+
+CI's gate reached `make scale` and failed 6 of 7 benchmarks on time only (GitHub's runner 1.2-2x
+slower). Owner chose: every scale benchmark checks its times through `test_support::bench::within`;
+CI sets `ALLMEND_SCALE_BUDGETS=report` (results still asserted, over-budget times printed, shown
+with `--show-output`); `make check` here enforces them; the naming test refuses bare time asserts.
+SPEC section 6; decision 2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc.
+Verified 15:04.

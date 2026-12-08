@@ -113,9 +113,57 @@ mod tests {
                         attrs.into_iter().any(|l| *l == marker),
                         "{where_}: a `scale_` test is ignored as a release-build benchmark"
                     );
+                    // Its time budgets go through `test_support::bench::within`, which CI only
+                    // reports (decision 2026-12-08-ci-reports-the-scale-benchmarks-times-the-
+                    // budgets-are-enforc); a bare assert on a time would fail CI on a slower runner.
+                    let body: Vec<&str> = text
+                        .lines()
+                        .skip(i + 1)
+                        .take_while(|l| !l.starts_with('}'))
+                        .collect();
+                    if let Some(found) = bare_time_assert(&body.join("\n")) {
+                        panic!(
+                            "{where_}: a `scale_` benchmark checks a time through `test_support::bench::within`: {found}"
+                        );
+                    }
                 }
             }
         }
         assert!(found > 0, "no scale benchmark found for `make scale`");
+    }
+
+    /// The first assert in a benchmark's `body` that checks a time itself rather than through
+    /// `test_support::bench::within`, as one line. Each assert is read as a whole statement, up
+    /// to its `;`, so one rustfmt wrapped over several lines is caught too (review findings
+    /// vault-core-format#1, vault-core-query-index#1). Comment lines are skipped.
+    fn bare_time_assert(body: &str) -> Option<String> {
+        let code: Vec<&str> = body
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with("//"))
+            .collect();
+        let code = code.join(" ");
+        let timed = ["Duration::from_", "_ms <", ".warm <", ".first <"];
+        code.match_indices("assert")
+            .map(|(at, _)| {
+                let rest = &code[at..];
+                &rest[..rest.find(';').unwrap_or(rest.len())]
+            })
+            .find(|stmt| timed.iter().any(|t| stmt.contains(t)))
+            .map(str::to_owned)
+    }
+
+    #[test]
+    fn bare_time_assert_catches_one_line_and_wrapped_asserts() {
+        let one_line = "    assert!(took < Duration::from_millis(50));";
+        let wrapped = "    assert!(\n        card.warm < Duration::from_millis(50),\n        \"{card:?}\"\n    );";
+        let wrapped_eq = "    assert_eq!(\n        t.first < x,\n        true\n    );";
+        for body in [one_line, wrapped, wrapped_eq] {
+            assert!(bare_time_assert(body).is_some(), "missed: {body}");
+        }
+        let fine = "    assert!(\n        status.notes >= 10_000,\n        \"{status:?}\"\n    );\n    \
+                    test_support::bench::within(\"rebuild\", rebuild, Duration::from_secs(30));\n    \
+                    // an assert of a Duration::from_secs bound would fail CI\n";
+        assert_eq!(bare_time_assert(fine), None);
     }
 }

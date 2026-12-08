@@ -6579,6 +6579,13 @@ the storage adapters and a client wrapper
 
 The gate (`make check`), the slow suites and the review loop: see CLAUDE.md and /discipline:working.
 
+The time bounds the spec sets for a release build (searches, insights, scorecards, activity; pinned
+by `make scale`) are budgets for the reference machine, the one every verified point runs
+`make check` on, and fail there when exceeded. CI's gate (`.github/workflows/check.yml`) checks the
+same benchmarks' results but only reports a time over its budget (`ALLMEND_SCALE_BUDGETS=report`,
+`test_support::bench::within`): its shared runners are slower and vary from run to run (decision
+2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc).
+
 ## 7. Phases
 
 1. **Local core:** vault-core (format, index, query), CLI, stdio MCP, desktop app against a local

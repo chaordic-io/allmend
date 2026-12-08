@@ -910,10 +910,7 @@ fn scale_r_3_2_29_search_is_fast_at_ten_thousand_notes() {
         status.notes >= 10_000 && status.tasks == 50_000,
         "{status:?}"
     );
-    assert!(
-        rebuild < Duration::from_secs(30),
-        "rebuild took {rebuild:?}"
-    );
+    test_support::bench::within("search index rebuild", rebuild, Duration::from_secs(30));
     // The bound is on the warm run (`test_support::bench`): a first run can wait on the machine,
     // not the code (the binary's pages read back from disk), and answers the same.
     let t = test_support::bench::first_and_warm(
@@ -936,7 +933,7 @@ fn scale_r_3_2_29_search_is_fast_at_ten_thousand_notes() {
             (r.total, r.hits.len(), first)
         },
     );
-    assert!(t.warm < Duration::from_millis(50), "search took {t:?}");
+    test_support::bench::within("search (warm)", t.warm, Duration::from_millis(50));
     eprintln!("perf: search index rebuild {rebuild:?}, worst search {t:?}");
 }
 

@@ -754,7 +754,7 @@ fn scale_r_3_2_40_session_insights_with_attachments_and_history() {
     // Each bound is on the warm run (`test_support::bench`): a first run can wait on the
     // machine, not the code (the binary's pages read back from disk), and answers the same.
     let budget = |t: test_support::bench::Timings, what: &str| {
-        assert!(t.warm < Duration::from_millis(100), "{what} took {t:?}");
+        test_support::bench::within(what, t.warm, Duration::from_millis(100));
     };
     let mut notes = None;
     let t = test_support::bench::first_and_warm_of("notes stats", &[()], |()| {

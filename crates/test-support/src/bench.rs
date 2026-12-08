@@ -13,6 +13,52 @@
 use std::fmt::Debug;
 use std::time::{Duration, Instant};
 
+/// The variable that makes [`within`] report a time over its budget instead of failing: set to
+/// `report` by CI, whose shared runners are not the machine the budgets were set on (the gate's
+/// `scale` step on GitHub's runner was 1.2 to 2 times slower, 2026-12-08). The benchmarks' results
+/// are checked either way; the budgets are enforced in `make check` on the reference machine, at
+/// every verified point (decision 2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc).
+pub const BUDGETS: &str = "ALLMEND_SCALE_BUDGETS";
+
+/// Checks the time `took` of `what` against its `budget` (a spec's bound): over it fails, unless
+/// [`BUDGETS`] is `report`, when a `perf: over budget (reported only)` line is printed instead.
+///
+/// # Panics
+/// Over the budget when budgets are enforced, and when [`BUDGETS`] holds anything but `report`
+/// (a typo must not turn the check off).
+pub fn within(what: &str, took: Duration, budget: Duration) {
+    let mode = std::env::var(BUDGETS).ok();
+    match verdict(what, took, budget, mode.as_deref()) {
+        Ok(Some(line)) => eprintln!("{line}"),
+        Ok(None) => {}
+        Err(failure) => panic!("{failure}"),
+    }
+}
+
+/// [`within`]'s decision: `Ok(None)` within the budget, `Ok(Some(line))` over it when only
+/// reported, `Err` over it when enforced or for an unknown mode.
+fn verdict(
+    what: &str,
+    took: Duration,
+    budget: Duration,
+    mode: Option<&str>,
+) -> Result<Option<String>, String> {
+    let report = match mode {
+        None => false,
+        Some("report") => true,
+        Some(other) => return Err(format!("{BUDGETS} is `{other}`: only `report` is known")),
+    };
+    if took < budget {
+        Ok(None)
+    } else if report {
+        Ok(Some(format!(
+            "perf: over budget (reported only): {what} took {took:?}, budget {budget:?}"
+        )))
+    } else {
+        Err(format!("{what} took {took:?}, budget {budget:?}"))
+    }
+}
+
 /// The slowest first and warm runs of a set of operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timings {
@@ -126,6 +172,32 @@ pub fn first_and_best_of<I: Debug, T: PartialEq + Debug>(
 
 #[cfg(test)]
 mod tests {
+
+    /// The budgets are enforced unless CI says `report`; a typo never turns them off.
+    #[test]
+    fn a_budget_fails_unless_only_reported() {
+        let ms = Duration::from_millis;
+        assert_eq!(verdict("x", ms(10), ms(50), None), Ok(None));
+        assert_eq!(verdict("x", ms(10), ms(50), Some("report")), Ok(None));
+        assert_eq!(
+            verdict("search", ms(66), ms(50), None),
+            Err("search took 66ms, budget 50ms".to_owned())
+        );
+        assert_eq!(
+            verdict("search", ms(50), ms(50), None),
+            Err("search took 50ms, budget 50ms".to_owned())
+        );
+        assert_eq!(
+            verdict("search", ms(66), ms(50), Some("report")),
+            Ok(Some(
+                "perf: over budget (reported only): search took 66ms, budget 50ms".to_owned()
+            ))
+        );
+        for typo in ["", "Report", "off", "reported"] {
+            assert!(verdict("x", ms(1), ms(50), Some(typo)).is_err(), "{typo}");
+        }
+    }
+
     use super::*;
 
     #[test]

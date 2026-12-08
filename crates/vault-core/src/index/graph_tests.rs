@@ -791,7 +791,7 @@ fn scale_r_3_2_40_insights_at_one_hundred_thousand_notes() {
     // Each bound is on the warm run (`test_support::bench`): a first run can wait on the
     // machine, not the code (the binary's pages read back from disk), and answers the same.
     let budget = |what: &str, t: test_support::bench::Timings, ms: u64| {
-        assert!(t.warm < Duration::from_millis(ms), "{what} took {t:?}");
+        test_support::bench::within(what, t.warm, Duration::from_millis(ms));
     };
     let zone = TimeZone::get("Europe/Paris").unwrap();
     let today = date(2026, 11, 25);

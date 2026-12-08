@@ -1071,18 +1071,9 @@ fn scale_r_3_2_46_scorecards_of_a_million_records() {
     });
     eprintln!("absorb {absorbed:?}, one agent 30 d {card:?}, all 90 d {table:?}");
     assert!(!one.is_empty() && all > one.len());
-    assert!(
-        absorbed < Duration::from_secs(60),
-        "absorb took {absorbed:?}"
-    );
-    assert!(
-        card.warm < Duration::from_millis(50),
-        "a card took {card:?}"
-    );
-    assert!(
-        table.warm < Duration::from_millis(300),
-        "the table took {table:?}"
-    );
+    test_support::bench::within("absorb", absorbed, Duration::from_secs(60));
+    test_support::bench::within("a card (warm)", card.warm, Duration::from_millis(50));
+    test_support::bench::within("the table (warm)", table.warm, Duration::from_millis(300));
 }
 
 #[test]

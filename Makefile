@@ -105,9 +105,12 @@ coverage:
 # `#[ignore]`d test of vault-core named `scale_…` that fails over its bound, run here in a release
 # build, one at a time so they time nothing but themselves. (Other ignored tests are measurements,
 # not checks, and stay out.) vault-core's `benchmarks_are_named_for_make_scale` keeps the
-# names and the ignore marker together, and this target fails when no benchmark ran.
+# names and the ignore marker together, and this target fails when no benchmark ran. Their time
+# budgets (test_support::bench::within) fail here, on the reference machine; CI sets
+# ALLMEND_SCALE_BUDGETS=report, which checks the results and only reports a time over budget
+# (`--show-output`, so a passing benchmark's `perf:` lines reach the log).
 scale:
-	@out=$$(cargo test -p vault-core --release --locked --lib -- --ignored --test-threads=1 ::scale_ 2>&1); \
+	@out=$$(cargo test -p vault-core --release --locked --lib -- --ignored --test-threads=1 --show-output ::scale_ 2>&1); \
 	status=$$?; printf '%s\n' "$$out"; \
 	[ $$status -eq 0 ] || exit $$status; \
 	printf '%s\n' "$$out" | grep -q 'test result: ok\. [1-9]' || { echo "make scale: no scale benchmark ran" >&2; exit 1; }

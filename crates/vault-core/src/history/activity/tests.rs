@@ -689,7 +689,20 @@ fn scale_r_3_3_96_a_week_of_one_agent_within_budget() {
     eprintln!(
         "perf: activity of 5,000 changes: cold {colds:?} ms (best {cold_ms}), best warm {warm_ms} ms, best again {again_ms} ms"
     );
-    assert!(cold_ms < 400, "cold {cold_ms} ms");
-    assert!(warm_ms < 20, "warm {warm_ms} ms");
-    assert!(again_ms < 20, "again {again_ms} ms");
+    let ms = |n: u128| std::time::Duration::from_millis(u64::try_from(n).unwrap_or(u64::MAX));
+    test_support::bench::within(
+        "activity cold",
+        ms(cold_ms),
+        std::time::Duration::from_millis(400),
+    );
+    test_support::bench::within(
+        "activity warm",
+        ms(warm_ms),
+        std::time::Duration::from_millis(20),
+    );
+    test_support::bench::within(
+        "activity again",
+        ms(again_ms),
+        std::time::Duration::from_millis(20),
+    );
 }

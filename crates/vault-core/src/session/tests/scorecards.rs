@@ -762,7 +762,7 @@ fn scale_r_3_2_46_one_agent_s_card_through_the_session() {
     assert!(cards[0].work.taken > 0);
     assert_eq!(timed_taken.len(), 2, "{timed_taken:?}");
     assert!(timed_taken.iter().all(|&n| n > 0), "{timed_taken:?}");
-    assert!(t.warm < Duration::from_millis(50), "a card took {t:?}");
+    test_support::bench::within("a card (warm)", t.warm, Duration::from_millis(50));
 }
 
 /// What one step of [`r_3_2_47_model_and_client_rows_add_up_to_the_agent_s_row`] does, with
