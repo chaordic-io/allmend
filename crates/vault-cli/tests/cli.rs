@@ -54,15 +54,8 @@ fn run_fed_env(
     vars: &[(&str, &str)],
 ) -> Run {
     use std::io::Write as _;
-    let mut child = Command::new(BIN)
-        .envs(test_support::no_user_data())
+    let mut child = pinned(&mut Command::new(BIN), (zone, lang))
         .current_dir(cwd)
-        .env("ALLMEND_LOG", "error")
-        .env("TZ", zone)
-        .env_remove("LC_ALL")
-        .env_remove("LC_MESSAGES")
-        .env_remove("ALLMEND_MODEL")
-        .env("LANG", lang)
         .envs(vars.iter().copied())
         .args(args)
         .stdin(std::process::Stdio::piped())
@@ -78,6 +71,20 @@ fn run_fed_env(
         out: String::from_utf8(o.stdout).unwrap(),
         err: String::from_utf8(o.stderr).unwrap(),
     }
+}
+
+/// Pins the environment every run of the binary gets, whether started directly or through a
+/// shell: the time zone `zone` (`TZ`) and language `lang` (`LANG`, with `LC_ALL` and
+/// `LC_MESSAGES` unset), only error logs on stderr, no host `ALLMEND_MODEL` (R-3.3.113) and no
+/// host account's data folder (R-3.3.115, [`test_support::no_user_data`]).
+fn pinned<'c>(cmd: &'c mut Command, (zone, lang): (&str, &str)) -> &'c mut Command {
+    cmd.envs(test_support::no_user_data())
+        .env("ALLMEND_LOG", "error")
+        .env("TZ", zone)
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES")
+        .env_remove("ALLMEND_MODEL")
+        .env("LANG", lang)
 }
 
 fn vault(dir: &Path, args: &[&str]) -> Run {
@@ -138,6 +145,29 @@ fn init() -> tempfile::TempDir {
     assert_eq!(out.code, 0, "{}", out.err);
     assert!(out.out.starts_with("Initialised vault Test at "));
     tmp
+}
+
+/// Every command runs within a 1 MiB main-thread stack, as Windows gives a program: the CLI runs on
+/// a thread with a stack of its own. Before the fix the test build's argument parser alone took
+/// 942 KiB, so on Windows every `allmend` run, `--help` included, overflowed (CI, 2026-12-08).
+/// Here the main thread is held to 1 MiB with `ulimit -s`, which reproduced the overflow on Linux.
+#[cfg(unix)]
+#[test]
+fn every_command_runs_within_windows_one_mib_main_thread_stack() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = tmp.path().join("v");
+    let script = r#"ulimit -s 1024 && "$0" --help >/dev/null && "$0" init "$1" >/dev/null && cd "$1" && "$0" add "Buy milk" >/dev/null && "$0" ls"#;
+    let out = pinned(&mut Command::new("sh"), ("UTC", LANG))
+        .args(["-c", script, BIN])
+        .arg(&vault)
+        .env("XDG_CONFIG_HOME", tmp.path())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{:?}\n{err}", out.status);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Buy milk"));
+    let errors = test_support::error_log_lines(&err);
+    assert!(errors.is_empty(), "logged errors: {errors:#?}");
 }
 
 #[test]

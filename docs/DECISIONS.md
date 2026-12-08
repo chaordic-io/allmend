@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-08 | [The owner confirms every assumption made up to 2026-12-08](decisions/2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08.md) | product | people (product owner) | agents, format |  |
+| 2026-12-08 | [The CLI runs on a thread with an 8 MiB stack on every OS](decisions/2026-12-08-the-cli-runs-on-a-thread-with-an-8-mib-stack-on-every-os.md) | technical | agent | cli |  |
 | 2026-12-07 | [The vault chosen in the vault menu applies to every view and is remembered](decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md) | product | together (product owner) | ux |  |
 | 2026-12-07 | [Signal handlers before startup; tests take the port the server bound](decisions/2026-12-07-signal-handlers-before-startup-tests-take-the-port-the-serve.md) | technical | agent | server |  |
 | 2026-12-07 | [An agent completes only a task it has claimed](decisions/2026-12-07-an-agent-completes-only-a-task-it-has-claimed.md) | product | together (product owner) | agents, mcp |  |

@@ -44,7 +44,30 @@ where
         .finish()
 }
 
+/// The stack the CLI runs on, the same on every OS: Linux's default for a program's main thread.
+/// Windows gives the main thread 1 MiB, and the debug build's argument parser alone (clap's derived
+/// `augment_subcommands` for [`cli::Command`]) took 942 KiB of it, so every `allmend` run of the
+/// test build overflowed on Windows (CI, 2026-12-08). The release build needs about a tenth of it.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> ExitCode {
+    // Named `main`, so a panic reads as it did on the main thread.
+    let cli = std::thread::Builder::new()
+        .name("main".to_owned())
+        .stack_size(STACK)
+        .spawn(run);
+    match cli {
+        Ok(cli) => cli
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(e) => {
+            let _ = writeln!(std::io::stderr(), "error: cannot start: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> ExitCode {
     let args = cli::Args::parse();
     let filter = tracing_subscriber::EnvFilter::try_from_env("ALLMEND_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));

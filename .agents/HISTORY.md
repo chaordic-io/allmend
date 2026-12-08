@@ -84,3 +84,11 @@ the runner's unused SDKs and Docker images, about 30 GB, printing `df` before an
 refused the runner's own credentials file because `icacls /save` writes the computer's Administrator
 as `LA` (the read-back now takes `LA`/`LG` only for this computer's own account; R-3.3.61, decision
 2026-11-27-the-cli-credentials-file-… amended). Verified 11:12; the Windows path is confirmed by CI only.
+
+## 2026-12-08: the CLI runs on an 8 MiB thread (cli-windows)
+
+With the credentials check fixed, cli-windows showed every `allmend` run of the debug build
+overflowing Windows' 1 MiB main-thread stack (clap's derived parser took 942 KiB in one frame;
+release about 110 KiB). The CLI now runs on its own 8 MiB thread named `main`; regression test
+under `ulimit -s 1024`; the tests' environment is one helper (`pinned`). Decision
+2026-12-08-the-cli-runs-on-a-thread-with-an-8-mib-stack-on-every-os. Verified 13:28.
