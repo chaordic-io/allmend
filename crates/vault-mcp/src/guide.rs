@@ -23,7 +23,8 @@ Run `allmend <command> --help` for a command's options. Every command works on t
 `--vault <path>`, else the nearest folder at or above the current one with a `.allmend/`
 folder; read commands print JSON with `--json`. Writes are recorded as the actor `cli`; `run`,
 claims, `add`, `done`, `edit`, `undo`, `people add`/`rename`/`remove` and every `note` and `file` command but `note new` take `--as agent:<name>` (and
-`--instance <name>` for one of several copies) to record them as that agent. A `<note>` is a note's path, file name or title, as
+`--instance <name>` for one of several copies) to record them as that agent, and so do `folder
+move` and `folder delete`. A `<note>` is a note's path, file name or title, as
 a `[[link]]` names it.
 
 | Command | What it does |
@@ -64,7 +65,7 @@ a `[[link]]` names it.
 | `allmend note edit <note> --replace <old> --with <new> [--if-rev <rev>]` | replace text that occurs exactly once in the note, as written; repeatable, the edits may not overlap |
 | `allmend note rename <note> <name>` | rename a note in its folder; links to it are rewritten, its heading stays |
 | `allmend note move <note> <folder>` | move a note into a folder; links to it are rewritten |
-| `allmend note delete <note>` | delete a note; `allmend undo <change>` brings it back |
+| `allmend note delete <note> [--redirect <note>]` | delete a note; `allmend undo <change>` brings it back; `--redirect` first points every link to it at another note, so merging two notes breaks no link (nothing changes if a link can't be pointed there) |
 | `allmend note history <note> [--limit N]` | a note's versions, newest first, as far as history keeps them: who, when, what, and the change id each version has |
 | `allmend note restore <note> --to <change> [--if-rev <rev>]` | write a version back as a new change (`allmend undo` takes it back); a deleted note comes back; you restore only over your own changes |
 | `allmend note deleted [--since <time>]` | the notes deleted within the history's retention, with the change `note restore --to` takes |
@@ -73,6 +74,8 @@ a `[[link]]` names it.
 | `allmend file move <path> <folder>` | move a file that is not a note into a folder; links to it are rewritten |
 | `allmend file delete <path>` | delete a file that is not a note; `allmend undo <change>` brings it back |
 | `allmend folder new <path>` | create an empty folder |
+| `allmend folder move <folder> <path>` | move or rename a folder with everything in it; links to what it holds are rewritten, missing folders are made, a taken path is refused |
+| `allmend folder delete <folder> [--recursive]` | delete a folder through history (`allmend undo` brings each file back); one that holds anything needs `--recursive` |
 | `allmend project new <name> [--in <folder>]` | create a project folder with its `index.md` (default: at the vault's root) |
 | `allmend project mark <folder>` | make a folder a project: `type: project` in its `index.md`, created when missing |
 | `allmend project unmark <folder>` | make a project folder a plain folder again; its `index.md` stays |

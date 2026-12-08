@@ -5,6 +5,8 @@ use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Imple
 use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::Value;
+use vault_core::ids::SeededIdGen;
+use vault_core::vault::{ManualClock, VaultEnv};
 use vault_mcp::McpServer;
 
 /// A connected client.
@@ -56,4 +58,13 @@ pub async fn err(client: &Client, name: &str, args: Value) -> Value {
     let (failed, v) = call(client, name, args).await;
     assert!(failed, "{name} should fail: {v}");
     v["error"].clone()
+}
+
+/// A vault's environment for a test: a clock standing at `now` (RFC 3339) and ids from `seed`.
+#[allow(dead_code)] // every test binary includes this module; not every one calls each helper
+pub fn env_at(now: &str, seed: u64) -> VaultEnv {
+    VaultEnv {
+        clock: std::sync::Arc::new(ManualClock::new(now.parse::<jiff::Timestamp>().unwrap())),
+        id_gen: Box::new(SeededIdGen::new(seed)),
+    }
 }

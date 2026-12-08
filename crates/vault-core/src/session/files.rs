@@ -70,10 +70,15 @@ pub(super) fn in_folder(folder: Option<&VaultPath>, name: &str) -> Result<VaultP
 }
 
 /// Whether `path` is inside `folder`, ignoring letter case (as every "taken" check does).
-fn is_under_folded(path: &VaultPath, folder: &VaultPath) -> bool {
+pub(super) fn is_under_folded(path: &VaultPath, folder: &VaultPath) -> bool {
     path.case_key()
         .strip_prefix(&folder.case_key())
         .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether `path` is `folder` or inside it, ignoring letter case.
+pub(super) fn is_in_folded(path: &VaultPath, folder: &VaultPath) -> bool {
+    path.case_key() == folder.case_key() || is_under_folded(path, folder)
 }
 
 /// Whether `path` is inside `folder`.
@@ -183,17 +188,14 @@ impl Session {
         let hidden: Vec<VaultPath> = if root.is_some() {
             Vec::new()
         } else {
-            [
-                VaultPath::new(&self.index.config().views_dir).ok(),
-                Some(self.vault.config().attachments.clone()),
-            ]
-            .into_iter()
-            .flatten()
-            .collect()
+            self.reserved_folders()
+                .into_iter()
+                .map(|(f, _)| f)
+                .collect()
         };
         let shown = |p: &VaultPath| {
             root.as_ref().is_none_or(|r| is_under(p, r))
-                && !hidden.iter().any(|h| is_under(p, h) || p == h)
+                && !hidden.iter().any(|h| is_in_folded(p, h))
                 && !p.segments().any(|s| s.starts_with('.'))
         };
         let key = |f: Option<&VaultPath>| f.map_or_else(String::new, |f| f.as_str().to_owned());
@@ -627,6 +629,22 @@ impl Session {
         Ok(())
     }
 
+    /// The views and the attachments folders, each with how an error names it: folders whose
+    /// notes and files have their own meaning (R-3.10.22), hidden from the notes tree, never a
+    /// project, and never moved or deleted as a whole. Compared ignoring letter case
+    /// ([`is_in_folded`]), as every clash is (R-3.1.3).
+    pub(super) fn reserved_folders(&self) -> Vec<(VaultPath, &'static str)> {
+        let views = VaultPath::new(self.index.config().views_dir.trim_end_matches('/')).ok();
+        views
+            .map(|v| (v, "the views folder"))
+            .into_iter()
+            .chain([(
+                self.vault.config().attachments.clone(),
+                "the attachments folder (`attachments` in the vault's config.toml)",
+            )])
+            .collect()
+    }
+
     /// On an error, undoes the changes recorded in `result` from `start` on, newest first, so a
     /// rename or move that fails part-way leaves the vault as it was; then returns the error.
     pub(super) fn undo_on_error(
@@ -639,6 +657,7 @@ impl Session {
         let Err(error) = done else {
             return Ok(());
         };
+        let mut undone = false;
         while result.changes.len() > start {
             let Some(id) = result.changes.pop() else {
                 break;
@@ -648,13 +667,19 @@ impl Session {
             // stays listed so the caller can still undo it.
             match self.undo_change(&id, actor) {
                 Ok(crate::vault::UndoOutcome::Undone(_) | crate::vault::UndoOutcome::Merged(_)) => {
-                    self.reload()?;
+                    undone = true;
                 }
                 Ok(crate::vault::UndoOutcome::MovedOn { .. }) | Err(_) => {
                     result.changes.push(id);
                     break;
                 }
             }
+        }
+        // Each undo re-reads the files it touched; one re-read of the vault at the end, not one
+        // per undone change, catches whatever else they moved (a large folder's failed delete
+        // would otherwise read every note once per file put back).
+        if undone {
+            self.reload()?;
         }
         result.change = result.changes.last().cloned();
         Err(error)
@@ -1023,7 +1048,9 @@ impl Session {
     }
 
     /// Deletes a folder with every file in it through history, one change per file
-    /// (R-3.10.17).
+    /// (R-3.10.17). A delete that fails part-way (a file that changed meanwhile, a storage
+    /// error) undoes the files it deleted, so it changes nothing (R-3.3.125; assumed
+    /// 2026-12-08, not confirmed).
     pub(crate) fn delete_folder(
         &mut self,
         folder: &str,
@@ -1043,10 +1070,12 @@ impl Session {
         if files.is_empty() && empties.is_empty() {
             return Err(ApiError::not_found(format!("no folder `{folder}`")));
         }
-        for file in &files {
-            self.delete_path(file, actor, result)?;
-        }
-        self.remove_emptied(&empties, &folder, false)?;
+        let start = result.changes.len();
+        let done = files
+            .iter()
+            .try_for_each(|file| self.delete_path(file, actor, result))
+            .and_then(|()| self.remove_emptied(&empties, &folder, false));
+        self.undo_on_error(done, start, actor, result)?;
         // Deleting a folder never takes the folder that held it away (R-3.10.17): the storage
         // removes every folder the last file's delete empties (R-3.3.5), so the parent is made
         // again where that happened. Storage that keeps files only has no empty one to keep.

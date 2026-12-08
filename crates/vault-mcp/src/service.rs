@@ -26,13 +26,14 @@ use vault_core::ops::{
 };
 use vault_core::paths::VaultPath;
 use vault_core::query;
+use vault_core::session::api::ApplyResult;
 use vault_core::session::api::{
     GraphRequest, HealthKind, HealthRequest, ScoreBy, SearchRequest, SearchScope, StatsKind,
     StatsRequest,
 };
 use vault_core::session::{
-    ApiError, Applied, ClaimResult, ContextOptions, ContextPack, NoteWrite, OpFn, ReleaseResult,
-    Session, SessionError, WriteMode,
+    ApiError, Applied, ClaimResult, ContextOptions, ContextPack, DeleteItem, ItemKind, NoteWrite,
+    OpFn, ReleaseResult, Session, SessionError, WriteMode, item_path,
 };
 use vault_core::sync::{ConfirmError, SyncClient};
 use vault_core::vault::reads::ReadKind;
@@ -56,7 +57,7 @@ pub struct ToolSpec {
 }
 
 /// Every tool, in the order of 03's table, plus `capture`.
-pub const TOOLS: [ToolSpec; 36] = [
+pub const TOOLS: [ToolSpec; 38] = [
     ToolSpec {
         name: "list_vaults",
         description: "The vaults this server serves.",
@@ -188,6 +189,18 @@ pub const TOOLS: [ToolSpec; 36] = [
         description: "Appends text to a note, optionally under a heading (created if missing).",
         read_only: false,
         destructive: false,
+    },
+    ToolSpec {
+        name: "move_path",
+        description: "Moves or renames a note, a file that is not a note, or a folder, in one call: `to` is the full new path (a note keeps `.md`: `Archive/2026/Roadmap.md` moves and renames at once; a folder takes a folder path). Every link to what moved is rewritten so it keeps pointing there, projects keep their keys (a project's `index.md` keeps its name: move its folder instead), and missing folders are made, so no separate folder tool is needed. A path that is taken is `conflict` and nothing is overwritten; one that isn't portable, is hidden, or would turn a note into a file or a file into a note is `invalid_input`. `expected_rev` (a note's rev from `read_note`) refuses the move with `rev_mismatch` if the note changed. Returns `from`, `path` and `changes` (each `{path, change, rev}`), which `undo` takes back, newest first.",
+        read_only: false,
+        destructive: true,
+    },
+    ToolSpec {
+        name: "delete_path",
+        description: "Deletes a note, a file that is not a note, or a folder through the history, so `undo` with its `changes` brings it back (a deleted note also through `deleted_notes` and `restore_version`). A folder that holds anything (a file, or another folder) needs `recursive: true`, else nothing changes (`invalid_input`). To merge notes, move what you keep into one note (`edit_note`, `append_to_note`, `move_task`), then delete the other with `redirect_to` naming the kept note's path: every link to the deleted note is pointed at it first (a heading and a link's text stay as written), and nothing changes if a link can't be. Without `redirect_to`, links to a deleted note are left as written. `expected_rev` (a note's rev from `read_note`) refuses the delete with `rev_mismatch` if the note changed. Returns `path` and `changes` (each `{path, change, rev}`).",
+        read_only: false,
+        destructive: true,
     },
     ToolSpec {
         name: "add_attachment",
@@ -699,6 +712,8 @@ impl VaultService {
             "write_note" => write_note(s, &parse_args(args)?, actor),
             "edit_note" => edit_note(s, &parse_args(args)?, actor),
             "append_to_note" => append_to_note(s, &parse_args(args)?, actor),
+            "move_path" => move_path(s, &parse_args(args)?, actor),
+            "delete_path" => delete_path(s, &parse_args(args)?, actor),
             "add_attachment" => add_attachment(s, &parse_args(args)?, actor),
             "list_attachments" => list_attachments(s, &parse_args(args)?),
             "get_backlinks" => get_backlinks(s, &parse_args(args)?),
@@ -1591,6 +1606,69 @@ fn append_to_note(
     VaultService::run_op(s, actor, None, &|set, _| {
         ops::append_to_note(set, &path, &a.content, a.heading.as_deref())
     })
+}
+
+/// Refuses a move or delete of the note at `path` (R-3.3.124, R-3.3.125) with `rev_mismatch`
+/// when `expected` is given and the note has another rev now; `expected` for a file or folder
+/// is `invalid_input`.
+fn check_note_rev(s: &Session, path: &str, expected: Option<&str>) -> Result<(), ToolError> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let expected = rev(expected)?;
+    let (kind, at) = s.item_at(path)?;
+    if kind != ItemKind::Note {
+        return Err(invalid(format!(
+            "`{at}` is not a note: `expected_rev` is a note's rev from `read_note`"
+        )));
+    }
+    let note = s
+        .note(&at)
+        .ok_or_else(|| not_found(format!("no note at `{at}`")))?;
+    let now = ContentHash::of(note.source().as_bytes());
+    if now != expected {
+        return Err(ToolError::rev_mismatch(
+            &at,
+            Some(&now),
+            Some(note.source()),
+        ));
+    }
+    Ok(())
+}
+
+/// The history changes of `r`, in order, each `{path, change, rev}` as the write tools give
+/// them.
+fn changes_json(s: &Session, r: &ApplyResult) -> Result<Vec<Value>, ToolError> {
+    r.changes
+        .iter()
+        .map(|id| match s.vault().history().get(id) {
+            Ok(Some(record)) => Ok(change_json(&record)),
+            Ok(None) => Ok(json!({ "path": null, "change": id.to_string(), "rev": null })),
+            Err(e) => Err(ToolError::new("vault_error", e.to_string())),
+        })
+        .collect()
+}
+
+/// `move_path` (R-3.3.124): the session's one move of a note, file or folder.
+fn move_path(s: &mut Session, a: &args::MovePath, actor: &Actor) -> Result<Value, ToolError> {
+    check_note_rev(s, &a.from, a.expected_rev.as_deref())?;
+    let r = s.move_item(&a.from, &a.to, actor)?;
+    // Moved: named as the move matched it, not looked up again (a folder's lookup walks the vault).
+    let from = item_path(&a.from)?;
+    Ok(json!({ "from": from, "path": r.created, "changes": changes_json(s, &r)? }))
+}
+
+/// `delete_path` (R-3.3.125): the session's one delete of a note, file or folder, a note's
+/// links pointed at `redirect_to` first.
+fn delete_path(s: &mut Session, a: &args::DeletePath, actor: &Actor) -> Result<Value, ToolError> {
+    check_note_rev(s, &a.path, a.expected_rev.as_deref())?;
+    let how = DeleteItem {
+        recursive: a.recursive,
+        redirect_to: a.redirect_to.as_deref(),
+    };
+    let r = s.delete_item(&a.path, &how, actor)?;
+    let path = item_path(&a.path)?;
+    Ok(json!({ "path": path, "changes": changes_json(s, &r)? }))
 }
 
 /// The most `add_attachment` takes, decoded (R-3.3.49): 5 MiB, below the app's 32 MiB, since

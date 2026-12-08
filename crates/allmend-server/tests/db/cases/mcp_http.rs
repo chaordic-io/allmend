@@ -223,6 +223,30 @@ pub async fn every_tool_works_over_http(ctx: Ctx) {
     )
     .await);
     ok(call(&c, "get_backlinks", json!({ "path": "Inbox.md" })).await);
+    // R-3.3.124, R-3.3.125: reorganising through the store, pushed as the agent; the folders a
+    // move needs come with the path, since the store keeps files only.
+    ok(call(
+        &c,
+        "write_note",
+        json!({ "path": "notes/old.md", "content": "# Old\n" }),
+    )
+    .await);
+    let moved = ok(call(
+        &c,
+        "move_path",
+        json!({ "from": "notes/old.md", "to": "archive/2026/old.md" }),
+    )
+    .await);
+    assert_eq!(moved["path"], "archive/2026/old.md", "{moved}");
+    let gone = ok(call(
+        &c,
+        "delete_path",
+        json!({ "path": "archive", "recursive": true }),
+    )
+    .await);
+    assert_eq!(gone["changes"].as_array().unwrap().len(), 1, "{gone}");
+    let (failed, v) = call(&c, "read_note", json!({ "path": "archive/2026/old.md" })).await;
+    assert!(failed, "{v}");
     ok(call(&c, "agenda", json!({})).await);
     let recent = ok(call(&c, "recent_changes", json!({ "limit": 50 })).await);
     assert!(recent.to_string().contains("agent:claude"), "{recent}");
@@ -257,6 +281,18 @@ pub async fn viewer_tokens_get_read_only_tools(ctx: Ctx) {
     let (failed, refused) = call(&c, "write_note", json!({ "path": "x.md", "content": "x" })).await;
     assert!(failed, "{refused}");
     assert_eq!(refused["error"]["code"], "read_only");
+    // R-3.3.124, R-3.3.125: a viewer moves and deletes nothing.
+    for (tool, args) in [
+        ("move_path", json!({ "from": "notes/a.md", "to": "b.md" })),
+        (
+            "delete_path",
+            json!({ "path": "notes" , "recursive": true }),
+        ),
+    ] {
+        let (failed, refused) = call(&c, tool, args).await;
+        assert!(failed, "{refused}");
+        assert_eq!(refused["error"]["code"], "read_only", "{tool}");
+    }
     assert_eq!(
         app.get(&format!("/vaults/{vault}/head"), &editor)
             .await
@@ -304,6 +340,39 @@ pub async fn mcp_never_crosses_vaults(ctx: Ctx) {
     .await;
     assert!(failed);
     assert_eq!(v["error"]["code"], "not_found");
+    // R-3.3.124, R-3.3.125: moving or deleting in another vault never reaches it.
+    for (tool, args) in [
+        (
+            "move_path",
+            json!({ "vault": other.to_string(), "from": "secret.md", "to": "moved.md" }),
+        ),
+        (
+            "delete_path",
+            json!({ "vault": other.to_string(), "path": "secret.md" }),
+        ),
+    ] {
+        let (failed, v) = call(&c, tool, args).await;
+        assert!(failed, "{tool}: {v}");
+        assert_eq!(v["error"]["code"], "not_found", "{tool}");
+    }
+    // The same paths in the token's own vault are not the other vault's files.
+    let (failed, v) = call(&c, "delete_path", json!({ "path": "secret.md" })).await;
+    assert!(failed, "{v}");
+    assert_eq!(v["error"]["code"], "not_found");
+    let manifest = app
+        .get(&format!("/vaults/{other}/manifest"), &stranger)
+        .await
+        .expect(200);
+    assert!(
+        manifest.body["files"]["secret.md"].is_string(),
+        "{}",
+        manifest.body
+    );
+    assert!(
+        manifest.body["files"]["moved.md"].is_null(),
+        "{}",
+        manifest.body
+    );
     let _ = c.cancel().await;
     // A token whose only vault was never synced gets `vault_not_initialised`.
     let (_, solo) = app.user("solo@example.com").await;

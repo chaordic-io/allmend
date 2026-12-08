@@ -231,6 +231,11 @@ export function applyFolderOp(state: FolderState, vault: VaultId, op: Op, change
         for (const n of f.notes) addNote(state, vault, moved(n.path, op.from, to) as NotePath, n.title);
       }
       const files = gone.flatMap((f) => f.notes.map((n) => moved(n.path, op.from, to) as NotePath));
+      // A project in the folder goes with it, its key kept (R-3.10.16): the core writes the key
+      // into its index.md first, so the project is renamed, not lost.
+      state.projects = state.projects.map((p) =>
+        p.vault === vault && under(p.folder, op.from) ? { ...p, folder: moved(p.folder, op.from, to), path: moved(p.path, op.from, to) as NotePath, index: p.index === null ? null : (moved(p.index, op.from, to) as NotePath) } : p,
+      );
       return { created: op.kind === "rename_folder" ? null : (to as NotePath), changes: files.map(() => change()), files };
     }
   if (op.kind === "rename_file" || op.kind === "move_file") {

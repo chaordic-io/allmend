@@ -566,6 +566,17 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
         Command::Folder {
             command: FolderCommand::New { path },
         } => create(given, &Op::CreateFolder { path }, json, out),
+        Command::Folder {
+            command: FolderCommand::Move { folder, path, who },
+        } => crate::notes::folder_move(given, &folder, &path, &who, json, out),
+        Command::Folder {
+            command:
+                FolderCommand::Delete {
+                    folder,
+                    recursive,
+                    who,
+                },
+        } => crate::notes::folder_delete(given, &folder, recursive, &who, json, out),
         command @ Command::History { .. } => history(command, given, json, out),
         Command::Undo {
             change: Some(change),

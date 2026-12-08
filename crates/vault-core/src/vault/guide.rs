@@ -16,7 +16,7 @@ pub const GUIDE_END: &str = "<!-- allmend:end -->";
 /// The version of the managed block's text. Raise it whenever [`GUIDE_BODY`] changes (a test
 /// pins the text's hash to the version), so that a newer app refreshes vaults written by an older
 /// one and an older app leaves a newer block alone (R-3.3.72).
-pub const GUIDE_VERSION: u32 = 25;
+pub const GUIDE_VERSION: u32 = 26;
 
 /// The version line written right after [`GUIDE_START`], `<!-- allmend:guide-version N -->`.
 const VERSION_PREFIX: &str = "<!-- allmend:guide-version ";
@@ -221,6 +221,15 @@ subtask is an option, and the `## Section` it names holds the steps that follow 
   only if the note still has the rev `allmend note show <note> --json` gave; `allmend note edit
   <note> --replace <old> --with <new>` changes only that text; `rename` and `move` rewrite the
   links to the note.
+- To reorganise, move or rename a note, a file or a folder with MCP `move_path` with `to`, the
+  full new path (missing folders are made, links follow), and delete one with MCP
+  `delete_path` (a folder that holds anything needs `recursive`). To merge two notes, move
+  what you keep into one of them (tasks with MCP `move_task`, so links to them follow), then
+  delete the other with MCP `delete_path` with `redirect_to`, the kept note's path: its links
+  then point at the kept note. A task left in it goes with it, and links to that task break.
+  Without MCP: `allmend note move`, `allmend note rename`, `allmend note delete --redirect
+  <note>`, `allmend file move`, `allmend file rename`, `allmend file delete`, `allmend folder
+  move` and `allmend folder delete --recursive`. All of it can be undone.
 - Editing the files directly is fine too: change only the lines you mean to, keep tokens you
   don't know, then run `allmend lint` and fix what it reports until it is clean
   (`allmend lint --fix` writes the canonical forms).
@@ -290,7 +299,7 @@ pub const GUIDE_BODY: &str = guide_body!();
 /// [`GUIDE_VERSION`].
 pub const AGENTS_MD: &str = concat!(
     "<!-- allmend:start -->\n",
-    "<!-- allmend:guide-version 25 -->\n",
+    "<!-- allmend:guide-version 26 -->\n",
     guide_body!(),
     "<!-- allmend:end -->\n"
 );
@@ -504,7 +513,7 @@ mod tests {
 
     /// The hash of [`GUIDE_BODY`] at each version. A change of the text without a new version
     /// fails here: add the new version and its hash, and raise [`GUIDE_VERSION`] (R-3.3.72).
-    const BODY_HASHES: [(u32, &str); 25] = [
+    const BODY_HASHES: [(u32, &str); 26] = [
         (
             1,
             "74bbf4f06a3fe9a74aea8ae94eb80faffa56aefc8c4fb722e83bcd9e2f1ebdb1",
@@ -651,6 +660,13 @@ mod tests {
         (
             25,
             "a6918f368b61d7ab5b85f5935f2e4deac9f88b81ac000399a257de57cdb2f44d",
+        ),
+        // Reorganising and merging notes: MCP `move_path` and `delete_path` with
+        // `redirect_to`, `allmend folder move|delete` and `note delete --redirect` (R-3.3.124
+        // to R-3.3.126; docs/proposals/reorganising-notes.md).
+        (
+            26,
+            "8efcefbdcf153167feb62a8c287c86f475b3350b1ff157ab6ebe047811406b81",
         ),
     ];
 

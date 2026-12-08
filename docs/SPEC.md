@@ -1832,7 +1832,8 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   `capture`, `update_task`, `complete_task`, `move_task`, `search`, `read_note`, `write_note`,
   `edit_note`, `append_to_note`, `add_attachment`, `list_attachments`, `get_backlinks`, `agenda`,
   `recent_changes`, `claim_task` and `release_task` (R-3.3.79), `note_history`, `read_version`,
-  `deleted_notes`, `restore_version` and `undo` (R-3.10.42), and `lint` (the diagnostics of
+  `deleted_notes`, `restore_version` and `undo` (R-3.10.42), `move_path` and `delete_path`
+  (R-3.3.124, R-3.3.125), and `lint` (the diagnostics of
   `allmend lint`, R-3.1.54, conflict copies and git markers included, R-3.1.86, R-3.1.87; its
   description tells an agent to leave them for a person), each with a JSON
   schema of its arguments; unknown arguments are rejected. A result is JSON (as structured content
@@ -1844,8 +1845,9 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   text history no longer has, R-3.10.41). A note's
   `rev` is the hex SHA-256 of its content (R-3.3.5). Each tool is annotated: `readOnlyHint` for the
   read tools (R-3.3.42), and `destructiveHint` true only for `write_note`, `edit_note`,
-  `restore_version` and `undo`, which can replace or delete a note's text, so a client may ask the
-  user before those calls; every other tool says false (history and undo, R-3.3.60, make the rest
+  `restore_version` and `undo`, which can replace or delete a note's text, and `move_path` and
+  `delete_path`, which move or delete notes, files and whole folders
+  (assumed 2026-12-08, not confirmed), so a client may ask the user before those calls; every other tool says false (history and undo, R-3.3.60, make the rest
   easy to reverse). That `restore_version` and `undo` are marked destructive, though each takes back
   only the agent's own changes, is confirmed 2026-12-08.
 - **R-3.3.41** Every write is attributed to `agent:<name>`, the name being the MCP client's
@@ -1923,6 +1925,67 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   A note path that is not a note is refused before the file is written. `list_attachments` (a read
   tool) takes an optional `note` and returns `attachments`, each `path`, `size` and `linked_from`
   (R-3.10.11); no tool returns a file's bytes (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
+
+- **R-3.3.124** Reorganising through MCP, with the fewest tools (product owner, 2026-12-08: "We
+  should support this … We should keep a minimal surface though, so if move, rename, delete are
+  enough, we should collapse it into a minimum set of tools"; docs/proposals/reorganising-notes.md;
+  docs/decisions/2026-12-08-agents-reorganise-a-vault-with-two-tools-move-path-and-delet.md): two
+  tools cover notes, other files and folders alike, renaming being a move
+  (assumed 2026-12-08, not confirmed). `move_path { from, to, expected_rev? }` moves or renames what `from` names, matched
+  exactly as the vault spells it: a note, a file that is not a note, or a folder (one holding a
+  file at any depth, or an empty one); the root or a hidden path is no item (`not_found`, or
+  `invalid_input` for the root). `to` is the full new path: a note's ends in `.md` (a note never
+  becomes a file, nor a file a note: `invalid_input`), a folder's is a folder path. It runs the
+  notes tree's ops: a note as `rename_note`, a file as `move_file`'s rename (R-3.10.25), a folder as
+  `rename_folder` (R-3.10.16), so every link is rewritten (R-3.1.49, R-3.1.59), project keys are
+  kept and a project's `index.md` keeps its name (R-3.10.16). The folders `to` needs are made, so
+  no tool creates folders (assumed 2026-12-08, not confirmed); an empty folder is never made
+  through MCP (sync stores files, not empty folders), and `write_note` to a path in a folder that
+  does not exist makes the folder. `to` is never made portable for the agent: one that is not a
+  portable path (R-3.1.2) or is hidden (a segment starting with `.`) is `invalid_input`, and so is
+  a note's file name holding `#`, `[` or `]`, which a `[[link]]` can't name (R-3.10.15 makes these
+  `-` in a new note's name) (assumed 2026-12-08, not confirmed). A taken `to` (letter case
+  ignored, except the item itself in other letter case, R-3.1.3) is `conflict` and nothing is
+  overwritten; a folder moved into itself is `invalid_input`. The views folder and the attachments
+  folder (`attachments` in `config.toml`, R-3.1.59) are not moved, as R-3.10.22 does not make
+  them projects: `from` naming either, or a folder holding either (a parent of one configured
+  deeper), is `invalid_input` naming the folder it is, and nothing changes; the notes and files
+  in them are moved as any others (assumed 2026-12-08, not confirmed). `expected_rev`, for a note, refuses
+  the move with `rev_mismatch` (R-3.3.43) when the note has another rev; given for a file or folder
+  it is `invalid_input`. It returns `from` and `path` (the new path) and `changes`, each `{path,
+  change, rev}`, every history change made in order, so `undo` with them newest first restores the
+  files and links. What was written is undone when a step fails. Both tools are write tools: a
+  read-only caller is refused (`read_only`, R-3.3.42), every change is recorded as the agent with
+  its client and model (R-3.3.41, R-3.3.112), and through `allmend-server` each runs on the vault
+  the token's role allows (R-3.3.48).
+- **R-3.3.125** `delete_path { path, recursive?, redirect_to?, expected_rev? }` deletes what
+  `path` names (as R-3.3.124 finds it) through history, so `undo` brings it back (a deleted note
+  also through `deleted_notes` and `restore_version`, R-3.10.41): a note as `delete_note`, a file
+  as `delete_file`, a folder as `delete_folder` (R-3.10.17, R-3.10.25). A folder that holds
+  anything, a file or another folder, needs `recursive: true`, else it is `invalid_input` and
+  nothing changes (assumed 2026-12-08, not confirmed); an empty folder goes without it. Without
+  `redirect_to`, links to a deleted note are left as written (R-3.10.17). `redirect_to` (a note
+  only: for a file or folder `invalid_input`) is how notes are merged
+  (assumed 2026-12-08, not confirmed): the agent moves what it keeps into one note (`edit_note`, `append_to_note`,
+  `move_task`), then deletes the other with `redirect_to` naming the kept note's path, which
+  must be another existing note (else `not_found`, or `invalid_input` for the deleted note
+  itself). Before the delete, every link that resolves to the deleted note is pointed at the
+  kept one (`ops::redirect_note_links`): a wiki link gets the kept note's file name, or its path
+  when another note shares the name, keeping a written `.md`, the `!`, the heading part and the
+  link's text as written; a markdown link gets the kept note's path relative to its note; a run's
+  `@procedure` naming it names the kept note; the deleted note's own links are not touched. Then
+  every link is checked: each that resolved to the deleted note resolves to the kept one and
+  every other one as before (a link to a task in the deleted note is not checked: the task went
+  with it, so move tasks first with `move_task`); a link that can't be pointed there (a
+  reference-style link, a destination with a title) makes it `invalid_input`, naming the note, and
+  everything written is undone. `expected_rev` is as for `move_path`. It returns `path` and
+  `changes` as `move_path` does; undoing them newest first restores the note and every link.
+  A failed `delete_path` changes nothing: a step that fails (a file that changed meanwhile, a
+  storage error), in a recursive folder delete or after `redirect_to`'s link rewrites, undoes
+  what was written before it, newest first, and the error is returned; a change that can't be
+  undone (its file moved on meanwhile) stays applied, in history like any change (assumed 2026-12-08, not confirmed). The views and attachments folders, and a folder holding
+  either, are not deleted, as R-3.3.124 does not move them (`invalid_input`, naming the folder); what is in them is deleted as
+  anything else (assumed 2026-12-08, not confirmed) (`docs/decisions/2026-12-08-agents-reorganise-a-vault-with-two-tools-move-path-and-delet.md`).
 
 #### 3.3.3 Command-line tool
 `crates/vault-cli/`: the `allmend` binary. Its task and note commands call the MCP tools
@@ -2383,14 +2446,29 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   R-3.10.16). Both print `Renamed|Moved <from> to <to>`; `--json` gives `from`, `path` and
   `changes` (every change made, the link rewrites among them). `allmend note delete <note>` deletes
   it through history as `delete_note` does (R-3.10.17; links left as written), printing the change
-  `allmend undo` takes; `--json` gives `path` and `change`. A missing note is exit 1, a name that
-  is taken exit 4.
+  `allmend undo` takes; `--json` gives `path`, `change` (the last) and `changes` (every change
+  made, oldest first; R-3.3.126). A missing note is exit 1, a name that is taken exit 4.
 - **R-3.3.86** `allmend file add <file> [--folder <folder>]` adds a file as `add_file` does
   (R-3.10.26; at most 32 MiB, refused before it is read; a taken name is exit 4 and never
   overwritten), printing `Added <path>`; `--json` gives `path` and `link`. `allmend file rename
   <path> <name>`, `allmend file move <path> <folder>` and `allmend file delete <path>` are
   `rename_file`, `move_file` and `delete_file` (R-3.10.25) on a file that is not a note, named by
   its vault path (a note is exit 1), printing and giving JSON as R-3.3.85 says.
+- **R-3.3.126** The CLI's reorganising for agents without MCP, with the least new surface
+  (R-3.3.124, R-3.3.125) (assumed 2026-12-08, not confirmed): `allmend note delete <note> --redirect
+  <note>` deletes as `delete_path` with `redirect_to` does, the kept note named as `<note>` is
+  (R-3.3.84; none is exit 1); `allmend folder move <folder> <path>` moves a folder as `move_path`
+  does, printing `Moved <from> to <to>` (`--json`: `from`, `path`, `changes`); `allmend folder
+  delete <folder> [--recursive]` deletes one as `delete_path` does, a folder that holds anything
+  needing `--recursive` (else exit 1, nothing changed); the views and attachments folders, and a
+  folder holding either, are refused as R-3.3.124 and R-3.3.125 refuse them (exit 1, nothing
+  changed; assumed 2026-12-08, not confirmed). `<folder>` is a folder's vault path; a
+  note, a file or nothing there is exit 1; a taken path exit 4. Both take `--as agent:<name>` and
+  `--instance` as the note and file commands do (R-3.3.84). A delete prints `Deleted <path>` and
+  the change `allmend undo` takes, or, for several, each change to undo in that order (newest
+  first); `--json` gives `path`, `change` and `changes`. Renaming and moving notes and files keep
+  their own commands (R-3.3.85, R-3.3.86). The agent guide's "Working safely" (version 26) says how
+  to reorganise and merge notes, through MCP and the CLI.
 - **R-3.3.87** `allmend claim`, `release` and `next` as an agent (`--as agent:<name>`, `next
   --for agent:<name>`) note its presence as the note and file commands do (R-3.3.84: `client`
   null, `read_only` false, `instance` from `--instance`), so the app sees a CLI-only agent the way
@@ -3463,9 +3541,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (`rename_note_as`); it never rewrites the heading, which a new note gets once, when it is made
   (docs/decisions/2026-11-27-file-names-and-headings-change-independently.md, superseding the
   heading rewrite of docs/decisions/2026-11-27-renames-keep-project-keys-and-note-titles-new-projects-write.md). A new note opens in the editor; a new folder is stored with its
-  `index.md`, which the tree shows as a note in it ("index"), headed with the folder's name, and is shown open. Dragging a note onto a folder, or onto the tree
-  outside any folder (the top level), moves it there; a note or file row is no drop target: a row dropped on one moves nothing and the drag shows it can't drop there (R-3.6.62, R-3.6.64) (confirmed 2026-12-08); Move to… lists every other folder of that tree
-  (a folder not into itself). A move shows a toast with Undo; Delete asks first ("Delete “<name>”?",
+  `index.md`, which the tree shows as a note in it ("index"), headed with the folder's name, and is shown open. Dragging a note or a folder onto a folder, or onto the tree outside any folder (the top level), moves it there, a folder with everything in it (`rename_folder`; moving a project's folder renames the project and keeps its key, R-3.10.16); while a row is over a folder that takes it, that folder is highlighted. A folder dropped onto itself or a folder in it, or any row dropped onto the folder it is already in, moves nothing, and the drag shows it can't drop there, as on a note or file row, which is no drop target (R-3.6.62, R-3.6.64) (confirmed 2026-12-08). A drag moves rows only within its own tree (the sidebar's or a project's Notes tab), and the folder that receives a drop is not opened (assumed 2026-12-08, not confirmed). Move to… lists every other folder of that tree (a folder not into itself or a folder in it) and is the way to move by keyboard. A move, by drag or Move to…, shows a toast with Undo; Delete asks first ("Delete “<name>”?",
   saying a folder goes with every note in it and that Undo and Changes can bring it back), then shows
   a toast with Undo. Undo of a change that wrote several files undoes each of the core's changes,
   newest first; when the change moved or renamed the note open in the editor, its unsaved text is
@@ -5890,7 +5966,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   the history changes it made in `changes`, in order; undoing them newest first restores every
   file and link as it was. `delete_folder` also removes the empty folders in it and the folder
   itself, and keeps the folder that held it, empty if nothing else is in it: deleting a folder
-  never takes its parent away. `rename_folder` moves the empty folders in it too; the folder it
+  never takes its parent away. A `delete_folder` that fails part-way (a file that changed
+  meanwhile, a storage error) undoes the files it deleted, newest first, so it changes nothing
+  (R-3.3.125; assumed 2026-12-08, not confirmed). `rename_folder` moves the empty folders in it too; the folder it
   leaves follows R-3.3.1, as a moved note's does. Empty folders have no history: undoing a delete
   or rename restores the files, not the empty folders (docs/decisions/2026-11-27-new-folder-makes-an-empty-folder-numeric-dates-follow-the-da.md).
 - **R-3.10.18** `query_tasks(query, status?)` takes the list's status choice (`open`, `done`,

@@ -28,7 +28,7 @@ impl Session {
     ///
     /// # Errors
     /// `invalid` for a note, a path under `.allmend/` or a hidden one; `notFound`.
-    fn require_other_file(&self, path: &VaultPath) -> Result<(), ApiError> {
+    pub(super) fn require_other_file(&self, path: &VaultPath) -> Result<(), ApiError> {
         if !is_attachment(path) {
             return Err(ApiError::invalid(format!(
                 "`{path}` is a note or under `{}/`; only other files are changed here",
@@ -100,7 +100,7 @@ impl Session {
     /// (`ops::rename_file_links`), then the file is renamed through history; if it cannot be,
     /// the link rewrites are undone. A target a file or note has (letter case ignored) is
     /// refused, except `from` itself in other letter case (R-3.1.3); nothing is overwritten.
-    fn relocate_file(
+    pub(super) fn relocate_file(
         &mut self,
         from: &VaultPath,
         to: &VaultPath,
@@ -139,7 +139,7 @@ impl Session {
     }
 
     /// What every link of every note resolves to, note by note, in order.
-    fn link_targets(&self) -> BTreeMap<VaultPath, Vec<Option<LinkTarget>>> {
+    pub(super) fn link_targets(&self) -> BTreeMap<VaultPath, Vec<Option<LinkTarget>>> {
         self.notes
             .values()
             .map(|n| {

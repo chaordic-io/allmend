@@ -417,6 +417,82 @@ impl Rewrites {
     }
 }
 
+/// Points every link to the note `old` at the note `new`, which exists, before `old` is deleted
+/// (R-3.3.125, consolidating notes): each wiki link that resolves to `old` gets `new`'s file
+/// name, or its path when another note shares the name or the name would resolve elsewhere once
+/// `old` is gone, keeping a written
+/// `.md` suffix, the `!`, the heading part and the link's text as written; a markdown link gets
+/// `new`'s path relative to its note; a run's `@procedure` naming `old` names `new`. The links
+/// in `old` itself are left (it is about to go). A link whose form cannot be rewritten (a
+/// reference-style link, a destination with a title, a name holding `#`, `[` or `]`) is
+/// reported in the warnings. Deleting `old` is the caller's job.
+///
+/// # Errors
+/// [`OpError::NoSuchNote`] for `old` or `new`.
+pub fn redirect_note_links(
+    set: &NoteSet<'_>,
+    old: &VaultPath,
+    new: &VaultPath,
+) -> Result<OpOutcome, OpError> {
+    set.note(old)?;
+    set.note(new)?;
+    // The vault as it will be once `old` is deleted, to check what each link resolves to then.
+    let after = NoteSet::from_refs(
+        set.notes().iter().copied().filter(|n| &n.path != old),
+        set.inbox().clone(),
+    );
+    // A wiki link gets the file name only when no other note shares it, as a rename does.
+    let shared = after
+        .notes()
+        .iter()
+        .any(|o| &o.path != new && eq_folded(o.path.file_stem(), new.file_stem()));
+    let mut out = Rewrites::default();
+    for n in set.notes().iter().filter(|n| &n.path != old) {
+        let src = n.source();
+        for link in &n.links {
+            if matches!(link.kind, LinkKind::Task | LinkKind::External) || link.target.is_empty() {
+                continue;
+            }
+            if set
+                .resolve_link(&n.path, link)
+                .is_none_or(|t| &t.path != old)
+            {
+                continue;
+            }
+            let replacement = match link.syntax {
+                LinkSyntax::Wiki => {
+                    let parts = WikiParts::of(src, link);
+                    let ext = parts.ext();
+                    let by_name = (!shared).then(|| format!("{}{ext}", new.file_stem()));
+                    let target = by_name
+                        .into_iter()
+                        .chain([format!("{}{ext}", without_md(new.as_str()))])
+                        .find(|t| {
+                        let text = parts.with_target(t);
+                        let parsed = ParsedNote::parse(n.path.clone(), text.clone());
+                        matches!(parsed.links.as_slice(), [l] if l.span.range() == (0..text.len())
+                            && l.heading == link.heading
+                            && after.resolve_link(&n.path, l).is_some_and(|t| &t.path == new))
+                    });
+                    if target.is_none() {
+                        out.warnings.push(OpWarning::LinkNotRewritten {
+                            path: n.path.clone(),
+                            line: line_of(n, link.span.start),
+                        });
+                    }
+                    target.map(|t| parts.with_target(&t))
+                }
+                LinkSyntax::Markdown => {
+                    out.markdown(n, link, n.path.parent().as_ref(), new.as_str())
+                }
+            };
+            out.apply(n, link, replacement);
+        }
+        out.procedure_tokens(set, n, &|p| (p == old).then(|| new.clone()));
+    }
+    Ok(out.finish())
+}
+
 /// Rewrites the links affected by renaming the note `old` to `new` (R-3.1.49): every wiki link
 /// that points at `old` by path or by file name gets the new path or name (keeping a `.md`
 /// suffix, the heading part and the embed `!`; a file name that another note shares becomes a

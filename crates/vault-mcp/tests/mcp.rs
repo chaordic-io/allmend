@@ -680,9 +680,11 @@ async fn r_3_3_40_only_write_note_and_edit_note_are_destructive() {
     for t in &tools {
         let a = t.annotations.as_ref().unwrap();
         // R-3.10.42: `restore_version` replaces a note's text and `undo` can remove a note.
+        // R-3.3.124, R-3.3.125: `move_path` and `delete_path` move and delete notes, files and
+        // whole folders.
         let destructive = matches!(
             t.name.as_ref(),
-            "write_note" | "edit_note" | "restore_version" | "undo"
+            "write_note" | "edit_note" | "restore_version" | "undo" | "move_path" | "delete_path"
         );
         assert_eq!(a.destructive_hint, Some(destructive), "{}", t.name);
         let read_only = TOOLS.iter().find(|s| s.name == t.name).unwrap().read_only;

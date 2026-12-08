@@ -5,7 +5,7 @@
 //! (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
 
 use super::api::ApplyResult;
-use super::files::{folder_arg, is_under};
+use super::files::{folder_arg, is_in_folded, is_under};
 use super::{ApiError, Session};
 use crate::history::Actor;
 use crate::ops::{self, TaskRef};
@@ -25,12 +25,10 @@ impl Session {
         let Some(path) = folder_arg(folder)? else {
             return Ok(None);
         };
-        let views = VaultPath::new(&self.index.config().views_dir).ok();
-        let attachments = &self.vault.config().attachments;
-        if views
+        if self
+            .reserved_folders()
             .iter()
-            .chain([attachments])
-            .any(|f| is_under(&path, f) || &path == f)
+            .any(|(f, _)| is_in_folded(&path, f))
         {
             return Err(ApiError::invalid(format!(
                 "`{path}` is in the views or attachments folder, which hold no projects"

@@ -7,6 +7,8 @@ import { CoreError } from "../../core/errors";
 import type { ContentHash, NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import fr from "../../i18n/locales/fr-FR.json";
+import { MemoryStorage } from "@vault-wasm/js/src/storage";
+import { coreWasm } from "../../test/coreParse";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
 import { vaultSummary } from "../../test/fakeCore";
 import { folder } from "../../test/fakeFolders";
@@ -63,6 +65,16 @@ async function sidebarTree(setup?: (core: ReturnType<typeof createDemoCore>) => 
   const tree = await screen.findByRole("tree", { name: en["nav.notes"] });
   await within(tree).findByRole("treeitem", { name: "Inbox" });
   return { ...view, tree };
+}
+
+/** Clicks the toast's Undo: the core undoes once, and nothing new is applied. */
+async function undoesOnce(toast: HTMLElement, core: ReturnType<typeof createDemoCore>) {
+  const change = core.applied.length;
+  await userEvent.click(within(present(toast.parentElement)).getByRole("button", { name: en["toast.undo"] }));
+  await waitFor(() => {
+    expect(core.undone).toHaveLength(1);
+  });
+  expect(core.applied).toHaveLength(change);
 }
 
 /** The Website relaunch project's Notes tab: the tree of its folder. */
@@ -417,12 +429,7 @@ describe("R-3.6.41, R-3.6.42: the notes tree in the sidebar", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Work" }));
     expect(core.applied.at(-1)?.ops).toEqual([{ kind: "move_note", path: "Meeting notes.md", folder: "Work" }]);
     const toast = await screen.findByText("Moved “Meeting notes” to Work");
-    const change = core.applied.length;
-    await userEvent.click(within(present(toast.parentElement)).getByRole("button", { name: en["toast.undo"] }));
-    await waitFor(() => {
-      expect(core.undone).toHaveLength(1);
-    });
-    expect(core.applied).toHaveLength(change);
+    await undoesOnce(toast, core);
   });
 
   /** Opens the moved-to "Work/Meeting notes.md" from the tree's Move to…; resolves to its editor. */
@@ -1285,5 +1292,176 @@ describe("R-3.6.152: long names and deep folders in the tree", () => {
     expect(item(tree, "Areas").style.paddingInlineStart).toBe("4px");
     expect(item(tree, "Contracts").style.paddingInlineStart).toBe("46px");
     expect(row.style.paddingInlineStart).toBe("52px");
+  });
+});
+
+describe("R-3.6.42: dragging a folder in the tree moves it, as Move to… does", () => {
+  /** A drag's data as the browser hands it to each handler; `dropEffect` is what the tree said. */
+  const dragData = () => ({ setData: () => undefined, effectAllowed: "", dropEffect: "", types: [] as string[], files: [] as File[] });
+  const moveTo = (name: string) => en["notes.moved"].replace("{name}", name);
+  /** Drags `row` over `onto` and drops it there; resolves to what the drag said over it. */
+  const dragOnto = (row: HTMLElement, onto: HTMLElement) => {
+    const data = dragData();
+    fireEvent.dragStart(row, { dataTransfer: data });
+    fireEvent.dragOver(onto, { dataTransfer: data });
+    const said = { dropEffect: data.dropEffect, highlighted: onto.classList.contains("tree__row--drop") };
+    fireEvent.drop(onto, { dataTransfer: data });
+    fireEvent.dragEnd(row, { dataTransfer: data });
+    return { ...said, effectAllowed: data.effectAllowed };
+  };
+
+  it("moves a folder dropped onto another folder into it, and Undo takes it back", async () => {
+    const { tree, core } = await sidebarTree();
+    const work = item(tree, "Work");
+    expect(work).toHaveAttribute("draggable", "true");
+    const said = dragOnto(work, item(tree, "daily"));
+    expect(said).toEqual({ dropEffect: "move", highlighted: true, effectAllowed: "move" });
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "rename_folder", from: "Work", to: "daily/Work" }]);
+    const toast = await screen.findByText(moveTo("Work").replace("{folder}", "daily"));
+    await waitFor(() => {
+      expect(within(tree).queryAllByRole("treeitem", { name: "Work" }).filter((row) => row.getAttribute("aria-level") === "1")).toEqual([]);
+    });
+    expect(item(tree, "daily")).not.toHaveClass("tree__row--drop");
+    // Undo undoes each of the core's changes (one per file the move wrote), newest first.
+    await undoesOnce(toast, core);
+  });
+
+  it("moves a folder dropped onto the tree outside any folder to the top level; a project's folder takes the project along", async () => {
+    const { tree, core } = await sidebarTree();
+    await userEvent.click(toggleOf(item(tree, "projects")));
+    const said = dragOnto(await within(tree).findByRole("treeitem", { name: /^Website relaunch/ }), tree);
+    expect(said.dropEffect).toBe("move");
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "rename_folder", from: "projects/Website relaunch", to: "Website relaunch" }]);
+    expect(await screen.findByText(moveTo("Website relaunch").replace("{folder}", en["notes.topLevel"]))).toBeInTheDocument();
+    // A project folder moved is the project renamed (R-3.10.16): the tree marks it where it is now,
+    // and its mark opens the same project, by its key.
+    const mark = await waitFor(() => {
+      const row = within(tree).getAllByRole("treeitem", { name: /^Website relaunch/ }).find((r) => r.getAttribute("aria-level") === "1");
+      return within(present(row)).getByRole("button", { name: en["notes.openProject"].replace("{name}", "Website relaunch") });
+    });
+    await userEvent.click(mark);
+    expect(window.location.hash).toBe("#/projects/website");
+    // The project's Notes tab shows its folder where it is now.
+    at("#/projects/website?tab=notes");
+    // (The Tasks tab's list has the project's name too: the wait is for the tab's tree.)
+    const research = await waitFor(() => within(screen.getByRole("tree", { name: "Website relaunch" })).getByRole("treeitem", { name: "Research" }));
+    expect(research.querySelector(".tree__label")).toHaveAttribute("title", "Research\nWebsite relaunch/Research");
+  });
+
+  it("refuses a folder dropped into itself or a folder in it, and onto the folder it is in: nothing is written and the drag says so", async () => {
+    // Before, the folder row a row couldn't drop on passed the drag on to the tree's top level,
+    // which said it could drop there.
+    const { tree, core } = await sidebarTree();
+    const toasts = toasted.length;
+    await userEvent.click(toggleOf(item(tree, "projects")));
+    await userEvent.click(toggleOf(await within(tree).findByRole("treeitem", { name: /^Website relaunch/ })));
+    const website = item(tree, "Website relaunch");
+    const research = await within(tree).findByRole("treeitem", { name: "Research" });
+    const projects = item(tree, "projects");
+    // Into itself, into a folder in it, and onto the folder it is in (where it is already).
+    for (const [row, onto] of [
+      [projects, projects],
+      [projects, website],
+      [projects, research],
+      [website, projects],
+    ] as const) {
+      expect(dragOnto(row, onto)).toMatchObject({ dropEffect: "none", highlighted: false });
+    }
+    // A top-level folder dropped onto the top level: where it is already.
+    expect(dragOnto(item(tree, "Work"), tree).dropEffect).not.toBe("move");
+    // The same holds for a note onto its own folder.
+    expect(dragOnto(item(tree, "Design notes"), website)).toMatchObject({ dropEffect: "none", highlighted: false });
+    await settle();
+    expect(core.applied).toEqual([]);
+    expect(toasted.slice(toasts)).toEqual([]);
+  });
+
+  it("says why the core refused the move, with the folder's name", async () => {
+    const { tree, core } = await sidebarTree();
+    core.failNext("applyOps", new CoreError("conflict", "daily/Work exists"));
+    dragOnto(item(tree, "Work"), item(tree, "daily"));
+    expect(await screen.findByText(en["notes.failed"].replace("{name}", "Work").replace("{reason}", en["error.conflict"]))).toBeInTheDocument();
+    expect(item(tree, "Work")).toHaveAttribute("aria-level", "1");
+  });
+
+  it("takes the note open in the editor along with its folder, and back with Undo (E13)", async () => {
+    const { tree } = await sidebarTree((c) => {
+      for (const path of ["Work/Q1 review.md", "daily/Work/Q1 review.md"]) c.data.notes[path] = { ...new NoteBuilder(path, "Q1 review").heading(1, "Q1 review").build(), hash: `h-${path}` };
+    });
+    // daily is open, so the folder's row is seen where it goes.
+    await userEvent.click(item(tree, "daily"));
+    await userEvent.click(item(tree, "Work"));
+    at("#/notes/Work/Q1%20review.md");
+    await waitFor(() => {
+      expect(item(tree, "Q1 review")).toHaveAttribute("aria-current", "page");
+    });
+    dragOnto(item(tree, "Work"), item(tree, "daily"));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/daily/Work/Q1%20review.md");
+    });
+    // What was open below the folder stays open where it is now.
+    await waitFor(() => {
+      expect(item(tree, "Work")).toHaveAttribute("aria-expanded", "true");
+    });
+    const toast = await screen.findByText(moveTo("Work").replace("{folder}", "daily"));
+    await userEvent.click(within(present(toast.parentElement)).getByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/Work/Q1%20review.md");
+    });
+  });
+
+  it("moves a folder in a project's Notes tab too", async () => {
+    at("#/projects/website?tab=notes");
+    const core = createDemoCore({ conflicts: false });
+    const vault = core.data.vaults[0]?.id ?? ("" as VaultId);
+    const project = "projects/Website relaunch";
+    core.data.folders = [
+      ...core.data.folders.map((f) => (f.path === project ? { ...f, folders: [...f.folders, `${project}/Drafts`] } : f)),
+      folder(vault, `${project}/Drafts`, ["Sketch"]),
+    ];
+    renderApp({ core });
+    const tree = await screen.findByRole("tree", { name: "Website relaunch" });
+    const drafts = await within(tree).findByRole("treeitem", { name: "Drafts" });
+    // Onto the project's own folder, the tree's top level, where it is already: nothing.
+    expect(dragOnto(drafts, tree).dropEffect).not.toBe("move");
+    expect(dragOnto(drafts, item(tree, "Research"))).toMatchObject({ dropEffect: "move", highlighted: true });
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "rename_folder", from: `${project}/Drafts`, to: `${project}/Research/Drafts` }]);
+    expect(core.applied).toHaveLength(1);
+    expect(await screen.findByText(moveTo("Drafts").replace("{folder}", "Research"))).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.42, R-3.10.16: the real core takes a dragged project folder's move, and its Undo", () => {
+  interface RealVault {
+    applyOps(ops: readonly unknown[]): { changes: string[] };
+    undo(change: string): unknown;
+    listProjects(): { key: string; folder: string; title: string }[];
+  }
+
+  it("renames the project, keeping its key, and Undo puts it back", async () => {
+    // The op the tree sends for the drag, as the sidebar's tree sends it over the demo vault.
+    const { tree, core } = await sidebarTree();
+    await userEvent.click(toggleOf(item(tree, "projects")));
+    const data = { setData: () => undefined, effectAllowed: "", dropEffect: "", types: [] as string[], files: [] as File[] };
+    fireEvent.dragStart(await within(tree).findByRole("treeitem", { name: /^Website relaunch/ }), { dataTransfer: data });
+    fireEvent.dragOver(item(tree, "Work"), { dataTransfer: data });
+    fireEvent.drop(item(tree, "Work"), { dataTransfer: data });
+    const ops = present(core.applied.at(-1)).ops;
+    expect(ops).toEqual([{ kind: "rename_folder", from: "projects/Website relaunch", to: "Work/Website relaunch" }]);
+    await screen.findByText(en["notes.moved"].replace("{name}", "Website relaunch").replace("{folder}", "Work"));
+    // The same folders in a real vault, the project made as the app makes one.
+    const real = (await coreWasm().openVault("v-real", new MemoryStorage(), { init: { name: "V", timezone: "UTC" } })) as RealVault;
+    real.applyOps([
+      { kind: "create_folder", path: "projects" },
+      { kind: "create_folder", path: "Work" },
+    ]);
+    real.applyOps([{ kind: "create_project", name: "Website relaunch", folder: "projects" }]);
+    const [before] = real.listProjects();
+    expect(before).toMatchObject({ folder: "projects/Website relaunch", title: "Website relaunch" });
+    const result = real.applyOps(ops);
+    expect(real.listProjects().map((p) => [p.key, p.title, p.folder])).toEqual([[before?.key, "Website relaunch", "Work/Website relaunch"]]);
+    // Undo as the tree's toast does it: each change, newest first.
+    for (const change of [...result.changes].reverse()) real.undo(change);
+    expect(real.listProjects().map((p) => [p.key, p.folder])).toEqual([[before?.key, "projects/Website relaunch"]]);
   });
 });

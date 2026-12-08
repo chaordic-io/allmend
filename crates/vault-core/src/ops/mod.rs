@@ -58,8 +58,8 @@ pub use relocate::{TriageMode, move_task, new_note_for_task, promote_to_note, tr
 pub(crate) use relocate::{UNTITLED, free_path, portable_stem};
 pub use remove::{delete_task, set_description};
 pub use rename::{
-    ensure_project_key, keep_project_keys, move_links, rename_file_links, rename_note_links,
-    rename_project_key,
+    ensure_project_key, keep_project_keys, move_links, redirect_note_links, rename_file_links,
+    rename_note_links, rename_project_key,
 };
 pub(crate) use series::prev_targets;
 pub use series::{dedup_recurrence, generate_missing_instances, next_instance_line};

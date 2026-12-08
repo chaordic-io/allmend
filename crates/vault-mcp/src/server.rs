@@ -680,6 +680,8 @@ fn args_schema(name: &str) -> Arc<rmcp::model::JsonObject> {
         "write_note" => s::<args::WriteNote>(),
         "edit_note" => s::<args::EditNote>(),
         "append_to_note" => s::<args::AppendToNote>(),
+        "move_path" => s::<args::MovePath>(),
+        "delete_path" => s::<args::DeletePath>(),
         "add_attachment" => s::<args::AddAttachment>(),
         "list_attachments" => s::<args::ListAttachments>(),
         "agenda" => s::<args::Agenda>(),

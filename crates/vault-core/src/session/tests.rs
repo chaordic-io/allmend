@@ -2671,6 +2671,7 @@ mod procedures;
 mod projects;
 mod reads;
 mod ready;
+mod reorganise;
 mod scorecards;
 mod starter;
 mod statuses;

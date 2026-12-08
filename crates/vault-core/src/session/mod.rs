@@ -32,6 +32,7 @@ mod preview;
 mod procedures;
 mod projects;
 mod reads;
+mod reorganise;
 mod reread;
 mod scorecards;
 mod search;
@@ -87,6 +88,7 @@ pub use pdfs::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use pdfs::{PassEnd, PdfScanner, run_pdf_pass};
+pub use reorganise::{DeleteItem, ItemKind, item_path};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 
 /// Whether an actor is of a kind the feed filters by.

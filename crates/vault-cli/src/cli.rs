@@ -713,11 +713,16 @@ pub enum NoteCommand {
         #[command(flatten)]
         who: AsArgs,
     },
-    // R-3.3.85.
-    /// Delete a note; `allmend undo <change>` brings it back. Links to it are left as written.
+    // R-3.3.85, R-3.3.126.
+    /// Delete a note; `allmend undo <change>` brings it back. Links to it are left as written,
+    /// or with `--redirect`, pointed at another note first (merging notes).
     Delete {
         /// The note: its path, file name or title.
         note: String,
+        /// The note to point every link to this one at before it is deleted: its path, file
+        /// name or title. Nothing changes if a link can't be pointed at it.
+        #[arg(long)]
+        redirect: Option<String>,
         #[command(flatten)]
         who: AsArgs,
     },
@@ -787,6 +792,29 @@ pub enum FolderCommand {
     New {
         /// The folder, e.g. `Areas/Health`.
         path: String,
+    },
+    // R-3.3.126.
+    /// Move or rename a folder with everything in it to a new path (missing folders are
+    /// made); links to what it holds are rewritten.
+    Move {
+        /// The folder's vault path, e.g. `Areas/Health`.
+        folder: String,
+        /// Its new path, e.g. `Archive/Health`.
+        path: String,
+        #[command(flatten)]
+        who: AsArgs,
+    },
+    // R-3.3.126.
+    /// Delete a folder through history (`allmend undo` brings each file back); one that holds
+    /// anything needs `--recursive`. Links to what it held are left as written.
+    Delete {
+        /// The folder's vault path.
+        folder: String,
+        /// Delete it with everything in it.
+        #[arg(long)]
+        recursive: bool,
+        #[command(flatten)]
+        who: AsArgs,
     },
 }
 
@@ -1135,6 +1163,47 @@ mod tests {
             intro.contains(
                 "every `note` and `file` command but `note new` take `--as agent:<name>`"
             )
+        );
+    }
+
+    #[test]
+    fn r_3_3_126_folder_move_and_delete_take_as_and_instance() {
+        // R-3.3.126: a CLI-only agent's folder moves and deletes are attributed to it, and the
+        // guide says so; `note delete` takes `--redirect`.
+        let args = Args::command();
+        let folder = args.find_subcommand("folder").unwrap();
+        for name in ["move", "delete"] {
+            let longs: BTreeSet<&str> = folder
+                .find_subcommand(name)
+                .unwrap()
+                .get_arguments()
+                .filter_map(clap::Arg::get_long)
+                .collect();
+            assert!(
+                longs.contains("as") && longs.contains("instance"),
+                "folder {name}"
+            );
+        }
+        let intro: String = vault_mcp::GUIDE_CLI
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(intro.contains("and so do `folder move` and `folder delete`."));
+        let delete = args
+            .find_subcommand("note")
+            .unwrap()
+            .find_subcommand("delete")
+            .unwrap();
+        assert!(
+            delete
+                .get_arguments()
+                .any(|a| a.get_long() == Some("redirect"))
+        );
+        assert!(
+            vault_mcp::GUIDE_CLI.contains("| `allmend note delete <note> [--redirect <note>]` |")
+        );
+        assert!(
+            vault_mcp::GUIDE_CLI.contains("| `allmend folder delete <folder> [--recursive]` |")
         );
     }
 

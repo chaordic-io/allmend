@@ -56,7 +56,7 @@ interface Menu {
   readonly anchor: Anchor;
 }
 
-/** The MIME type a dragged note or file carries (06: drag a note onto a folder to move it). */
+/** The MIME type a dragged row (a note, file or folder) carries (06: drag a row onto a folder to move it). */
 const NOTE_DRAG = "application/x-vault-note";
 
 /** Whether a drag carries files from the file manager (R-3.6.64), not a row of the tree. */
@@ -606,13 +606,38 @@ export function NotesTree({
     setMenu({ target, folder, anchor });
   };
 
+  // A note or file row is no drop target (review question app-ui#8; confirmed 2026-12-08, R-3.6.42):
+  // a row or files dropped there do nothing, and the drag says it can't drop there,
+  // rather than falling through to the top level the row is not shown in.
+  const noDropProps = {
+    onDragOver: (event: React.DragEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = "none";
+      setDropTarget(null);
+    },
+    onDrop: (event: React.DragEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setDropTarget(null);
+      setDragged(null);
+    },
+  };
+
   // A row dragged onto a folder moves there; files dragged from the file manager are added to it
   // (R-3.6.42, R-3.6.62, R-3.6.64).
   const draggedRow = rows.find((r) => r.path === dragged);
   const dropProps = (folder: string) => ({
     onDragOver: (event: React.DragEvent) => {
       const fromOutside = draggedRow === undefined && carriesFiles(event);
-      if (!fromOutside && (draggedRow === undefined || !canMove(draggedRow.kind, draggedRow.path, folder))) return;
+      if (!fromOutside && draggedRow === undefined) return;
+      // A row the folder can't take (a folder into itself or a folder in it, a row onto the folder
+      // it is in) says so here, rather than passing the drag on to the tree's top level, which
+      // showed it could drop there (R-3.6.42).
+      if (draggedRow !== undefined && !canMove(draggedRow.kind, draggedRow.path, folder)) {
+        noDropProps.onDragOver(event);
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = fromOutside ? "copy" : "move";
@@ -634,24 +659,6 @@ export function NotesTree({
       if (files.length > 0) void addFiles(folder, files);
     },
   });
-
-  // A note or file row is no drop target (review question app-ui#8; assumed 2026-11-28, not
-  // confirmed): a row or files dropped there do nothing, and the drag says it can't drop there,
-  // rather than falling through to the top level the row is not shown in.
-  const noDropProps = {
-    onDragOver: (event: React.DragEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      event.dataTransfer.dropEffect = "none";
-      setDropTarget(null);
-    },
-    onDrop: (event: React.DragEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      setDropTarget(null);
-      setDragged(null);
-    },
-  };
 
   const moveTargets = (target: Target): (readonly [string, string])[] =>
     folderPaths(entries)
@@ -788,7 +795,8 @@ export function NotesTree({
                 tabIndex={isActive ? 0 : -1}
                 className={`tree__row${dropTarget === row.path && row.kind === "folder" ? " tree__row--drop" : ""}${dimmed(row.path) ? " tree__row--closed" : ""}`}
                 style={{ paddingInlineStart: `${String(indentOf(row.depth))}px` }}
-                draggable={row.kind !== "folder"}
+                // Every row drags: a folder moves with all it holds (R-3.6.42).
+                draggable
                 onFocus={() => {
                   setFocused(row.path);
                 }}

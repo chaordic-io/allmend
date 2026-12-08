@@ -121,6 +121,16 @@ fn init_ok(cwd: &Path, args: &[&str], lang: &str) {
     assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
 }
 
+/// The change ids a `--json` write gave in `changes`, in order.
+fn change_ids(v: &Value) -> Vec<String> {
+    v["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_owned())
+        .collect()
+}
+
 fn json(dir: &Path, args: &[&str]) -> Value {
     json_in(dir, LANG, args)
 }
@@ -2338,6 +2348,150 @@ fn r_3_3_86_file_add_rename_move_and_delete() {
     );
 }
 
+#[test]
+fn r_3_3_126_note_delete_redirect_points_links_at_the_kept_note() {
+    // R-3.3.126, R-3.3.125: merging notes from the command line.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Draft.md"), "# Draft\n").unwrap();
+    std::fs::create_dir_all(dir.join("Plans")).unwrap();
+    std::fs::write(dir.join("Plans/Roadmap.md"), "# Roadmap\n").unwrap();
+    let home = "# Home\n\n[[Draft]] and [[Draft#Goals|goals]]\n";
+    std::fs::write(dir.join("Home.md"), home).unwrap();
+    // A missing kept note is exit 1 and nothing changes.
+    refused(
+        dir,
+        &["note", "delete", "Draft", "--redirect", "Nope"],
+        "",
+        1,
+    );
+    assert!(dir.join("Draft.md").exists());
+    let v = json(
+        dir,
+        &[
+            "note",
+            "delete",
+            "Draft",
+            "--redirect",
+            "Roadmap",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert_eq!(v["path"], "Draft.md");
+    let changes = change_ids(&v);
+    assert_eq!(changes.len(), 2, "{v}");
+    assert_eq!(v["change"], changes[1]);
+    assert!(!dir.join("Draft.md").exists());
+    assert_eq!(
+        read(dir, "Home.md"),
+        "# Home\n\n[[Roadmap]] and [[Roadmap#Goals|goals]]\n"
+    );
+    assert_eq!(actors(dir, "Home.md").last().unwrap(), "agent:claude");
+    for c in changes.iter().rev() {
+        ok(dir, &["undo", c]);
+    }
+    assert_eq!(read(dir, "Home.md"), home);
+    assert_eq!(read(dir, "Draft.md"), "# Draft\n");
+}
+
+#[test]
+fn r_3_3_126_folder_move_and_delete() {
+    // R-3.3.126: a folder moves with everything in it, and is deleted only with `--recursive`
+    // when it holds anything.
+    let tmp = init();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("Old/deep")).unwrap();
+    std::fs::write(dir.join("Old/a.md"), "# A\n").unwrap();
+    std::fs::write(dir.join("Old/deep/b.md"), "# B\n").unwrap();
+    std::fs::write(dir.join("Home.md"), "[[Old/a]]\n").unwrap();
+    // Not a folder, or nothing there: exit 1.
+    let r = refused(dir, &["folder", "move", "Home.md", "X"], "", 1);
+    assert!(r.err.contains("is not a folder"), "{}", r.err);
+    refused(dir, &["folder", "delete", "Nothing"], "", 1);
+    // `--instance` needs `--as`: exit 2 (R-3.3.84).
+    refused(dir, &["folder", "delete", "Old", "--instance", "x"], "", 2);
+    // The views folder stays where it is, as other invalid input: exit 1, nothing changed.
+    let r = refused(dir, &["folder", "move", "views", "Saved"], "", 1);
+    assert!(r.err.contains("views folder"), "{}", r.err);
+    let r = refused(dir, &["folder", "delete", "views", "--recursive"], "", 1);
+    assert!(r.err.contains("views folder"), "{}", r.err);
+    assert!(dir.join("views").is_dir() && !dir.join("Saved").exists());
+    let v = json(
+        dir,
+        &[
+            "folder",
+            "move",
+            "Old",
+            "Archive/2026/Old",
+            "--as",
+            "agent:claude",
+        ],
+    );
+    assert_eq!(v["from"], "Old");
+    assert_eq!(v["path"], "Archive/2026/Old");
+    assert_eq!(read(dir, "Archive/2026/Old/deep/b.md"), "# B\n");
+    assert_eq!(read(dir, "Home.md"), "[[Archive/2026/Old/a]]\n");
+    assert_eq!(
+        actors(dir, "Archive/2026/Old/a.md").last().unwrap(),
+        "agent:claude"
+    );
+    // A taken path: exit 4, nothing overwritten.
+    std::fs::create_dir_all(dir.join("Taken")).unwrap();
+    std::fs::write(dir.join("Taken/x.md"), "# X\n").unwrap();
+    refused(dir, &["folder", "move", "Archive/2026/Old", "Taken"], "", 4);
+    // Not empty: exit 1 without `--recursive`.
+    let r = refused(dir, &["folder", "delete", "Archive/2026/Old"], "", 1);
+    assert!(r.err.contains("recursive"), "{}", r.err);
+    assert!(dir.join("Archive/2026/Old/a.md").exists());
+    let out = ok(
+        dir,
+        &["folder", "delete", "Archive/2026/Old", "--recursive"],
+    );
+    assert!(
+        out.starts_with("Deleted Archive/2026/Old; `allmend undo` with each of these"),
+        "{out}"
+    );
+    assert!(!dir.join("Archive/2026/Old/a.md").exists());
+    let ids: Vec<&str> = out
+        .trim_end()
+        .rsplit(": ")
+        .next()
+        .unwrap()
+        .split(' ')
+        .collect();
+    assert_eq!(ids.len(), 2, "{out}");
+    for id in ids {
+        ok(dir, &["undo", id]);
+    }
+    assert_eq!(read(dir, "Archive/2026/Old/deep/b.md"), "# B\n");
+    // `--json`: the path, every change oldest first as history lists them, and the last one.
+    let v = json(
+        dir,
+        &["folder", "delete", "Archive/2026/Old", "--recursive"],
+    );
+    assert_eq!(v["path"], "Archive/2026/Old");
+    let listed = change_ids(&v);
+    assert_eq!(listed.len(), 2, "{v}");
+    assert_eq!(v["change"], listed[1], "{v}");
+    let history = json(dir, &["history"]);
+    let ids: Vec<&str> = history["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids[ids.len() - 2..], listed, "{history}");
+    // An empty folder is deleted without `--recursive`, with no change to undo.
+    std::fs::create_dir_all(dir.join("Empty")).unwrap();
+    assert_eq!(ok(dir, &["folder", "delete", "Empty"]), "Deleted Empty\n");
+    assert!(!dir.join("Empty").exists());
+    std::fs::create_dir_all(dir.join("Empty")).unwrap();
+    let v = json(dir, &["folder", "delete", "Empty"]);
+    assert_eq!(v["changes"], serde_json::json!([]), "{v}");
+    assert_eq!(v["change"], Value::Null, "{v}");
+}
+
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
 
@@ -4219,12 +4373,7 @@ fn r_3_3_121_templates_add_starter_adds_only_the_missing_ones() {
     );
     let v = json(dir, &["templates", "add-starter", "--locale", "nb"]);
     assert_eq!(v["written"].as_array().unwrap().len(), 8, "{v}");
-    let changes: Vec<String> = v["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c.as_str().unwrap().to_owned())
-        .collect();
+    let changes = change_ids(&v);
     assert_eq!(changes.len(), 8);
     for change in changes.iter().rev() {
         ok(dir, &["undo", change]);

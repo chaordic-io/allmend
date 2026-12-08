@@ -72,6 +72,8 @@ The same tools are available over two transports:
 | `write_note` | `path`, `content`, `expected_rev?` | full replace; rejected on rev mismatch; marked destructive |
 | `edit_note` | `path`, `edits: [{find, replace}]`, `expected_rev?` | targeted edits, preferred over `write_note`; marked destructive |
 | `append_to_note` | `path`, `content`, `heading?` | append, optionally under a heading |
+| `move_path` | `from`, `to`, `expected_rev?` | moves or renames a note, a file that is not a note, or a folder to the full path `to` (a note keeps `.md`); links rewritten, project keys kept, missing folders made (no folder tool); a taken `to` is `conflict`, never overwritten; the views and attachments folders (and a folder holding one) are `invalid_input`, what is in them moves; `expected_rev` for a note; returns `{from, path, changes}`; marked destructive (SPEC R-3.3.124; assumed 2026-12-08) |
+| `delete_path` | `path`, `recursive?`, `redirect_to?`, `expected_rev?` | deletes a note, file or folder through history (`undo` brings it back); a folder that holds anything needs `recursive`; `redirect_to` (notes) first points every link to the note at another note, checked, so merging notes breaks no link; the views and attachments folders (and a folder holding one) are `invalid_input`; a failed delete changes nothing (what was written is undone); returns `{path, changes}`; marked destructive (SPEC R-3.3.125; assumed 2026-12-08) |
 | `add_attachment` | `note`, `file_name`, `content_base64`, `heading?` | copies a file (at most 5 MiB; not a `.md` file, which is a note) into `attachments/` at the note's folder path (`attachments/Work/` for a note in `Work/`) and appends its `![[…]]` link to the note |
 | `list_attachments` | `note?` | files that are not notes: path, size, linking notes; never the bytes |
 | `get_backlinks` | `path` or `task id` | |
@@ -154,7 +156,7 @@ allmend note write <note> --if-rev <rev> [--file F] --as agent:claude   # replac
 allmend note append <note> [text] [--heading H]   # append (stdin without text); a missing note is created only when <note> is a vault path ending in .md
 allmend note edit <note> --replace "<old>" --with "<new>" [--if-rev <rev>]   # edit_note: the old text must occur once
 allmend note rename <note> <name> | allmend note move <note> <folder>   # links rewritten, as in the app
-allmend note delete <note>              # through history: allmend undo <change> brings it back
+allmend note delete <note> [--redirect <note>]  # through history: allmend undo <change> brings it back; --redirect points its links at another note first (SPEC R-3.3.126)
 allmend note history <note> [--limit N] # its versions, newest first, one entry per sitting (SPEC R-3.3.101)
 allmend note show <note> --at <change>  # a version's text
 allmend note restore <note> --to <change> [--if-rev <rev>] [--as agent:claude]   # a version back, as a new change; a deleted note too
@@ -164,6 +166,7 @@ allmend undo <change> [--as agent:claude]   # one change (an agent: its own only
 allmend undo --since <time> [--actor <actor|people|agents|devices|apps>] [--until T] [--dry-run] [--as agent:claude]   # many, newest first; the rest listed, exit 4
 allmend file add <file> [--folder F] | file rename <path> <name> | file move <path> <folder> | file delete <path>
 allmend folder new <path>               # an empty folder (no file is written)
+allmend folder move <folder> <path> | folder delete <folder> [--recursive]   # as move_path and delete_path (SPEC R-3.3.126)
 allmend mcp [--as agent:<name>] [--instance <name>] [--read-only] [--model <model>]   # stdio MCP server (one claim instance per run unless named); --model (or ALLMEND_MODEL) until the agent calls set_model
 allmend token create --name claude-laptop --role editor # agent token (needs server)
 allmend help agents                     # the full guide for agents

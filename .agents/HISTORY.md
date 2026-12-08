@@ -119,3 +119,13 @@ Verified 15:04.
 - Owner: "Yes". The README's placeholder became the Today view (light or dark with the reader's
   theme) and a poster linking to allmend.app; "A look around" shows four more stills of a made-up
   demo vault. Seven WebP files in docs/images/, 330 KB in all.
+
+## 2026-12-08: Reorganising notes
+
+- Owner: "We should support this, likewise, drag and drop reorg in the notes tree… minimal
+  surface". MCP `move_path` (move or rename a note, file or folder; links rewritten) and
+  `delete_path` (`recursive` for a non-empty folder; `redirect_to` points links at the kept note, the
+  merge), R-3.3.124–126; CLI `note delete --redirect`, `folder move`, `folder delete`. A folder delete
+  that fails part-way undoes itself (tree too); the views and attachments folders are refused.
+  Folders can be dragged in the notes tree (R-3.6.42). Decision 2026-12-08-agents-reorganise-a-vault-…;
+  proposal docs/proposals/reorganising-notes.md. Assumptions marked in the spec.

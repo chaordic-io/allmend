@@ -411,6 +411,42 @@ pub struct RestoreVersion {
     pub expected_rev: Option<String>,
 }
 
+/// `move_path` (R-3.3.124): moves or renames a note, another file or a folder.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MovePath {
+    /// What to move: a note's path (`Work/Plan.md`), another file's (`Work/scan.pdf`) or a
+    /// folder's (`Work/Old`), exactly as the vault spells it.
+    pub from: String,
+    /// The full new path: a note keeps `.md` (`Archive/2026/Roadmap.md`), a file keeps a name
+    /// without `.md`, a folder is a folder path. Missing folders are made; a path that is
+    /// taken is refused (`conflict`), never overwritten.
+    pub to: String,
+    /// For a note: its rev from `read_note`; the move is refused (`rev_mismatch`) when the note
+    /// changed since.
+    pub expected_rev: Option<String>,
+}
+
+/// `delete_path` (R-3.3.125): deletes a note, another file or a folder through history.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeletePath {
+    /// What to delete: a note's, another file's or a folder's path, exactly as the vault
+    /// spells it.
+    pub path: String,
+    /// For a folder that holds anything (a file, or another folder): delete it with everything
+    /// in it. Without it, such a folder is refused (`invalid_input`) and nothing changes.
+    #[serde(default)]
+    pub recursive: bool,
+    /// For a note: the path of another note to point every link to this one at before it is
+    /// deleted (a heading or a link's text stays as written), so no link breaks when notes are
+    /// merged. Without it, links to the note are left as written.
+    pub redirect_to: Option<String>,
+    /// For a note: its rev from `read_note`; the delete is refused (`rev_mismatch`) when the
+    /// note changed since.
+    pub expected_rev: Option<String>,
+}
+
 /// `deleted_notes` (R-3.10.41).
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

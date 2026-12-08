@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `allmend note show|write|append|edit|rename|move|delete` and `allmend file
-//! add|rename|move|delete` (R-3.3.84 to R-3.3.86): a CLI-only or sandboxed agent reads and writes
+//! `allmend note show|write|append|edit|rename|move|delete`, `allmend file
+//! add|rename|move|delete` and `allmend folder move|delete` (R-3.3.84 to R-3.3.86, R-3.3.126):
+//! a CLI-only or sandboxed agent reads and writes
 //! notes through the same code as MCP's `read_note`, `write_note`, `append_to_note` and
 //! `edit_note`, and renames, moves and deletes them and other files through the session's ops
 //! the app uses, attributed to `--as agent:<name>`.
@@ -13,7 +14,7 @@ use vault_core::history::Actor;
 use vault_core::ops::NoteSet;
 use vault_core::paths::VaultPath;
 use vault_core::session::api::{ApplyResult, Op};
-use vault_core::session::{ApiError, Refusal, Session};
+use vault_core::session::{ApiError, DeleteItem, ItemKind, Refusal, Session};
 use vault_core::vault::presence;
 use vault_mcp::{ToolError, VaultService};
 
@@ -480,8 +481,12 @@ pub fn note(
         NoteCommand::Move { note, folder, who } => {
             tree_op(given, &note, &who, TreeOp::Move(folder), json, out)?;
         }
-        NoteCommand::Delete { note, who } => {
-            tree_op(given, &note, &who, TreeOp::Delete, json, out)?;
+        NoteCommand::Delete {
+            note,
+            redirect,
+            who,
+        } => {
+            tree_op(given, &note, &who, TreeOp::Delete(redirect), json, out)?;
         }
     }
     Ok(0)
@@ -493,7 +498,8 @@ enum TreeOp {
     Rename(String),
     /// Move it into this folder.
     Move(String),
-    Delete,
+    /// Delete it, its links first pointed at the note this names (R-3.3.126).
+    Delete(Option<String>),
 }
 
 /// `allmend note rename|move|delete` (R-3.3.85): the session's ops the notes tree uses
@@ -528,8 +534,19 @@ fn tree_op(
             let to = last_path(&s, &r)?.unwrap_or_else(|| path.clone());
             moved(out, json, "Moved", &path, &to, &r)
         }
-        TreeOp::Delete => {
+        TreeOp::Delete(None) => {
             let r = apply(&mut s, &Op::DeleteNote { path: path.clone() }, &actor)?;
+            deleted(out, json, &path, &r)
+        }
+        TreeOp::Delete(Some(kept)) => {
+            let kept = existing_note(&s, &kept)?;
+            let how = DeleteItem {
+                recursive: false,
+                redirect_to: Some(kept.as_str()),
+            };
+            let r = s
+                .delete_item(path.as_str(), &how, &actor)
+                .map_err(ToolError::from)?;
             deleted(out, json, &path, &r)
         }
     }
@@ -563,7 +580,9 @@ fn moved(
     print(out, json, &v, |_| format!("{verb} {from} to {to}\n"))
 }
 
-/// Prints a delete: `--json` gives `path` and `change`, which `allmend undo` takes.
+/// Prints a delete: `--json` gives `path`, `change` (the last change, which `allmend undo`
+/// takes) and `changes` (every change made, oldest first: a folder's files, a redirect's link
+/// rewrites, R-3.3.126).
 fn deleted(
     out: &mut dyn Write,
     json: bool,
@@ -571,12 +590,85 @@ fn deleted(
     r: &ApplyResult,
 ) -> Result<(), Failure> {
     let change = r.change.as_ref().map(ToString::to_string);
-    let v = json!({ "path": path, "change": change });
+    let v = json!({ "path": path, "change": change, "changes": changes(r) });
     print(out, json, &v, |v| {
-        format!(
-            "Deleted {path}; `allmend undo {}` brings it back\n",
-            v["change"].as_str().unwrap_or("")
-        )
+        let newest_first: Vec<&str> = v["changes"].as_array().map_or_else(Vec::new, |c| {
+            c.iter().rev().filter_map(Value::as_str).collect()
+        });
+        match newest_first.as_slice() {
+            [] => format!("Deleted {path}\n"),
+            [one] => format!("Deleted {path}; `allmend undo {one}` brings it back\n"),
+            many => format!(
+                "Deleted {path}; `allmend undo` with each of these, in this order, brings it back: {}\n",
+                many.join(" ")
+            ),
+        }
+    })
+}
+
+/// Opens the vault and runs `act` on the folder `folder` as the agent `--as` names
+/// (R-3.3.126): 1 when it names nothing, or something that is not a folder.
+fn on_folder(
+    given: Option<&Path>,
+    folder: &str,
+    who: &AsArgs,
+    act: impl FnOnce(&mut Session, &Actor, &VaultPath) -> Result<(), Failure>,
+) -> Result<u8, Failure> {
+    let service = open(given)?;
+    let mut s = service.session();
+    let actor = acting(&s, who)?;
+    let (kind, at) = s.item_at(folder).map_err(ToolError::from)?;
+    if kind != ItemKind::Folder {
+        return Err(fail(1, format!("`{at}` is not a folder")));
+    }
+    act(&mut s, &actor, &at)?;
+    Ok(0)
+}
+
+/// `allmend folder move` (R-3.3.126): the session's move of a folder (R-3.3.124) to `path`.
+///
+/// # Errors
+/// As R-3.3.53 says: 1 not found, not a folder, or invalid, 4 a taken path or a write that
+/// kept conflicting.
+pub fn folder_move(
+    given: Option<&Path>,
+    folder: &str,
+    path: &str,
+    who: &AsArgs,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    on_folder(given, folder, who, |s, actor, at| {
+        let r = s
+            .move_item(at.as_str(), path, actor)
+            .map_err(ToolError::from)?;
+        let to = r.created.clone().unwrap_or_else(|| at.clone());
+        moved(out, json, "Moved", at, &to, &r)
+    })
+}
+
+/// `allmend folder delete` (R-3.3.126): the session's delete of a folder (R-3.3.125).
+///
+/// # Errors
+/// As R-3.3.53 says: 1 not found, not a folder, or invalid (a folder that holds anything
+/// without `--recursive`), 4 a write that kept conflicting.
+pub fn folder_delete(
+    given: Option<&Path>,
+    folder: &str,
+    recursive: bool,
+    who: &AsArgs,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    on_folder(given, folder, who, |s, actor, at| {
+        let how = DeleteItem {
+            recursive,
+            redirect_to: None,
+        };
+        let r = s
+            .delete_item(at.as_str(), &how, actor)
+            .map_err(ToolError::from)?;
+        deleted(out, json, at, &r)
     })
 }
 

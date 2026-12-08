@@ -15,7 +15,7 @@ pub(super) fn text(s: &Session, path: &str) -> String {
     s.read_note(&vp(path)).unwrap().text
 }
 
-fn exists(fs: &MemoryFs, path: &str) -> bool {
+pub(super) fn exists(fs: &MemoryFs, path: &str) -> bool {
     fs.read(&vp(path)).unwrap().is_some()
 }
 
