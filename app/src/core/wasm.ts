@@ -115,7 +115,7 @@ export interface WebVaultLike {
   readFile(path: string): unknown;
   listAttachments(note: string | null): unknown;
   fileInfo(path: string): unknown;
-  suggest(text: string, kinds: unknown): unknown;
+  suggest(text: string, kinds: unknown, from: string | null): unknown;
   search(request: unknown): unknown;
   searchIndexStatus(locale: string | null): unknown;
   readPdfsAgain(): unknown;
@@ -519,7 +519,12 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),
     listAttachments: (vault, note) => call(() => read(get(vault), (v) => v.listAttachments(note ?? null))),
     fileInfo: (vault, path) => call(() => read(get(vault), (v) => v.fileInfo(path))),
-    suggest: (scope, text, kinds) => call(() => all(scope, (v) => v.suggest(text, kinds))),
+    suggest: (scope, text, kinds, from) =>
+      call(() => {
+        // `from` names a note of one vault, as on the desktop (core_suggest).
+        if ((from ?? null) !== null && scope.kind !== "vault") throw new CoreError("invalid", "`from` names a note of one vault");
+        return all(scope, (v) => v.suggest(text, kinds, from ?? null));
+      }),
     // Each vault's ranked hits, merged by score and cut to the limit by the core (merge::search_results).
     search: (scope, request) =>
       call(async () => (await wasm()).merge.searchResults(await each<unknown>(scope, (v) => v.search(request)), request.limit ?? null) as never),

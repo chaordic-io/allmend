@@ -571,11 +571,22 @@ them)
   time; a floating time keeps its time as written. Merge, sync and history compare values as
   written, so `T13:00` and `T12:00Z` differ (two `@done` values, R-3.4.5, compare as instants). An instant whose local date in the zone would fall
   outside the four-digit years is shown as written.
-- **R-3.1.61** `set_description(task, lines)` removes the task's description lines and writes
-  `lines` directly under the task line, at the indentation of its first old description line, else
-  the task's indentation plus two spaces; `[]` removes the description. A line that is empty, holds
-  a line break, or would not read back as a description line (a list item, which would be a
-  subtask) is `invalid`, and nothing is written.
+- **R-3.1.61** A task's **prose** is its description lines (R-3.1.20) outside the blocks the core
+  reads as data: its `Comments:` and `Log:` lists (R-3.1.89), its `Context:` list (R-3.1.72), its
+  Outcome line (R-3.1.71) and, on a run's task, its `Inputs:` lines
+  (R-3.1.78) (assumed 2026-12-08, not confirmed), each block as its
+  own rule finds it (a marker inside a code block is prose). The task detail's `description` is the
+  prose (docs/decisions/2026-12-08-the-task-details-description-box-holds-only-the-prose.md).
+  `set_description(task, lines)` replaces the prose with `lines` and keeps every block byte for
+  byte: prose lines it starts and ends with that `lines` starts and ends with too stay as written;
+  the old lines between are removed and the rest of `lines` is written where the first of them was,
+  at its indentation; prose that was split around a block is rewritten where its first line was.
+  Without old prose, `lines` go directly under the task line (above the blocks), at the
+  indentation of its first description line, else the task's indentation plus two spaces. `[]`
+  removes the prose and keeps the blocks. A line that is empty, holds a line break, or would not
+  read back as prose (a list item, which would be a subtask, or a line that starts or changes a
+  block), or a write that would change a block or another task's description, is `invalid`, and
+  nothing is written.
 
 - **R-3.1.65** Statuses (docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md):
   the checkbox keeps the ends, `[ ]` to do, `[x]` done, `[-]` cancelled; only the in-between states
@@ -1197,7 +1208,19 @@ does no IO; queries are evaluated over it.
   R-3.2.29) covers each note's title and body (frontmatter excluded) and each
   task's title and description. Text is split into words (runs of letters and digits), compared in
   NFC lower case; a document matches when every word of the search starts one of its words.
-  Results are in path order, a note before its tasks, and can be limited to notes or tasks.
+  The index's search gives its results in path order, a note before its tasks, limited to notes
+  or tasks when asked (the web build's ranked search uses this order, R-3.2.29). The `suggest`
+  request (R-3.10.5) ranks its notes by title (product owner, 2026-12-08;
+  docs/decisions/2026-12-08-link-suggestions-put-title-matches-first-and-leave-out-the-n.md):
+  first the notes whose title starts with the typed words (its first words are the typed ones
+  and the last typed word starts the next), then those whose title has every typed word, then
+  those that match only in the body; within the first two groups a title of fewer words comes
+  first, then a shorter one in characters ("closer" read as fewer words beyond the typed ones;
+  (assumed 2026-12-08, not confirmed)), and path order breaks every remaining tie, so the order is
+  deterministic. The note a link is being written in (`from`, the note editor's own
+  note) is left out of the notes; its headings and tasks are still offered. Headings follow in
+  path and line order, tasks in path order. Over several vaults each vault's hits follow the
+  previous vault's.
 - **R-3.2.25** A query returns exactly the tasks it matches. They are ordered by group, then by the
   `sort:` keys in turn, then by path and position in the note. Every key sorts ascending with
   missing values last (`p` puts 1 first); `title` and `project` (the project's title) compare
@@ -3155,8 +3178,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   N days, weeks, months or years, monthly or every few months (every how many months, and on a
   day of the month, on the last day, or on the first to fourth or last of a weekday), yearly on a date, optionally counted from
   completion; written as the canonical `@every` value, with the rule in words below) and reminders
-  (a date and time each, `@remind`) through `update_task`, and the description (saved when the field
-  is left, trailing empty lines dropped; `set_description`). It shows where the task is written (a
+  (a date and time each, `@remind`) through `update_task`, and the description (the prose alone: the
+  comments, the context list, the Outcome and a run's inputs have their own sections and stay as
+  written; saved when the field is left, trailing empty lines dropped; `set_description`, R-3.1.61). It shows where the task is written (a
   link to that line), subtasks (completable), "Blocked by" and "Blocks" (R-3.6.69), backlinks and history, and offers "Open note" and
   "Promote to note", which opens the new note. Undo is the Changes feed's. On phones it covers the
   screen (docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md).
@@ -3204,7 +3228,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   takes in another program's version, R-3.10.1); overlapping edits keep both in a conflict
   callout (R-3.4.13).
 - **R-3.6.21** Typing `[[` in the editor offers notes and headings from the core's search, and `[[@`
-  offers tasks, those without an id too (one is given when chosen, `EnsureId`); a choice completes
+  offers tasks, those without an id too (one is given when chosen, `EnsureId`). The notes come
+  title matches first, and the note being edited is not among them, while its headings
+  (`[[#…`) and tasks are (R-3.2.24, product owner, 2026-12-08); a choice completes
   the link through `link_target`, so it resolves to the note chosen even when another note has the
   same title (R-3.10.38).
 - **R-3.6.22** Beside the note, a panel lists what links to it (open tasks before done ones), and the
@@ -5725,7 +5751,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   open-task count counts that query's open tasks that are no task's subtask (R-3.6.60,
   docs/decisions/2026-12-04-a-project-s-open-task-count-counts-top-level-tasks-only.md). `[[` search offers notes (by title and text), headings
   (`Note#Heading`) and only tasks with an `@id` (`@t-…`), since only those can be linked (the
-  `suggest` request, R-3.2.24). The `search` request is ranked search (R-3.2.29); over several open
+  `suggest` request, R-3.2.24; its `from`, a note of a one-vault scope, is left out of the notes,
+  and `from` with every vault in scope is refused as `invalid`). The `search` request is ranked search (R-3.2.29); over several open
   vaults the hits merge by score, best first, equal scores in vault order, cut to the limit, totals
   added (`session::merge::search_results`, the same on desktop and web). A backlink names the linking note, its line, that line's
   text and the task it is in. A task row's title marks are its links and tags as byte spans of the

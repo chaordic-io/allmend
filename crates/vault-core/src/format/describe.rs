@@ -20,7 +20,7 @@ pub(crate) fn indent_width(raw: &str) -> usize {
 }
 
 /// A line's indentation, as written.
-pub(super) fn leading(raw: &str) -> &str {
+pub(crate) fn leading(raw: &str) -> &str {
     &raw[..raw.len() - raw.trim_start_matches([' ', '\t']).len()]
 }
 

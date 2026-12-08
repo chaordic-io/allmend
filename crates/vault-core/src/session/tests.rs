@@ -583,13 +583,13 @@ fn notes_backlinks_and_search() {
     );
     let all = [SearchKind::Notes, SearchKind::Headings, SearchKind::Tasks];
     let hits: Vec<_> = s
-        .suggest("web", &all)
+        .suggest("web", &all, None)
         .into_iter()
         .map(|h| (h.kind, h.insert))
         .collect();
     assert!(hits.contains(&(SearchKind::Notes, "Website".into())));
     let heads: Vec<_> = s
-        .suggest("ide", &[SearchKind::Headings])
+        .suggest("ide", &[SearchKind::Headings], None)
         .into_iter()
         .map(|h| h.insert)
         .collect();
@@ -598,7 +598,7 @@ fn notes_backlinks_and_search() {
     // (R-3.6.21 as changed by decision 2026-11-30-linking-is-made-friendlier-chips-a-preview-card-one-picker-a,
     // §Q10; it used to be left out).
     let tasks: Vec<_> = s
-        .suggest("ask", &[SearchKind::Tasks])
+        .suggest("ask", &[SearchKind::Tasks], None)
         .into_iter()
         .map(|h| (h.insert, h.task.map(|t| (t.path, t.id))))
         .collect();
@@ -607,7 +607,7 @@ fn notes_backlinks_and_search() {
         [(String::new(), Some((vp("projects/Web/index.md"), None)))]
     );
     let tasks: Vec<_> = s
-        .suggest("cms", &[SearchKind::Tasks])
+        .suggest("cms", &[SearchKind::Tasks], None)
         .into_iter()
         .map(|h| h.insert)
         .collect();
@@ -649,9 +649,9 @@ fn links_resolve_by_path_file_name_and_title_whatever_the_search_finds() {
         target: target.into(),
     };
     let from = vp("notes/n.md");
-    assert_eq!(s.suggest("plan", &[SearchKind::Notes]), Vec::new());
+    assert_eq!(s.suggest("plan", &[SearchKind::Notes], None), Vec::new());
     assert_eq!(
-        s.suggest("areas web index", &[SearchKind::Notes]),
+        s.suggest("areas web index", &[SearchKind::Notes], None),
         Vec::new()
     );
     let note = |p: &str| Some(LinkTarget::Note(vp(p)));

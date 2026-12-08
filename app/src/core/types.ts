@@ -734,7 +734,8 @@ export interface ContextPack {
 /** session::api `TaskDetail` (06 "Task detail panel"). */
 export interface TaskDetail {
   readonly task: TaskRow;
-  /** The description lines (CONFIRMED `DescriptionLine.text`), shown as text. */
+  /** The prose (CONFIRMED `DescriptionLine.text`): the description lines outside the `Comments:`,
+   * `Log:` and `Context:` lists, the Outcome and a run's `Inputs:` (SPEC R-3.1.61), shown as text. */
   readonly description: readonly string[];
   readonly subtasks: readonly TaskRow[];
   readonly backlinks: readonly Backlink[];
@@ -1220,7 +1221,7 @@ export type Op =
   | { readonly kind: "set_repeat"; readonly task: TaskRef; readonly repeat: RuleRepeat | null; readonly from_completion: boolean }
   /** Changes tokens in place (`@start`, `@remind`, `@assign`, a due with a time); others stay. */
   | { readonly kind: "update_task"; readonly task: TaskRef; readonly changes: readonly FieldChange[] }
-  /** Replaces the task's description lines (none removes them). */
+  /** Replaces the task's prose (none removes it), keeping its lists, Outcome and inputs (SPEC R-3.1.61). */
   | { readonly kind: "set_description"; readonly task: TaskRef; readonly lines: readonly string[] }
   /**
    * R-3.10.34, R-3.1.72: edits the task's `Context:` list: every bullet stays as written but those

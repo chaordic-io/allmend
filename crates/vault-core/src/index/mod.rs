@@ -17,6 +17,7 @@ pub(crate) mod order;
 mod project;
 mod record;
 mod stats;
+mod suggest;
 pub(crate) mod tree;
 mod view;
 

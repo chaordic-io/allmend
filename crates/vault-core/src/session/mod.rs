@@ -856,7 +856,13 @@ impl Session {
         })?;
         Ok(TaskDetail {
             task: self.row(&t),
-            description: task.description.iter().map(|d| d.text.clone()).collect(),
+            // The prose alone: the lists, the Outcome and a run's inputs have their own sections
+            // (R-3.1.61, R-3.6.17).
+            description: note
+                .description_prose(at.index)
+                .iter()
+                .map(|d| d.text.clone())
+                .collect(),
             subtasks,
             backlinks,
             history,
@@ -1009,14 +1015,20 @@ impl Session {
     /// notes by title and text, headings, and tasks with or without an `@id` (R-3.6.21). A
     /// hit's `insert` always resolves back to what it names (R-3.10.38): a note or heading no
     /// `[[…]]` can name is left out; a task without an `@id` has an empty `insert` and its
-    /// address in `task`, to give it one with `Op::EnsureId` when it is chosen.
-    /// Ranked search is [`Session::search`] (R-3.2.29).
+    /// address in `task`, to give it one with `Op::EnsureId` when it is chosen. Notes are
+    /// ranked by title, and `from`, the note a link is being written in, is not among them;
+    /// its headings and tasks are (R-3.2.24). Ranked search is [`Session::search`] (R-3.2.29).
     #[must_use]
-    pub fn suggest(&self, text: &str, kinds: &[SearchKind]) -> Vec<SearchHit> {
+    pub fn suggest(
+        &self,
+        text: &str,
+        kinds: &[SearchKind],
+        from: Option<&VaultPath>,
+    ) -> Vec<SearchHit> {
         use crate::index::SearchKind as Ix;
         let mut out = Vec::new();
         if kinds.contains(&SearchKind::Notes) {
-            for h in self.index.search(text, Ix::Notes) {
+            for h in self.index.suggest_notes(text, from) {
                 // What resolves back to this note, not to another of the same title (R-3.6.21).
                 let Some(insert) = self.link_target(&h.path) else {
                     continue;

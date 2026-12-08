@@ -474,13 +474,31 @@ pub fn read_inputs(task: &Task) -> Vec<(String, String)> {
     if !lines.any(|l| l.text.trim() == INPUTS_MARKER) {
         return Vec::new();
     }
-    lines
-        .map_while(|l| {
-            let item = l.text.trim_start().strip_prefix("- ")?;
-            let (name, value) = item.split_once(':')?;
-            Some((name.trim().to_owned(), value.trim().to_owned()))
-        })
-        .collect()
+    lines.map_while(|l| input_item(&l.text)).collect()
+}
+
+/// A description line's text as an input, `- <name>: <value>`, else `None` (R-3.1.78).
+fn input_item(text: &str) -> Option<(String, String)> {
+    let item = text.trim_start().strip_prefix("- ")?;
+    let (name, value) = item.split_once(':')?;
+    Some((name.trim().to_owned(), value.trim().to_owned()))
+}
+
+/// The lines of a run's task's `Inputs:` block (R-3.1.78): its first `Inputs:` description line
+/// and the inputs [`read_inputs`] reads below it, as the first and last line, 1-based; `None` for
+/// a task without `@procedure` or without the line.
+#[must_use]
+pub fn inputs_lines_of(task: &Task) -> Option<(u32, u32)> {
+    task.token(RUN_KEY)?;
+    let at = task
+        .description
+        .iter()
+        .position(|l| l.text.trim() == INPUTS_MARKER)?;
+    let below = task.description[at + 1..]
+        .iter()
+        .take_while(|l| input_item(&l.text).is_some())
+        .count();
+    Some((task.description[at].line, task.description[at + below].line))
 }
 
 /// The run `index` is in: the nearest of the task and its ancestors with `@procedure`

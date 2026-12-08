@@ -584,6 +584,33 @@ fn r_3_10_28_the_assigned_to_choice_and_the_task_tree_come_across() -> TestResul
 }
 
 #[test]
+fn r_3_2_24_suggestions_leave_out_the_note_a_link_is_written_in() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let all = json!({ "kind": "all" });
+    // R-3.2.24: the note a link is written in is not among its own suggestions; `from` names a
+    // note of one vault, so with every vault in scope it is refused.
+    let vault = json!({ "kind": "vault", "vault": id });
+    let hits = f.invoke(
+        "core_suggest",
+        json!({ "scope": vault, "text": "Landing", "kinds": ["notes"], "from": "Landing page.md" }),
+    )?;
+    assert!(
+        hits.as_array()
+            .is_some_and(|h| h.iter().all(|x| x["path"] != "Landing page.md")),
+        "{hits}"
+    );
+    assert_eq!(
+        f.error_code(
+            "core_suggest",
+            json!({ "scope": all, "text": "Landing", "kinds": ["notes"], "from": "Landing page.md" }),
+        ),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
+
+#[test]
 fn reads_go_to_the_session() -> TestResult {
     let f = Fixture::new()?;
     let id = f.open()?;

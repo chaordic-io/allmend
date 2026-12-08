@@ -1050,8 +1050,9 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     const lineStart = context.state.doc.lineAt(context.pos).from;
                     const found = linkContext(context.state.sliceDoc(lineStart, context.pos));
                     if (found === null) return null;
-                    // Links resolve in this note's vault only (R-3.2.22), so only its notes are offered.
-                    const hits = await core.suggest({ kind: "vault", vault: vault.id }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"]);
+                    // Links resolve in this note's vault only (R-3.2.22), so only its notes are offered;
+                    // the core leaves this note out of them, not its headings or tasks (R-3.2.24).
+                    const hits = await core.suggest({ kind: "vault", vault: vault.id }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"], path);
                     return {
                       from: lineStart + found.offset,
                       filter: false,

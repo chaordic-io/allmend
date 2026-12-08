@@ -101,3 +101,15 @@ CI sets `ALLMEND_SCALE_BUDGETS=report` (results still asserted, over-budget time
 with `--show-output`); `make check` here enforces them; the naming test refuses bare time asserts.
 SPEC section 6; decision 2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc.
 Verified 15:04.
+
+## 2026-12-08: description box holds the prose; `[[` ranks titles first
+
+- Owner: "recommendations". The task details' description box shows and edits only the prose;
+  `set_description` keeps the Comments/Log/Context lists, the Outcome and a run's Inputs byte for
+  byte (format/prose.rs; R-3.1.61; decision …-description-box-holds-only-the-prose). Fixes a refused
+  edit and comments deleted by clearing the box.
+- `[[` suggestions: titles starting with the typed words first, then titles containing them, then
+  body matches; the note being edited is left out (index/suggest.rs; R-3.2.24, assumed order;
+  decision link-suggestions-put-title-matches-first-…).
+- Load flakes: the PDF one-shot status test gives its file a future time; the lease two-breakers
+  test uses a 2 s lease. Review loop: CRLF prose edits keep their endings, plus two test gaps.

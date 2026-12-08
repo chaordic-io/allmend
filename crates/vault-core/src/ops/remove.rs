@@ -4,7 +4,9 @@
 
 use super::set::{NoteSet, TaskRef};
 use super::{Changes, OpError, OpOutcome};
-use crate::format::{Edit, ParsedNote};
+use crate::format::procedure::read_inputs;
+use crate::format::{Edit, ParsedNote, dominant_ending, leading};
+use crate::model::{DescriptionLine, Span};
 
 /// Removes a task with its subtree (subtasks and description lines) (R-3.1.60). Nothing else
 /// in the note changes; links to its `@id` are left as written.
@@ -22,14 +24,21 @@ pub fn delete_task(set: &NoteSet<'_>, task: &TaskRef) -> Result<OpOutcome, OpErr
     })
 }
 
-/// Replaces a task's description with `lines` (R-3.1.61): the old description lines are
-/// removed and the new ones written directly under the task line, at the indentation of the
-/// first old description line, else the task's own indentation plus two spaces; `[]` removes
-/// the description. The task line and its subtasks are unchanged.
+/// Replaces a task's prose with `lines` (R-3.1.61;
+/// docs/decisions/2026-12-08-the-task-details-description-box-holds-only-the-prose.md): the
+/// description lines outside its `Comments:`, `Log:` and `Context:` lists, its Outcome and a
+/// run's `Inputs:` ([`ParsedNote::description_prose`]). Those blocks are kept byte for byte.
+/// Lines the old prose starts or ends with that `lines` starts or ends with too stay as written;
+/// the lines between are removed and the rest of `lines` written where the first of them was,
+/// at its indentation (else that of the first prose line, else the first description line's,
+/// else the task's indentation plus two spaces). Without old prose the lines go directly under
+/// the task line, above the blocks. `[]` removes the prose. The task line, its subtasks and the
+/// rest of the note are unchanged.
 ///
 /// # Errors
-/// [`OpError::InvalidDescription`] when the lines would not read back as the description
-/// (a line that is a list item, a heading, blank, or holds a line break); a missing task.
+/// [`OpError::InvalidDescription`] when the lines would not read back as the prose with every
+/// block and every other task's description unchanged (a line that is a list item, a heading,
+/// blank, holds a line break, or starts a block); a missing task.
 pub fn set_description(
     set: &NoteSet<'_>,
     task: &TaskRef,
@@ -44,52 +53,138 @@ pub fn set_description(
     {
         return Err(invalid());
     }
+    let old = note.description_prose(task.index);
+    // The lines both start with, then those both end with after them: kept as written.
+    let same = |d: &&DescriptionLine, l: &String| d.text == *l;
+    let head = old
+        .iter()
+        .zip(lines)
+        .take_while(|(d, l)| same(d, l))
+        .count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(lines[head..].iter().rev())
+        .take_while(|(d, l)| same(d, l))
+        .count();
+    let removed = &old[head..old.len() - tail];
+    let added = &lines[head..lines.len() - tail];
     let line = &src[t.location.line_span.range()];
-    let task_indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
-    let indent = t.description.first().map_or_else(
-        || format!("{task_indent}  "),
-        |d| {
-            let text = &src[d.span.range()];
-            text[..text.len() - text.trim_start_matches([' ', '\t']).len()].to_owned()
-        },
-    );
+    let indent = removed
+        .first()
+        .or_else(|| old.first())
+        .copied()
+        .or_else(|| t.description.first())
+        .map_or_else(
+            || format!("{}  ", leading(line)),
+            |d| leading(&src[d.span.range()]).to_owned(),
+        );
+    let written: Vec<String> = added
+        .iter()
+        .map(|l| format!("{indent}{}", l.trim()))
+        .collect();
+    let whole = |n: u32| {
+        note.line(n).ok_or_else(|| OpError::NoSuchTask {
+            path: task.path.clone(),
+            index: task.index,
+        })
+    };
     let mut changes = Changes::default();
-    changes.delete_description(&task.path, note, t);
-    if !lines.is_empty() {
-        let task_line = note
-            .line(t.location.line)
-            .ok_or_else(|| OpError::NoSuchTask {
-                path: task.path.clone(),
-                index: task.index,
-            })?;
-        let mut text = String::new();
-        if task_line.end == task_line.content_end {
-            // The task is the note's last line, without a terminator.
-            text.push('\n');
+    if let Some((first, rest)) = removed.split_first() {
+        // The new lines take the place of the first removed one; the others go. That line keeps
+        // its terminator, and the lines added after it take the note's ending (R-3.1.4).
+        let at = whole(first.line)?;
+        let edit = if written.is_empty() {
+            Edit::delete(Span::new(at.start, at.end))
+        } else {
+            let text = written.join(dominant_ending(src));
+            Edit::replace(Span::new(at.start, at.content_end), text)
+        };
+        changes.edit(&task.path, edit);
+        for d in rest {
+            let at = whole(d.line)?;
+            changes.edit(&task.path, Edit::delete(Span::new(at.start, at.end)));
         }
-        for l in lines {
-            text.push_str(&indent);
-            text.push_str(l.trim());
-            text.push('\n');
+    } else if !written.is_empty() {
+        // An insertion: the session gives its terminators the note's ending (R-3.1.4).
+        let mut text = written.join("\n") + "\n";
+        // Nothing removed: after the last kept line of the start, else before the first kept
+        // line of the end, else directly under the task line.
+        let (at, before) = match (head.checked_sub(1).map(|i| old[i]), old.first()) {
+            (Some(d), _) => (whole(d.line)?, false),
+            (None, Some(d)) => (whole(d.line)?, true),
+            (None, None) => (whole(t.location.line)?, false),
+        };
+        if before {
+            changes.edit(&task.path, Edit::insert(at.start, text));
+        } else {
+            if at.end == at.content_end {
+                // The note's last line, without a terminator.
+                text.insert(0, '\n');
+            }
+            changes.edit(&task.path, Edit::insert(at.end, text));
         }
-        changes.edit(&task.path, Edit::insert(task_line.end, text));
     }
     let outcome = OpOutcome {
         changes: changes.into_vec(),
         task_id: t.id(),
         ..OpOutcome::default()
     };
-    // The lines must read back as exactly this description (a `- x` would be a subtask).
     if let [super::FileChange::Edit { edits, .. }] = outcome.changes.as_slice() {
-        let after = crate::format::apply_edits(src, edits)?;
-        let parsed = ParsedNote::parse(task.path.clone(), after);
-        let back: Vec<&str> = parsed.tasks.get(task.index).map_or_else(Vec::new, |t| {
-            t.description.iter().map(|d| d.text.trim()).collect()
-        });
-        let want: Vec<&str> = lines.iter().map(|l| l.trim()).collect();
-        if back != want {
+        let after = ParsedNote::parse(task.path.clone(), crate::format::apply_edits(src, edits)?);
+        if !reads_back(note, &after, task.index, lines) {
             return Err(invalid());
         }
     }
     Ok(outcome)
 }
+
+/// Whether `after` (the note with the new prose) reads back as `lines` for task `index`, with
+/// its blocks, their values and every other task's description as in `before`.
+fn reads_back(before: &ParsedNote, after: &ParsedNote, index: usize, lines: &[String]) -> bool {
+    if before.tasks.len() != after.tasks.len() {
+        return false;
+    }
+    let prose: Vec<&str> = after
+        .description_prose(index)
+        .iter()
+        .map(|d| d.text.trim())
+        .collect();
+    let want: Vec<&str> = lines.iter().map(|l| l.trim()).collect();
+    let raw = |n: &ParsedNote| -> Vec<String> {
+        n.description_structured(index)
+            .iter()
+            .map(|d| n.source()[d.span.range()].to_owned())
+            .collect()
+    };
+    let said = |n: &ParsedNote| {
+        let comments: Vec<_> = n
+            .comments(index)
+            .into_iter()
+            .map(|c| (c.at, c.author, c.text))
+            .collect();
+        (
+            comments,
+            n.context(index).map(|c| c.entries()),
+            n.outcome(index).map(|o| o.text),
+            read_inputs(&n.tasks[index]),
+        )
+    };
+    let others = |n: &ParsedNote| -> Vec<Vec<String>> {
+        n.tasks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .map(|(_, t)| t.description.iter().map(|d| d.text.clone()).collect())
+            .collect()
+    };
+    prose == want
+        && raw(before) == raw(after)
+        && said(before) == said(after)
+        && others(before) == others(after)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // tests: a panic is the failure report
+#[path = "remove_tests.rs"]
+mod tests;

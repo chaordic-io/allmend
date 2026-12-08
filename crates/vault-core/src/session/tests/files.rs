@@ -739,6 +739,58 @@ fn r_3_1_61_set_description_replaces_the_lines() {
     }
 }
 
+/// A task with prose, a context list, comments and an Outcome, as the app and agents write them.
+const WITH_BLOCKS: &str = "# N\n\n- [ ] Plan @id(t-plan1)\n  Compare three options.\n  Context:\n    - [[Budget]] the numbers\n  Comments:\n    - 2026-12-06 14:02 agent:claude: Looked at three vendors.\n  Outcome: Sanity\n";
+
+#[test]
+fn r_3_1_61_editing_the_detail_s_description_keeps_the_lists() {
+    // Regression (owner 2026-12-08; docs/decisions/2026-12-08-the-task-details-description-box-
+    // holds-only-the-prose.md): the detail gave every description line, the box sent them back
+    // with a word changed, and the comment bullets failed the read-back (`invalid`).
+    let (mut s, _) = session(&[("n.md", WITH_BLOCKS)]);
+    let detail = s.get_task(&at("n.md", 3)).unwrap();
+    assert_eq!(detail.description, ["Compare three options."]);
+    assert_eq!(detail.outcome.as_deref(), Some("Sanity"));
+    assert_eq!(detail.comments.len(), 1);
+    let lines: Vec<String> = detail
+        .description
+        .iter()
+        .map(|l| l.replace("three", "four"))
+        .collect();
+    apply(
+        &mut s,
+        Op::SetDescription {
+            task: at("n.md", 3),
+            lines,
+        },
+    );
+    assert_eq!(
+        text(&s, "n.md"),
+        WITH_BLOCKS.replace("three options", "four options")
+    );
+}
+
+#[test]
+fn r_3_1_61_clearing_the_detail_s_description_keeps_the_lists() {
+    // Regression: clearing the box deleted the comments, the context list and the Outcome.
+    let (mut s, _) = session(&[("n.md", WITH_BLOCKS)]);
+    apply(
+        &mut s,
+        Op::SetDescription {
+            task: at("n.md", 3),
+            lines: vec![],
+        },
+    );
+    assert_eq!(
+        text(&s, "n.md"),
+        WITH_BLOCKS.replace("  Compare three options.\n", "")
+    );
+    let detail = s.get_task(&at("n.md", 3)).unwrap();
+    assert_eq!(detail.description, Vec::<String>::new());
+    assert_eq!(detail.comments.len(), 1);
+    assert_eq!(detail.outcome.as_deref(), Some("Sanity"));
+}
+
 #[test]
 fn field_change_json_round_trips_every_variant() {
     // Regression: `Title` was a newtype variant of an internally tagged enum, which serde

@@ -234,6 +234,11 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining([`noteHealth ${JSON.stringify(untouched)}`, `stats ${JSON.stringify(tasks)}`, `stats ${JSON.stringify(actors)}`]));
     expect(await core.resolveLink(v, "a.md" as NotePath, { kind: "note", syntax: "wiki", target: "b" })).toEqual({ note: "a.md>b" });
     expect(await core.suggest(all, "x", ["notes"])).toEqual([{ label: "x" }]);
+    // R-3.2.24: the note a link is written in reaches its vault's module, which leaves it out of
+    // the notes; with every vault in scope it names no one note, and is refused as on the desktop.
+    expect(await core.suggest(scope, "x", ["notes"], "a.md" as NotePath)).toEqual([{ label: "x" }]);
+    expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining(["suggest null", "suggest a.md"]));
+    await expect(core.suggest(all, "x", ["notes"], "a.md" as NotePath)).rejects.toMatchObject({ code: "invalid" });
     // R-3.2.29: each vault's ranked answer goes to the core's merge with the request's limit.
     expect(await core.search(all, { text: "x", limit: 3 })).toEqual({ merged: [{ hits: [], total: 0, words: [], filter: null }], limit: 3 });
     expect(await core.readFile(v, "attachments/a.png" as NotePath)).toEqual(new TextEncoder().encode("attachments/a.png"));

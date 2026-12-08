@@ -55,6 +55,7 @@ import type {
   RankedHit,
   RuleRepeat,
   SearchHit,
+  SearchKind,
   SearchIndexStatus,
   SearchRequest,
   SearchResult,
@@ -315,6 +316,8 @@ export interface FakeCore extends CoreApi {
   readonly previews: { text: string; ignored: readonly Span[]; locale: string; vault?: VaultId; dateOrder?: DateOrder | null }[];
   /** Every ranked search, in order (R-3.6.54, R-3.6.55). */
   readonly searched: { scope: VaultScope; request: SearchRequest }[];
+  /** Every suggestion search, in order, with the note it was asked from (R-3.2.24). */
+  readonly suggested: { scope: VaultScope; text: string; kinds: readonly SearchKind[]; from: NotePath | null }[];
   /** Every readPdfsAgain call, in order (R-3.2.48). */
   readonly pdfCalls: { vault: VaultId; again: true }[];
   /** Every queryTasks call's query and status choice, in order. */
@@ -696,6 +699,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     previews: [],
     queried: [],
     searched: [],
+    suggested: [],
     pdfCalls: [],
     attached: [],
     added: [],
@@ -1023,13 +1027,19 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         return { path, size: bytes.length, linkedFrom };
       }),
     // As the core searches (index/view.rs): every word of the query is a prefix of a word of the
-    // hit's title or of its note's text, in the scope's vaults, in path order.
-    suggest: (scope, text, kinds) =>
+    // hit's title or of its note's text, in the scope's vaults, in path order; `from` is not among
+    // the notes, its headings and tasks are (R-3.2.24), and is refused outside one vault's scope. The core's title ranking is not copied:
+    // the tests that need an order give the hits in it.
+    suggest: (scope, text, kinds, from) =>
       answer("suggest", () => {
+        // As both cores: `from` names a note of the one vault in `scope`.
+        if ((from ?? null) !== null && scope.kind !== "vault") throw new CoreError("invalid", "`from` names a note of one vault");
+        core.suggested.push({ scope, text, kinds, from: from ?? null });
         const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w !== "");
         const wanted = words(text);
         return data.search
           .filter((hit) => kinds.includes(hit.kind) && (scope.kind === "all" || hit.vault === scope.vault))
+          .filter((hit) => !(hit.kind === "notes" && hit.path === from))
           .filter((hit) => {
             const have = [...words(hit.label), ...words(data.notes[hit.path]?.text ?? "")];
             return wanted.every((w) => have.some((h) => h.startsWith(w)));

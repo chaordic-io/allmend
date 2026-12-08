@@ -60,7 +60,8 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     noteHealth: (request) => record(`noteHealth ${JSON.stringify(request)}`, { kind: (request as { kind: string }).kind, items: [], next: null }),
     stats: (request) => record(`stats ${JSON.stringify(request)}`, { kind: (request as { kind: string }).kind }),
     resolveLink: (from, link) => record("resolveLink", { note: `${from}>${(link as { target: string }).target}` }),
-    suggest: () => record("suggest", [{ label: "x" }]),
+    // `from` goes into the call's name, so a test sees the module got it (R-3.2.24).
+    suggest: (_text, _kinds, from) => record(`suggest ${String(from)}`, [{ label: "x" }]),
     search: () => record("search", { hits: [], total: 0, words: [], filter: null }),
     searchIndexStatus: (locale) => record(`searchIndexStatus ${String(locale)}`, { vault: "v", pdfs: { total: 0 } }),
     readPdfsAgain: () => record("readPdfsAgain", 2),

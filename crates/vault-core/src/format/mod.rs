@@ -19,13 +19,14 @@ mod line_endings;
 mod lines;
 mod outcome;
 pub mod procedure;
+mod prose;
 mod stats_block;
 mod table_edit;
 mod task_line;
 pub mod template;
 #[cfg(test)]
 pub(crate) mod test_notes;
-pub(crate) use describe::indent_width;
+pub(crate) use describe::{indent_width, leading};
 pub(crate) use frontmatter::reads_back_plain;
 pub(crate) use task_line::{token_starts_if_escaped, token_value_end};
 

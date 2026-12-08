@@ -230,7 +230,10 @@ Unknown `@key(value)` tokens are preserved and indexed as custom fields, so they
 ```
 
 - Indented checkbox items are subtasks. Indented plain lines and paragraphs are the
-  task's description.
+  task's description. Its **prose** is the description outside the blocks below (the Outcome,
+  the `Context:` and `Comments:` lists, an older `Log:` list, a run's `Inputs:`): what the task
+  details' description box shows and edits; replacing it keeps those blocks as written (SPEC
+  R-3.1.61).
 - **Outcome:** a description line that starts with `Outcome:` is the task's answer, written
   when a task others wait on is completed (the decision handoff, SPEC R-3.1.71):
 

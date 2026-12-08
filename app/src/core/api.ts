@@ -229,8 +229,12 @@ export interface CoreApi {
   offeredProcedures(vault: VaultId, project: string | null): Promise<readonly ProcedureSummary[]>;
   /** What "Insert template" puts at the cursor of the note `into` (R-3.10.39). */
   templateText(vault: VaultId, template: NotePath, into: NotePath | null): Promise<TemplateText>;
-  /** Titles, headings and tasks matching what's typed, for `[[` autocomplete and the capture pickers (R-3.2.24). */
-  suggest(scope: VaultScope, text: string, kinds: readonly SearchKind[]): Promise<readonly SearchHit[]>;
+  /**
+   * Titles, headings and tasks matching what's typed, for `[[` autocomplete and the capture pickers
+   * (R-3.2.24): notes whose title matches first. `from`, the note a link is being written in (a
+   * note of the one vault in `scope`), is left out of the notes; its headings and tasks are not.
+   */
+  suggest(scope: VaultScope, text: string, kinds: readonly SearchKind[], from?: NotePath | null): Promise<readonly SearchHit[]>;
   /**
    * Ranked full-text search (R-3.2.29): quick open (R-3.6.54) and the search page (R-3.6.55). Over
    * several vaults the hits are merged by score and cut to the limit.

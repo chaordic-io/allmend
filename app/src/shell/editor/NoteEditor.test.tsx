@@ -838,6 +838,20 @@ describe("R-3.6.21: [[ autocomplete", () => {
     });
   });
 
+  it("R-3.2.24: asks from this note, so the note is not offered as a link to itself, its headings and tasks are", async () => {
+    // docs/decisions/2026-12-08-link-suggestions-put-title-matches-first-and-leave-out-the-n.md
+    const { editor, core, root } = await openNote();
+    const end = editor.state.doc.length;
+    act(() => {
+      editor.dispatch({ changes: { from: end, insert: "\n[[Website" }, selection: EditorSelection.cursor(end + 10) });
+      startCompletion(editor);
+    });
+    await waitFor(() => {
+      expect([...root.querySelectorAll(".cm-completionLabel")].map((l) => l.textContent)).toEqual(["Website relaunch › Tasks"]);
+    });
+    expect(core.suggested.at(-1)).toEqual({ scope: { kind: "vault", vault: "v-personal" }, text: "Website", kinds: ["notes", "headings"], from: PROJECT_PATH });
+  });
+
   describe("a task without an @id (R-3.6.21, R-3.10.38)", () => {
     const at = { vault: "v-personal" as VaultId, path: "Inbox.md" as NotePath, line: 3, id: null };
     const idless = { kind: "tasks" as const, vault: at.vault, path: at.path, label: "Pick a date", insert: "", task: at };

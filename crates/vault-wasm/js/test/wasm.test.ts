@@ -536,6 +536,19 @@ describe("vault-wasm in Node", () => {
     await storage.write("areas/web/index.md", new TextEncoder().encode("# Overview\n"));
     await client.refresh();
     expect(vault.suggest("areas", ["notes"])).toEqual([]);
+    // R-3.2.24: the note a link is being written in is not among its own suggestions.
+    // A second note that matches stays among them: only `from` is left out.
+    await storage.write("areas/web/overview.md", new TextEncoder().encode("# Overview notes\n"));
+    await client.refresh();
+    const paths = (hits: unknown) => (hits as { path: string }[]).map((h) => h.path);
+    const found = paths(vault.suggest("overview", ["notes"]));
+    expect(found[0]).toBe("areas/web/index.md");
+    expect(found).toContain("areas/web/overview.md");
+    const without = paths(vault.suggest("overview", ["notes"], "areas/web/index.md"));
+    expect(without).toEqual(found.filter((p) => p !== "areas/web/index.md"));
+    expect(without).toContain("areas/web/overview.md");
+    // A `from` that is no vault path is refused.
+    expect(thrown(() => vault.suggest("overview", ["notes"], "../x.md"))).toMatchObject({ code: "invalid" });
     expect(vault.resolveLink("Inbox.md", { kind: "note", syntax: "wiki", target: "areas/web/index" })).toEqual({ note: "areas/web/index.md" });
     expect(vault.resolveLink("Inbox.md", { kind: "note", syntax: "wiki", target: "Nowhere" })).toBeNull();
     // A task link: `{task: [path, index]}`, the tuple app/src/core/types.ts LinkTarget reads.

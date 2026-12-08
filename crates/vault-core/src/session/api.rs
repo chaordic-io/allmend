@@ -469,7 +469,8 @@ pub struct VaultQueryError {
 pub struct TaskDetail {
     /// The task.
     pub task: TaskRow,
-    /// Its description lines.
+    /// Its prose: the description lines outside its `Comments:`, `Log:` and `Context:` lists, its
+    /// Outcome and a run's `Inputs:` (R-3.1.61), which `comments`, `outcome` and the context give.
     pub description: Vec<String>,
     /// Its direct subtasks.
     pub subtasks: Vec<TaskRow>,
@@ -1348,7 +1349,8 @@ pub enum Op {
         /// The task.
         task: TaskAddress,
     },
-    /// Replace a task's description lines (`[]` removes them).
+    /// Replace a task's prose (`[]` removes it), keeping its `Comments:`, `Log:` and `Context:`
+    /// lists, its Outcome and a run's `Inputs:` as written (R-3.1.61).
     SetDescription {
         /// The task.
         task: TaskAddress,

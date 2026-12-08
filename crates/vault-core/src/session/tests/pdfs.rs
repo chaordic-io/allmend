@@ -948,7 +948,19 @@ fn r_3_2_48_the_stamps_are_kept_whole() {
 #[test]
 fn r_3_2_48_a_one_shot_status_hashes_what_it_does_not_know_on_request() {
     let v = Vault::new();
-    v.put("locked.pdf", &fixtures::corpus("encrypted-user.pdf"));
+    // The file's modification time is an hour ahead, so its stamp stays unsettled (a stamp
+    // settles two seconds after the file's last change, R-3.4.22) however long the steps take.
+    // With a time of "now" it settled when the pass took over two seconds on a loaded machine
+    // (seen 2026-12-08 at load 41), and the other session knew the file.
+    let abs = v.dir.path().join("locked.pdf");
+    std::fs::write(&abs, fixtures::corpus("encrypted-user.pdf")).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&abs)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .unwrap();
+    v.s().file_changed(&[vp("locked.pdf")]).unwrap();
     v.scan();
     // Another session on the same folder (a one-shot command), right after the pass: the stamp
     // was not settled when kept, and the index holds no page of an encrypted PDF.

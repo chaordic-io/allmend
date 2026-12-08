@@ -833,10 +833,17 @@ impl WebVault {
     }
 
     /// `suggest`: the suggestion search (R-3.2.24); `kinds` is a list of `notes`, `headings`,
-    /// `tasks`.
-    pub fn suggest(&self, text: &str, kinds: JsValue) -> Result<JsValue, JsValue> {
+    /// `tasks`; `from`, the note a link is being written in, is left out of the notes.
+    #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
+    pub fn suggest(
+        &self,
+        text: &str,
+        kinds: JsValue,
+        from: Option<String>,
+    ) -> Result<JsValue, JsValue> {
         let k: Vec<SearchKind> = from_js(kinds)?;
-        read_session!(self, |s| to_js(&s.suggest(text, &k)))
+        let from = from.as_deref().map(path).transpose()?;
+        read_session!(self, |s| to_js(&s.suggest(text, &k, from.as_ref())))
     }
 
     /// `search`: ranked search (R-3.2.29), a `SearchRequest` to a `SearchResult`. The web build

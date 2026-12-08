@@ -110,7 +110,7 @@ fn r_3_10_38_a_link_target_resolves_back_to_its_note_even_with_a_shared_title() 
     // The title with a `#` would read as a heading: the file name names it.
     assert_eq!(s.link_target(&vp("Weird.md")).as_deref(), Some("Weird"));
     // `[[` suggestions write the same (R-3.6.21).
-    let hits = s.suggest("Plan", &[SearchKind::Notes]);
+    let hits = s.suggest("Plan", &[SearchKind::Notes], None);
     for h in &hits {
         assert_eq!(
             s.link_target(&h.path).as_deref(),
@@ -231,7 +231,7 @@ fn r_3_10_38_ensure_id_gives_a_task_an_id_once_in_history() {
     let (mut s, _) = session(&[("Plan.md", PLAN)]);
     // `[[@` suggests a task without an id too, with where it is (R-3.6.21).
     let hit = s
-        .suggest("Pick a date", &[SearchKind::Tasks])
+        .suggest("Pick a date", &[SearchKind::Tasks], None)
         .into_iter()
         .find(|h| h.label == "Pick a date")
         .unwrap();
@@ -269,7 +269,7 @@ fn r_3_10_38_ensure_id_gives_a_task_an_id_once_in_history() {
     );
     // The suggestion now carries the id.
     let hit = s
-        .suggest("Pick a date", &[SearchKind::Tasks])
+        .suggest("Pick a date", &[SearchKind::Tasks], None)
         .into_iter()
         .find(|h| h.label == "Pick a date")
         .unwrap();
@@ -700,16 +700,55 @@ fn r_3_6_21_a_heading_no_link_can_name_is_not_suggested() {
         "Plan.md",
         "# Plan\n\n## Costs a|b\n\n## Costs x]]y\n\n## Costs ok\n",
     )]);
-    let hits = s.suggest("Costs", &[SearchKind::Headings]);
+    let hits = s.suggest("Costs", &[SearchKind::Headings], None);
     let inserts: Vec<&str> = hits.iter().map(|h| h.insert.as_str()).collect();
     assert_eq!(inserts, ["Plan#Costs ok"]);
+}
+
+#[test]
+fn r_3_2_24_the_note_being_edited_keeps_its_headings_and_tasks_in_its_suggestions() {
+    // docs/decisions/2026-12-08-link-suggestions-put-title-matches-first-and-leave-out-the-n.md:
+    // the note is not a link to itself, but `[[#…` and `[[@` still reach what is in it.
+    let (s, _) = session(&[
+        (
+            "Launch announcement.md",
+            "# Launch announcement\n\nWe launch with a press release.\n\n## Launch press list\n\n- [ ] Launch party invitations @id(t-lpx1)\n",
+        ),
+        ("Launch plan.md", "# Launch plan\n\nSteps.\n"),
+    ]);
+    let from = vp("Launch announcement.md");
+    let all = [SearchKind::Notes, SearchKind::Headings, SearchKind::Tasks];
+    let hits: Vec<(SearchKind, String)> = s
+        .suggest("Launch p", &all, Some(&from))
+        .into_iter()
+        .map(|h| (h.kind, h.insert))
+        .collect();
+    assert_eq!(
+        hits,
+        [
+            (SearchKind::Notes, "Launch plan".to_owned()),
+            (
+                SearchKind::Headings,
+                "Launch announcement#Launch press list".to_owned()
+            ),
+            (SearchKind::Headings, "Launch plan#Launch plan".to_owned()),
+            (SearchKind::Tasks, "@t-lpx1".to_owned()),
+        ]
+    );
+    // Without it (a capture field) the note is offered, after the title that starts so.
+    let notes: Vec<String> = s
+        .suggest("Launch p", &[SearchKind::Notes], None)
+        .into_iter()
+        .map(|h| h.insert)
+        .collect();
+    assert_eq!(notes, ["Launch plan", "Launch announcement"]);
 }
 
 #[test]
 fn r_3_10_38_ensure_id_on_a_task_that_is_gone_is_not_found() {
     let (mut s, _) = session(&[("Plan.md", PLAN)]);
     let hit = s
-        .suggest("Pick a date", &[SearchKind::Tasks])
+        .suggest("Pick a date", &[SearchKind::Tasks], None)
         .into_iter()
         .find(|h| h.label == "Pick a date")
         .unwrap();

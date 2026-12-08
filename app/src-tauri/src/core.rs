@@ -2048,10 +2048,11 @@ pub fn core_template_text(
 }
 
 /// Notes, headings and tasks matching text, across the scope: the suggestion search
-/// (R-3.2.24) of `[[` and the capture pickers.
+/// (R-3.2.24) of `[[` and the capture pickers. `from`, the note a link is being written in, is
+/// left out of the notes; it names a note of a one-vault scope.
 ///
 /// # Errors
-/// An unknown vault.
+/// An unknown vault; `invalid` for a bad `from`, or one with every vault in scope.
 #[tauri::command(async)]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
 pub fn core_suggest(
@@ -2059,11 +2060,16 @@ pub fn core_suggest(
     scope: Scope,
     text: String,
     kinds: Vec<SearchKind>,
+    from: Option<String>,
 ) -> Result<Vec<SearchHit>, ApiError> {
+    let from = from.as_deref().map(note_path).transpose()?;
+    if from.is_some() && matches!(scope, Scope::All) {
+        return Err(ApiError::invalid("`from` names a note of one vault"));
+    }
     Ok(vaults
         .scoped(&scope)?
         .iter()
-        .flat_map(|v| v.session().suggest(&text, &kinds))
+        .flat_map(|v| v.session().suggest(&text, &kinds, from.as_ref()))
         .collect())
 }
 

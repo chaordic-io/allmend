@@ -175,7 +175,7 @@ export function createTauriCore(): CoreApi {
     readFile: async (vault, path) => new Uint8Array(await call<ArrayBuffer>(c.readFile, { vault, path })),
     listAttachments: (vault, note) => call(c.listAttachments, { vault, note: note ?? null }),
     fileInfo: (vault, path) => call(c.fileInfo, { vault, path }),
-    suggest: (scope, text, kinds) => call(c.suggest, { scope, text, kinds }),
+    suggest: (scope, text, kinds, from) => call(c.suggest, { scope, text, kinds, from: from ?? null }),
     search: (scope, request) => call(c.search, { scope, request }),
     searchStatus: (scope, locale) => call(c.searchStatus, { scope, locale }),
     readPdfsAgain: (vault) => call(c.readPdfsAgain, { vault }),

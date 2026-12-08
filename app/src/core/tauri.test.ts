@@ -168,7 +168,7 @@ describe("the Tauri core adapter", () => {
     // R-3.6.85: "Add a note for the agent" asks the core about the text as typed.
     expect(args["core_context_text"]).toEqual({ text: "- Ask Sam" });
     expect(args["core_capture"]).toEqual({ request: { vault, text: "Call Bob", ignored: [], locale: "en-US" } });
-    expect(args["core_suggest"]).toEqual({ scope: all, text: "Land", kinds: ["notes"] });
+    expect(args["core_suggest"]).toEqual({ scope: all, text: "Land", kinds: ["notes"], from: null });
     expect(args["core_search"]).toEqual({ scope: all, request: { text: "land", limit: 5, locale: "de-CH" } });
     expect(args["core_search_status"]).toEqual({ scope: all, locale: "de-CH" });
     expect(args["core_read_pdfs_again"]).toEqual({ vault });
@@ -203,6 +203,17 @@ describe("the Tauri core adapter", () => {
     expect(args["core_forget_reads"]).toEqual({ scope: all });
     // R-3.10.34: the pack's options go as the dialog sends them (snake_case, as the core reads them).
     expect(args["core_get_task_context"]).toEqual({ task: ref, options: { exclude: ["Venue.md"], include: ["attached"] } });
+  });
+
+  it("R-3.2.24: sends the note a link is written in with the suggestion search", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, payload) => {
+      calls.push([cmd, payload]);
+      return [];
+    });
+    const scope = { kind: "vault", vault } as const;
+    await createTauriCore().suggest(scope, "Launch p", ["notes", "headings"], "Launch announcement.md" as NotePath);
+    expect(calls).toEqual([["core_suggest", { scope, text: "Launch p", kinds: ["notes", "headings"], from: "Launch announcement.md" }]]);
   });
 
   it("sends an attachment's bytes as the raw body, its other arguments as encoded headers", async () => {

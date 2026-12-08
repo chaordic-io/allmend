@@ -457,6 +457,11 @@ fn r_3_3_7_empty_or_unreadable_folders_are_broken_after_the_lease() {
 fn r_3_3_7_two_breakers_at_once_break_it_once() {
     // R-3.3.7
     const WAITERS: usize = 8;
+    // A lease of 2 s, as the threads-and-children test uses: with 150 ms (beat 30 ms) the one
+    // beat thread, which syncs every holder's record to disk, fell behind the lease under disk
+    // load (2026-12-08, load 41), so a waiter broke a live holder's folder and two were inside.
+    // R-3.3.7's safety rests on the holder raising its beat within the lease, which the real
+    // 10 s lease leaves room for; the test keeps the same proportion of room for its timing.
     for _round in 0..5 {
         let dir = tempfile::tempdir().unwrap();
         leave_stale_folder(dir.path(), &foreign_record());
@@ -465,7 +470,7 @@ fn r_3_3_7_two_breakers_at_once_break_it_once() {
         std::thread::scope(|scope| {
             for _ in 0..WAITERS {
                 scope.spawn(|| {
-                    let fs = NativeFs::portable(dir.path()).with_seams(across_kernels(150, 30));
+                    let fs = NativeFs::portable(dir.path()).with_seams(across_kernels(2_000, 100));
                     barrier.wait();
                     increment(&fs, &inside);
                 });

@@ -8,8 +8,10 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-08 | [The task details' description box holds only the prose](decisions/2026-12-08-the-task-details-description-box-holds-only-the-prose.md) | product | together (product owner) | format, ux |  |
 | 2026-12-08 | [The owner confirms every assumption made up to 2026-12-08](decisions/2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08.md) | product | people (product owner) | agents, format |  |
 | 2026-12-08 | [The CLI runs on a thread with an 8 MiB stack on every OS](decisions/2026-12-08-the-cli-runs-on-a-thread-with-an-8-mib-stack-on-every-os.md) | technical | agent | cli |  |
+| 2026-12-08 | [Link suggestions put title matches first and leave out the note being edited](decisions/2026-12-08-link-suggestions-put-title-matches-first-and-leave-out-the-n.md) | product | together (product owner) | queries, ux |  |
 | 2026-12-08 | [CI reports the scale benchmarks' times; the budgets are enforced on the reference machine](decisions/2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc.md) | technical | together (product owner) | quality |  |
 | 2026-12-07 | [The vault chosen in the vault menu applies to every view and is remembered](decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md) | product | together (product owner) | ux |  |
 | 2026-12-07 | [Signal handlers before startup; tests take the port the server bound](decisions/2026-12-07-signal-handlers-before-startup-tests-take-the-port-the-serve.md) | technical | agent | server |  |
