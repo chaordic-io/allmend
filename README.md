@@ -6,7 +6,12 @@ In plain files you own.
 Allmend is a notebook and task list for you and your AI agents, kept as plain markdown files on your
 own computer. It's open source and runs on Linux, macOS and Windows.
 
-<!-- Screenshot of the desktop app goes here once one is in the repository. -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/today-dark.webp">
+  <img alt="Allmend's Today view: the day's tasks, with projects in the sidebar" src="docs/images/today-light.webp">
+</picture>
+
+<p align="center"><a href="https://allmend.app"><img alt="Watch the one-minute teaser on allmend.app" src="docs/images/teaser-poster.webp" width="720"></a></p>
 
 ## What it is
 
@@ -34,6 +39,17 @@ or an agent, and anything can be undone. Everything stays plain markdown files o
   what it is working on, what waits on your decision, which claims went stale and what it has been
   given; you can filter the Changes feed to one agent, and a note says who edited it last.
 - **Nothing is lost.** When two edits clash and can't be merged, both versions are kept.
+
+## A look around
+
+| | |
+|---|---|
+| ![A project with subtasks, priorities and progress](docs/images/project.webp) | ![A note with a table edited in place](docs/images/note-table.webp) |
+| A project: subtasks, priorities and progress. | A note with a table edited in place. |
+| ![The Agents page](docs/images/agents.webp) | ![The Changes feed](docs/images/changes.webp) |
+| The Agents page: what each agent did, what waits on you, its track record. | Changes: every change by author; any of them can be undone. |
+
+The screenshots show a made-up demo vault.
 
 ## What's in the first release
 

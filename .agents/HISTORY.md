@@ -113,3 +113,9 @@ Verified 15:04.
   decision link-suggestions-put-title-matches-first-…).
 - Load flakes: the PDF one-shot status test gives its file a future time; the lease two-breakers
   test uses a 2 s lease. Review loop: CRLF prose edits keep their endings, plus two test gaps.
+
+## 2026-12-08: README screenshots
+
+- Owner: "Yes". The README's placeholder became the Today view (light or dark with the reader's
+  theme) and a poster linking to allmend.app; "A look around" shows four more stills of a made-up
+  demo vault. Seven WebP files in docs/images/, 330 KB in all.
