@@ -4,7 +4,7 @@
 // field's command), "Add tasks from template…" (a task list's "…"), "Use as daily template" (a
 // template's row menu) and "Add starter templates" (R-3.6.146: Settings and the templates folder's menu). The core lists the templates, expands them and writes every change
 // (R-3.10.39): the UI never reads or fills a template's text itself.
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
@@ -50,6 +50,7 @@ export function NotePicker<N extends NoteSummary>({
   title,
   source,
   deps,
+  empty,
   onPick,
   onClose,
 }: {
@@ -58,6 +59,8 @@ export function NotePicker<N extends NoteSummary>({
   readonly source: PickerSource<N>;
   /** What `source.load` reads, so it is called again when one changes. */
   readonly deps: readonly unknown[];
+  /** What it shows instead of `source.none` with nothing to list, below the list (it may hold buttons, which a listbox can't). */
+  readonly empty?: ReactNode;
   readonly onPick: (note: N) => void;
   readonly onClose: () => void;
 }) {
@@ -110,7 +113,7 @@ export function NotePicker<N extends NoteSummary>({
       />
       <div id={listId} role="listbox" aria-label={source.list} className="palette__list">
         {loaded.status === "error" && <CoreErrorMessage error={loaded.error} />}
-        {loaded.status === "ready" && all.length === 0 && <p className="palette__empty">{source.none}</p>}
+        {loaded.status === "ready" && all.length === 0 && empty === undefined && <p className="palette__empty">{source.none}</p>}
         {loaded.status === "ready" && all.length > 0 && shown.length === 0 && <p className="palette__empty">{source.noMatch}</p>}
         {shown.map((note, i) => (
           <ListOption
@@ -127,6 +130,7 @@ export function NotePicker<N extends NoteSummary>({
           </ListOption>
         ))}
       </div>
+      {loaded.status === "ready" && all.length === 0 && empty}
     </Dialog>
   );
 }

@@ -846,3 +846,147 @@ proptest::proptest! {
         proptest::prop_assert_eq!(text(&s, "Inbox.md"), before);
     }
 }
+
+/// `create_procedure` of `name` in `folder`, in the language `locale` picks.
+fn create_procedure(folder: &str, name: &str, locale: &str) -> Op {
+    Op::CreateProcedure {
+        folder: folder.into(),
+        name: name.into(),
+        locale: locale.into(),
+    }
+}
+
+#[test]
+fn r_3_1_90_new_procedure_writes_the_example_in_one_change() {
+    // R-3.1.90, R-3.10.43, R-3.6.119: the note with the example in the locale's language, marked,
+    // named as `create_note` names a note, one change as the actor, undone in one undo; it is
+    // listed as a procedure with the example's input.
+    use crate::vault::procedure_example::procedure_example;
+    let (mut s, fs) = session(&[("Plan.md", "# Plan\n")]);
+    let actor = crate::history::Actor::Agent("claude".into());
+    let r = s
+        .apply_ops(
+            &[create_procedure("procedures", "Hand-over", "de-CH")],
+            &actor,
+        )
+        .unwrap();
+    assert_eq!(r.created, Some(vp("procedures/Hand-over.md")));
+    assert_eq!(r.changes.len(), 1);
+    assert_eq!(
+        text(&s, "procedures/Hand-over.md"),
+        procedure_example("de-CH", "Hand-over")
+    );
+    assert_eq!(
+        s.history(&HistoryFilter::default()).unwrap()[0].actor,
+        actor
+    );
+    let listed: Vec<(String, Vec<String>)> = s
+        .procedures()
+        .into_iter()
+        .map(|p| (p.title, p.inputs))
+        .collect();
+    assert_eq!(listed, [("Hand-over".to_owned(), vec!["Kunde".to_owned()])]);
+    // Its steps are no tasks of the vault (R-3.1.77).
+    assert_eq!(all_tasks(&s), Vec::<String>::new());
+    // The same name again (any letter case) is numbered, as `create_note`'s is; an empty one is
+    // Untitled; a folder that can't be one is `invalid`.
+    let again = apply(&mut s, create_procedure("procedures", "hand-OVER", "en-US"));
+    assert_eq!(again.created, Some(vp("procedures/hand-OVER 2.md")));
+    let untitled = apply(&mut s, create_procedure("", " ", "fi"));
+    assert_eq!(untitled.created, Some(vp("Untitled.md")));
+    assert!(text(&s, "Untitled.md").contains("# Untitled\n"));
+    for (folder, name) in [(".allmend", "x"), ("", "two\nlines")] {
+        let e = s
+            .apply_ops(&[create_procedure(folder, name, "en-US")], &APP)
+            .unwrap_err();
+        assert_eq!(e.code, "invalid", "{folder} {name}");
+    }
+    undo_all(&mut s, &r);
+    assert!(fs.read(&vp("procedures/Hand-over.md")).unwrap().is_none());
+    // The op's JSON as the app sends it.
+    let op: Op = serde_json::from_value(serde_json::json!({
+        "kind": "create_procedure",
+        "folder": "procedures",
+        "name": "Hand-over",
+        "locale": "fr-FR"
+    }))
+    .unwrap();
+    assert_eq!(op, create_procedure("procedures", "Hand-over", "fr-FR"));
+}
+
+#[test]
+fn r_3_1_90_marking_a_note_never_adds_the_example() {
+    // R-3.1.90, R-3.10.43 (regression): "Mark as procedure" writes only the `type:` line.
+    let (mut s, _) = session(&[("Steps.md", "# Steps\n")]);
+    apply(
+        &mut s,
+        Op::MarkProcedure {
+            note: vp("Steps.md"),
+        },
+    );
+    assert_eq!(text(&s, "Steps.md"), "---\ntype: procedure\n---\n# Steps\n");
+}
+
+#[test]
+fn r_3_1_90_every_locales_example_runs_and_each_option_adds_exactly_its_section() {
+    // R-3.1.90, R-3.1.78, R-3.1.79: a run started from the example in any locale has its three
+    // main steps filled in and dated; deciding with the option that branches adds the section's
+    // step, the other option adds nothing.
+    use crate::format::procedure::Procedure;
+    use crate::vault::procedure_example::PROCEDURE_EXAMPLES;
+    for e in &PROCEDURE_EXAMPLES {
+        for branch in [true, false] {
+            let (mut s, _) = session(&[("Inbox.md", "# Inbox\n")]);
+            let made = apply(
+                &mut s,
+                create_procedure("procedures", "Onboarding", e.locale),
+            )
+            .created
+            .unwrap();
+            let note = s.note(&made).unwrap().clone();
+            let p = Procedure::read(&note).unwrap();
+            let decision = &p.decisions[0];
+            let decision_title = note.tasks[decision.task].title.trim().to_owned();
+            let option = decision
+                .options
+                .iter()
+                .position(|o| o.section.is_some() == branch)
+                .unwrap();
+            let section_step = note.tasks[p.sections[0].steps[0]]
+                .title
+                .replace(&format!("{{{{{}}}}}", p.inputs[0]), "Acme");
+            let section_step = section_step.split(" @").next().unwrap().trim().to_owned();
+            let run = apply(
+                &mut s,
+                Op::StartProcedure {
+                    procedure: made.clone(),
+                    inputs: [(p.inputs[0].clone(), "Acme".to_owned())].into(),
+                    target: None,
+                    title: None,
+                },
+            );
+            assert!(run.task.is_some(), "{}", e.locale);
+            let inbox = text(&s, "Inbox.md");
+            assert!(inbox.contains("Onboarding: Acme"), "{}: {inbox}", e.locale);
+            assert!(!inbox.contains("{{"), "{}: {inbox}", e.locale);
+            assert!(inbox.contains("@due(2026-"), "{}: {inbox}", e.locale);
+            assert!(!inbox.contains(&section_step), "{}: {inbox}", e.locale);
+            let line = line_of(&s, "Inbox.md", &decision_title);
+            apply(
+                &mut s,
+                Op::Complete {
+                    task: at("Inbox.md", line),
+                    outcome: None,
+                    option: Some((option + 1).to_string()),
+                },
+            );
+            let after = text(&s, "Inbox.md");
+            assert_eq!(
+                after.contains(&section_step),
+                branch,
+                "{} {branch}: {after}",
+                e.locale
+            );
+        }
+    }
+}

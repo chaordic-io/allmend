@@ -76,10 +76,13 @@ describe("the desktop driver and a stale element", () => {
   });
 
   it("a click on an element that went stale finds it again and clicks the one there now", async () => {
-    const lookups = sequence([ok(element("e1")), ok(element("e2"))]);
+    // e1 twice: the click waits for two checks at one place (it stands still), then goes stale.
+    const lookups = sequence([ok(element("e1")), ok(element("e1")), ok(element("e2"))]);
     const { app, requests } = await driver((request) => {
       if (isLookup(request)) return lookups();
-      return request.path.includes("/element/e1/") ? stale : ok(null);
+      if (request.path.includes("/element/e1/")) return stale;
+      // The view check answers the element's place, the same each time: it stands still.
+      return request.body.script === SCROLL_INTO_VIEW_SOURCE ? ok("10,10,100,40") : ok(null);
     });
     await app.click(link);
     expect(requests.filter((r) => r.path.includes("/click")).map((r) => r.path)).toEqual(["/session/s/element/e1/click", "/session/s/element/e2/click"]);
@@ -115,13 +118,28 @@ describe("the desktop driver and a stale element", () => {
 });
 
 describe("the desktop driver's click", () => {
+  /**
+   * Clicks `link` while the scroll-and-view check answers `answers` in turn, and names what the
+   * driver sent after each lookup: "scroll" for a check, "click" for the click, the path otherwise.
+   */
+  async function clickActs(answers: Parameters<typeof sequence>[0]): Promise<string[]> {
+    const hits = sequence(answers);
+    const { app, requests } = await driver((request) => {
+      if (isLookup(request)) return ok(element("e1"));
+      return request.body.script === SCROLL_INTO_VIEW_SOURCE ? hits() : ok(null);
+    });
+    await app.click(link);
+    return requests.filter((r) => !isLookup(r)).map((r) => (r.path.endsWith("/click") ? "click" : r.body.script === SCROLL_INTO_VIEW_SOURCE ? "scroll" : r.path));
+  }
+
   // Regression (2026-12-09, the colour scheme journey): WebKitGTK's driver clicks without
   // scrolling, so a click on an element pushed out of view by content drawn late was lost.
   // Content drawn between the scroll and the check pushes it out again: it scrolls again.
-  it("scrolls the element into view, then clicks it", async () => {
-    const { app, requests } = await driver((request) => (isLookup(request) ? ok(element("e1")) : ok(true)));
+  it("scrolls the element into view, then clicks it once it stands still", async () => {
+    const { app, requests } = await driver((request) => (isLookup(request) ? ok(element("e1")) : ok("10,10,100,40")));
     await app.click(link);
-    const [scroll, click] = requests.filter((r) => !isLookup(r));
+    // Two checks at the same place, then the click (the stability check below).
+    const [scroll, , click] = requests.filter((r) => !isLookup(r));
     expect(scroll?.path).toBe("/session/s/execute/sync");
     expect(scroll?.body.script).toBe(SCROLL_INTO_VIEW_SOURCE);
     expect(scroll?.body.script).toContain("scrollIntoView({ block: 'nearest', inline: 'nearest' })");
@@ -130,19 +148,20 @@ describe("the desktop driver's click", () => {
   });
 
   it("does not click while the element is out of the window, and scrolls again", async () => {
-    const hits = sequence([ok(false), ok(true)]);
-    const { app, requests } = await driver((request) => {
-      if (isLookup(request)) return ok(element("e1"));
-      return request.body.script === SCROLL_INTO_VIEW_SOURCE ? hits() : ok(null);
-    });
-    await app.click(link);
-    const acts = requests.filter((r) => !isLookup(r)).map((r) => (r.path.endsWith("/click") ? "click" : r.body.script === SCROLL_INTO_VIEW_SOURCE ? "scroll" : r.path));
-    expect(acts).toEqual(["scroll", "scroll", "click"]);
+    const acts = await clickActs([ok(false), ok("10,10,100,40"), ok("10,10,100,40")]);
+    expect(acts).toEqual(["scroll", "scroll", "scroll", "click"]);
+  });
+
+  it("does not click while the element still moves: only at the same place twice in a row", async () => {
+    // Regression (2026-12-09): a section drawn above Appearance moved the radio between the check
+    // and the click, and the click landed elsewhere.
+    const acts = await clickActs([ok("10,10,100,40"), ok("10,90,100,120"), ok(false), ok("10,90,100,120"), ok("10,90,100,120")]);
+    expect(acts).toEqual(["scroll", "scroll", "scroll", "scroll", "scroll", "click"]);
   });
 });
 
 describe("the desktop click's scroll and view check, in the test DOM", () => {
-  type Check = (element: Element) => boolean;
+  type Check = (element: Element) => string | false;
   // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- eval returns any: the driver sends this source to the page as a string; the test evaluates the same string
   const check: Check = (0, eval)(`(function () { ${SCROLL_INTO_VIEW_SOURCE} })`);
 
@@ -179,9 +198,9 @@ describe("the desktop click's scroll and view check, in the test DOM", () => {
     return { el, scrolled };
   }
 
-  it("says in view for an element whose centre is it, scrolled to the nearest edge", () => {
+  it("says in view for an element whose centre is it, scrolled to the nearest edge, with its place", () => {
     const { el, scrolled } = box({ top: 10, bottom: 40 });
-    expect(check(el)).toBe(true);
+    expect(check(el)).toBe("10,10,100,40");
     expect(scrolled).toEqual([{ block: "nearest", inline: "nearest" }]);
     expect(hitAt).toEqual([{ x: 55, y: 25 }]);
   });
@@ -189,7 +208,7 @@ describe("the desktop click's scroll and view check, in the test DOM", () => {
   it("says in view when the point hits something inside the element", () => {
     const { el } = box({ top: 10, bottom: 40 });
     hitElement = () => el.querySelector("span");
-    expect(check(el)).toBe(true);
+    expect(check(el)).toBe("10,10,100,40");
   });
 
   it("says in view for an element inside a shadow root, hit-testing in that root (the note editor)", () => {
@@ -211,14 +230,14 @@ describe("the desktop click's scroll and view check, in the test DOM", () => {
         return el.querySelector("span");
       },
     });
-    expect(check(el)).toBe(true);
+    expect(check(el)).toBe("10,10,100,40");
     expect(shadowHits).toEqual([{ x: 55, y: 25 }]);
   });
 
   it("says in view when the point hits one of the element's labels (a radio drawn as its label)", () => {
     const { el } = box({ top: 10, bottom: 40 }, "<label for='target'><b>Heather</b></label><input type='radio' id='target'>");
     hitElement = () => document.querySelector("b");
-    expect(check(el)).toBe(true);
+    expect(check(el)).toBe("10,10,100,40");
   });
 
   it("says out of view when something else covers the element, a header or a toast", () => {
@@ -232,14 +251,14 @@ describe("the desktop click's scroll and view check, in the test DOM", () => {
   it("hit-tests the centre of the part in the window for an element partly below it", () => {
     const h = window.innerHeight;
     const { el } = box({ top: h - 10, bottom: h + 30 });
-    expect(check(el)).toBe(true);
+    expect(check(el)).toBe(`10,${String(h - 10)},100,${String(h + 30)}`);
     expect(hitAt).toEqual([{ x: 55, y: h - 5 }]);
   });
 
   it("says in view for an element taller than the window, its centre below it (the editor)", () => {
     const h = window.innerHeight;
     const { el } = box({ top: 50, bottom: h * 3 });
-    expect(check(el)).toBe(true);
+    expect(check(el)).toBe(`10,50,100,${String(h * 3)}`);
     expect(hitAt).toEqual([{ x: 55, y: (50 + h) / 2 }]);
   });
 

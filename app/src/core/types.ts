@@ -1292,6 +1292,8 @@ export type Op =
   | { readonly kind: "continue_run"; readonly task: TaskRef }
   /** "Mark as procedure": `type: procedure` in the note's frontmatter (R-3.10.43); another `type:` is refused. */
   | { readonly kind: "mark_procedure"; readonly note: NotePath }
+  /** "New procedure" (R-3.1.90, R-3.10.43): `<folder>/<name>.md` holding the example procedure in the language `locale` picks, marked, in one change; named as `create_note` names a note. `created` is its path. */
+  | { readonly kind: "create_procedure"; readonly folder: string; readonly name: string; readonly locale: string }
   /** "Unmark as procedure": the `type: procedure` line goes; the note stays (R-3.10.43). */
   | { readonly kind: "unmark_procedure"; readonly note: NotePath }
   /** `daily_template` in config.toml (R-3.3.98); null removes it. */

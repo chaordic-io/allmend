@@ -164,3 +164,17 @@ Verified 15:04.
   Today with five vaults, p95: Chromium 241 → 172 ms, WebKit 256 → 199 ms; every five-vault budget
   passes on both engines. Decision 2026-12-09-task-lists-of-several-vaults-merge-as-json-…
 - perf.e2e.ts: per-sample detail in the results; PERF_PROFILE=1 profiles Today with five vaults.
+
+## 2026-12-09: Procedures explain themselves (proposal steps 1–2); desktop clicks wait for a still element
+
+- Owner: guidance for procedures, "I think 1-5 tbh", then "Procedures: your recommendations."
+  Proposal docs/proposals/procedure-guidance.md (accepted); decision 2026-12-09-procedures-explain-….
+- Before there are any, a project's Procedures tab and the Start procedure picker say what a
+  procedure is, with New procedure and the "Mark as procedure" hint (R-3.6.117–119).
+- New procedure is one core op (`create_procedure`, one change, one undo) that writes a worked
+  example in the app's language (R-3.1.90; 12 texts in crates/vault-core/src/vault/procedure_example/,
+  each lint-clean and runnable, tested per locale). Mark as procedure never adds it.
+- Desktop e2e driver: a click waits until the element is at the same place on two checks in a row
+  (a section drawn above moved the Settings radio between the check and the click).
+- Also committed: docs/proposals/headless-sync.md (owner's `allmend login` + pick or create a vault).
+- Next: proposal steps 3–8 (cheat sheet and problems in the side panel, "/" entries, run preview).

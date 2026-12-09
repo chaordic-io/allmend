@@ -310,6 +310,28 @@ impl Session {
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<(), ApiError> {
+        self.create_note_with(
+            folder,
+            name,
+            |s, title| match template {
+                Some(t) => s.note_from_template(t, title),
+                None => Ok(format!("# {title}\n")),
+            },
+            actor,
+            result,
+        )
+    }
+
+    /// Creates a note titled `name` in `folder` holding `content(title)` as `actor`, named and
+    /// numbered as `create_note` names a note (R-3.10.15), in one change; `created` is its path.
+    pub(crate) fn create_note_with(
+        &mut self,
+        folder: &str,
+        name: &str,
+        content: impl FnOnce(&Self, &str) -> Result<String, ApiError>,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
         let folder = folder_arg(folder)?;
         let title = one_line(name, "note's title")?;
         let title = if title.is_empty() {
@@ -321,10 +343,7 @@ impl Session {
         if let Some(folder) = &folder {
             self.check_folder_spelling(folder)?;
         }
-        let content = match template {
-            Some(t) => self.note_from_template(t, &title)?,
-            None => format!("# {title}\n"),
-        };
+        let content = content(self, &title)?;
         let applied = self.run(
             &|set, _| {
                 let path = free_path(set, folder.as_ref(), &stem)?;

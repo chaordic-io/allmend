@@ -18,6 +18,7 @@ pub mod members;
 pub mod presence;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod probe;
+pub mod procedure_example;
 pub mod reads;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scan;

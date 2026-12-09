@@ -207,6 +207,7 @@ impl Session {
             | Op::StartProcedure { .. }
             | Op::ContinueRun { .. }
             | Op::MarkProcedure { .. }
+            | Op::CreateProcedure { .. }
             | Op::UnmarkProcedure { .. }
             | Op::SetDailyTemplate { .. }
             | Op::SetHistoryDays { .. }

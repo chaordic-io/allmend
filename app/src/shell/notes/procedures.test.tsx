@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { NotePath, Op, ProcedureSummary, VaultId } from "../../core/types";
+import de from "../../i18n/locales/de-CH.json";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { okResult, VAULT } from "../../test/fakeCore";
@@ -34,6 +35,26 @@ async function setup(hash: string, procedures: ProcedureSummary[] = [ONBOARDING,
 
 const opsOf = (core: ReturnType<typeof createDemoCore>, kind: Op["kind"]) => core.applied.flatMap((a) => a.ops.filter((op) => op.kind === kind));
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
+
+/** Runs the one field's `command` from the Inbox. */
+async function runCommand(command: string) {
+  await screen.findByRole("tree", { name: en["nav.inbox"] });
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await userEvent.type(await screen.findByRole("combobox", { name: en["palette.title"] }), command);
+  await userEvent.click(await screen.findByRole("option", { name: command }));
+}
+
+/** Names the new procedure "Hand-over", then expects one `create_procedure` into the vault's procedures/ and the note opened. */
+async function madeHandOver(core: ReturnType<typeof createDemoCore>) {
+  await userEvent.type(await screen.findByRole("textbox", { name: en["notes.name"] }), "Hand-over{Enter}");
+  await waitFor(() => {
+    expect(opsOf(core, "create_procedure")).toEqual([{ kind: "create_procedure", folder: "procedures", name: "Hand-over", locale: "en-US" }]);
+  });
+  await waitFor(() => {
+    expect(window.location.hash).toBe("#/notes/procedures/Hand-over.md");
+  });
+  await settle();
+}
 
 /** Opens the start dialog of `procedure` from the Notes tab's Procedures section. */
 async function startFromSidebar(title: string) {
@@ -153,10 +174,7 @@ describe("R-3.6.118: Start procedure", () => {
 
   it("from the one field: the vault-wide procedures, then the dialog", async () => {
     const { core } = await setup("#/inbox");
-    await screen.findByRole("tree", { name: en["nav.inbox"] });
-    await userEvent.keyboard("{Control>}k{/Control}");
-    await userEvent.type(await screen.findByRole("combobox", { name: en["palette.title"] }), en["procedure.startCommand"]);
-    await userEvent.click(await screen.findByRole("option", { name: en["procedure.startCommand"] }));
+    await runCommand(en["procedure.startCommand"]);
     const picker = await screen.findByRole("dialog", { name: en["procedure.startCommand"] });
     const options = await within(picker).findAllByRole("option");
     expect(options.map((o) => o.querySelector(".palette__hit-title")?.textContent)).toEqual(["Client onboarding"]);
@@ -167,6 +185,22 @@ describe("R-3.6.118: Start procedure", () => {
       expect(opsOf(core, "start_procedure")).toHaveLength(1);
     });
     await settle();
+  });
+});
+
+describe("R-3.6.118: the Start procedure picker with none", () => {
+  it("explains what a procedure is; its New procedure closes the picker, asks for a name and makes one in the vault's procedures/", async () => {
+    // R-3.6.118 as amended by decision 2026-12-09-procedures-explain-themselves (idea 1).
+    const { core } = await setup("#/inbox", [RELEASE]);
+    await runCommand(en["procedure.startCommand"]);
+    const picker = await screen.findByRole("dialog", { name: en["procedure.startCommand"] });
+    const intro = await within(picker).findByRole("region", { name: en["procedure.introTitle"] });
+    expect(within(intro).getByText(en["procedure.introMark"])).toBeInTheDocument();
+    // The brief is beside the list, not in it (a listbox holds options only).
+    expect(within(within(picker).getByRole("listbox")).queryByRole("button")).toBeNull();
+    await userEvent.click(within(intro).getByRole("button", { name: en["procedure.new"] }));
+    expect(screen.queryByRole("dialog", { name: en["procedure.startCommand"] })).toBeNull();
+    await madeHandOver(core);
   });
 });
 
@@ -196,19 +230,29 @@ describe("R-3.6.117: a project's Procedures tab (§Q4 (a))", () => {
     await settle();
   });
 
-  it("says how a note becomes one when there is none; New procedure goes into the project's procedures/ and is marked", async () => {
+  it("with none, explains what a procedure is, with New procedure into the project's procedures/ and how a note becomes one", async () => {
+    // R-3.6.117 as amended by decision 2026-12-09-procedures-explain-themselves (idea 1): the
+    // brief replaces the one line that said how a note becomes one.
     const { core } = await setup("#/projects/website?tab=procedures", []);
-    expect(await screen.findByText(en["procedure.none"])).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: en["procedure.new"] }));
+    const intro = await screen.findByRole("region", { name: en["procedure.introTitle"] });
+    expect(within(intro).getByText(en["procedure.introText"])).toBeInTheDocument();
+    expect(within(intro).getByText(en["procedure.introMark"])).toBeInTheDocument();
+    // One New procedure: the brief's, not a second one in the bar.
+    expect(screen.getAllByRole("button", { name: en["procedure.new"] })).toHaveLength(1);
+    await userEvent.click(within(intro).getByRole("button", { name: en["procedure.new"] }));
     await userEvent.type(await screen.findByRole("textbox", { name: en["notes.name"] }), "Hand-over{Enter}");
     await waitFor(() => {
-      expect(opsOf(core, "mark_procedure")).toHaveLength(1);
+      expect(opsOf(core, "create_procedure")).toEqual([{ kind: "create_procedure", folder: "projects/Website relaunch/procedures", name: "Hand-over", locale: "en-US" }]);
     });
-    expect(opsOf(core, "create_note")).toEqual([{ kind: "create_note", folder: "projects/Website relaunch/procedures", name: "Hand-over" }]);
-    // The note the core made is the one marked.
-    expect(opsOf(core, "mark_procedure")).toEqual([{ kind: "mark_procedure", note: "projects/Website relaunch/procedures/Hand-over.md" }]);
     expect(await screen.findByText(say("procedure.created", { name: "Hand-over" }))).toBeInTheDocument();
     await settle();
+  });
+
+  it("with procedures, has no brief and keeps New procedure in its bar", async () => {
+    await setup("#/projects/website?tab=procedures");
+    await screen.findByRole("region", { name: en["procedure.own"] });
+    expect(screen.queryByRole("region", { name: en["procedure.introTitle"] })).toBeNull();
+    expect(screen.getByRole("button", { name: en["procedure.new"] })).toBeInTheDocument();
   });
 });
 
@@ -232,17 +276,11 @@ describe("R-3.6.118: Add to, before the projects are known", () => {
   });
 });
 
-/** Makes every `mark_procedure` fail with `io`; returns the answer to put back. */
-function failMarking(core: ReturnType<typeof createDemoCore>) {
-  const answer = core.result;
-  core.result = (ops) => {
-    if (ops.some((op) => op.kind === "mark_procedure")) throw new CoreError("io");
-    return answer(ops);
-  };
-  return answer;
-}
-
 describe("R-3.6.119: New procedure", () => {
+  // R-3.6.119 and R-3.1.90 as amended by decision 2026-12-09-procedures-explain-themselves (idea 2):
+  // one `create_procedure` writes the note with the worked example, marked, in one change, where
+  // `create_note` and `mark_procedure` were sent before.
+
   /** Makes "Hand-over" from the Notes tab's "+" beside Procedures. */
   async function newFromNotesTab() {
     const section = await screen.findByRole("region", { name: en["procedure.list"] });
@@ -250,74 +288,55 @@ describe("R-3.6.119: New procedure", () => {
     await userEvent.type(await screen.findByRole("textbox", { name: en["notes.name"] }), "Hand-over{Enter}");
   }
 
-  it("from the Notes tab's \"+\": made in the vault's procedures/, marked, then opened", async () => {
+  it("from the Notes tab's \"+\": one create_procedure in the vault's procedures/, in the app's language, then opened", async () => {
     const { core } = await setup("#/notes");
     await newFromNotesTab();
     await waitFor(() => {
-      expect(opsOf(core, "mark_procedure")).toHaveLength(1);
-    });
-    expect(opsOf(core, "create_note")).toEqual([{ kind: "create_note", folder: "procedures", name: "Hand-over" }]);
-    expect(opsOf(core, "mark_procedure")).toEqual([{ kind: "mark_procedure", note: "procedures/Hand-over.md" }]);
-    expect(await screen.findByText(say("procedure.created", { name: "Hand-over" }))).toBeInTheDocument();
-    await waitFor(() => {
       expect(window.location.hash).toBe("#/notes/procedures/Hand-over.md");
+    });
+    expect(core.applied.map((a) => a.ops)).toEqual([[{ kind: "create_procedure", folder: "procedures", name: "Hand-over", locale: "en-US" }]]);
+    expect(await screen.findByText(say("procedure.created", { name: "Hand-over" }))).toBeInTheDocument();
+    await settle();
+  });
+
+  it("writes the example in the language the app is in (§Q1 (a))", async () => {
+    window.location.hash = "#/notes";
+    const core = createDemoCore({ conflicts: false });
+    core.data.procedures = [ONBOARDING];
+    renderApp({ core, languages: ["de-CH"] });
+    await settle();
+    const section = await screen.findByRole("region", { name: de["procedure.list"] });
+    await userEvent.click(within(section).getByRole("button", { name: de["procedure.new"] }));
+    await userEvent.type(await screen.findByRole("textbox", { name: de["notes.name"] }), "Übergabe{Enter}");
+    await waitFor(() => {
+      expect(opsOf(core, "create_procedure")).toEqual([{ kind: "create_procedure", folder: "procedures", name: "Übergabe", locale: "de-CH" }]);
+    });
+    await settle();
+  });
+
+  it("its toast's Undo takes back the one change", async () => {
+    const { core } = await setup("#/notes");
+    await newFromNotesTab();
+    await userEvent.click(await screen.findByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(core.undone).toHaveLength(1);
     });
     await settle();
   });
 
   it("from the one field: made in the vault's procedures/", async () => {
     const { core } = await setup("#/inbox");
-    await screen.findByRole("tree", { name: en["nav.inbox"] });
-    await userEvent.keyboard("{Control>}k{/Control}");
-    await userEvent.type(await screen.findByRole("combobox", { name: en["palette.title"] }), en["procedure.new"]);
-    await userEvent.click(await screen.findByRole("option", { name: en["procedure.new"] }));
-    await userEvent.type(await screen.findByRole("textbox", { name: en["notes.name"] }), "Hand-over{Enter}");
-    await waitFor(() => {
-      expect(opsOf(core, "mark_procedure")).toEqual([{ kind: "mark_procedure", note: "procedures/Hand-over.md" }]);
-    });
-    expect(opsOf(core, "create_note")).toEqual([{ kind: "create_note", folder: "procedures", name: "Hand-over" }]);
-    await waitFor(() => {
-      expect(window.location.hash).toBe("#/notes/procedures/Hand-over.md");
-    });
-    await settle();
+    await runCommand(en["procedure.new"]);
+    await madeHandOver(core);
   });
 
-  it("says a failed create, and makes nothing", async () => {
+  it("says a failed create, and makes and opens nothing", async () => {
     const { core } = await setup("#/notes");
     core.failNext("applyOps", new CoreError("io"));
     await newFromNotesTab();
     expect(await screen.findByText(say("notes.failed", { name: "Hand-over", reason: en["error.io"] }))).toBeInTheDocument();
-    expect(opsOf(core, "mark_procedure")).toEqual([]);
-    expect(window.location.hash).toBe("#/notes");
-  });
-
-  it("takes the new note back when marking it fails, so nothing is left, and says so", async () => {
-    const { core } = await setup("#/notes");
-    const answer = failMarking(core);
-    await newFromNotesTab();
-    expect(await screen.findByText(say("notes.failed", { name: "Hand-over", reason: en["error.io"] }))).toBeInTheDocument();
-    expect(opsOf(core, "create_note")).toHaveLength(1);
-    // The create's one change is undone; no toast offers an Undo of what is gone.
-    expect(core.undone).toHaveLength(1);
     expect(screen.queryByRole("button", { name: en["toast.undo"] })).toBeNull();
     expect(window.location.hash).toBe("#/notes");
-    core.result = answer;
-    await settle();
-  });
-
-  it("when taking the note back fails too, opens it and offers Undo with the failure", async () => {
-    const { core } = await setup("#/notes");
-    const answer = failMarking(core);
-    core.failNext("undo", new CoreError("conflict"));
-    await newFromNotesTab();
-    const text = say("notes.failed", { name: "Hand-over", reason: en["error.io"] });
-    expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: en["toast.undo"] })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(window.location.hash).toBe("#/notes/procedures/Hand-over.md");
-    });
-    core.result = answer;
-    await settle();
   });
 });
 

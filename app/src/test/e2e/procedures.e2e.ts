@@ -6,7 +6,7 @@
 // shows in the app with its progress (R-3.3.102, R-3.6.120). Each journey attaches screenshots
 // for the visual check.
 import { execFileSync } from "node:child_process";
-import { shot, showNotes, showTasks } from "./app";
+import { keep, shot, showNotes, showTasks } from "./app";
 import { cliBinary, expect, test } from "./fixtures";
 
 const PROCEDURE = `---
@@ -98,4 +98,36 @@ test("R-3.3.102, R-3.6.120: a run an agent starts through the CLI shows in the a
   await app.waitForText("0 of 3 steps done", 15_000);
   await app.waitForText("Which plan?", 15_000);
   await shot(app, testInfo, "run panel");
+});
+
+test("R-3.6.119, R-3.1.90: before there are any, a project's Procedures tab says what one is; New procedure writes an example to run", async ({ launch }, testInfo) => {
+  // Decision 2026-12-09-procedures-explain-themselves-…: the brief, then a worked example.
+  const { app, vault } = await launch();
+  await app.evaluate<null>('location.hash = "#/projects"; return null;');
+  await app.click({ role: "link", name: "Website relaunch" });
+  await app.click({ role: "link", name: "Procedures" });
+  await app.waitFor({ role: "heading", name: "What’s a procedure?" }, 15_000);
+  await app.waitForText("A checklist you run again and again", 15_000);
+  await app.waitForText("Or turn any note into one with “Mark as procedure” in its “…” menu.", 15_000);
+  await keep(app, testInfo, "procedures tab before there are any");
+  await app.resize(390, 844);
+  // At phone width the sidebar is a drawer: shot once it has slid away.
+  await app.waitFor({ role: "button", name: "Open menu" }, 15_000);
+  await expect.poll(() => app.evaluate<number>('return document.querySelector("#sidebar").getBoundingClientRect().right;'), { timeout: 10_000 }).toBeLessThanOrEqual(0);
+  await keep(app, testInfo, "procedures tab before there are any, phone width");
+  await app.resize(1280, 800);
+
+  await app.click({ role: "button", name: "New procedure" });
+  await app.type({ role: "textbox", name: "Name" }, "Hand-over");
+  await app.press("Enter");
+  const path = "projects/Website relaunch/procedures/Hand-over.md";
+  await expect.poll(() => vault.readIfThere(path), { timeout: 15_000 }).toContain("type: procedure\n");
+  const text = await vault.read(path);
+  expect(text).toContain("inputs: [client]\n");
+  expect(text).toContain("  - [ ] Yes → [[#Contract]]\n");
+  expect(text).toContain("## Contract\n");
+  await app.waitForText("Made “Hand-over”, an example you can run right away.", 15_000);
+  await app.waitFor({ role: "textbox", name: "Text of Hand-over" }, 15_000);
+  await app.waitForText("Draft the contract for {{client}}", 15_000);
+  await keep(app, testInfo, "a new procedure with its example");
 });

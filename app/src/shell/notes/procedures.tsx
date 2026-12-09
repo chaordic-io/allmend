@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Procedures in the app (R-3.6.117 to R-3.6.119; docs/proposals/procedures.md steps 4 and 5): the
+// Procedures in the app (R-3.6.117 to R-3.6.119; docs/proposals/procedures.md steps 4 and 5,
+// docs/proposals/procedure-guidance.md steps 1 and 2): the
 // vault's procedures in the Notes tab and on a project's Procedures tab (a project's own first,
 // then the vault-wide ones, §Q4 (a)), "Mark as procedure" / "Unmark as procedure" where a note's
-// "…" is, "New procedure", and "Start procedure" with one field per input. The core lists the
+// "…" is, "New procedure" (the core writes a worked example, R-3.1.90), "Start procedure" with one
+// field per input, and where there are none, a brief of what a procedure is. The core lists the
 // procedures, starts a run and writes every change (R-3.10.43, R-3.10.44); the UI never reads a
 // procedure's text itself.
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
+import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
 import type { ApplyResult, NotePath, ProcedureSummary, ProjectSummary, TaskTarget, VaultId } from "../../core/types";
@@ -20,7 +23,7 @@ import { GLYPHS } from "../format";
 import { go } from "../go";
 import type { MenuItem } from "../Menu";
 import { RowMenu } from "../tasks/RowMenu";
-import { changesOf, useUndoToast } from "../tasks/useTaskActions";
+import { useUndoToast } from "../tasks/useTaskActions";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { NameDialog } from "./NotesDialogs";
@@ -239,14 +242,14 @@ export function useStartProcedure(): { readonly start: (procedure: ProcedureSumm
 }
 
 /**
- * Makes a procedure (R-3.6.119): the note in `procedures/` under `folder`, marked, then opened; the
- * toast's Undo takes both back. When marking fails, the note just made is taken back, so the
- * failure leaves nothing behind; should that fail too, the note opens and the failure's toast has
- * the Undo that takes it back.
+ * Makes a procedure (R-3.6.119, R-3.1.90): one `create_procedure` writes the note in
+ * `procedures/` under `folder`, holding the worked example in the app's language and marked, in one
+ * change; then it opens, and the toast's Undo takes it back.
  */
 function useMakeProcedure(): (vault: VaultId, folder: string, name: string) => Promise<void> {
   const t = useT();
   const list = useList();
+  const intl = useIntl();
   const core = useCore();
   const toast = useToast();
   const inVault = useInVault();
@@ -254,38 +257,42 @@ function useMakeProcedure(): (vault: VaultId, folder: string, name: string) => P
   const { bump } = useAppState();
   return useCallback(
     async (vault: VaultId, folder: string, name: string) => {
-      const failed = (raw: unknown) => t("notes.failed", { name, reason: errorReason(t, list, toCoreError(raw)) });
       let made: ApplyResult;
       try {
-        made = await core.applyOps(vault, [{ kind: "create_note", folder: proceduresFolderIn(folder), name }]);
+        made = await core.applyOps(vault, [{ kind: "create_procedure", folder: proceduresFolderIn(folder), name, locale: intl.locale }]);
       } catch (raw: unknown) {
         bump();
-        toast({ text: failed(raw) });
+        toast({ text: t("notes.failed", { name, reason: errorReason(t, list, toCoreError(raw)) }) });
         return;
       }
+      bump();
       const path = made.created;
-      if (path === null) return;
-      const open = () => {
-        go(formatHash({ section: "notes", path, ...inVault(vault) }));
-      };
-      try {
-        const marked = await core.applyOps(vault, [{ kind: "mark_procedure", note: path }]);
-        bump();
-        undoToast(vault, { change: null, changes: [...changesOf(made), ...changesOf(marked)] }, t("procedure.created", { name }));
-        open();
-      } catch (raw: unknown) {
-        try {
-          for (const change of [...changesOf(made)].reverse()) await core.undo(vault, change);
-          bump();
-          toast({ text: failed(raw) });
-        } catch {
-          bump();
-          undoToast(vault, made, failed(raw));
-          open();
-        }
-      }
+      undoToast(vault, made, t("procedure.created", { name }));
+      if (path !== null) go(formatHash({ section: "notes", path, ...inVault(vault) }));
     },
-    [core, bump, toast, undoToast, inVault, t, list],
+    [core, bump, toast, undoToast, inVault, t, list, intl.locale],
+  );
+}
+
+/**
+ * The brief shown where there are no procedures yet (R-3.6.117, R-3.6.118; idea 1 of
+ * docs/proposals/procedure-guidance.md): what a procedure is, "New procedure", and how any note
+ * becomes one. `heading` is the heading's level where it stands.
+ */
+export function ProceduresIntro({ heading: Heading, onNew }: { readonly heading: "h2" | "h3"; readonly onNew: () => void }) {
+  const t = useT();
+  const titleId = useId();
+  return (
+    <section className="procedures-intro" aria-labelledby={titleId}>
+      <Heading id={titleId} className="procedures-intro__title">
+        {t("procedure.introTitle")}
+      </Heading>
+      <p className="procedures-intro__text">{t("procedure.introText")}</p>
+      <button type="button" className="button button--primary" onClick={onNew}>
+        {t("procedure.new")}
+      </button>
+      <p className="procedures-intro__text procedures-intro__mark">{t("procedure.introMark")}</p>
+    </section>
   );
 }
 
@@ -365,17 +372,20 @@ export function useProcedureItems(vault: VaultId | null): { readonly items: (pat
   return { items, dialog: starting.dialog };
 }
 
-/** The procedure picker (R-3.6.118): the procedures offered here, by title. */
+/** The procedure picker (R-3.6.118): the procedures offered here, by title; with none, the brief and New procedure. */
 export function ProcedurePicker({
   vault,
   project,
   onPick,
+  onNew,
   onClose,
 }: {
   readonly vault: VaultId;
   /** A project's key: its own first, then the vault-wide ones; null: the vault-wide ones (§Q4 (a)). */
   readonly project: string | null;
   readonly onPick: (procedure: ProcedureSummary) => void;
+  /** The brief's "New procedure": the picker closes, then the name is asked for. */
+  readonly onNew: () => void;
   readonly onClose: () => void;
 }) {
   const t = useT();
@@ -384,16 +394,21 @@ export function ProcedurePicker({
     load: () => core.offeredProcedures(vault, project),
     search: t("procedure.search"),
     list: t("procedure.list"),
-    none: t("procedure.none"),
+    none: t("procedure.introTitle"),
     noMatch: t("procedure.noMatch"),
   };
-  return <NotePicker title={t("procedure.startCommand")} source={source} deps={[core, vault, project]} onPick={onPick} onClose={onClose} />;
+  return <NotePicker title={t("procedure.startCommand")} source={source} empty={<ProceduresIntro heading="h3" onNew={onNew} />} deps={[core, vault, project]} onPick={onPick} onClose={onClose} />;
 }
 
-/** The one field's "Start procedure" (R-3.6.118): the vault-wide procedures, then the start dialog. */
+/**
+ * The one field's "Start procedure" (R-3.6.118): the vault-wide procedures, then the start dialog;
+ * with none, the brief's "New procedure" asks for a name and makes one in the vault's `procedures/`.
+ */
 export function CommandStartProcedure({ vault, onClose }: { readonly vault: VaultId; readonly onClose: () => void }) {
   const started = useRunStarted();
   const [picked, setPicked] = useState<ProcedureSummary | null>(null);
+  const [making, setMaking] = useState(false);
+  if (making) return <CommandNewProcedure vault={vault} onClose={onClose} />;
   if (picked !== null) {
     return (
       <StartProcedureDialog
@@ -407,7 +422,17 @@ export function CommandStartProcedure({ vault, onClose }: { readonly vault: Vaul
       />
     );
   }
-  return <ProcedurePicker vault={vault} project={null} onClose={onClose} onPick={setPicked} />;
+  return (
+    <ProcedurePicker
+      vault={vault}
+      project={null}
+      onClose={onClose}
+      onPick={setPicked}
+      onNew={() => {
+        setMaking(true);
+      }}
+    />
+  );
 }
 
 /** The one field's "New procedure" (R-3.6.119): in the vault's `procedures/`. */
@@ -514,7 +539,7 @@ export function SidebarProcedures({ route, onNavigate }: { readonly route: Route
 /**
  * A project's Procedures tab (R-3.6.117, §Q4 (a)): the project's own procedures, then the
  * vault-wide ones, each with Start (the run goes into the project unless another place is picked),
- * and "New procedure" in the project's `procedures/`.
+ * and "New procedure" in the project's `procedures/`; with none, the brief (R-3.6.117).
  */
 export function ProjectProcedures({ project }: { readonly project: ProjectSummary }) {
   const t = useT();
@@ -541,20 +566,21 @@ export function ProjectProcedures({ project }: { readonly project: ProjectSummar
         </ul>
       </section>
     );
+  const makeHere = () => {
+    making.open(project.vault, project.folder);
+  };
+  // With none, the brief holds the one "New procedure" (R-3.6.117).
+  const none = loaded.status === "ready" && all.length === 0;
   return (
     <div className="procedures">
-      <div className="procedures__bar">
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            making.open(project.vault, project.folder);
-          }}
-        >
-          {t("procedure.new")}
-        </button>
-      </div>
-      {loaded.status === "ready" && all.length === 0 && <p className="section__status">{t("procedure.none")}</p>}
+      {!none && (
+        <div className="procedures__bar">
+          <button type="button" className="button" onClick={makeHere}>
+            {t("procedure.new")}
+          </button>
+        </div>
+      )}
+      {none && <ProceduresIntro heading="h2" onNew={makeHere} />}
       {group(ownId, t("procedure.own"), own)}
       {group(wideId, t("procedure.vaultWide"), wide)}
       {starting.dialog}

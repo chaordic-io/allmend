@@ -109,11 +109,14 @@ const LOOK_AGAIN: unique symbol = Symbol("look again");
 
 /**
  * Scrolls `arguments[0]` into view where it isn't (to the nearest edge, as Playwright does, so a
- * tall element such as the editor stays where it is) and returns whether it can be clicked now:
- * the centre of the part of it inside the window (WebDriver's in-view centre point, which lies in
- * the window even for the editor, whose own centre is below it) hits the element, something
- * inside it or one of its labels. Anything else there (content drawn late that pushed it out, a
- * header or a toast over it) answers false, and the click looks again rather than being lost.
+ * tall element such as the editor stays where it is) and returns the element's place, its bounding
+ * rect as "left,top,right,bottom" in window coordinates, when it can be clicked now: the centre of
+ * the part of it inside the window (WebDriver's in-view centre point, which lies in the window
+ * even for the editor, whose own centre is below it) hits the element, something inside it or one
+ * of its labels. Anything else there (content drawn late that pushed it out, a header or a toast
+ * over it) answers false, and the click looks again rather than being lost. click() compares two
+ * of these rects in a row to know the element stands still before it clicks, so the script must
+ * keep returning the rect string, never a bare true.
  * The hit-test runs in the element's own tree: the document's answer for an element inside a
  * shadow root (the note editor's) is the shadow host, which never lies inside the element.
  */
@@ -126,9 +129,10 @@ if (right <= left || bottom <= top) return false;
 var root = e.getRootNode();
 var hit = (root.elementFromPoint ? root : document).elementFromPoint((left + right) / 2, (top + bottom) / 2);
 if (hit === null) return false;
-if (e.contains(hit)) return true;
+var at = [r.left, r.top, r.right, r.bottom].join(',');
+if (e.contains(hit)) return at;
 var labels = e.labels || [];
-for (var i = 0; i < labels.length; i++) if (labels[i].contains(hit)) return true;
+for (var i = 0; i < labels.length; i++) if (labels[i].contains(hit)) return at;
 return false;`;
 
 export async function desktopApp(driver: DriverProcess, application: string, args: readonly string[]): Promise<AppDriver> {
@@ -199,10 +203,22 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
     // Appearance below the Git and search sections that load after the page draws). When the
     // element is out of the window again by the time the script checks, it scrolls again rather
     // than clicking.
+    // It clicks only once the element stands still, at the same place on two checks in a row, as
+    // Playwright waits for a stable element: a section drawn above it between the check and the
+    // click moved it from under the click, which then landed elsewhere without an error
+    // (2026-12-09, the colour scheme journey again, after the scroll fix).
     click: async (target) => {
+      let last: string | null = null;
       await withElement(target, async (element) => {
-        const inView = await session.execute<boolean | null>(SCROLL_INTO_VIEW_SOURCE, [element]);
-        if (inView === false) return LOOK_AGAIN;
+        const at = await session.execute<string | false | null>(SCROLL_INTO_VIEW_SOURCE, [element]);
+        if (typeof at !== "string") {
+          last = null;
+          return LOOK_AGAIN;
+        }
+        if (at !== last) {
+          last = at;
+          return LOOK_AGAIN;
+        }
         await session.click(element);
         return undefined;
       });

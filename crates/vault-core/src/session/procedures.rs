@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Procedures in the session's shapes (R-3.10.43; docs/proposals/procedures.md): the vault's
-//! procedures, starting one, deciding a decision with its option, and marking or unmarking a
-//! note. Each write is one change through history as the given actor, so it can be undone
+//! procedures, starting one, deciding a decision with its option, making one with the example
+//! (R-3.1.90), and marking or unmarking a note. Each write is one change through history as the given actor, so it can be undone
 //! (R-3.3.11). The text is made by [`crate::format::procedure`] and [`crate::ops`].
 
 use super::api::{ApplyResult, DecisionOption, NoteSummary, Op, ProcedureSummary, RunState};
@@ -12,6 +12,7 @@ use crate::history::Actor;
 use crate::index::{Progress, RelatedTask};
 use crate::model::fold::fold;
 use crate::ops::{self, NoteSet, RunStart};
+use crate::vault::procedure_example::procedure_example;
 
 /// The task at `index` of `note` as a [`RelatedTask`].
 fn related(note: &ParsedNote, index: usize) -> RelatedTask {
@@ -162,6 +163,19 @@ impl Session {
             }
             Op::MarkProcedure { note } => {
                 self.run(&|s, _| ops::mark_procedure(s, note), actor, result)?;
+            }
+            Op::CreateProcedure {
+                folder,
+                name,
+                locale,
+            } => {
+                self.create_note_with(
+                    folder,
+                    name,
+                    |_, title| Ok(procedure_example(locale, title)),
+                    actor,
+                    result,
+                )?;
             }
             Op::UnmarkProcedure { note } => {
                 self.run(&|s, _| ops::unmark_procedure(s, note), actor, result)?;

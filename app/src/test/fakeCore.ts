@@ -1117,7 +1117,14 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           }
         }
         // The notes, folder and project ops change the fake's tree, each with its own changes.
-        const made = ops.map((op) => applyFolderOp(data, vault, op, () => `c-${String((revision += 1))}`)).filter((m) => m !== null);
+        const made = ops
+          .map((op) => {
+            const m = applyFolderOp(data, vault, op, () => `c-${String((revision += 1))}`);
+            // As the core's `create_procedure` (R-3.1.90): the note it made is a procedure, titled as typed, asking for the example's input.
+            if (op.kind === "create_procedure" && m !== null && m.created !== null) data.procedures = [...data.procedures, { vault, path: m.created, title: op.name, project: null, inputs: ["client"] }];
+            return m;
+          })
+          .filter((m) => m !== null);
         const answered = core.result(ops);
         const result = answered.held_before === undefined && heldBefore !== null ? { ...answered, held_before: heldBefore } : answered;
         if (made.length === 0) return result;

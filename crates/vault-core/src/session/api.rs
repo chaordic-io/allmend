@@ -1486,6 +1486,18 @@ pub enum Op {
         /// The note (letter case ignored).
         note: VaultPath,
     },
+    /// "New procedure" (R-3.1.90, R-3.10.43): a note titled `name` in `folder` (`""`: the
+    /// vault's root), named and numbered as `create_note` names a note (R-3.10.15), holding the
+    /// example procedure in the language `locale` picks, marked `type: procedure`, in one change;
+    /// `created` is its path. `mark_procedure` never writes the example.
+    CreateProcedure {
+        /// The folder.
+        folder: String,
+        /// The title; the file name is made portable from it.
+        name: String,
+        /// The language to write the example in, a locale tag (`de-CH`); any tag picks one.
+        locale: String,
+    },
     /// Make a procedure a plain note again (R-3.10.43): its `type: procedure` line goes; a
     /// note that is no procedure writes nothing.
     UnmarkProcedure {

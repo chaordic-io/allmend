@@ -964,6 +964,28 @@ them)
   with no `@procedure-version`, or whose procedure is gone, is never "changed". Property tests pin
   that the version ignores ids, line endings and prose and changes with a step's text.
   The version is recorded in the run's line as `@procedure-version`, a hash of the steps (confirmed 2026-12-08).
+- **R-3.1.90** The example procedure (docs/proposals/procedure-guidance.md §3.2, step 1;
+  decision 2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, §Q1, §Q6, §Q7):
+  "New procedure" (R-3.6.119) writes the note as a worked example you can run at once, every time:
+  `type: procedure` and one input in its frontmatter, the title as `# <name>`, one line of prose
+  saying it is an example and how to try it ("Start procedure…" in the note's "…" menu, by the
+  app's name for it in that language), a step with the input and a relative date, a decision with
+  one option pointing at a section and one that only records the choice, a step after the
+  decision, and the section with one step with the input and a relative date. It is written for
+  each of the twelve launch locales (SPEC 5) in that language, the app's language when it is
+  made: the input's name, the section's name, the steps and the prose line are the market's; the
+  tokens, the arrow, `type: procedure` and the offsets are the format's, never localised. The
+  texts are data in vault-core (`vault/procedure_example/<locale>.md`, the frontmatter and the
+  body after the title), chosen by locale tag exactly as a starter set is (R-3.1.88). The op
+  `create_procedure` (R-3.10.43) writes it, as one change by the actor; `mark_procedure` never
+  does, so marking an existing note adds no example. The prose line is no step, so a run never
+  copies it and editing it leaves the version as it is (R-3.1.81). Tests pin, for every locale and
+  any title (a property), that the note parses, writes back unchanged, is a procedure with an
+  input that is no template variable, a decision with an option naming an existing section and
+  one naming none, a section and relative dates, and lints with no diagnostic at all (R-3.1.54);
+  that a run started from it in every locale fills the input and the dates, and that deciding with
+  each option adds exactly its section's steps (R-3.1.79); and that the prose line names the
+  catalogue's "Start procedure…" of its locale.
 - **R-3.1.82** The people a task can be assigned to are kept as `members.json` (docs/proposals/people-and-agents-list.md §3.1,
   §Q1 (a): the owner's "So probably a members.json whether local only or synced?", 2026-12-01;
   decision docs/decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md): a local-only vault's collaborators in `.allmend/members.json`, a vault file that
@@ -5270,7 +5292,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   procedure…", and "New procedure" as its "+"; it is not shown while the vault has none. A
   project's page has a third tab, "Procedures" (`#/projects/<key>?tab=procedures`): the project's
   own procedures, then the vault-wide ones, under their own headings, each with "Start
-  procedure…", and a "New procedure" button; with none it says how a note becomes one. A note's "…"
+  procedure…", and a "New procedure" button; with none it explains what a procedure is instead
+  (docs/proposals/procedure-guidance.md §3.1; decision
+  2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-): a region headed "What's
+  a procedure?" saying it is a checklist run again and again, each run copying its steps into a
+  task to tick off, asking for details when it starts and going different ways after a decision
+  (R-3.1.77 to R-3.1.79), then the one "New procedure" button, then "or turn any note into one
+  with “Mark as procedure” in its “…” menu". The Notes tab's section stays hidden while the vault
+  has none (§Q8). A note's "…"
   (in the editor and in the notes tree) offers "Mark as procedure", or for a procedure "Start
   procedure…" and "Unmark as procedure" (`mark_procedure`, `unmark_procedure`, R-3.10.43); the
   note's open editor saves first, and a toast says what changed, with Undo. The lists come from
@@ -5278,7 +5307,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   place and the tab are confirmed 2026-12-08.
 - **R-3.6.118** "Start procedure" (step 4; §Q2 (a)): from a procedure's "…", a project's tab or the
   one field's "Start procedure" (a picker over the vault-wide procedures by title, as the template
-  picker, R-3.6.104), a dialog titled "Start “<procedure>”" asks for each input in the procedure's
+  picker, R-3.6.104; with none, the picker shows R-3.6.117's brief beside its empty list, and its
+  "New procedure" closes the picker and asks for a name, the procedure made in the vault's
+  `procedures/`), a dialog titled "Start “<procedure>”" asks for each input in the procedure's
   order, one labelled text field each, the first focused, and "Add to": the Inbox or an active
   project, set at first to the project whose page it was started on, else the procedure's own
   project, else the Inbox. Enter or Start sends `start_procedure` with the values typed (an empty
@@ -5289,9 +5320,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   toast says so, with Undo, and the place the run went opens. No input is required, as the core
   requires none (confirmed 2026-12-08).
 - **R-3.6.119** "New procedure" (step 4; proposal §3 "Where", a convention): asks for a name, makes
-  the note in `procedures/` at the vault's top level (the Notes tab's "+", the one field's command)
-  or in the project's folder (its Procedures tab), marks it a procedure, and opens it; the toast's
-  Undo takes back both changes.
+  the note in `procedures/` at the vault's top level (the Notes tab's "+", the one field's command,
+  the picker's brief) or in the project's folder (its Procedures tab), and opens it. It sends one
+  `create_procedure` with the app's locale (R-3.10.43), which writes the note marked and holding
+  the worked example in the app's language (R-3.1.90) in one change (docs/proposals/procedure-guidance.md
+  §3.2, §Q1 to §Q3, §Q6); the toast says it is an example that can be run straight away, with Undo,
+  which takes the one change back. A failure is said in a toast and nothing is made or opened.
 - **R-3.6.120** A run on its tasks' panel (steps 4 and 5; §Q1 (a)): the detail panel of a run's task,
   step or decision has a "Procedure run" section: the run's task (a button opening it in the panel,
   left out on its own panel), the procedure (a link to its note, or "isn't a procedure in this
@@ -6410,7 +6444,10 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   task, `created` the note when it was made), `mark_procedure { note }` and `unmark_procedure
   { note }` (one line of frontmatter, a frontmatter made or removed with it, letter case of the
   path aside; another `type:` is `invalid`, and marking a procedure or unmarking a note that is
-  none writes nothing), and `complete { task, outcome?, option? }`, which ticks the option,
+  none writes nothing), `create_procedure { folder, name, locale }` ("New procedure", R-3.1.90:
+  the note titled `name` in `folder`, named, numbered and refused as `create_note` names a note,
+  R-3.10.15, holding the example procedure in the language `locale` picks; `created` its path),
+  and `complete { task, outcome?, option? }`, which ticks the option,
   cancels the other options (R-3.1.79) and completes in one change. Errors carry their field: `procedure` (a note that is no procedure),
   `inputs`, `target` (a procedure), `option`. Each is one change as the caller, undoable. The
   desktop shell's command `core_procedures` and the WASM `procedures` answer `procedures()`.

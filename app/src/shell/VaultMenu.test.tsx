@@ -558,10 +558,10 @@ describe("R-3.6.149: what the chosen vault narrows", () => {
     it("New procedure", async () => {
       const { core } = await run(en["procedure.new"]);
       await userEvent.type(await screen.findByRole("textbox", { name: en["notes.name"] }), "Hand-over{Enter}");
+      // One create_procedure since decision 2026-12-09-procedures-explain-themselves (R-3.1.90).
       await waitFor(() => {
-        expect(madeIn(core, "mark_procedure")).toEqual([TEAM.id]);
+        expect(madeIn(core, "create_procedure")).toEqual([TEAM.id]);
       });
-      expect(madeIn(core, "create_note")).toEqual([TEAM.id]);
       await settle();
     });
 

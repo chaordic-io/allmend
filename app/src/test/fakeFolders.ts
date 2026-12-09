@@ -195,7 +195,8 @@ export function applyFolderOp(state: FolderState, vault: VaultId, op: Op, change
     state.views = [...state.views, { vault, path, title: op.name.trim() }].sort(byPath);
     return { created: path, changes: [change()], files: [path] };
   }
-  if (op.kind === "create_note") {
+  // `create_procedure` names its note as `create_note` does (R-3.1.90); the fake writes no example.
+  if (op.kind === "create_note" || op.kind === "create_procedure") {
       let path = join(op.folder, `${op.name}.md`);
       for (let n = 2; state.folders.some((f) => f.vault === vault && f.notes.some((x) => x.path === path)); n += 1) path = join(op.folder, `${op.name} ${String(n)}.md`);
       addNote(state, vault, path as NotePath, nameOf(path).replace(/\.md$/, ""));

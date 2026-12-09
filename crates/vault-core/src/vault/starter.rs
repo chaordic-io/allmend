@@ -251,16 +251,26 @@ fn language_and_region(tag: &str) -> (String, Option<String>) {
 /// that language's first, else en-US (also for `C`, `POSIX` and an empty tag).
 #[must_use]
 pub fn starter_set(tag: &str) -> &'static StarterSet {
+    &STARTER_SETS[locale_row(tag, &STARTER_SETS.map(|s| s.locale))]
+}
+
+/// Which of `locales` (the app's locale names, en-US first) a locale tag picks, as the app picks
+/// a catalogue (R-3.1.88): the same language and region, else that language's first, else the
+/// first (also for `C`, `POSIX` and an empty tag). Shared by every text kept per locale as data
+/// (the starter templates, the example procedure, R-3.1.90), so a locale is a row, never a branch
+/// (E4).
+pub(crate) fn locale_row(tag: &str, locales: &[&str]) -> usize {
     let (language, region) = language_and_region(tag);
     let same_language = || {
-        STARTER_SETS
+        locales
             .iter()
-            .filter(|s| language_and_region(s.locale).0 == language)
+            .enumerate()
+            .filter(|(_, l)| language_and_region(l).0 == language)
     };
     same_language()
-        .find(|s| language_and_region(s.locale).1 == region)
+        .find(|(_, l)| language_and_region(l).1 == region)
         .or_else(|| same_language().next())
-        .unwrap_or(&STARTER_SETS[0])
+        .map_or(0, |(i, _)| i)
 }
 
 /// Whether `file_name` (`Daily note.md`) is a starter Daily note's in any locale, letter case
