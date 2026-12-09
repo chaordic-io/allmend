@@ -155,3 +155,12 @@ Verified 15:04.
 - bundle-smoke: apt installs once more after fresh lists (Ubuntu's security mirror mid-publish: 404).
 - Five decisions 2026-12-09-*. Open: Today across 5 large vaults on the web ~225–256 ms (budget 250;
   query ~175 ms in WASM); desktop priority and tree-toggle single outliers; Windows keeps the 2 s scan.
+
+## 2026-12-09: Today across several large vaults on the web
+
+- The all-vault task list merged ~2,500 rows by handing them back into WebAssembly as objects (path
+  NFC per row) and out again field by field. Now `queryTasksText` + `mergeTaskResults(vaults, texts)`
+  as JSON text; `VaultPath::new` keeps a path the NFC quick check passes (property test).
+  Today with five vaults, p95: Chromium 241 → 172 ms, WebKit 256 → 199 ms; every five-vault budget
+  passes on both engines. Decision 2026-12-09-task-lists-of-several-vaults-merge-as-json-…
+- perf.e2e.ts: per-sample detail in the results; PERF_PROFILE=1 profiles Today with five vaults.

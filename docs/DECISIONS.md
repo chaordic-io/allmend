@@ -10,6 +10,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 |---|---|---|---|---|---|
 | 2026-12-09 | [The folder scan runs at the interval only where the watcher is not known to report every change](decisions/2026-12-09-the-folder-scan-runs-at-the-interval-only-where-the-watcher-.md) | technical | agent | sync, ux |  |
 | 2026-12-09 | [The desktop reads the remembered vaults at once and reads across vaults in parallel](decisions/2026-12-09-the-desktop-reads-the-remembered-vaults-at-once-and-reads-ac.md) | technical | agent | ux |  |
+| 2026-12-09 | [Task lists of several vaults merge as JSON text in the web build; paths already in NFC are kept as they are](decisions/2026-12-09-task-lists-of-several-vaults-merge-as-json-text-in-the-web-b.md) | technical | agent | ux |  |
 | 2026-12-09 | [Reloads follow the vault that changed, bursts merge within 100 ms, link states are kept per vault](decisions/2026-12-09-reloads-follow-the-vault-that-changed-bursts-merge-within-10.md) | technical | agent | ux |  |
 | 2026-12-09 | [Link suggestions come 20 ms after a key and offer the best 50](decisions/2026-12-09-link-suggestions-come-without-a-pause-after-each-key-and-off.md) | technical | agent | ux |  |
 | 2026-12-09 | [Lean reads for large vaults: an unreviewed count, a suggestion limit, kept agents, heading words, a refresh that normalises only new names](decisions/2026-12-09-lean-reads-for-large-vaults-an-unreviewed-count-a-suggestion.md) | technical | agent | ux |  |

@@ -63,8 +63,8 @@ export interface PdfSupport {
 
 /** vault-wasm's `mergeTaskResults`, `mergeAssignees`, `mergeHistory` and `mergeSearchResults`. */
 export interface CoreMerge {
-  /** Each open vault's answer with its id, in the order the vaults were opened. */
-  taskResults(results: readonly { readonly vault: VaultId; readonly result: unknown }[]): unknown;
+  /** Each open vault's answer as JSON text (`queryTasksText`) with its id, in the order the vaults were opened. */
+  taskResults(vaults: readonly VaultId[], texts: readonly string[]): unknown;
   assignees(lists: readonly (readonly string[])[]): string[];
   history(lists: readonly (readonly unknown[])[], limit: number | undefined): unknown[];
   /** Each open vault's ranked search answer, merged by score and cut to `limit` (null: 20). */
@@ -76,6 +76,8 @@ export interface WebVaultLike {
   summary(): unknown;
   /** `status`: the list's status toggle (R-3.6.45), or null for the query's own. */
   queryTasks(query: unknown, status: string | null, assign: unknown): unknown;
+  /** `queryTasks`'s answer as JSON text, for the merge across vaults. */
+  queryTasksText(query: unknown, status: string | null, assign: unknown): string;
   getTask(task: unknown): unknown;
   getTaskContext(task: unknown, options: unknown): unknown;
   listProjects(): unknown;
@@ -164,7 +166,7 @@ async function loadModule(): Promise<WasmModule> {
     folderId: (storage) => folderIdOf(storage as VaultStorage),
     createClient: (vault, id) => new VaultClient(vault as unknown as ClientVault, new IdbWal(id)) as unknown as ClientLike,
     merge: {
-      taskResults: (results) => glue.mergeTaskResults(results) as unknown,
+      taskResults: (vaults, texts) => glue.mergeTaskResults([...vaults], [...texts]) as unknown,
       assignees: (lists) => glue.mergeAssignees(lists) as string[],
       history: (lists, limit) => glue.mergeHistory(lists, limit) as unknown[],
       searchResults: (results, limit) => glue.mergeSearchResults(results, limit) as unknown,
@@ -453,14 +455,22 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     clearRecentVaults: () => Promise.resolve(),
     queryTasks: (scope, query, status, assign) =>
       call(async () => {
-        // With each vault's id, so a vault whose query fails is named beside the others' tasks (R-3.6.31).
-        const results = await Promise.all(scoped(scope).map(async (vault) => ({ vault: vault.summary.id, result: await read<unknown>(vault, (w) => w.queryTasks(query, status ?? null, assign ?? null)) })));
+        const vaults = scoped(scope);
+        const ids = vaults.map((vault) => vault.summary.id);
         // One vault's list that answered is the merge's answer as it is (its rows already in its
         // order, each with its group): it is not handed back into WebAssembly and out again,
         // which for a list of thousands of rows took tens of milliseconds (R-3.6.154).
-        const [only] = results;
-        if (results.length === 1 && only !== undefined && (only.result as { ok?: boolean }).ok === true) return only.result as never;
-        return (await wasm()).merge.taskResults(results) as never;
+        const [only] = vaults;
+        if (vaults.length === 1 && only !== undefined) {
+          const result = await read<unknown>(only, (w) => w.queryTasks(query, status ?? null, assign ?? null));
+          if ((result as { ok?: boolean }).ok === true) return result as never;
+          return (await wasm()).merge.taskResults(ids, [JSON.stringify(result)]) as never;
+        }
+        // Several: each vault's answer goes into the merge as JSON text, never as objects in
+        // between; with each vault's id, so a vault whose query fails is named beside the others'
+        // tasks (R-3.6.31). Five vaults of ~500 rows read back as objects took ~65 ms (R-3.6.154).
+        const texts = await Promise.all(vaults.map((vault) => read<string>(vault, (w) => w.queryTasksText(query, status ?? null, assign ?? null))));
+        return (await wasm()).merge.taskResults(ids, texts) as never;
       }),
     getTask: (task) => call(() => read(get(task.vault), (v) => v.getTask(task))),
     getTaskContext: (task, options) => call(() => read(get(task.vault), (v) => v.getTaskContext(task, options))),

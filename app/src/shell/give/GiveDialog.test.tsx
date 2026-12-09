@@ -698,7 +698,7 @@ async function realCore(files: Record<string, string>): Promise<{ core: CoreApi;
     folderId: () => Promise.resolve("memory"),
     createClient: (vault) => new VaultClient(vault as never, new MemoryWal()),
     merge: {
-      taskResults: (results) => glue.mergeTaskResults(results) as unknown,
+      taskResults: (vaults, texts) => glue.mergeTaskResults([...vaults], [...texts]) as unknown,
       assignees: (lists) => glue.mergeAssignees(lists) as string[],
       history: (lists, limit) => glue.mergeHistory(lists, limit) as unknown[],
       searchResults: (results, limit) => glue.mergeSearchResults(results, limit) as unknown,

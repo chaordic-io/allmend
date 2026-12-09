@@ -20,7 +20,7 @@ import { DEFAULT_MULTI_OPTIONS, DEFAULT_OPTIONS, writeMultiVault, writePerfVault
 import { textPdf } from "../fixtures/pdfs";
 import { formatHash } from "../../routing/routes";
 import { MOD, runCommand, type AppDriver } from "./app";
-import type { Page } from "@playwright/test";
+import type { CDPSession, Page } from "@playwright/test";
 import { cliBinary, expect, test, type LaunchOptions } from "./fixtures";
 import { PROBE_SOURCE, REACT_HOOK_SOURCE } from "./perfProbe";
 
@@ -1035,6 +1035,30 @@ test("pages: one field, search, Insights, Agents, Changes, history, Settings, me
   h.assertBudgets();
 });
 
+/**
+ * Profiles `run` under Chromium's CPU profiler (sampling every 100 µs), unless PERF_ONLY leaves
+ * `name` out: test-results/perf/profile-<name>.cpuprofile (opens in Chrome's DevTools), a line in
+ * profiles.jsonl and the top functions in the output. The caller lets the page settle first.
+ */
+async function cpuProfile(cdp: CDPSession, name: string, run: () => Promise<void>): Promise<void> {
+  if (ONLY !== null && !ONLY.test(name)) return;
+  await cdp.send("Profiler.enable");
+  await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
+  await cdp.send("Profiler.start");
+  await run();
+  const { profile } = (await cdp.send("Profiler.stop")) as unknown as { profile: CpuProfile };
+  const slug = name.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+  writeFileSync(join(RESULTS, `profile-${slug}.cpuprofile`), JSON.stringify(profile));
+  const summary = summarise(profile);
+  appendFileSync(join(RESULTS, "profiles.jsonl"), `${JSON.stringify({ name, ...summary })}\n`);
+  process.stdout.write(
+    `[profile] ${name}: ${JSON.stringify(summary.byKind)}\n  ${summary.byFunction
+      .slice(0, 15)
+      .map(([k, v]) => `${String(v)} ${k}`)
+      .join("\n  ")}\n`,
+  );
+}
+
 // Chromium's CPU profile of the slowest interactions (PERF_PROFILE=1; names read best on a build
 // without minifying: `npx vite build --minify false`): where the time goes, by function and kind.
 // test-results/perf/profile-<case>.cpuprofile opens in Chrome's DevTools (Performance).
@@ -1043,26 +1067,15 @@ test("profile: the slowest interactions under Chromium's CPU profiler", async ({
   const { app, h, page } = await start(launch, testInfo.project.name, "profile");
   if (page === undefined) throw new Error("the web fixture gives its page");
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Profiler.enable");
-  await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
   const profiled = async (name: string, setup: () => Promise<void>, run: () => Promise<void>) => {
+    // A case PERF_ONLY leaves out skips its setup too, so it doesn't change the page for the next.
     if (ONLY !== null && !ONLY.test(name)) return;
     await setup();
     await h.idle(500);
-    await cdp.send("Profiler.start");
-    await run();
-    await h.idle(600);
-    const { profile } = (await cdp.send("Profiler.stop")) as unknown as { profile: CpuProfile };
-    const slug = name.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
-    writeFileSync(join(RESULTS, `profile-${slug}.cpuprofile`), JSON.stringify(profile));
-    const summary = summarise(profile);
-    appendFileSync(join(RESULTS, "profiles.jsonl"), `${JSON.stringify({ name, ...summary })}\n`);
-    process.stdout.write(
-      `[profile] ${name}: ${JSON.stringify(summary.byKind)}\n  ${summary.byFunction
-        .slice(0, 15)
-        .map(([k, v]) => `${String(v)} ${k}`)
-        .join("\n  ")}\n`,
-    );
+    await cpuProfile(cdp, name, async () => {
+      await run();
+      await h.idle(600);
+    });
   };
   const PROJECT = formatHash({ section: "projects", key: PROJECT_KEY });
   await profiled(
@@ -1307,6 +1320,20 @@ for (const side of ["single", "multi"] as const) {
     // --- Places: all vaults in view (the default with several open). ---
     const measure = (name: string, m: Measure) => h.measure(`${tag} ${name}`, m);
     await measure("nav: sidebar Today/Upcoming/Inbox", sidebarPlaces(h));
+    if (process.env["PERF_PROFILE"] === "1" && project === "web-chromium" && side === "multi" && page !== undefined) {
+      // Where a switch to Today goes with every vault in view (PERF_PROFILE=1, Chromium).
+      const cdp = await page.context().newCDPSession(page);
+      await h.go(formatHash({ section: "upcoming" }), "main h1");
+      await h.idle(500);
+      await cpuProfile(cdp, "multi Today/Upcoming", async () => {
+        for (let i = 0; i < 3; i++) {
+          await h.clickSel(`.nav__item[href="${formatHash({ section: "today" })}"]`);
+          await h.idle(600);
+          await h.clickSel(`.nav__item[href="${formatHash({ section: "upcoming" })}"]`);
+          await h.idle(600);
+        }
+      });
+    }
     await measure("nav: Projects page to a project (~250 rows)", projectsToProject(h));
     // --- A write the row shows at once ---
     await h.go(formatHash({ section: "projects", key: PROJECT_KEY }), ROW);

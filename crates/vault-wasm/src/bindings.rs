@@ -269,13 +269,6 @@ async fn load(
     Ok((files, stats))
 }
 
-/// One vault's answer to `mergeTaskResults`.
-#[derive(serde::Deserialize)]
-struct VaultTaskResult {
-    vault: String,
-    result: TaskQueryResult,
-}
-
 /// `contentHash`: the SHA-256 of `bytes` as the core names content (64 lowercase hex digits),
 /// the PDF cache's key (R-3.2.48).
 #[wasm_bindgen(js_name = contentHash)]
@@ -332,16 +325,30 @@ pub fn pdf_entry_current(entry: JsValue) -> bool {
     from_js::<vault_core::pdf::cache::CacheEntry>(entry).is_ok_and(|e| e.is_current())
 }
 
-/// `mergeTaskResults`: every open vault's `{ vault, result }` for one query, in the order the
-/// vaults were opened, as one (`vault_core::session::merge`, the rule the desktop shell uses
-/// too).
+/// `mergeTaskResults`: every open vault's answer for one query (`queryTasksText`) with its id,
+/// in the order the vaults were opened, as one (`vault_core::session::merge`, the rule the
+/// desktop shell uses too). JSON text in and out (R-3.6.154): a list of thousands of rows read
+/// as objects field by field took tens of milliseconds each way.
+///
+/// # Errors
+/// When the two lists differ in length or a text is no `TaskQueryResult`.
 #[wasm_bindgen(js_name = mergeTaskResults)]
-pub fn merge_task_results(results: JsValue) -> Result<JsValue, JsValue> {
-    let results: Vec<VaultTaskResult> = from_js(results)?;
-    to_js(
-        &merge::task_results(results.into_iter().map(|r| (r.vault, Ok(r.result))))
-            .map_err(|e| err(&e))?,
-    )
+#[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes string lists by value.
+pub fn merge_task_results(vaults: Vec<String>, results: Vec<String>) -> Result<JsValue, JsValue> {
+    if vaults.len() != results.len() {
+        return Err(err(&ApiError::invalid(format!(
+            "{} vaults and {} results",
+            vaults.len(),
+            results.len()
+        ))));
+    }
+    let mut parsed = Vec::with_capacity(results.len());
+    for (vault, text) in vaults.into_iter().zip(&results) {
+        let result: TaskQueryResult =
+            serde_json::from_str(text).map_err(|e| err(&ApiError::invalid(e.to_string())))?;
+        parsed.push((vault, Ok(result)));
+    }
+    to_js_json(&merge::task_results(parsed).map_err(|e| err(&e))?)
 }
 
 /// `mergeAssignees`: every open vault's assignee handles, sorted, each once.
@@ -512,6 +519,30 @@ impl WebVault {
         status: Option<JsValue>,
         assign: Option<JsValue>,
     ) -> Result<JsValue, JsValue> {
+        to_js_json(&self.task_query(query, status, assign)?)
+    }
+
+    /// `queryTasksText`: [`WebVault::query_tasks`]'s answer as JSON text, for
+    /// `mergeTaskResults`: with several vaults their answers go into the merge as text and never
+    /// become objects in between (R-3.6.154: five vaults of ~500 rows each took ~65 ms to read
+    /// back into WebAssembly as objects).
+    #[wasm_bindgen(js_name = queryTasksText)]
+    pub fn query_tasks_text(
+        &self,
+        query: JsValue,
+        status: Option<JsValue>,
+        assign: Option<JsValue>,
+    ) -> Result<String, JsValue> {
+        let result = self.task_query(query, status, assign)?;
+        serde_json::to_string(&result).map_err(|e| err(&ApiError::internal(e.to_string())))
+    }
+
+    fn task_query(
+        &self,
+        query: JsValue,
+        status: Option<JsValue>,
+        assign: Option<JsValue>,
+    ) -> Result<TaskQueryResult, JsValue> {
         let q: TaskQuery = from_js(query)?;
         let status: Option<StatusChoice> = match status {
             Some(v) if !v.is_null() && !v.is_undefined() => Some(from_js(v)?),
@@ -521,10 +552,9 @@ impl WebVault {
             Some(v) if !v.is_null() && !v.is_undefined() => Some(from_js(v)?),
             _ => None,
         };
-        read_session!(self, |s| to_js_json(
-            &s.query_tasks_for(&q, status, assign.as_ref())
-                .map_err(|e| err(&e))?
-        ))
+        read_session!(self, |s| s
+            .query_tasks_for(&q, status, assign.as_ref())
+            .map_err(|e| err(&e)))
     }
 
     /// `listFolders`: the notes tree (R-3.10.14), or one folder's subtree with `root`.

@@ -18,12 +18,21 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     calls.push(name);
     return value;
   };
-  return {
+  const vault: WebVaultLike & { calls: string[]; previews: unknown[][]; links: unknown[][] } = {
     calls,
     previews,
     links,
     summary: () => ({ id, name: id, location: { kind: "browser" } }),
     queryTasks: (q) => record("queryTasks", (q as { kind: string }).kind === "query" ? { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } } : { ok: true, tasks: [{ title: `${id} task` }] }),
+    // As the module's: `queryTasks`'s answer as JSON text (whatever a test set `queryTasks` to),
+    // recorded under its own name, so a test sees which of the two the adapter called.
+    queryTasksText: (q, status, assign) => {
+      const before = calls.length;
+      const answer = JSON.stringify(vault.queryTasks(q, status, assign));
+      calls.splice(before);
+      calls.push("queryTasksText");
+      return answer;
+    },
     getTask: () => record("getTask", { task: { title: "t" } }),
     getTaskContext: (_task, options) => record("getTaskContext", { exclude: (options as { exclude?: readonly string[] }).exclude ?? [], items: [] }),
     listProjects: () => record("listProjects", [{ key: "p" }]),
@@ -103,6 +112,7 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     walEntries: () => [],
     replay: () => [],
   };
+  return vault;
 }
 
 export function fakeModule(
@@ -131,8 +141,8 @@ export function fakeModule(
     merge: {
       // The merged answers and the limit, as given, so a test sees what the module was handed.
       searchResults: (results, limit) => ({ merged: results, limit }),
-      taskResults: (results) => {
-        const all = results.map((r) => ({ vault: r.vault, ...(r.result as { ok: boolean; tasks?: unknown[]; error?: unknown }) }));
+      taskResults: (vaults, texts) => {
+        const all = texts.map((text, i) => ({ vault: vaults[i], ...(JSON.parse(text) as { ok: boolean; tasks?: unknown[]; error?: unknown }) }));
         const parsed = all.filter((r) => r.ok);
         const failed = all.filter((r) => !r.ok).map((r) => ({ vault: r.vault, error: r.error }));
         if (parsed.length === 0) return all[0] === undefined ? { ok: true, tasks: [] } : { ok: false, error: all[0].error };

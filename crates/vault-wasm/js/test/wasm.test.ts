@@ -994,7 +994,9 @@ describe("the bytes a flush writes", () => {
     expect(wasm.mergeAssignees([["sam", "ann"], ["sam"]])).toEqual(["ann", "sam"]);
     // R-3.6.31: a vault whose query fails is listed beside the other vaults' tasks.
     const failing = { ok: false, error: { kind: "unknown_key", start: 0, end: 1 } };
-    expect(wasm.mergeTaskResults([{ vault: "a", result: { ok: true, tasks: [], group: "due" } }, { vault: "b", result: failing }])).toEqual({
+    // Each vault's answer goes in as JSON text (queryTasksText), R-3.6.154.
+    const text = (v: unknown) => JSON.stringify(v);
+    expect(wasm.mergeTaskResults(["a", "b"], [text({ ok: true, tasks: [], group: "due" }), text(failing)])).toEqual({
       ok: true,
       tasks: [],
       group: "due",
@@ -1003,7 +1005,26 @@ describe("the bytes a flush writes", () => {
       defaults: null,
       failed: [{ vault: "b", error: failing.error }],
     });
-    expect(wasm.mergeTaskResults([{ vault: "b", result: failing }])).toMatchObject({ ok: false });
+    expect(wasm.mergeTaskResults(["b"], [text(failing)])).toMatchObject({ ok: false });
+    expect(thrown(() => wasm.mergeTaskResults(["a", "b"], [text(failing)]))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => wasm.mergeTaskResults(["a"], ["{"]))).toMatchObject({ code: "invalid" });
+  });
+
+  it("gives a task list as JSON text that merges to the same rows (R-3.6.31, R-3.6.154)", async () => {
+    const { vault: one } = await fresh();
+    const two = (await wasm.openVault("v2", new MemoryStorage(), { init: { name: "Two", timezone: "UTC" } })) as WebVault;
+    for (const [v, id, title] of [[one, "v1", "From one"], [two, "v2", "From two"]] as const) {
+      v.applyOps([{ kind: "write_note", vault: id, path: "Tasks.md", expected: null, text: `# Tasks\n\n- [ ] ${title}\n` }]);
+    }
+    const today = { kind: "query", text: "is:open" };
+    const asText = one.queryTasksText(today, "open", null);
+    expect(JSON.parse(asText)).toEqual(one.queryTasks(today, "open", null));
+    const a = one.queryTasks(today, "open", null) as { tasks: unknown[] };
+    const b = two.queryTasks(today, "open", null) as { tasks: unknown[] };
+    const merged = wasm.mergeTaskResults(["v1", "v2"], [asText, two.queryTasksText(today, "open", null)]) as { ok: boolean; tasks: unknown[] };
+    expect(merged.ok).toBe(true);
+    expect(merged.tasks).toEqual([...a.tasks, ...b.tasks]);
+    expect(merged.tasks.length).toBeGreaterThan(0);
   });
   it("parses unsaved text as readNote does (R-3.6.49)", async () => {
     const { vault } = await fresh();

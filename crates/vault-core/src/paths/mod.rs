@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{IsNormalized, UnicodeNormalization};
 
 pub use portable::{FALLBACK_NAME, numbered, numbered_path, plain_file_name, portable_file_name};
 
@@ -88,7 +88,15 @@ impl VaultPath {
     /// # Errors
     /// Returns the first rule the path breaks.
     pub fn new(path: &str) -> Result<Self, PathError> {
-        let normalised: String = path.nfc().collect();
+        // A path already in NFC, nearly every one, is taken as it is: the quick check answers
+        // `Yes` only for NFC text, and recomposing every path cost tens of milliseconds where
+        // thousands are read at once (a list of tasks across vaults, a refresh; R-3.6.154).
+        let normalised: String =
+            if unicode_normalization::is_nfc_quick(path.chars()) == IsNormalized::Yes {
+                path.to_owned()
+            } else {
+                path.nfc().collect()
+            };
         validate(&normalised)?;
         Ok(Self(normalised))
     }
@@ -483,7 +491,34 @@ mod tests {
         assert!(serde_json::from_str::<VaultPath>("\"../x\"").is_err());
     }
 
+    use proptest::strategy::Strategy as _;
+
     proptest::proptest! {
+        #[test]
+        fn r_3_1_2_a_path_is_its_nfc_whether_or_not_the_quick_check_settles_it(
+            parts in proptest::collection::vec(
+                proptest::prop_oneof![
+                    "[a-zA-Z0-9 ._-]{1,4}",
+                    // Combining marks, precomposed letters, Hangul jamo and characters whose
+                    // quick check answers Maybe or No.
+                    proptest::sample::select(vec![
+                        "e\u{0301}", "\u{00e9}", "\u{1100}\u{1161}", "\u{ac00}", "\u{0344}",
+                        "\u{212b}", "A\u{030a}", "\u{0958}", "\u{2126}", "\u{0300}", "ü",
+                    ])
+                    .prop_map(str::to_owned),
+                ],
+                1..8,
+            ),
+        ) {
+            // R-3.1.2, with the quick check's fast path (2026-12-09): the same path as
+            // normalising every character.
+            let text = parts.concat();
+            let full: String = text.nfc().collect();
+            let fast = VaultPath::new(&text).map(|p| p.as_str().to_owned());
+            let slow = validate(&full).map(|()| full.clone());
+            proptest::prop_assert_eq!(fast, slow);
+        }
+
         #[test]
         fn r_3_1_3_without_md_strips_md_in_any_case_and_nothing_else(
             stem in "\\PC{0,12}",

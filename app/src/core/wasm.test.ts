@@ -171,6 +171,32 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     ]);
   });
 
+  it("passes the status and assign choices to every vault as JSON text when several are open (R-3.6.45, R-3.6.68, R-3.6.154)", async () => {
+    const fake = fakeModule();
+    const core = createWasmCore(() => Promise.resolve(fake.module));
+    await core.openVault(BROWSER_VAULT);
+    await core.openVault(registerFolder("Notes", { folderId: "n" }));
+    expect(fake.vaults).toHaveLength(2);
+    const seen: unknown[] = [];
+    for (const vault of fake.vaults) {
+      vault.queryTasks = (_query, status, assign) => {
+        seen.push([status, assign]);
+        return { ok: true, tasks: [] };
+      };
+      vault.calls.length = 0;
+    }
+    await core.queryTasks(all, { kind: "builtin", view: "today" }, "all");
+    await core.queryTasks(all, { kind: "builtin", view: "today" }, "open", "none");
+    expect(seen).toEqual([
+      ["all", null],
+      ["all", null],
+      ["open", "none"],
+      ["open", "none"],
+    ]);
+    // Each vault answered as JSON text, never as objects read back one by one.
+    for (const vault of fake.vaults) expect(vault.calls).toEqual(["queryTasksText", "queryTasksText"]);
+  });
+
   it("hands one vault's task list back as it is, without merging it in WebAssembly (R-3.6.154)", async () => {
     const fake = fakeModule();
     const merged = vi.spyOn(fake.module.merge, "taskResults");
