@@ -35,7 +35,7 @@ minimum set of tools" (product owner, 2026-12-08)
 
 ## Assumptions
 
-The seven answers in §Q are assumed until the owner answers; each is marked as an assumption (2026-12-08) where the spec states it.
+The seven answers in §Q were taken as recommended and confirmed by the owner on 2026-12-09 ("I think your decisions are fine").
 
 ## Purpose fit
 
@@ -90,19 +90,19 @@ In the decision: one tool per op, separate rename and move, a `merge_notes` tool
 ## Q. Questions for the user
 
 1. **Two tools, `move_path` and `delete_path`, for notes, files and folders?** Options: (a) two
-   tools, rename being a move to a full path *(recommended, assumed)*, (b) one tool per kind and op.
+   tools, rename being a move to a full path *(recommended; confirmed 2026-12-09)*, (b) one tool per kind and op.
 2. **Folders: no `create_folder` tool; `move_path` makes missing folders?** Options: (a) yes
-   *(recommended, assumed)*, (b) add `create_folder` (an empty folder doesn't sync).
+   *(recommended; confirmed 2026-12-09)*, (b) add `create_folder` (an empty folder doesn't sync).
 3. **A folder that holds anything needs `recursive: true` to be deleted?** Options: (a) yes
-   *(recommended, assumed)*, (b) delete without asking (history still undoes it).
+   *(recommended; confirmed 2026-12-09)*, (b) delete without asking (history still undoes it).
 4. **Merging is `delete_path` with `redirect_to` after the agent moves the text?** Options: (a) yes
-   *(recommended, assumed)*, (b) a `merge_notes` tool.
+   *(recommended; confirmed 2026-12-09)*, (b) a `merge_notes` tool.
 5. **`to` is refused, not made portable, when it isn't a portable path or a note's name holds `#`,
-   `[` or `]`?** Options: (a) refuse *(recommended, assumed)*, (b) make it portable as the tree does.
+   `[` or `]`?** Options: (a) refuse *(recommended; confirmed 2026-12-09)*, (b) make it portable as the tree does.
 6. **Both tools marked destructive (clients may ask before each call)?** Options: (a) yes
-   *(recommended, assumed)*, (b) not destructive, since undo takes everything back.
+   *(recommended; confirmed 2026-12-09)*, (b) not destructive, since undo takes everything back.
 7. **CLI parity as `note delete --redirect`, `folder move`, `folder delete [--recursive]`?**
-   Options: (a) yes *(recommended, assumed)*, (b) generic `allmend move`/`allmend delete`.
+   Options: (a) yes *(recommended; confirmed 2026-12-09)*, (b) generic `allmend move`/`allmend delete`.
 
 ## Q-a. Answers
 

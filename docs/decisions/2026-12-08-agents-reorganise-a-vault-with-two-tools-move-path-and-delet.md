@@ -66,7 +66,7 @@ to reorganise and merge.
 - The kept note gets its file name in rewritten wiki links, or its path when another note shares
   the name.
 
-## The review's two questions (recommended answers taken, assumed 2026-12-08, not confirmed)
+## The review's two questions (recommended answers taken; confirmed by the owner 2026-12-09)
 
 The review loop asked two questions the spec did not settle; under the owner's standing mandate
 the recommended answer was taken for each and marked as an assumption in the spec.

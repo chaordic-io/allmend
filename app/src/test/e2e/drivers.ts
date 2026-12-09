@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ElementHandle, Page } from "@playwright/test";
 import type { AppDriver, Target } from "./app";
 import { LOCATE_SOURCE, locateArgs, targetArgs, TEXT_SOURCE } from "./locate";
-import { isStale, WebDriverSession, type ElementRef } from "./webdriver";
+import { isStale, isUnreadResult, WebDriverSession, type ElementRef } from "./webdriver";
 
 const DEFAULT_TIMEOUT = 10_000;
 
@@ -104,12 +104,56 @@ export async function startTauriDriver(binary: string, port: number, env: NodeJS
   };
 }
 
+/** What a `withElement` action answers when it did nothing and the element should be found again. */
+const LOOK_AGAIN: unique symbol = Symbol("look again");
+
+/**
+ * Scrolls `arguments[0]` into view where it isn't (to the nearest edge, as Playwright does, so a
+ * tall element such as the editor stays where it is) and returns whether it can be clicked now:
+ * the centre of the part of it inside the window (WebDriver's in-view centre point, which lies in
+ * the window even for the editor, whose own centre is below it) hits the element, something
+ * inside it or one of its labels. Anything else there (content drawn late that pushed it out, a
+ * header or a toast over it) answers false, and the click looks again rather than being lost.
+ * The hit-test runs in the element's own tree: the document's answer for an element inside a
+ * shadow root (the note editor's) is the shadow host, which never lies inside the element.
+ */
+export const SCROLL_INTO_VIEW_SOURCE = `var e = arguments[0];
+e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+var r = e.getBoundingClientRect();
+var left = Math.max(r.left, 0), right = Math.min(r.right, window.innerWidth);
+var top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
+if (right <= left || bottom <= top) return false;
+var root = e.getRootNode();
+var hit = (root.elementFromPoint ? root : document).elementFromPoint((left + right) / 2, (top + bottom) / 2);
+if (hit === null) return false;
+if (e.contains(hit)) return true;
+var labels = e.labels || [];
+for (var i = 0; i < labels.length; i++) if (labels[i].contains(hit)) return true;
+return false;`;
+
 export async function desktopApp(driver: DriverProcess, application: string, args: readonly string[]): Promise<AppDriver> {
   const session = await WebDriverSession.create(driver.url, { browserName: "wry", "tauri:options": { application, args } });
   // A stale element reference is "look again", never a failure, as Playwright's locators do: the
   // element the script found was re-rendered before the driver made its handle, or before a
   // click, a key or a read reached it. The driver checks for that before it acts, so nothing
   // happened and trying again with the element there now is safe.
+  // A read whose result the driver could not parse is "look again" too (isUnreadResult): the
+  // scripts these paths run only read the page, so asking again is safe.
+  const again = (error: unknown) => isStale(error) || isUnreadResult(error);
+  /** Runs a script that only reads the page, asking again while its result can't be read. */
+  const read = <T>(script: string, args: readonly unknown[] = [], timeoutMs = DEFAULT_TIMEOUT): Promise<T> =>
+    poll(
+      async () => {
+        try {
+          return { value: await session.execute<T>(script, args) };
+        } catch (error) {
+          if (isUnreadResult(error)) return null;
+          throw error;
+        }
+      },
+      timeoutMs,
+      "a script's result",
+    ).then(({ value }) => value);
   const locate = (target: Target) =>
     session.execute<ElementRef | null>(`return (${LOCATE_SOURCE}).apply(null, arguments);`, targetArgs(target));
   /** The element, or null when it isn't there or went stale on the way: either way, look again. */
@@ -117,20 +161,28 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
     try {
       return await locate(target);
     } catch (error) {
-      if (isStale(error)) return null;
+      if (again(error)) return null;
       throw error;
     }
   };
-  /** Finds `target` and runs `action` on it, finding it again while the element goes stale. */
-  const withElement = async <T>(target: Target, action: (element: ElementRef) => Promise<T>, timeoutMs = DEFAULT_TIMEOUT): Promise<T> => {
+  /**
+   * Finds `target` and runs `action` on it, finding it again while the element goes stale or the
+   * action answers `LOOK_AGAIN` (it found the element not ready and did nothing).
+   */
+  const withElement = async <T>(
+    target: Target,
+    action: (element: ElementRef) => Promise<T | typeof LOOK_AGAIN>,
+    timeoutMs = DEFAULT_TIMEOUT,
+  ): Promise<T> => {
     const done = await poll(
       async () => {
         const element = await find(target);
         if (element === null) return null;
         try {
-          return { value: await action(element) };
+          const value = await action(element);
+          return value === LOOK_AGAIN ? null : { value };
         } catch (error) {
-          if (isStale(error)) return null;
+          if (again(error)) return null;
           throw error;
         }
       },
@@ -141,8 +193,19 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
   };
   const app: AppDriver = {
     kind: "desktop",
+    // As Playwright does before a click, the element is first scrolled into view: WebKitGTK's
+    // driver clicks at the element's place without scrolling, so a click on an element pushed
+    // out of view by content drawn late was lost without an error (2026-12-09, Settings'
+    // Appearance below the Git and search sections that load after the page draws). When the
+    // element is out of the window again by the time the script checks, it scrolls again rather
+    // than clicking.
     click: async (target) => {
-      await withElement(target, (element) => session.click(element));
+      await withElement(target, async (element) => {
+        const inView = await session.execute<boolean | null>(SCROLL_INTO_VIEW_SOURCE, [element]);
+        if (inView === false) return LOOK_AGAIN;
+        await session.click(element);
+        return undefined;
+      });
     },
     clickAt: (x, y) => session.clickAt(x, y),
     moveAt: (x, y) => session.moveAt(x, y),
@@ -167,11 +230,16 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
       withElement(target, (element) => session.execute<string>("return (arguments[0].innerText || arguments[0].value || '').trim();", [element]), timeoutMs),
     waitForText: async (text, timeoutMs = DEFAULT_TIMEOUT) => {
       const [source, isRegex, flags] = locateArgs(text);
+      // One poll, bounded by `timeoutMs` and named after the text: an unread result is "not yet".
       await poll(
-        async () =>
-          (await session.execute<boolean>(`return (${TEXT_SOURCE}).apply(null, arguments);`, [source, isRegex, flags]))
-            ? true
-            : null,
+        async () => {
+          try {
+            return (await session.execute<boolean>(`return (${TEXT_SOURCE}).apply(null, arguments);`, [source, isRegex, flags])) ? true : null;
+          } catch (error) {
+            if (isUnreadResult(error)) return null;
+            throw error;
+          }
+        },
         timeoutMs,
         `text ${String(text)}`,
       );
@@ -183,7 +251,7 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
           try {
             return { found: (await locate(target)) !== null };
           } catch (error) {
-            if (isStale(error)) return null;
+            if (again(error)) return null;
             throw error;
           }
         },
@@ -191,7 +259,7 @@ export async function desktopApp(driver: DriverProcess, application: string, arg
         describe(target),
       ).then(({ found }) => found),
     reload: () => session.refresh(),
-    hash: () => session.execute<string>("return location.hash;"),
+    hash: () => read<string>("return location.hash;"),
     evaluate: (script) => session.execute(script),
     screenshot: () => session.screenshot(),
     resize: (width, height) => session.setWindowSize(width, height),

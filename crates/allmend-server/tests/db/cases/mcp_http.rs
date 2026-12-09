@@ -105,6 +105,47 @@ async fn synced(app: &App, role: &str) -> (VaultId, String, String) {
     )
 }
 
+/// A folder move and a redirected delete reach a sync client: the store's manifest holds the
+/// new paths only, and the linking note's text, as a client downloads it, points at the kept
+/// note (R-3.3.124, R-3.3.125).
+async fn reorganising_reaches_sync_clients(app: &App, c: &Client, vault: &VaultId, editor: &str) {
+    for (path, content) in [
+        ("proj/one.md", "# One\n"),
+        ("proj/two.md", "# Two\n"),
+        ("links.md", "See [[proj/one]] and [[proj/two]].\n"),
+    ] {
+        ok(call(c, "write_note", json!({ "path": path, "content": content })).await);
+    }
+    ok(call(c, "move_path", json!({ "from": "proj", "to": "done/proj" })).await);
+    ok(call(
+        c,
+        "delete_path",
+        json!({ "path": "done/proj/two.md", "redirect_to": "done/proj/one.md" }),
+    )
+    .await);
+    let files = app
+        .get(&format!("/vaults/{vault}/manifest"), editor)
+        .await
+        .expect(200)
+        .body["files"]
+        .clone();
+    for gone in ["proj/one.md", "proj/two.md", "done/proj/two.md"] {
+        assert!(files.get(gone).is_none(), "{gone} still in {files}");
+    }
+    assert!(files.get("done/proj/one.md").is_some(), "{files}");
+    let links_hash = files["links.md"].as_str().unwrap().to_owned();
+    let links = app
+        .send(
+            "GET",
+            &format!("/vaults/{vault}/blobs/{links_hash}"),
+            Some(editor),
+            None,
+        )
+        .await
+        .text;
+    assert!(links == "See [[done/proj/one]] and [[one]].\n", "{links}");
+}
+
 /// What a sync client sees of the agent's writes, and the agent of the client's.
 async fn sync_side(app: &App, c: &Client, vault: &VaultId, editor: &str) {
     // A sync client sees the agent's writes, attributed to its token.
@@ -247,6 +288,7 @@ pub async fn every_tool_works_over_http(ctx: Ctx) {
     assert_eq!(gone["changes"].as_array().unwrap().len(), 1, "{gone}");
     let (failed, v) = call(&c, "read_note", json!({ "path": "archive/2026/old.md" })).await;
     assert!(failed, "{v}");
+    reorganising_reaches_sync_clients(&app, &c, &vault, &editor).await;
     ok(call(&c, "agenda", json!({})).await);
     let recent = ok(call(&c, "recent_changes", json!({ "limit": 50 })).await);
     assert!(recent.to_string().contains("agent:claude"), "{recent}");

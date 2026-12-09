@@ -65,6 +65,6 @@ recommendation, the product owner answered "recommendations".
 
 - A run's `Inputs:` is a block too, only on a run's task (with `@procedure`); on any other task the
   same lines are prose. The detail panel has no section for the inputs yet, so in the app they are
-  seen in the note (assumed 2026-12-08, not confirmed).
+  seen in the note (confirmed 2026-12-09).
 - A changed line is written trimmed at the indentation described above, as before; an unchanged
   line keeps its own indentation.

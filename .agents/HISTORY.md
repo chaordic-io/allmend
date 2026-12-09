@@ -129,3 +129,12 @@ Verified 15:04.
   that fails part-way undoes itself (tree too); the views and attachments folders are refused.
   Folders can be dragged in the notes tree (R-3.6.42). Decision 2026-12-08-agents-reorganise-a-vault-…;
   proposal docs/proposals/reorganising-notes.md. Assumptions marked in the spec.
+
+## 2026-12-09: Assumptions confirmed; desktop driver fixes
+
+- Owner: "I think your decisions are fine": the 13 markers of 2026-12-08 read "confirmed 2026-12-09".
+- allmend-server MCP test: a folder move and a redirected delete reach the store's manifest and blobs.
+- Desktop e2e driver (app/src/test/e2e/drivers.ts): read-only scripts ask again on WebKitGTK's
+  "Could not parse script result"; a click scrolls the element into view and clicks only when the
+  point at its in-view centre is it (in its own shadow root) or its label. Two one-off failures
+  in the gate chains (procedures, colour scheme) were these.

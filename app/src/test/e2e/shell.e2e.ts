@@ -159,10 +159,9 @@ test("R-3.6.155, R-3.6.156: a colour scheme picked in Settings applies at once, 
   expect(lake).toMatchObject({ scheme: "lake", accent: "#2152c4" });
   expect(lake.sidebar).not.toBe(lake.page);
   await app.click({ role: "link", name: "Settings" });
-  // Appearance is below the fold of the Settings page, which scrolls inside the main pane; the
-  // desktop's WebDriver clicks there without scrolling it into view, so the journey scrolls, as a user does.
-  await app.waitFor({ role: "radio", name: "Heather" });
-  await app.evaluate('document.querySelector(".schemes").scrollIntoView({ block: "center" }); return true;');
+  // Appearance is below the fold of the Settings page, under sections drawn once they load; both
+  // drivers scroll an element into view before clicking it, as a user does, and the desktop one
+  // clicks only once the centre of its part in the window hits it (or its label).
   await app.click({ role: "radio", name: "Heather" });
   await expect.poll(looks).toMatchObject({ scheme: "heather", bg: "#faf9fc", accent: "#6a3aa2" });
   await app.click({ role: "radio", name: "Dark" });

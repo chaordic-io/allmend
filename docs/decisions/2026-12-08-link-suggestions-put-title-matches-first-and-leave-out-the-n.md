@@ -55,8 +55,8 @@ Spec: R-3.2.24, R-3.6.21, R-3.10.5; docs/spec/06-ux.md (the editor).
 
 ## Conventions taken during the build
 
-- "Closer" titles are measured by word count, then length in characters (assumed 2026-12-08, not
-  confirmed): the fewer words beyond the typed ones, the closer the title.
+- "Closer" titles are measured by word count, then length in characters (confirmed by the owner
+  2026-12-09): the fewer words beyond the typed ones, the closer the title.
 - A note whose title matches but not at its start ranks after every title that starts with the
   typed words, however short it is.
 - Over several vaults each vault's ranked hits follow the previous vault's, as before.

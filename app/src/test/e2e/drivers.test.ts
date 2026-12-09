@@ -3,11 +3,13 @@
 // real client runs). Regression (2026-11-29, the archive-a-project journey): an element the app
 // re-rendered between the driver's find and its use came back as "stale element reference" and
 // failed `exists`; every probe and action now looks again, as Playwright's locators do.
+// Regression (2026-12-09, the procedures journey): WebKitGTK's driver once could not parse a
+// `location.hash` read's result; reads now ask again, scripts that may change the page never do.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AppDriver } from "./app";
-import { desktopApp } from "./drivers";
+import { SCROLL_INTO_VIEW_SOURCE, desktopApp } from "./drivers";
 
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const element = (id: string) => ({ [ELEMENT]: id });
@@ -27,7 +29,8 @@ interface Reply {
 let server: Server | undefined;
 
 afterEach(async () => {
-  await new Promise((resolve) => server?.close(resolve));
+  const open = server;
+  if (open !== undefined) await new Promise((resolve) => open.close(resolve));
   server = undefined;
 });
 
@@ -108,6 +111,176 @@ describe("the desktop driver and a stale element", () => {
     const { app } = await driver(() => ({ status: 500, value: { error: "javascript error", message: "boom" } }));
     await expect(app.exists(link)).rejects.toThrow("javascript error: boom");
     await expect(app.click(link)).rejects.toThrow("javascript error: boom");
+  });
+});
+
+describe("the desktop driver's click", () => {
+  // Regression (2026-12-09, the colour scheme journey): WebKitGTK's driver clicks without
+  // scrolling, so a click on an element pushed out of view by content drawn late was lost.
+  // Content drawn between the scroll and the check pushes it out again: it scrolls again.
+  it("scrolls the element into view, then clicks it", async () => {
+    const { app, requests } = await driver((request) => (isLookup(request) ? ok(element("e1")) : ok(true)));
+    await app.click(link);
+    const [scroll, click] = requests.filter((r) => !isLookup(r));
+    expect(scroll?.path).toBe("/session/s/execute/sync");
+    expect(scroll?.body.script).toBe(SCROLL_INTO_VIEW_SOURCE);
+    expect(scroll?.body.script).toContain("scrollIntoView({ block: 'nearest', inline: 'nearest' })");
+    expect(scroll?.body.args).toEqual([element("e1")]);
+    expect(click?.path).toBe("/session/s/element/e1/click");
+  });
+
+  it("does not click while the element is out of the window, and scrolls again", async () => {
+    const hits = sequence([ok(false), ok(true)]);
+    const { app, requests } = await driver((request) => {
+      if (isLookup(request)) return ok(element("e1"));
+      return request.body.script === SCROLL_INTO_VIEW_SOURCE ? hits() : ok(null);
+    });
+    await app.click(link);
+    const acts = requests.filter((r) => !isLookup(r)).map((r) => (r.path.endsWith("/click") ? "click" : r.body.script === SCROLL_INTO_VIEW_SOURCE ? "scroll" : r.path));
+    expect(acts).toEqual(["scroll", "scroll", "click"]);
+  });
+});
+
+describe("the desktop click's scroll and view check, in the test DOM", () => {
+  type Check = (element: Element) => boolean;
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- eval returns any: the driver sends this source to the page as a string; the test evaluates the same string
+  const check: Check = (0, eval)(`(function () { ${SCROLL_INTO_VIEW_SOURCE} })`);
+
+  let hitAt: { x: number; y: number }[] = [];
+  /** What `document.elementFromPoint` answers in these tests (jsdom has no layout to hit-test). */
+  let hitElement: () => Element | null = () => null;
+
+  beforeEach(() => {
+    hitAt = [];
+    document.elementFromPoint = (x: number, y: number) => {
+      hitAt.push({ x, y });
+      return hitElement();
+    };
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  /** An element whose box is `rect` after it scrolls, recording how it was asked to scroll. */
+  function box(
+    rect: { top: number; bottom: number; left?: number; right?: number },
+    html = "<div id='target'><span></span></div>",
+  ): { el: HTMLElement; scrolled: unknown[] } {
+    document.body.innerHTML = html;
+    const el = document.getElementById("target");
+    if (el === null) throw new Error("page not drawn");
+    const scrolled: unknown[] = [];
+    el.scrollIntoView = (options?: boolean | ScrollIntoViewOptions) => {
+      scrolled.push(options);
+    };
+    el.getBoundingClientRect = () => ({ left: 10, right: 100, ...rect }) as DOMRect;
+    hitElement = () => el;
+    return { el, scrolled };
+  }
+
+  it("says in view for an element whose centre is it, scrolled to the nearest edge", () => {
+    const { el, scrolled } = box({ top: 10, bottom: 40 });
+    expect(check(el)).toBe(true);
+    expect(scrolled).toEqual([{ block: "nearest", inline: "nearest" }]);
+    expect(hitAt).toEqual([{ x: 55, y: 25 }]);
+  });
+
+  it("says in view when the point hits something inside the element", () => {
+    const { el } = box({ top: 10, bottom: 40 });
+    hitElement = () => el.querySelector("span");
+    expect(check(el)).toBe(true);
+  });
+
+  it("says in view for an element inside a shadow root, hit-testing in that root (the note editor)", () => {
+    document.body.innerHTML = "<div id='host'></div>";
+    const host = document.getElementById("host");
+    if (host === null) throw new Error("page not drawn");
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = "<div id='target'><span></span></div>";
+    const el = shadow.getElementById("target");
+    if (el === null) throw new Error("shadow not drawn");
+    el.scrollIntoView = () => undefined;
+    el.getBoundingClientRect = () => ({ left: 10, right: 100, top: 10, bottom: 40 }) as DOMRect;
+    // The document retargets its hit to the host; the shadow root answers the element itself.
+    hitElement = () => host;
+    const shadowHits: { x: number; y: number }[] = [];
+    Object.assign(shadow, {
+      elementFromPoint: (x: number, y: number) => {
+        shadowHits.push({ x, y });
+        return el.querySelector("span");
+      },
+    });
+    expect(check(el)).toBe(true);
+    expect(shadowHits).toEqual([{ x: 55, y: 25 }]);
+  });
+
+  it("says in view when the point hits one of the element's labels (a radio drawn as its label)", () => {
+    const { el } = box({ top: 10, bottom: 40 }, "<label for='target'><b>Heather</b></label><input type='radio' id='target'>");
+    hitElement = () => document.querySelector("b");
+    expect(check(el)).toBe(true);
+  });
+
+  it("says out of view when something else covers the element, a header or a toast", () => {
+    const { el } = box({ top: 10, bottom: 40 }, "<div id='target'></div><div id='toast'></div>");
+    hitElement = () => document.getElementById("toast");
+    expect(check(el)).toBe(false);
+    hitElement = () => null;
+    expect(check(el)).toBe(false);
+  });
+
+  it("hit-tests the centre of the part in the window for an element partly below it", () => {
+    const h = window.innerHeight;
+    const { el } = box({ top: h - 10, bottom: h + 30 });
+    expect(check(el)).toBe(true);
+    expect(hitAt).toEqual([{ x: 55, y: h - 5 }]);
+  });
+
+  it("says in view for an element taller than the window, its centre below it (the editor)", () => {
+    const h = window.innerHeight;
+    const { el } = box({ top: 50, bottom: h * 3 });
+    expect(check(el)).toBe(true);
+    expect(hitAt).toEqual([{ x: 55, y: (50 + h) / 2 }]);
+  });
+
+  it("says out of view for an element below, above or beside the window, without hit-testing", () => {
+    expect(check(box({ top: window.innerHeight + 10, bottom: window.innerHeight + 40 }).el)).toBe(false);
+    expect(check(box({ top: -40, bottom: -10 }).el)).toBe(false);
+    expect(check(box({ top: 10, bottom: 40, left: window.innerWidth + 5, right: window.innerWidth + 50 }).el)).toBe(false);
+    expect(hitAt).toEqual([]);
+  });
+});
+
+const unread = { status: 500, value: { error: "unknown error", message: "Could not parse script result" } };
+
+describe("the desktop driver and a result it could not read", () => {
+  it("hash asks again and gives the route", async () => {
+    const replies = sequence([unread, unread, ok("#/inbox")]);
+    const { app, requests } = await driver(() => replies());
+    expect(await app.hash()).toBe("#/inbox");
+    expect(requests.length).toBe(3);
+  });
+
+  it("exists and waitForText ask again too", async () => {
+    const lookups = sequence([unread, ok(element("e1"))]);
+    const { app } = await driver((request) => (isLookup(request) ? lookups() : ok(null)));
+    expect(await app.exists(link)).toBe(true);
+    const texts = sequence([unread, ok(true)]);
+    const { app: second } = await driver(() => texts());
+    await second.waitForText("Inbox");
+  });
+
+  it("waitForText keeps to its own timeout and names the text it waited for", async () => {
+    const { app } = await driver(() => unread);
+    const started = Date.now();
+    await expect(app.waitForText("Inbox", 300)).rejects.toThrow("timed out after 300 ms waiting for text Inbox");
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("a script that may change the page fails at once", async () => {
+    const { app, requests } = await driver(() => unread);
+    await expect(app.evaluate("document.title = 'x'; return 1;")).rejects.toThrow("Could not parse script result");
+    expect(requests.length).toBe(1);
   });
 });
 

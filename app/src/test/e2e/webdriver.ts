@@ -25,6 +25,15 @@ export class WebDriverError extends Error {
  */
 export const isStale = (error: unknown): boolean => error instanceof WebDriverError && error.code === "stale element reference";
 
+/**
+ * WebKitGTK's driver could not read back what a script returned. Seen once (2026-12-09, the
+ * procedures journey's `location.hash` read right after the app changed route, in a full gate
+ * run; not reproduced in 30 runs idle nor 30 with every core busy). A read changes nothing in
+ * the page, so a read asks again; a script that may change the page never does.
+ */
+export const isUnreadResult = (error: unknown): boolean =>
+  error instanceof WebDriverError && error.code === "unknown error" && error.message.endsWith("Could not parse script result");
+
 /** W3C key codes for the keys the journeys press. */
 const KEYS: Readonly<Record<string, string>> = {
   Enter: "",
