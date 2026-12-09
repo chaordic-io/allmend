@@ -101,6 +101,7 @@ describe("the Tauri core adapter", () => {
     await core.contextText("- Ask Sam");
     await core.capture({ vault, text: "Call Bob", ignored: [], locale: "en-US" });
     await core.history(all, { limit: 5 });
+    await core.historyUnreviewedCount(all);
     await core.noteVersions(vault, "Plan.md" as NotePath, 50);
     await core.readVersion(vault, "Plan.md" as NotePath, "c-1");
     await core.restoreVersion(vault, "Plan.md" as NotePath, "c-1", "h-1" as ContentHash);
@@ -168,7 +169,7 @@ describe("the Tauri core adapter", () => {
     // R-3.6.85: "Add a note for the agent" asks the core about the text as typed.
     expect(args["core_context_text"]).toEqual({ text: "- Ask Sam" });
     expect(args["core_capture"]).toEqual({ request: { vault, text: "Call Bob", ignored: [], locale: "en-US" } });
-    expect(args["core_suggest"]).toEqual({ scope: all, text: "Land", kinds: ["notes"], from: null });
+    expect(args["core_suggest"]).toEqual({ scope: all, text: "Land", kinds: ["notes"], from: null, limit: null });
     expect(args["core_search"]).toEqual({ scope: all, request: { text: "land", limit: 5, locale: "de-CH" } });
     expect(args["core_search_status"]).toEqual({ scope: all, locale: "de-CH" });
     expect(args["core_read_pdfs_again"]).toEqual({ vault });
@@ -213,7 +214,22 @@ describe("the Tauri core adapter", () => {
     });
     const scope = { kind: "vault", vault } as const;
     await createTauriCore().suggest(scope, "Launch p", ["notes", "headings"], "Launch announcement.md" as NotePath);
-    expect(calls).toEqual([["core_suggest", { scope, text: "Launch p", kinds: ["notes", "headings"], from: "Launch announcement.md" }]]);
+    expect(calls).toEqual([["core_suggest", { scope, text: "Launch p", kinds: ["notes", "headings"], from: "Launch announcement.md", limit: null }]]);
+  });
+
+  it("sends the suggestions' limit, and asks the core to count the unreviewed changes (R-3.6.23)", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, payload) => {
+      calls.push([cmd, payload]);
+      return cmd === "core_history_unreviewed_count" ? 3 : [];
+    });
+    const scope = { kind: "vault", vault } as const;
+    await createTauriCore().suggest(scope, "Web", ["notes"], null, 50);
+    expect(await createTauriCore().historyUnreviewedCount(all)).toBe(3);
+    expect(calls).toEqual([
+      ["core_suggest", { scope, text: "Web", kinds: ["notes"], from: null, limit: 50 }],
+      ["core_history_unreviewed_count", { scope: all }],
+    ]);
   });
 
   it("sends an attachment's bytes as the raw body, its other arguments as encoded headers", async () => {

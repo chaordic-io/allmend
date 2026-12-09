@@ -738,6 +738,11 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
       act(() => {
         core.emit({ kind: "vaultChanged", vault: row.vault, paths: [row.path] });
       });
+      // A change that comes within 100 ms of the last is taken in at the end of that window
+      // (R-3.6.154): waited for, so the load awaited below is this change's, not an earlier one.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      });
       await waitFor(() => {
         expect(loads.mock.results.length).toBeGreaterThan(before);
       });

@@ -5,7 +5,10 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { LinkRef, LinkState, NotePath, TaskId, TaskRow, TitleMark } from "../../core/types";
+import fc from "fast-check";
+import type { ContentHash, LinkQuery, LinkRef, LinkState, NotePath, TaskId, TaskRow, TitleMark, VaultId } from "../../core/types";
+import { linkStatesOf, type Answered } from "./titleChips";
+import { shareReads } from "../../core/sharedReads";
 import en from "../../i18n/locales/en-US.json";
 import { formatHash } from "../../routing/routes";
 import { coreParse } from "../../test/coreParse";
@@ -39,6 +42,23 @@ function rows(): TaskRow[] {
     task(head, { title_marks: [mark(head, "[[Plan#Budget]]", PLAN, { heading: "Budget" }), mark(head, "[[@t-ship|shipping]]", SHIP, { text: "shipping" })] }),
     task(daily, { path: "daily/2026-11-30.md" as NotePath, title_marks: [mark(daily, "[[Plan]]", PLAN)] }),
   ];
+}
+
+/** Leaves the Inbox for Today. */
+async function away() {
+  act(() => {
+    window.location.hash = "#/today";
+  });
+  await screen.findByRole("tree", { name: en["nav.today"] });
+}
+
+/** Comes back to the Inbox and waits for its chips. */
+async function back() {
+  act(() => {
+    window.location.hash = "#/inbox";
+  });
+  const list = await screen.findByRole("tree", { name: en["nav.inbox"] });
+  await within(list).findAllByRole("link", { name: words("link.chip.note", { text: "Q3 plan" }) });
 }
 
 async function inbox(prepare: (core: FakeCore) => void = () => undefined) {
@@ -97,6 +117,46 @@ describe("R-3.6.96: links in task titles are the editor's chips", () => {
       expect(screen.getAllByRole("link", { name: words("link.chip.missing", { target: "Plan" }) })).toHaveLength(2);
     });
     expect(states).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks nothing for a change in another vault (R-3.6.154)", async () => {
+    const { core, states } = await inbox();
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: "v-other" as VaultId, paths: ["Inbox.md" as NotePath] });
+    });
+    // The list's own reload has come and gone; its links were not asked again.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+    });
+    expect(states).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing again for links its vault answered since its last change, a list left and come back to (R-3.6.154)", async () => {
+    const { states } = await inbox();
+    await away();
+    await back();
+    expect(states).toHaveBeenCalledTimes(1);
+  });
+
+  // A note the editor saves tells the UI of no change, yet may change what a title's link shows
+  // (the linked task ticked, a heading added, the note renamed): a list opened after it asks again.
+  it("asks again, in a list opened after it, for links in a vault a write told the UI nothing of (R-3.6.154)", async () => {
+    const { core, states } = await inbox();
+    await away();
+    // Another vault's write asks this vault nothing again.
+    await act(async () => {
+      await shareReads(core).applyOps("v-other" as VaultId, []);
+    });
+    await back();
+    expect(states).toHaveBeenCalledTimes(1);
+    await away();
+    await act(async () => {
+      await shareReads(core).applyOps(VAULT.id, [{ kind: "write_note", vault: VAULT.id, path: "work/Q3 plan.md" as NotePath, expected: "h-plan" as ContentHash, text: "# Q3 plan\n\n## Goals\n" }]);
+    });
+    await back();
+    await waitFor(() => {
+      expect(states).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("shows the preview card after a hover's pause; its task card opens the details or the note", async () => {
@@ -265,5 +325,56 @@ describe("R-3.6.98: links while a title is edited", () => {
       expect(field).toHaveFocus();
     });
     expect(field).toHaveValue("Water the plants");
+  });
+});
+
+describe("R-3.6.154: linkStatesOf (each vault's answers kept until its next change)", () => {
+  const A = "v-a" as VaultId;
+  const B = "v-b" as VaultId;
+  const q = (target: string): LinkQuery => ({ kind: "note", syntax: "wiki", target, heading: null, from: "Inbox.md" as NotePath });
+  const note = (title: string): LinkState => ({ kind: "note", path: `${title}.md` as NotePath, title, heading_found: true });
+  const queries = (byVault: Record<string, readonly string[]>) => new Map(Object.entries(byVault).map(([v, ts]) => [v as VaultId, new Map(ts.map((t) => [`${v}|${t}`, q(t)] as const))] as const));
+
+  it("asks each vault once for what it lacks, nothing for what it answered at the same revision, all again at a new one", async () => {
+    const answered = new Map<VaultId, Answered>();
+    const ask = vi.fn((_vault: VaultId, _from: NotePath, asked: readonly LinkQuery[]) => Promise.resolve(asked.map((x) => note(x.target))));
+    const first = await linkStatesOf(queries({ [A]: ["Plan"], [B]: ["Ship"] }), new Map([[A, "1"], [B, "1"]]), answered, ask);
+    expect(first.get(`${A}|Plan`)).toEqual(note("Plan"));
+    expect(ask).toHaveBeenCalledTimes(2);
+    // Another list over the same vaults: only the new link is asked, of its vault only.
+    const second = await linkStatesOf(queries({ [A]: ["Plan", "Goals"], [B]: ["Ship"] }), new Map([[A, "1"], [B, "1"]]), answered, ask);
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(ask.mock.calls[2]?.[0]).toBe(A);
+    expect(ask.mock.calls[2]?.[2].map((x) => x.target)).toEqual(["Goals"]);
+    expect([...second.keys()].sort()).toEqual([`${A}|Goals`, `${A}|Plan`, `${B}|Ship`]);
+    // B changed: B is asked for all of its links again, A for none.
+    await linkStatesOf(queries({ [A]: ["Plan", "Goals"], [B]: ["Ship"] }), new Map([[A, "1"], [B, "2"]]), answered, ask);
+    expect(ask).toHaveBeenCalledTimes(4);
+    expect(ask.mock.calls[3]?.[0]).toBe(B);
+  });
+
+  it("gives a link with no answer as missing, and asks for it again", async () => {
+    const answered = new Map<VaultId, Answered>();
+    const ask = vi.fn(() => Promise.resolve([] as LinkState[]));
+    const states = await linkStatesOf(queries({ [A]: ["Plan"] }), new Map([[A, "1"]]), answered, ask);
+    expect(states.get(`${A}|Plan`)).toEqual({ kind: "missing" });
+    await linkStatesOf(queries({ [A]: ["Plan"] }), new Map([[A, "1"]]), answered, ask);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("never answers from a revision other than the one asked at: any interleaving of revisions and lists gives the core's answer now", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(fc.tuple(fc.integer({ min: 0, max: 3 }), fc.subarray(["Plan", "Ship", "Goals"])), { maxLength: 20 }), async (steps) => {
+        const answered = new Map<VaultId, Answered>();
+        let rev = 0;
+        // The core's answer names the revision it was given at: a kept one from another shows.
+        const ask = (_v: VaultId, _f: NotePath, asked: readonly LinkQuery[]) => Promise.resolve(asked.map((x) => note(`${x.target}@${String(rev)}`)));
+        for (const [r, targets] of steps) {
+          rev = r;
+          const states = await linkStatesOf(queries({ [A]: targets }), new Map([[A, String(r)]]), answered, ask);
+          for (const t of targets) expect(states.get(`${A}|${t}`)).toEqual(note(`${t}@${String(r)}`));
+        }
+      }),
+    );
   });
 });

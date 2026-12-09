@@ -31,7 +31,7 @@ use vault_core::session::api::{
 };
 use vault_core::session::{ApiError, ContextOptions, Session, merge};
 
-use crate::mirror::{Flush, FlushReport, MirrorFs, Pending, RefreshReport, Verdict};
+use crate::mirror::{Flush, FlushReport, Known, Listed, MirrorFs, Pending, RefreshReport, Verdict};
 
 /// Every write the web client makes is the app's (R-3.12.5).
 const APP: Actor = Actor::App;
@@ -170,24 +170,26 @@ fn bytes(v: &JsValue) -> Option<Vec<u8>> {
     v.dyn_ref::<Uint8Array>().map(Uint8Array::to_vec)
 }
 
-#[derive(serde::Deserialize)]
-struct Stat {
-    path: String,
-    size: f64,
-    modified: f64,
+/// What the walks saw of the file `s` lists, whose vault path is `p`.
+fn known(s: &Listed, p: &VaultPath) -> Known {
+    Known {
+        size: s.size,
+        modified: s.modified,
+        path: p.clone(),
+    }
 }
 
 /// One walk of the storage (`scan`): its files and its empty folders.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Scan {
-    files: Vec<Stat>,
+    files: Vec<Listed>,
     empty_folders: Vec<String>,
 }
 
 /// The storage's files and its empty folders (R-3.10.15) that are vault paths, from one walk:
 /// a refresh reads them every few seconds, and the browser's calls are slow (R-3.2.28).
-async fn scan(storage: &JsStorage) -> Result<(Vec<Stat>, Vec<VaultPath>), JsValue> {
+async fn scan(storage: &JsStorage) -> Result<(Vec<Listed>, Vec<VaultPath>), JsValue> {
     let scan: Scan = from_js(storage.scan().await.map_err(|e| js_err(&e))?)?;
     let folders = scan
         .empty_folders
@@ -221,11 +223,16 @@ struct State {
     mirror: Arc<MirrorFs>,
     session: RefCell<Session>,
     storage: JsStorage,
-    stats: RefCell<BTreeMap<String, (f64, f64)>>,
+    /// What the walks saw of each file, by its name in the storage ([`MirrorFs::plan_refresh`]).
+    stats: RefCell<BTreeMap<String, Known>>,
     /// Local files this tab appended to (history's log), with their size right after: a refresh
     /// that finds that size knows only this tab wrote them and need not read them again.
     appended: RefCell<BTreeMap<String, f64>>,
     busy: Cell<bool>,
+    /// Moves when a flush starts and when it ends, and when a refresh has applied a walk: a walk
+    /// of the folder made beside the calls ([`WebVault::list_folder`]) is applied only while it
+    /// has not moved, so it never takes a note this tab was writing for one removed (R-3.12.3).
+    generation: Cell<u64>,
 }
 
 /// An open vault in the browser.
@@ -239,9 +246,9 @@ const LOAD_BATCH: usize = 64;
 
 async fn load(
     storage: &JsStorage,
-    listed: Vec<Stat>,
-) -> Result<(Vec<(VaultPath, Vec<u8>)>, BTreeMap<String, (f64, f64)>), JsValue> {
-    let listed: Vec<(VaultPath, Stat)> = listed
+    listed: Vec<Listed>,
+) -> Result<(Vec<(VaultPath, Vec<u8>)>, BTreeMap<String, Known>), JsValue> {
+    let listed: Vec<(VaultPath, Listed)> = listed
         .into_iter()
         .filter_map(|s| Some((VaultPath::new(&s.path).ok()?, s)))
         .collect();
@@ -255,7 +262,7 @@ async fn load(
         for ((p, s), data) in batch.iter().zip(read) {
             if let Some(data) = bytes(&data.map_err(|e| js_err(&e))?) {
                 files.push((p.clone(), data));
-                stats.insert(s.path.clone(), (s.size, s.modified));
+                stats.insert(s.path.clone(), known(s, p));
             }
         }
     }
@@ -458,6 +465,7 @@ pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
                 stats: RefCell::new(stats),
                 appended: RefCell::new(BTreeMap::new()),
                 busy: Cell::new(false),
+                generation: Cell::new(0),
             }),
         };
         Ok(JsValue::from(vault))
@@ -833,17 +841,25 @@ impl WebVault {
     }
 
     /// `suggest`: the suggestion search (R-3.2.24); `kinds` is a list of `notes`, `headings`,
-    /// `tasks`; `from`, the note a link is being written in, is left out of the notes.
+    /// `tasks`; `from`, the note a link is being written in, is left out of the notes; with
+    /// `limit`, only the first that many hits.
     #[allow(clippy::needless_pass_by_value)] // wasm-bindgen passes an optional string by value.
     pub fn suggest(
         &self,
         text: &str,
         kinds: JsValue,
         from: Option<String>,
+        limit: Option<u32>,
     ) -> Result<JsValue, JsValue> {
         let k: Vec<SearchKind> = from_js(kinds)?;
         let from = from.as_deref().map(path).transpose()?;
-        read_session!(self, |s| to_js(&s.suggest(text, &k, from.as_ref())))
+        let limit = limit.map(|l| usize::try_from(l).unwrap_or(usize::MAX));
+        read_session!(self, |s| to_js(&s.suggest_at_most(
+            text,
+            &k,
+            from.as_ref(),
+            limit
+        )))
     }
 
     /// `search`: ranked search (R-3.2.29), a `SearchRequest` to a `SearchResult`. The web build
@@ -926,6 +942,16 @@ impl WebVault {
     pub fn stats(&self, request: JsValue) -> Result<JsValue, JsValue> {
         let r: vault_core::session::api::StatsRequest = from_js(request)?;
         read_session!(self, |s| to_js(&s.stats(&r).map_err(|e| err(&e))?))
+    }
+
+    /// `historyUnreviewedCount`: how many of the vault's changes are unreviewed (R-3.6.23), the
+    /// sidebar's count, without building the feed's entries.
+    #[wasm_bindgen(js_name = historyUnreviewedCount)]
+    pub fn history_unreviewed_count(&self) -> Result<u32, JsValue> {
+        read_session!(self, |s| {
+            let n = s.unreviewed_count().map_err(|e| err(&e))?;
+            Ok(u32::try_from(n).unwrap_or(u32::MAX))
+        })
     }
 
     /// `history`: a `HistoryFilter` to `ChangeEntry`s, newest first.
@@ -1100,6 +1126,56 @@ impl WebVault {
             to_js(&report)
         })
     }
+
+    /// Walks the storage for [`WebVault::refresh_from`], beside other calls: the walk only reads,
+    /// and with large vaults it is the slow part of a refresh, which would otherwise hold up
+    /// every read queued behind it (R-3.6.154). Resolves to a `Listing`.
+    #[wasm_bindgen(js_name = listFolder, unchecked_return_type = "Promise<Listing>")]
+    pub fn list_folder(&self) -> Promise {
+        let state = self.state.clone();
+        future_to_promise(async move {
+            let generation = state.generation.get();
+            let (files, folders) = scan(&state.storage).await?;
+            Ok(Listing {
+                files,
+                folders,
+                generation,
+            }
+            .into())
+        })
+    }
+
+    /// Takes in changes made outside this tab, as [`WebVault::refresh`] does, from a walk made
+    /// by [`WebVault::list_folder`]. A walk made while this tab wrote, or with changes pending,
+    /// may miss a note this tab was writing, so it is not used: the storage is walked again
+    /// here (R-3.12.3). Resolves to a `RefreshReport`.
+    #[wasm_bindgen(js_name = refreshFrom, unchecked_return_type = "Promise<RefreshReport>")]
+    pub fn refresh_from(&self, listing: Listing) -> Promise {
+        let state = self.state.clone();
+        future_to_promise(async move {
+            let current =
+                listing.generation == state.generation.get() && !state.mirror.has_pending();
+            let report = if current {
+                exclusive(
+                    &state,
+                    apply_refresh(&state, listing.files, listing.folders),
+                )
+                .await?
+            } else {
+                exclusive(&state, refresh(&state)).await?
+            };
+            to_js(&report)
+        })
+    }
+}
+
+/// A walk of the storage made beside other calls ([`WebVault::list_folder`]), with the
+/// generation it was made at.
+#[wasm_bindgen]
+pub struct Listing {
+    files: Vec<Listed>,
+    folders: Vec<VaultPath>,
+    generation: u64,
 }
 
 /// Runs `f` unless a flush or refresh is already running.
@@ -1116,6 +1192,14 @@ async fn exclusive<T>(
 }
 
 async fn flush(state: &State) -> Result<FlushReport, JsValue> {
+    // Moved at the start and at the end, so a walk that overlaps any part of it is stale.
+    state.generation.set(state.generation.get() + 1);
+    let out = flush_unmarked(state).await;
+    state.generation.set(state.generation.get() + 1);
+    out
+}
+
+async fn flush_unmarked(state: &State) -> Result<FlushReport, JsValue> {
     let mirror = state.mirror.clone();
     let release: Function = state
         .storage
@@ -1276,22 +1360,27 @@ fn with_conflicts(e: JsValue, conflicts: &[VaultPath]) -> JsValue {
 }
 
 async fn refresh(state: &State) -> Result<RefreshReport, JsValue> {
-    let mirror = state.mirror.clone();
-    if mirror.has_pending() {
+    if state.mirror.has_pending() {
         flush(state).await?;
     }
     let (listed, folders) = scan(&state.storage).await?;
+    apply_refresh(state, listed, folders).await
+}
+
+/// Takes in what a walk of the storage found (R-3.12.3); the walk is one made since the last
+/// flush began.
+async fn apply_refresh(
+    state: &State,
+    listed: Vec<Listed>,
+    folders: Vec<VaultPath>,
+) -> Result<RefreshReport, JsValue> {
+    // An earlier walk applied after this one would undo what this one saw.
+    state.generation.set(state.generation.get() + 1);
+    let mirror = state.mirror.clone();
     let mut changed = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for s in listed {
-        let Ok(p) = VaultPath::new(&s.path) else {
-            continue;
-        };
-        seen.insert(p.clone());
-        let known = state.stats.borrow().get(&s.path).copied();
-        if known == Some((s.size, s.modified)) {
-            continue;
-        }
+    // Planned before any read, with what the earlier walks saw; the borrow ends before the reads.
+    let plan = mirror.plan_refresh(listed, &state.stats.borrow());
+    for (s, p) in plan.read {
         // An append-only local file at the size this tab's own appends left it: unchanged by
         // anyone else, so not read again (it grows with history, R-3.3.12).
         let own_size = state.appended.borrow_mut().remove(&s.path);
@@ -1299,7 +1388,7 @@ async fn refresh(state: &State) -> Result<RefreshReport, JsValue> {
             state
                 .stats
                 .borrow_mut()
-                .insert(s.path, (s.size, s.modified));
+                .insert(s.path.clone(), known(&s, &p));
             continue;
         }
         let data = bytes(&state.storage.read(&s.path).await.map_err(|e| js_err(&e))?);
@@ -1307,18 +1396,27 @@ async fn refresh(state: &State) -> Result<RefreshReport, JsValue> {
             .observe(&p, data.as_deref())
             .map_err(|e| err(&e.into()))?
         {
-            changed.push(p);
+            changed.push(p.clone());
         }
         state
             .stats
             .borrow_mut()
-            .insert(s.path, (s.size, s.modified));
+            .insert(s.path.clone(), known(&s, &p));
     }
-    for p in mirror.stored_paths() {
-        if !seen.contains(&p) && mirror.observe(&p, None).map_err(|e| err(&e.into()))? {
-            state.stats.borrow_mut().remove(p.as_str());
+    // Every name mapping to a removed path is dropped in one walk of the stats, so a mass
+    // deletion costs one pass rather than one per path.
+    let mut removed = std::collections::BTreeSet::new();
+    for p in plan.gone {
+        if mirror.observe(&p, None).map_err(|e| err(&e.into()))? {
+            removed.insert(p.clone());
             changed.push(p);
         }
+    }
+    if !removed.is_empty() {
+        state
+            .stats
+            .borrow_mut()
+            .retain(|_, k| !removed.contains(&k.path));
     }
     if !changed.is_empty() {
         state

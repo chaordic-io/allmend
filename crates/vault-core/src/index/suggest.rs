@@ -93,6 +93,8 @@ impl Index {
 mod tests {
     #![allow(clippy::unwrap_used)] // tests fail loudly by design
 
+    use std::collections::BTreeMap;
+
     use proptest::prelude::*;
 
     use super::*;
@@ -279,6 +281,65 @@ mod tests {
             let wanted = folded(&query);
             let tiers: Vec<TitleMatch> = ranked.iter().map(|h| rank(&wanted, h).title).collect();
             prop_assert!(tiers.windows(2).all(|w| w[0] <= w[1]), "{:?}", tiers);
+        }
+
+        /// R-3.2.24 (2026-12-09: the headings are found through their own word table, not by
+        /// splitting every heading on every key): the headings found are exactly those every
+        /// typed word starts a word of, in path and line order, also after edits and removals.
+        #[test]
+        fn headings_are_found_as_splitting_each_heading_would_find_them(
+            vault in prop::collection::btree_map(
+                "[a-c]{1,2}(/[a-c]{1,2})?",
+                prop::collection::vec(arb_title(), 0..4),
+                0..8,
+            ),
+            edits in prop::collection::vec(("[a-c]{1,2}", prop::option::of(arb_title())), 0..4),
+            query in prop_oneof![arb_title(), Just(String::new()), Just("l P".to_owned())],
+        ) {
+            let text = |headings: &[String]| {
+                let mut t = String::from("# Note\n\n");
+                for h in headings {
+                    t.push_str("## ");
+                    t.push_str(h);
+                    t.push_str("\n\nText.\n\n");
+                }
+                t
+            };
+            let mut files: BTreeMap<String, String> = vault
+                .iter()
+                .map(|(p, hs)| (format!("{p}.md"), text(hs)))
+                .collect();
+            let mut ix = Index::build(IndexConfig::default(), files.iter().map(|(p, c)| (vp(p), c.clone())));
+            for (p, heading) in edits {
+                let p = format!("{p}.md");
+                if let Some(h) = heading {
+                    let t = text(&[h]);
+                    ix.upsert(vp(&p), t.clone());
+                    files.insert(p, t);
+                } else {
+                    ix.remove(&vp(&p));
+                    files.remove(&p);
+                }
+            }
+            let wanted = folded(&query);
+            let mut expected = Vec::new();
+            for (p, t) in &files {
+                for (i, line) in t.lines().enumerate() {
+                    let Some(h) = line.strip_prefix("# ").or_else(|| line.strip_prefix("## ")) else {
+                        continue;
+                    };
+                    let have = folded(h);
+                    if !wanted.is_empty() && wanted.iter().all(|w| have.iter().any(|x| x.starts_with(w.as_str()))) {
+                        expected.push((p.clone(), u32::try_from(i + 1).unwrap(), h.to_owned()));
+                    }
+                }
+            }
+            let got: Vec<(String, u32, String)> = ix
+                .search_headings(&query)
+                .into_iter()
+                .map(|h| (h.path.to_string(), h.line, h.text))
+                .collect();
+            prop_assert_eq!(got, expected);
         }
     }
 }

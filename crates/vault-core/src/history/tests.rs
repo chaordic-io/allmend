@@ -1827,3 +1827,51 @@ fn r_3_2_43_a_version_that_never_reads_is_taken_as_gone_after_a_bound() {
         "a history version could not be read, the stats count it as gone",
     );
 }
+
+proptest! {
+    /// R-3.3.88 (2026-12-09: the agents are kept as the records are read, not found by a pass
+    /// over the whole log on every Agents listing): whatever another process appends, in any
+    /// pieces, and when the log is rewritten under the reader (a compaction keeping some
+    /// records), each agent's newest change is what a pass over the records finds; and
+    /// [`History::count`] counts as a pass does.
+    #[test]
+    fn r_3_3_88_the_agents_kept_equal_a_pass_over_the_records(
+        steps in prop::collection::vec((0u8..3, 0usize..4, 0i64..100_000, any::<bool>()), 0..30),
+    ) {
+        let fs = Arc::new(MemoryFs::new());
+        let history = History::new(fs.clone());
+        let actors = [agent("claude"), agent("Claude"), agent("bot"), Actor::App];
+        let mut written: Vec<ChangeRecord> = Vec::new();
+        for (n, (kind, who, secs, read)) in steps.into_iter().enumerate() {
+            let time = ts("2026-11-01T00:00:00Z") + SignedDuration::from_secs(secs);
+            match kind {
+                // Rewritten underneath (a compaction by another process): every other record kept.
+                0 if !written.is_empty() => {
+                    written = written.iter().step_by(2).cloned().collect();
+                    let text: String = written.iter().flat_map(|r| [r.to_line(), "\n".to_owned()]).collect();
+                    fs.write_atomic(&log_path(), text.as_bytes()).unwrap();
+                }
+                _ => {
+                    let mut r = rec(n as u64, "2026-11-01T00:00:00Z", actors[who].clone(), "a.md", None, Some("x"));
+                    r.time = time;
+                    r.id = ChangeId::new(time, n as u64);
+                    fs.append(&log_path(), format!("{}\n", r.to_line()).as_bytes()).unwrap();
+                    written.push(r);
+                }
+            }
+            if !read {
+                continue;
+            }
+            let mut expected: BTreeMap<String, Timestamp> = BTreeMap::new();
+            for r in history.records().unwrap() {
+                if let Actor::Agent(name) = &r.actor {
+                    let at = expected.entry(name.clone()).or_insert(r.time);
+                    *at = (*at).max(r.time);
+                }
+            }
+            prop_assert_eq!(history.agents().unwrap(), expected);
+            let apps = history.records().unwrap().iter().filter(|r| r.actor == Actor::App).count();
+            prop_assert_eq!(history.count(|r| r.actor == Actor::App).unwrap(), apps);
+        }
+    }
+}

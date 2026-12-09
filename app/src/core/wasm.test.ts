@@ -239,6 +239,13 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.suggest(scope, "x", ["notes"], "a.md" as NotePath)).toEqual([{ label: "x" }]);
     expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining(["suggest null", "suggest a.md"]));
     await expect(core.suggest(all, "x", ["notes"], "a.md" as NotePath)).rejects.toMatchObject({ code: "invalid" });
+    // A limit reaches each vault's module, and the vaults' lists one after another are cut to it.
+    const every = await core.suggest(all, "x", ["notes"]);
+    expect(await core.suggest(all, "x", ["notes"], null, 1)).toEqual(every.slice(0, 1));
+    expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining(["suggest null 1"]));
+    // R-3.6.23: the unreviewed changes are counted by each vault's module and summed.
+    expect(await core.historyUnreviewedCount(all)).toBe(2 * fake.vaults.length);
+    expect(await core.historyUnreviewedCount(scope)).toBe(2);
     // R-3.2.29: each vault's ranked answer goes to the core's merge with the request's limit.
     expect(await core.search(all, { text: "x", limit: 3 })).toEqual({ merged: [{ hits: [], total: 0, words: [], filter: null }], limit: 3 });
     expect(await core.readFile(v, "attachments/a.png" as NotePath)).toEqual(new TextEncoder().encode("attachments/a.png"));

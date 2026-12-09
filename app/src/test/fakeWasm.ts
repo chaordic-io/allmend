@@ -61,7 +61,7 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     stats: (request) => record(`stats ${JSON.stringify(request)}`, { kind: (request as { kind: string }).kind }),
     resolveLink: (from, link) => record("resolveLink", { note: `${from}>${(link as { target: string }).target}` }),
     // `from` goes into the call's name, so a test sees the module got it (R-3.2.24).
-    suggest: (_text, _kinds, from) => record(`suggest ${String(from)}`, [{ label: "x" }]),
+    suggest: (_text, _kinds, from, limit) => record(`suggest ${String(from)}${limit === undefined ? "" : ` ${String(limit)}`}`, [{ label: "x" }]),
     search: () => record("search", { hits: [], total: 0, words: [], filter: null }),
     searchIndexStatus: (locale) => record(`searchIndexStatus ${String(locale)}`, { vault: "v", pdfs: { total: 0 } }),
     readPdfsAgain: () => record("readPdfsAgain", 2),
@@ -75,6 +75,7 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     fileInfo: (path) => record("fileInfo", { path, size: 3, linkedFrom: [] }),
     listAttachments: (note) => record("listAttachments", [{ path: "attachments/a.png", size: 3, linkedFrom: note === null ? [] : [note] }]),
     history: () => record("history", [{ at: "2026-11-25T10:00:00Z" }, { at: "2026-11-25T12:00:00Z" }]),
+    historyUnreviewedCount: () => record("historyUnreviewedCount", 2) as number,
     // What the module was handed goes into the call's name, so a test sees it (R-3.10.41).
     noteVersions: (note, limit) => record(`noteVersions ${note} ${String(limit)}`, { vault: id, path: note, groups: [], more: false }),
     readVersion: (note, change) => record(`readVersion ${note} ${change}`, { change, path: note, text: "# Old\n" }),

@@ -707,20 +707,17 @@ fn r_3_10_33_the_agents_page_stays_within_its_budget_on_a_large_vault() {
         b"# Decisions\n- [ ] Decide @id(t-dcsn)\n",
     )
     .unwrap();
-    let mut log = String::new();
-    for i in 0..5_000_u32 {
-        log.push_str(&super::modify_line(
-            NOW + jiff::SignedDuration::from_secs(i.into()),
-            u64::from(i),
-            Actor::Agent("claude".into()),
-            &format!("area{}/note{}.md", i % 20, i),
-        ));
-    }
-    fs.append(&crate::history::log_path(), log.as_bytes())
-        .unwrap();
-    fs.write_atomic(&vp(crate::vault::CONFIG_PATH), b"name = \"Big\"\n")
-        .unwrap();
-    let mut s = Session::open("v1", fs, env()).unwrap().with_now(now());
+    let mut s = open_with_log(
+        fs,
+        (0..5_000_u32).map(|i| {
+            (
+                NOW + jiff::SignedDuration::from_secs(i.into()),
+                u64::from(i),
+                Actor::Agent("claude".into()),
+                format!("area{}/note{}.md", i % 20, i),
+            )
+        }),
+    );
     // Claude holds some of its tasks through claims, so each hold's standing claim is read.
     let claimed = 40;
     // (From the second: the first is blocked, so it can't be claimed.)
@@ -744,4 +741,167 @@ fn r_3_10_33_the_agents_page_stays_within_its_budget_on_a_large_vault() {
         took < Duration::from_millis(100) * slack,
         "the Agents page's data took {took:?}"
     );
+}
+
+/// The owner, 2026-12-09: the app lags with several large vaults open. After every change in a
+/// vault the sidebar asks each open vault for its newest 500 changes (its count of unreviewed
+/// changes, `history { limit: 500 }`) and for the Agents listing (its badge): what one vault of
+/// 1,500 notes answers on a history of 50,000 changes (49,400 left in the log by earlier sessions,
+/// then 600 written now by agents and a person, so the newest page has versions to read), on
+/// disk. Each timed call follows one new change, as in the app. Measured and reported (`perf:`
+/// lines); the budget is R-3.6.154's 100 ms for a page's data, checked on the warm runs.
+#[test]
+#[ignore = "release-build benchmark: `make scale`"]
+fn scale_r_3_6_154_history_page_and_agents_on_fifty_thousand_changes() {
+    const NOTES: usize = 1_500;
+    const OLD: u32 = 49_400;
+    const NEW: usize = 600;
+    let actors = [
+        Actor::Agent("claude".into()),
+        Actor::Agent("bot".into()),
+        Actor::App,
+        Actor::Agent("scout".into()),
+        Actor::External,
+    ];
+    let note = |i: usize, ticked: usize| {
+        let mut text = format!("# Note {i}\n\nSome text about topic{}.\n\n", i % 100);
+        for k in 0..6 {
+            let mark = if k < ticked % 7 { 'x' } else { ' ' };
+            let who = match (i + k) % 9 {
+                0 => " @assign(agent:claude)",
+                1 => " @assign(agent:bot)",
+                _ => "",
+            };
+            let _ = writeln!(
+                text,
+                "- [{mark}] Task {i}-{k}{who} @due(2026-11-{:02})",
+                1 + (i + k) % 25
+            );
+        }
+        text
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(NativeFs::new(dir.path()));
+    for i in 0..NOTES {
+        fs.write_atomic(
+            &vp(&format!("area{}/note{i}.md", i % 20)),
+            note(i, 0).as_bytes(),
+        )
+        .unwrap();
+    }
+    let mut s = open_with_log(
+        fs,
+        (0..OLD).map(|i| {
+            let n = i as usize;
+            (
+                NOW - jiff::SignedDuration::from_secs(i64::from(OLD - i)),
+                u64::from(i),
+                actors[n % actors.len()].clone(),
+                format!("area{}/note{}.md", n % 20, n % NOTES),
+            )
+        }),
+    );
+    let path = |n: usize| format!("area{}/note{}.md", n % 20, n % NOTES);
+    for n in 0..NEW {
+        write_text_as(
+            &mut s,
+            &path(n),
+            &note(n % NOTES, n / NOTES + 1 + n % 5),
+            &actors[n % actors.len()],
+        );
+    }
+    let page = HistoryFilter {
+        since: None,
+        actor_kind: None,
+        actor: None,
+        path: None,
+        unreviewed: false,
+        limit: Some(500),
+    };
+    // The app's first load of each, after the vault opened.
+    assert_eq!(s.history(&page).unwrap().len(), 500);
+    assert!(s.list_agents().unwrap().len() >= 3);
+    // Each timed call after one more change by an agent, as the app's reload after a change.
+    let mut changes = NEW;
+    let mut change = |s: &mut Session| {
+        changes += 1;
+        write_text_as(
+            s,
+            &path(changes),
+            &note(changes % NOTES, changes),
+            &actors[0],
+        );
+    };
+    // The best of 5 (each after its own change): interference only ever adds time.
+    let mut timed = |s: &mut Session, what: &str, op: &dyn Fn(&Session) -> usize| {
+        let mut best = Duration::MAX;
+        let mut all = Vec::new();
+        for _ in 0..5 {
+            change(s);
+            let start = Instant::now();
+            assert!(op(s) > 0, "{what}");
+            let took = start.elapsed();
+            best = best.min(took);
+            all.push(took.as_millis());
+        }
+        eprintln!("perf: {what}: best {best:?}, all {all:?} ms");
+        best
+    };
+    let history = timed(&mut s, "history page of 500 after a change", &|s| {
+        let entries = s.history(&page).unwrap();
+        assert!(entries.iter().any(|e| !e.events.is_empty()));
+        entries.len()
+    });
+    let agents = timed(&mut s, "agents listing after a change", &|s| {
+        s.list_agents().unwrap().len()
+    });
+    // The sidebar's count of unreviewed changes, what it asks instead of a page (2026-12-09).
+    // Every change is reviewed until review mode exists: the op answers the count plus one.
+    let count = timed(&mut s, "unreviewed count after a change", &|s| {
+        s.unreviewed_count().unwrap() + 1
+    });
+    // Without a change between: what a second ask of the same answer costs.
+    let again = test_support::bench::first_and_best_of(
+        "history page of 500, nothing changed",
+        &[()],
+        3,
+        |()| s.history(&page).unwrap().len(),
+    );
+    eprintln!(
+        "perf: 50,000 changes, 1,500 notes: history page {history:?} after a change, {:?} again; agents listing {agents:?}; unreviewed count {count:?}",
+        again.warm
+    );
+    test_support::bench::within(
+        "history page of 500 after a change",
+        history,
+        Duration::from_millis(100),
+    );
+    test_support::bench::within(
+        "agents listing after a change",
+        agents,
+        Duration::from_millis(100),
+    );
+    // A count is asked of every open vault after every change: a small part of a frame.
+    test_support::bench::within(
+        "unreviewed count after a change",
+        count,
+        Duration::from_millis(5),
+    );
+}
+
+/// A session over `fs` (the vault "Big") whose history holds a modification per entry of
+/// `changes` (time, sequence, actor, path), in that order.
+fn open_with_log(
+    fs: Arc<dyn Fs>,
+    changes: impl Iterator<Item = (Timestamp, u64, Actor, String)>,
+) -> Session {
+    let mut log = String::new();
+    for (time, n, actor, path) in changes {
+        log.push_str(&super::modify_line(time, n, actor, &path));
+    }
+    fs.append(&crate::history::log_path(), log.as_bytes())
+        .unwrap();
+    fs.write_atomic(&vp(crate::vault::CONFIG_PATH), b"name = \"Big\"\n")
+        .unwrap();
+    Session::open("v1", fs, env()).unwrap().with_now(now())
 }

@@ -3,9 +3,9 @@
 // before a change (./sharedReads.ts).
 import { describe, expect, it, vi } from "vitest";
 import type { CoreApi } from "./api";
-import type { CoreEvent } from "./types";
+import type { CoreEvent, VaultId } from "./types";
 import { CoreError } from "./errors";
-import { shareReads } from "./sharedReads";
+import { shareReads, writesTo } from "./sharedReads";
 import { createFakeCore, okResult, VAULT } from "../test/fakeCore";
 
 /** A promise and its resolve, to answer a read when the test says. */
@@ -146,6 +146,47 @@ describe("R-3.6.154: shareReads", () => {
     void shared.parseNote("Inbox.md" as never, "# Inbox");
     void shared.listProjects(scope);
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts each vault's writes, those that tell the UI of no change too; a call naming no vault moves every vault's", async () => {
+    const core = createFakeCore();
+    const shared = shareReads(core);
+    const other = "v-other" as VaultId;
+    const [mine, theirs] = [writesTo(shared, VAULT.id), writesTo(shared, other)];
+    // A note the editor saved: through applyOps, with no change told to the UI.
+    await shared.applyOps(VAULT.id, []);
+    expect(writesTo(shared, VAULT.id)).not.toBe(mine);
+    expect(writesTo(shared, other)).toBe(theirs);
+    // A read, or a call that changes nothing, moves none.
+    const after = writesTo(shared, VAULT.id);
+    await shared.linkStates(VAULT.id, "Inbox.md" as never, []);
+    await shared.parseNote("Inbox.md" as never, "# Inbox");
+    expect(writesTo(shared, VAULT.id)).toBe(after);
+    // A task names its vault; a scope over every vault names none.
+    await shared.setReadsEnabled({ kind: "all" }, true);
+    expect(writesTo(shared, other)).not.toBe(theirs);
+    expect(writesTo(shared, VAULT.id)).not.toBe(after);
+    // A core that shares nothing counts nothing.
+    expect(writesTo(core, VAULT.id)).toBe("");
+  });
+
+  it("takes no string that is not a vault for one: a table edit keeps no note text, a vault opened moves every vault's count", async () => {
+    const core = createFakeCore();
+    vi.spyOn(core, "openVault").mockResolvedValue(VAULT);
+    const shared = shareReads(core);
+    const text = "| a | b |\n| - | - |\n| 1 | 2 |\n";
+    // Pure: changes nothing, so no count moves, and the text is never kept as a vault's key.
+    const before = writesTo(shared, VAULT.id);
+    await shared.editTable(text, 1, { kind: "insert_row", at: 1 }).catch(() => undefined);
+    await shared.newTable(2, 2).catch(() => undefined);
+    expect(writesTo(shared, VAULT.id)).toBe(before);
+    expect(writesTo(shared, text as VaultId)).toMatch(/:0$/);
+    // A vault opened from a folder names no vault: every vault's count moves, the folder's own stays 0.
+    const folder = "/home/me/Notes";
+    await shared.openVault(folder);
+    expect(writesTo(shared, VAULT.id)).not.toBe(before);
+    expect(writesTo(shared, "v-other" as VaultId)).not.toBe(before);
+    expect(writesTo(shared, folder as VaultId)).toMatch(/:0$/);
   });
 
   it("is the same object for the same core, so memories kept by core find it again", () => {

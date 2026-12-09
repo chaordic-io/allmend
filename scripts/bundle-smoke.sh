@@ -94,6 +94,17 @@ glibc() {
   ldd --version 2>/dev/null | head -n 1 | grep -o '[0-9][0-9]*\.[0-9][0-9]*$'
 }
 
+# apt-get install, once more after fresh package lists if it fails: Ubuntu's security mirror
+# publishing an update can, for a while, list versions it no longer serves (404 Not Found, as on
+# 2026-12-09), which is what apt's own hint ("maybe run apt-get update") is for. Logs to $log.
+apt_install() { # <apt-get install arguments>
+  apt-get install -y "$@" >>"$log" 2>&1 && return 0
+  echo "apt-get install failed; fresh package lists and once more" >>"$log"
+  sleep "${APT_RETRY_WAIT:-30}"
+  apt-get update >>"$log" 2>&1 || { tail -n 30 "$log"; return 1; }
+  apt-get install -y "$@" >>"$log" 2>&1 || { tail -n 30 "$log"; return 1; }
+}
+
 # Inside the container, as root: install what the run needs, then start the app as a normal user.
 inside() { # <package manager> <kind> <file>
   pm=$1 kind=$2 file=$3
@@ -101,13 +112,13 @@ inside() { # <package manager> <kind> <file>
   case $pm in
     apt)
       export DEBIAN_FRONTEND=noninteractive
-      apt-get update >"$log" 2>&1
+      apt-get update >"$log" 2>&1 || { tail -n 30 "$log"; return 1; }
       if [ "$kind" = deb ]; then
         deps=$(dpkg-deb -f "$file" Depends)
         echo "the deb depends on: $deps"
         echo "$deps" | grep -q 'libwebkit2gtk-4.1' || { echo "the deb does not depend on WebKitGTK"; return 1; }
         # As the help page says: apt installs what the deb depends on (dpkg -i would not).
-        apt-get install -y "$file" >>"$log" 2>&1 || { tail -n 30 "$log"; return 1; }
+        apt_install "$file" || return 1
       fi
       if [ "$kind" = appimage ]; then
         # Since Ubuntu 24.04 and Debian 13 some libraries carry a `t64` suffix (the 64-bit time_t
@@ -116,9 +127,9 @@ inside() { # <package manager> <kind> <file>
         for p in $DESKTOP_apt; do
           if apt-cache show "${p}t64" >/dev/null 2>&1; then pkgs="$pkgs ${p}t64"; else pkgs="$pkgs $p"; fi
         done
-        apt-get install -y --no-install-recommends $pkgs >>"$log" 2>&1 || { tail -n 30 "$log"; return 1; }
+        apt_install --no-install-recommends $pkgs || return 1
       fi
-      apt-get install -y --no-install-recommends xvfb xauth >>"$log" 2>&1 || { tail -n 30 "$log"; return 1; }
+      apt_install --no-install-recommends xvfb xauth || return 1
       ;;
     dnf)
       if [ "$kind" = rpm ]; then
@@ -195,6 +206,7 @@ case ${1:-} in
   --verdict) shift; verdict "$@"; exit $? ;;
   --vault) is_vault "$2"; exit $? ;;
   --inside) shift; inside "$@"; exit $? ;;
+  --apt-install) shift; log=${log:-/dev/null}; apt_install "$@"; exit $? ;;
 esac
 
 BUNDLE_DIR=${BUNDLE_DIR:-target/release/bundle}

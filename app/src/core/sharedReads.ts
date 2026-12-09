@@ -15,6 +15,7 @@
 // move (a claim gone stale) (R-3.6.154;
 // docs/decisions/2026-12-04-loads-reload-only-for-the-changes-they-read.md, "Kept lists").
 import type { CoreApi } from "./api";
+import type { VaultId, VaultScope } from "./types";
 
 /** The core's reads that the screen asks for in several places at once. */
 export const SHARED_READS = [
@@ -33,6 +34,7 @@ export const SHARED_READS = [
   "procedures",
   "offeredProcedures",
   "history",
+  "historyUnreviewedCount",
   "listConflicts",
   "syncConflicts",
   "listFolders",
@@ -80,6 +82,8 @@ const NEUTRAL: ReadonlySet<string> = new Set<keyof CoreApi>([
   "listNotes",
   "readNote",
   "parseNote",
+  "editTable",
+  "newTable",
   "resolveLink",
   "linkFor",
   "linkPreview",
@@ -108,6 +112,63 @@ const NEUTRAL: ReadonlySet<string> = new Set<keyof CoreApi>([
 /** One sharing core per core: what keys its own memory by the core (a grammar's date order) finds it again. */
 const shared = new WeakMap<CoreApi, CoreApi>();
 
+/** Per sharing core, the count of writes to a vault (`writesTo`). */
+const writeCounts = new WeakMap<CoreApi, (vault: VaultId) => string>();
+
+/**
+ * How far the writes made through the sharing core `core` to vault `vault` have come: it moves
+ * with every call that is not a read (when it is made and when it is done) naming that vault, or
+ * naming none (a call over every vault, a vault opened), also one that tells the UI of no change
+ * (a note saved by the editor). "" for a core that is not a sharing one. What keeps answers per
+ * vault past a list's life (a list's title link states) keys them by this as well as by the UI's
+ * revision (R-3.6.154).
+ */
+export function writesTo(core: CoreApi, vault: VaultId): string {
+  return writeCounts.get(core)?.(vault) ?? "";
+}
+
+/** A core method's first parameter (undefined for one that takes none). */
+type FirstArg<K extends keyof CoreApi> = CoreApi[K] extends (...args: infer A) => unknown ? (A extends [infer F, ...unknown[]] ? F : undefined) : never;
+
+/** The methods whose first argument names a vault: a vault id, a scope, a task or a request carrying `vault`. */
+type NamingVault = { [K in keyof CoreApi]: FirstArg<K> extends VaultId | VaultScope | { readonly vault: VaultId } ? K : never }[keyof CoreApi];
+
+/**
+ * The methods whose first argument is not a vault (a folder, a note's text, a locale) or that
+ * take none: a call to one names no vault, so it moves every vault's count, and its argument is
+ * never kept as a vault's key (a note's whole text would be). Exhaustive by type: a new method
+ * whose first parameter is not a vault fails to compile until it is listed here.
+ */
+const NAMING_NO_VAULT: ReadonlySet<string> = new Set(
+  Object.keys({
+    listVaults: true,
+    openVault: true,
+    listUnavailableVaults: true,
+    retryVault: true,
+    forgetVault: true,
+    folderKind: true,
+    listRecentVaults: true,
+    openRecentVault: true,
+    clearRecentVaults: true,
+    parseNote: true,
+    editTable: true,
+    newTable: true,
+    capturePreview: true,
+    captureDateOrder: true,
+    contextText: true,
+    syncStatus: true,
+    subscribe: true,
+  } satisfies Record<Exclude<keyof CoreApi, NamingVault>, true>),
+);
+
+/** The vault a call's first argument names (a vault id, a task, a scope over one vault), or null. */
+function vaultNamed(method: string, first: unknown): string | null {
+  if (NAMING_NO_VAULT.has(method)) return null;
+  if (typeof first === "string") return first;
+  if (typeof first === "object" && first !== null && "vault" in first && typeof first.vault === "string") return first.vault;
+  return null;
+}
+
 /**
  * `core`, with the reads above shared while in flight, the KEPT ones also kept until the next
  * generation, and the KEPT_BRIEFLY ones (a task's details) kept for their time, never past the
@@ -116,13 +177,20 @@ const shared = new WeakMap<CoreApi, CoreApi>();
 export function shareReads(core: CoreApi): CoreApi {
   let made = shared.get(core);
   if (made === undefined) {
-    made = makeShared(core);
+    const writes = new Map<string, number>();
+    let everywhere = 0;
+    const wrote = (vault: string | null) => {
+      if (vault === null) everywhere += 1;
+      else writes.set(vault, (writes.get(vault) ?? 0) + 1);
+    };
+    made = makeShared(core, wrote);
     shared.set(core, made);
+    writeCounts.set(made, (vault) => `${String(everywhere)}:${String(writes.get(vault) ?? 0)}`);
   }
   return made;
 }
 
-function makeShared(core: CoreApi): CoreApi {
+function makeShared(core: CoreApi, wrote: (vault: string | null) => void): CoreApi {
   let generation = 0;
   const inFlight = new Map<string, Promise<unknown>>();
   // Answers kept for the current generation only (KEPT, KEPT_BRIEFLY): emptied by the next change.
@@ -171,13 +239,18 @@ function makeShared(core: CoreApi): CoreApi {
       } else {
         const neutral = typeof property === "string" && NEUTRAL.has(property);
         fn = (...args: unknown[]) => {
-          if (!neutral) next();
+          const vault = vaultNamed(String(property), args[0]);
+          const change = () => {
+            next();
+            wrote(vault);
+          };
+          if (!neutral) change();
           const method = Reflect.get(target, property, receiver) as (...a: unknown[]) => unknown;
           const result = method.apply(target, args);
           // Once more when it is done, failed or not: a read asked while it ran may have been
           // answered from before it (the core's calls set no order), and is neither joined nor
           // kept after it.
-          if (!neutral && result instanceof Promise) result.then(next, next);
+          if (!neutral && result instanceof Promise) result.then(change, change);
           return result;
         };
       }

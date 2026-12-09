@@ -1027,8 +1027,26 @@ impl Session {
         kinds: &[SearchKind],
         from: Option<&VaultPath>,
     ) -> Vec<SearchHit> {
+        self.suggest_at_most(text, kinds, from, None)
+    }
+
+    /// [`Session::suggest`], only its first `limit` hits (all with `None`): the ones a list of
+    /// suggestions shows, without working out what to insert for the thousands a word's first
+    /// letter matches in a large vault (R-3.2.24, R-3.6.154).
+    #[must_use]
+    pub fn suggest_at_most(
+        &self,
+        text: &str,
+        kinds: &[SearchKind],
+        from: Option<&VaultPath>,
+        limit: Option<usize>,
+    ) -> Vec<SearchHit> {
         use crate::index::SearchKind as Ix;
+        let limit = limit.unwrap_or(usize::MAX);
         let mut out = Vec::new();
+        if limit == 0 {
+            return out;
+        }
         if kinds.contains(&SearchKind::Notes) {
             for h in self.index.suggest_notes(text, from) {
                 // What resolves back to this note, not to another of the same title (R-3.6.21).
@@ -1043,6 +1061,9 @@ impl Session {
                     path: h.path,
                     task: None,
                 });
+                if out.len() >= limit {
+                    return out;
+                }
             }
         }
         if kinds.contains(&SearchKind::Headings) {
@@ -1062,6 +1083,9 @@ impl Session {
                     path: h.path,
                     task: None,
                 });
+                if out.len() >= limit {
+                    return out;
+                }
             }
         }
         if kinds.contains(&SearchKind::Tasks) {
@@ -1078,6 +1102,9 @@ impl Session {
                     path: h.path,
                     task: Some(self.address(&t)),
                 });
+                if out.len() >= limit {
+                    return out;
+                }
             }
         }
         out
@@ -1126,6 +1153,23 @@ impl Session {
         Ok(entries)
     }
 
+    /// How many of the vault's changes are unreviewed (R-3.6.23): the Changes item's count in
+    /// the sidebar, asked after every change, so without building the feed's entries (no
+    /// record copied, no version read; R-3.6.154). The feed's `unreviewed` filter keeps the
+    /// same changes ([`Session::reviewed`]).
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn unreviewed_count(&self) -> Result<usize, ApiError> {
+        Ok(self.vault.history().count(|r| !Self::reviewed(r))?)
+    }
+
+    /// Whether a change counts as reviewed (R-3.6.23). Review mode does not exist yet: every
+    /// change is ([`ChangeEntry::reviewed`]).
+    fn reviewed(_change: &ChangeRecord) -> bool {
+        true
+    }
+
     /// An event of a change's activity in the session's shape (R-3.10.35): a blocker's title
     /// and whether it asks a person, as the vault is now.
     pub(super) fn activity_event(&self, e: TaskEvent) -> ActivityEvent {
@@ -1161,7 +1205,7 @@ impl Session {
                 .chain(std::iter::once(r.path.clone()))
                 .collect(),
             undoable: latest == Some(r.after),
-            reviewed: true,
+            reviewed: Self::reviewed(r),
             overwrote: self.overwrite_of(r, scan),
             events: Vec::new(),
         }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { isTauri } from "@tauri-apps/api/core";
 import type { CoreApi } from "./core/api";
+import { logCalls } from "./core/callLog";
 import { createTauriCore } from "./core/tauri";
 import { reportIfInternal, withErrorReports, type ErrorReport } from "./core/reporting";
 import { createWasmCore, type WasmModule } from "./core/wasm";
@@ -31,5 +32,6 @@ export async function createRuntime(
           reportIfInternal(report, raw, operation);
         },
       });
-  return { core: withErrorReports(core, report), platform };
+  // The calls logged only while the performance harness asks (./core/callLog.ts).
+  return { core: withErrorReports(logCalls(core), report), platform };
 }

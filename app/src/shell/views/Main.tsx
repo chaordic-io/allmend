@@ -6,7 +6,7 @@ import type { NotePath, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { formatHash, type ProjectTab, type Route } from "../../routing/routes";
-import { useAppState, useInVault, useRevision } from "../AppState";
+import { useAppState, useInVault, useRevision, useScopedRevision } from "../AppState";
 import { ChangesView } from "../changes/ChangesView";
 import { AgentsHelp } from "../agents/AgentsHelp";
 import { AgentsView } from "../agents/AgentsView";
@@ -248,12 +248,12 @@ export function Main({ route }: { readonly route: Route }) {
   // to, the chosen one while one is (R-3.6.149), else the first.
   const inboxTemplate = useAddTasksFromTemplate(route.section === "inbox" ? (target?.id ?? null) : null, { kind: "inbox" });
   // Each row names its open tasks, which a tick in any of the project's notes changes.
-  const projectsRev = useRevision("projects", "notes");
+  const projectsRev = useScopedRevision(shown, "projects", "notes");
   const projects = useLoad(() => (route.section === "projects" ? core.listProjects(shown) : Promise.resolve([])), [core, shown, projectsRev, route.section]);
   // R-3.6.60: the Projects page's own filter, and each project's status menu.
   const [projectFilter, setProjectFilter] = useProjectFilter();
   const projectMenu = useProjectMenu();
-  const viewsRev = useRevision("notes", "files");
+  const viewsRev = useScopedRevision(shown, "notes", "files");
   const views = useLoad(() => (route.section === "views" ? core.listViews(shown) : Promise.resolve([])), [core, shown, viewsRev, route.section]);
   const heading = <SectionHeading route={route} />;
   switch (route.section) {

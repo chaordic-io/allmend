@@ -13,14 +13,15 @@
 // generated), PERF_ONLY a regular expression over the case names.
 // Results: test-results/perf/<project>.jsonl (one line per case) and a summary in the output.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_OPTIONS, writePerfVault } from "../../../scripts/perfVault";
+import { DEFAULT_MULTI_OPTIONS, DEFAULT_OPTIONS, writeMultiVault, writePerfVault } from "../../../scripts/perfVault";
+import { textPdf } from "../fixtures/pdfs";
 import { formatHash } from "../../routing/routes";
 import { MOD, runCommand, type AppDriver } from "./app";
 import type { Page } from "@playwright/test";
-import { expect, test, type LaunchOptions } from "./fixtures";
+import { cliBinary, expect, test, type LaunchOptions } from "./fixtures";
 import { PROBE_SOURCE, REACT_HOOK_SOURCE } from "./perfProbe";
 
 test.skip(process.env["PERF"] !== "1", "the performance harness runs with PERF=1");
@@ -30,6 +31,8 @@ test.setTimeout(30 * 60_000);
 const REPS = Number(process.env["PERF_REPS"] ?? "15");
 const ONLY = process.env["PERF_ONLY"] === undefined ? null : new RegExp(process.env["PERF_ONLY"]);
 const RESULTS = join(import.meta.dirname, "..", "..", "..", "..", "test-results", "perf");
+/** app/ */
+const appRootDir = join(import.meta.dirname, "..", "..", "..");
 
 let vaultDir: string | null = process.env["PERF_VAULT"] ?? null;
 function perfVault(): string {
@@ -50,7 +53,43 @@ interface Sample {
   readonly commits: number | null;
   readonly rendered: number | null;
   readonly mounted: number | null;
+  /** The calls into the core the case made by the time it settled (./callLog.ts), and their answering time. */
+  readonly calls?: CallSummary;
   readonly error?: string;
+}
+
+/** The core calls logged in the page (app/src/core/callLog.ts): how many, which, and their answering time summed. */
+interface CallSummary {
+  readonly n: number;
+  readonly events: number;
+  readonly methods: Record<string, number>;
+  readonly coreMs: number;
+  readonly inFlight: number;
+}
+
+/** Turns the page's core call log on, emptied. */
+const CALLS_ON = "window.__allmendCoreCalls = []; return true;";
+/** Reads the page's core call log, and turns it off. */
+const CALLS_OFF = `
+  const log = window.__allmendCoreCalls || []; window.__allmendCoreCalls = undefined;
+  const methods = {}; let coreMs = 0, n = 0, events = 0, inFlight = 0;
+  for (const c of log) {
+    methods[c.method] = (methods[c.method] || 0) + 1;
+    if (c.method.startsWith('event:')) { events++; continue; }
+    n++;
+    if (c.end === null) inFlight++; else coreMs += c.end - c.start;
+  }
+  return { n, events, methods, coreMs: Math.round(coreMs), inFlight };`;
+
+/** The methods most called over `samples`, per sample (rounded), as "name×n". */
+function topMethods(samples: readonly CallSummary[], k = 8): string {
+  const sum = new Map<string, number>();
+  for (const s of samples) for (const [m, n] of Object.entries(s.methods)) sum.set(m, (sum.get(m) ?? 0) + n);
+  return [...sum]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, k)
+    .map(([m, n]) => `${m}×${String(Math.round((n / Math.max(1, samples.length)) * 10) / 10)}`)
+    .join(" ");
 }
 
 interface Measure {
@@ -204,6 +243,7 @@ function harness(app: AppDriver, project: string, area: string) {
     const settled = ok.map((s) => s.settled ?? 0);
     const first = ok.map((s) => s.first).filter((v): v is number => v !== null);
     const counted = samples.find((s) => s.commits !== null);
+    const calls = ok.map((s) => s.calls).filter((c): c is CallSummary => c !== undefined);
     const line = {
       area,
       name,
@@ -224,6 +264,12 @@ function harness(app: AppDriver, project: string, area: string) {
       rendered: counted?.rendered ?? null,
       mounted: counted?.mounted ?? null,
       all: settled.map(round),
+      // Each sample's first frame, mutations and core calls, so a slow one shows what it did more.
+      samples: ok.map((s) => ({ first: s.first === null ? null : round(s.first), mut: s.mutations, calls: s.calls?.methods ?? {}, coreMs: s.calls?.coreMs ?? null, inFlight: s.calls?.inFlight ?? null })),
+      callsMedian: calls.length === 0 ? null : quantile(calls.map((c) => c.n), 0.5),
+      callsMax: calls.length === 0 ? null : Math.max(...calls.map((c) => c.n)),
+      coreMsMedian: calls.length === 0 ? null : quantile(calls.map((c) => c.coreMs), 0.5),
+      methods: topMethods(calls),
       ...extra,
     };
     appendFileSync(file, `${JSON.stringify(line)}\n`);
@@ -240,6 +286,7 @@ function harness(app: AppDriver, project: string, area: string) {
       `[perf ${project}] ${name.padEnd(42)} settled ${String(line.settledMedian).padStart(7)} / p95 ${String(line.settledP95).padStart(7)} ms` +
         `  first ${String(line.firstMedian).padStart(7)}  longest ${String(line.longestFrameMax).padStart(6)}  mut ${String(line.mutationsMedian).padStart(5)}` +
         (line.rendered === null ? "" : `  rendered ${String(line.rendered)} (+${String(line.mounted)} mounted, ${String(line.commits)} commits)`) +
+        (line.callsMedian === null ? "" : `  core calls ${String(line.callsMedian)} (max ${String(line.callsMax)}, ${String(line.coreMsMedian)} ms) ${line.methods}`) +
         `${line.errors.length > 0 ? `  ERRORS ${String(line.errors.length)}: ${String(line.errors[0])}` : ""}${line.timedOut > 0 ? `  TIMEDOUT ${String(line.timedOut)}` : ""}\n`,
     );
   };
@@ -247,11 +294,13 @@ function harness(app: AppDriver, project: string, area: string) {
   const one = async (m: Measure, i: number, react: boolean): Promise<Sample> => {
     await m.before?.(i);
     await install();
+    await app.evaluate(CALLS_ON);
     await app.evaluate(`return window.__perf.arm(${JSON.stringify({ events: m.events, quietMs: m.quietMs ?? 150, done: m.done ?? null, react })});`);
     await m.act(i);
     const sample = await app.evaluate<Sample>("return window.__perf.collect();");
+    const calls = await app.evaluate<CallSummary>(CALLS_OFF);
     await m.after?.(i);
-    return sample;
+    return { ...sample, calls };
   };
 
   const measure = async (name: string, m: Measure) => {
@@ -318,7 +367,7 @@ function harness(app: AppDriver, project: string, area: string) {
     if (process.env["PERF_ASSERT"] === "0") return;
     expect(over, `over budget (R-3.6.154) in ${project}`).toEqual([]);
   };
-  return { at, count, waitFor, waitGone, idle, go, clickSel, clickText, moveSel, measure, frameRun, install, assertBudgets };
+  return { at, count, waitFor, waitGone, idle, go, clickSel, clickText, moveSel, measure, frameRun, install, assertBudgets, file, over };
 }
 
 const launchOptions = (): LaunchOptions => ({ vaultDir: perfVault(), initScript: REACT_HOOK_SOURCE });
@@ -376,6 +425,47 @@ function summarise(profile: CpuProfile) {
 }
 
 const ROW = ".task-list [role=treeitem]";
+
+type Harness = ReturnType<typeof harness>;
+
+/** Today, Upcoming and the Inbox in turn, each reached from the one before by its sidebar link. */
+function sidebarPlaces(h: Harness): Measure {
+  const places = ["today", "upcoming", "inbox"] as const;
+  return {
+    events: ["pointerdown"],
+    before: async (i) => {
+      // From the place before it in the cycle.
+      await h.go(formatHash({ section: places[i % 3] ?? "today" }), "main h1");
+    },
+    act: (i) => h.clickSel(`.nav__item[href="${formatHash({ section: places[(i + 1) % 3] ?? "today" })}"]`),
+  };
+}
+
+/** The Projects page to the project PROJECT_KEY (~250 rows). */
+function projectsToProject(h: Harness): Measure {
+  const link = `main a[href^="${formatHash({ section: "projects", key: PROJECT_KEY })}"]`;
+  return {
+    events: ["pointerdown"],
+    reps: Math.min(REPS, 8),
+    quietMs: 300,
+    before: () => h.go(formatHash({ section: "projects" }), link),
+    act: () => h.clickSel(link),
+  };
+}
+
+/** A task on the project ticked and unticked with x, every task shown. */
+function tickByKey(h: Harness, app: AppDriver): Measure {
+  return {
+    events: ["keydown"],
+    quietMs: 250,
+    before: async (i) => {
+      if (i === 0) await h.clickSel(`.segmented input[value="all"] + span`);
+      await h.idle(300);
+      await h.clickSel(`${ROW} .task`, 4, 3);
+    },
+    act: () => app.press("x"),
+  };
+}
 const PROJECT_KEY = "website0";
 const BY_PROJECT = formatHash({ section: "views", path: "views/By project.md" });
 const LONG_NOTE = "Reference/Long documents/Long reference document 1.md";
@@ -390,15 +480,7 @@ test("tasks: selection, keys, ticking, editing, menus, filters, folds, drags", a
   });
 
   // --- Navigation between task places (sidebar links) ---
-  const places = ["today", "upcoming", "inbox"] as const;
-  await h.measure("nav: sidebar Today/Upcoming/Inbox", {
-    events: ["pointerdown"],
-    before: async (i) => {
-      // From the place before it in the cycle.
-      await h.go(formatHash({ section: places[i % 3] ?? "today" }), "main h1");
-    },
-    act: (i) => h.clickSel(`.nav__item[href="${formatHash({ section: places[(i + 1) % 3] ?? "today" })}"]`),
-  });
+  await h.measure("nav: sidebar Today/Upcoming/Inbox", sidebarPlaces(h));
   await h.measure("nav: Views page to the By project view (~4k rows)", {
     events: ["pointerdown"],
     reps: Math.min(REPS, 8),
@@ -406,13 +488,7 @@ test("tasks: selection, keys, ticking, editing, menus, filters, folds, drags", a
     before: () => h.go(formatHash({ section: "views" }), `main a[href="${BY_PROJECT}"]`),
     act: () => h.clickSel(`main a[href="${BY_PROJECT}"]`),
   });
-  await h.measure("nav: Projects page to a project (~250 rows)", {
-    events: ["pointerdown"],
-    reps: Math.min(REPS, 8),
-    quietMs: 300,
-    before: () => h.go(formatHash({ section: "projects" }), `main a[href^="${formatHash({ section: "projects", key: PROJECT_KEY })}"]`),
-    act: () => h.clickSel(`main a[href^="${formatHash({ section: "projects", key: PROJECT_KEY })}"]`),
-  });
+  await h.measure("nav: Projects page to a project (~250 rows)", projectsToProject(h));
   await h.measure("nav: sidebar Projects page", {
     events: ["pointerdown"],
     reps: Math.min(REPS, 8),
@@ -575,16 +651,7 @@ test("tasks: selection, keys, ticking, editing, menus, filters, folds, drags", a
     events: ["pointerdown"],
     act: () => h.clickSel(`${ROW} .task__fold:not(.task__fold--leaf)`, 0),
   });
-  await h.measure("Project: tick and untick a task (x)", {
-    events: ["keydown"],
-    quietMs: 250,
-    before: async (i) => {
-      if (i === 0) await h.clickSel(`.segmented input[value="all"] + span`);
-      await h.idle(300);
-      await h.clickSel(`${ROW} .task`, 4, 3);
-    },
-    act: () => app.press("x"),
-  });
+  await h.measure("Project: tick and untick a task (x)", tickByKey(h, app));
   await h.measure("Project: tick by clicking the checkbox", {
     events: ["pointerdown"],
     quietMs: 250,
@@ -793,7 +860,11 @@ test("notes and editor: tree, opening, typing, hover cards, find, outline, tabs,
   // Desktop: what keeping a pane's last tabs drawn costs (R-3.6.154, KEPT_TABS): the web
   // process's resident memory with one long note open, then with four long notes kept.
   if (app.kind === "desktop") {
-    const rss = () => (execFileSync("ps", ["-C", "WebKitWebProcess", "-o", "rss="], { encoding: "utf8" }).split("\n").map(Number).filter((n) => n > 0).reduce((a, b) => a + b, 0));
+    // This test's own web processes only (descendantsOf), never another run's on the machine.
+    const rss = () =>
+      [...descendantsOf(process.pid)]
+        .filter(([, name]) => name === "WebKitWebProces")
+        .reduce((sum, [pid]) => sum + (Number(/^VmRSS:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? 0)), 0);
     await h.idle(1500);
     const before = rss();
     const longs = [1, 2, 3].map((n) => `Reference/Long documents/Long reference document ${String(n)}.md`).concat(["Reference/Tables and embeds.md"]);
@@ -1083,3 +1154,409 @@ test("profile: the slowest interactions under Chromium's CPU profiler", async ({
     () => new Promise((r) => setTimeout(r, 6000)),
   );
 });
+
+// --- Large single vault and several large vaults (owner, 2026-12-09: "make sure that it works on
+// large single vaults, and large multivaults") ---
+// The same journeys on the single large vault above and on PERF_VAULTS (default 5) vaults of
+// app/scripts/perfVault.ts's multi-vault shape (~1,500 notes, ~3,000 tasks and 8 PDFs each),
+// each case named "[single]" or "[N vaults]" and judged by R-3.6.154's budgets as above, with the
+// core calls each action made (app/src/core/callLog.ts). Beyond the budgets it reports, for the
+// comparison: startup to the first list, what one outside change in another vault costs (time
+// until the app is idle again, and the calls it made), a burst of 20 such changes, and the app's
+// CPU while idle. PERF_SCALE=single or =multi runs one side only.
+
+const VAULT_COUNT = Number(process.env["PERF_VAULTS"] ?? "5");
+const SCALE = process.env["PERF_SCALE"] ?? "both";
+let multiDirs: string[] | null = null;
+function multiVaults(): string[] {
+  if (multiDirs === null) {
+    const root = join(mkdtempSync(join(tmpdir(), "perf-vaults-")), "vaults");
+    multiDirs = writeMultiVault(root, { ...DEFAULT_MULTI_OPTIONS, vaults: VAULT_COUNT, today: new Date().toISOString().slice(0, 10) }, textPdf);
+  }
+  return multiDirs;
+}
+
+/**
+ * In the page: resolves once the app is idle after an outside change made at `t0` (epoch ms): the
+ * core's event came, no core call is being answered and none started or ended for `quietMs`; with
+ * the calls made since, and when the last one was answered (ms after `t0`). Reads and empties the
+ * call log (CALLS_ON must have been run before the change).
+ */
+const untilIdle = (t0: number, quietMs: number, timeoutMs: number, needEvent: boolean) => `
+  const t0 = ${String(t0)} - performance.timeOrigin;
+  return new Promise((resolve) => {
+    const started = performance.now();
+    const tick = () => {
+      const log = window.__allmendCoreCalls || [];
+      const calls = log.filter((c) => !c.method.startsWith('event:'));
+      const events = log.length - calls.length;
+      const inFlight = calls.filter((c) => c.end === null).length;
+      const last = log.reduce((m, c) => Math.max(m, c.start, c.end === null ? performance.now() : c.end), t0);
+      const now = performance.now();
+      const timedOut = now - started > ${String(timeoutMs)};
+      if (timedOut || ((!${String(needEvent)} || events > 0) && inFlight === 0 && now - last >= ${String(quietMs)})) {
+        const methods = {}; let coreMs = 0, peak = 0;
+        for (const c of log) methods[c.method] = (methods[c.method] || 0) + 1;
+        for (const c of calls) if (c.end !== null) coreMs += c.end - c.start;
+        // The most calls being answered at once.
+        for (const c of calls) peak = Math.max(peak, calls.filter((d) => d.start <= c.start && (d.end === null || d.end > c.start)).length);
+        const firstEvent = log.find((c) => c.method.startsWith('event:'));
+        window.__allmendCoreCalls = undefined;
+        resolve({ timedOut, n: calls.length, events, inFlight, methods, coreMs: Math.round(coreMs), peak,
+          eventAfter: firstEvent === undefined ? null : Math.round(firstEvent.start - t0),
+          idleAfter: Math.round(last - t0) });
+        return;
+      }
+      setTimeout(tick, 25);
+    };
+    tick();
+  });`;
+
+interface IdleResult {
+  readonly timedOut: boolean;
+  readonly n: number;
+  readonly events: number;
+  readonly inFlight: number;
+  readonly methods: Record<string, number>;
+  readonly coreMs: number;
+  readonly peak: number;
+  readonly eventAfter: number | null;
+  readonly idleAfter: number;
+}
+
+/**
+ * CPU seconds (user + system) of the desktop app's processes: the shell (the core runs in it) and
+ * its webview's. Only this test's own: the processes below this one (tauri-driver, the WebDriver,
+ * the app, its web processes), never another run's on the same machine, which a lookup by name
+ * also counted (the machine runs other agents' e2e suites).
+ */
+function desktopCpuSeconds(): { shell: number; webview: number } {
+  const own = descendantsOf(process.pid);
+  return { shell: cpuSecondsOf(own, ["allmend-app"]), webview: cpuSecondsOf(own, ["WebKitWebProces", "WebKitNetworkPr"]) };
+}
+
+/** `/proc/<pid>/stat`'s command name and the fields after it (state is the first). */
+function statOf(pid: string): { name: string; fields: string[] } | null {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const open = stat.indexOf("(");
+    const close = stat.lastIndexOf(") ");
+    return { name: stat.slice(open + 1, close), fields: stat.slice(close + 2).split(" ") };
+  } catch {
+    return null;
+  }
+}
+
+/** Every process below `root` (Linux: /proc). */
+function descendantsOf(root: number): ReadonlyMap<string, string> {
+  const children = new Map<string, string[]>();
+  const names = new Map<string, string>();
+  for (const pid of readdirSync("/proc").filter((d) => /^\d+$/.test(d))) {
+    const stat = statOf(pid);
+    if (stat === null) continue;
+    names.set(pid, stat.name);
+    // The parent's pid is the second field after the name.
+    const parent = stat.fields[1] ?? "";
+    children.set(parent, [...(children.get(parent) ?? []), pid]);
+  }
+  const out = new Map<string, string>();
+  const queue = [String(root)];
+  while (queue.length > 0) {
+    const pid = queue.pop() ?? "";
+    for (const child of children.get(pid) ?? []) {
+      out.set(child, names.get(child) ?? "");
+      queue.push(child);
+    }
+  }
+  return out;
+}
+
+function cpuSecondsOf(own: ReadonlyMap<string, string>, names: readonly string[]): number {
+  const ticks = [...own].filter(([, name]) => names.includes(name)).reduce((sum, [pid]) => {
+    // Fields after the command's closing parenthesis: utime is the 12th, stime the 13th.
+    const fields = statOf(pid)?.fields ?? [];
+    return sum + Number(fields[11] ?? 0) + Number(fields[12] ?? 0);
+  }, 0);
+  return ticks / 100;
+}
+
+for (const side of ["single", "multi"] as const) {
+  test(`scale: ${side === "single" ? "the single large vault" : "several large vaults"}: startup, places, writes, typing, suggestions, an outside change, idle`, async ({ launch }, testInfo) => {
+    test.skip(SCALE !== "both" && SCALE !== side, `PERF_SCALE=${SCALE}`);
+    const project = testInfo.project.name;
+    const tag = side === "single" ? "[single]" : `[${String(VAULT_COUNT)} vaults]`;
+    const dirs = side === "single" ? [perfVault()] : multiVaults();
+    const extra = dirs.slice(1);
+    const launched = await launch({ vaultDir: dirs[0] ?? perfVault(), initScript: REACT_HOOK_SOURCE, extraVaults: extra });
+    const { app, page } = launched;
+    await app.resize(1440, 900);
+    const h = harness(app, project, `scale ${side}`);
+    const note = (name: string, values: Record<string, unknown>) => {
+      appendFileSync(h.file, `${JSON.stringify({ area: `scale ${side}`, name: `${tag} ${name}`, project, kind: "scale", ...values })}\n`);
+      process.stdout.write(`[perf ${project}] ${tag} ${name}: ${JSON.stringify(values)}\n`);
+    };
+
+    // --- Startup: the app's page clock (from the window's first load) when Today first shows rows. ---
+    // The desktop opens the remembered vaults at start; the web opened its extra vaults through
+    // the vault menu after its own (each timed by the fixture), so its startup is the first vault's.
+    await h.waitFor(".task-list [role=treeitem]", 180_000);
+    const firstList = await app.evaluate<number>("return Math.round(performance.now());");
+    note("startup: page load to Today's first rows", { ms: firstList, vaultOpensMs: launched.vaultOpenMs ?? null });
+    await h.idle(3000);
+
+    // --- Places: all vaults in view (the default with several open). ---
+    const measure = (name: string, m: Measure) => h.measure(`${tag} ${name}`, m);
+    await measure("nav: sidebar Today/Upcoming/Inbox", sidebarPlaces(h));
+    await measure("nav: Projects page to a project (~250 rows)", projectsToProject(h));
+    // --- A write the row shows at once ---
+    await h.go(formatHash({ section: "projects", key: PROJECT_KEY }), ROW);
+    await measure("Project: tick and untick a task (x)", tickByKey(h, app));
+    await h.clickSel(`.segmented input[value="open"] + span`);
+    await h.idle(500);
+
+    // --- The notes tree ---
+    await h.clickSel(".sidebar__tabs [role=tab]", 1);
+    await h.waitFor(".sidebar .tree__list [role=treeitem]");
+    await h.idle(500);
+    await measure("Notes tree: expand/collapse a folder", {
+      events: ["pointerdown"],
+      act: () => h.clickSel(`.sidebar .tree__toggle`, 1),
+    });
+    await h.clickSel(".sidebar__tabs [role=tab]", 0);
+
+    // --- Typing in a long note, and `[[` suggestions ---
+    await h.go(formatHash({ section: "notes", path: LONG_NOTE }), ".cm-content");
+    await h.idle(1000);
+    await h.clickSel(".cm-line", 15);
+    await app.press("End");
+    await h.idle();
+    await measure("Editor (2,000 lines): type a character", {
+      events: ["keydown"],
+      reps: Math.max(REPS, 30),
+      quietMs: 100,
+      act: () => app.press("a"),
+    });
+    // A new line, `[[`, then a title typed a key at a time: the suggestions follow each key.
+    const query = "quarterly";
+    await measure("Editor: [[ suggestions, type a query, a key", {
+      events: ["keydown"],
+      reps: Math.min(REPS, 18),
+      quietMs: 250,
+      before: async (i) => {
+        if (i % query.length === 0) {
+          await app.press("End");
+          await app.press("Enter");
+          await app.press("[");
+          await app.press("[");
+          await h.idle(400);
+        }
+      },
+      act: (i) => app.press(query[i % query.length] ?? "q"),
+      after: async (i) => {
+        if (i % query.length === query.length - 1) {
+          await app.press("Escape");
+          for (let k = 0; k < query.length + 4; k++) await app.press("Backspace");
+          await h.idle(400);
+        }
+      },
+    });
+    await app.press("Escape");
+    await h.idle(1500);
+
+    // --- Searching as it is typed: the one field and the search page ---
+    await h.go(formatHash({ section: "today" }), ROW);
+    const typing = (): Measure => ({
+      events: ["keydown"],
+      reps: Math.min(REPS, 18),
+      quietMs: 250,
+      act: (i) => app.press(query[i % query.length] ?? "q"),
+      after: async (i) => {
+        if (i % query.length === query.length - 1) {
+          await app.press(`${MOD}+a`);
+          await app.press("Backspace");
+          await h.idle(400);
+        }
+      },
+    });
+    await h.clickSel(".sidebar__palette");
+    await h.idle(300);
+    await measure("One field: type a search, a key", typing());
+    await app.press("Escape");
+    await h.idle();
+    await h.go(formatHash({ section: "search" }), "main input.search__field");
+    await h.clickSel("main input.search__field");
+    await measure("Search page: type a query, a key", typing());
+
+    // --- An outside change: one line written into a note of another vault (the single vault:
+    // of the vault itself), with the first vault chosen and Today open; then 20 changes 100 ms
+    // apart. Timed from the (last) write until the app is idle again (no core call for 3 s). ---
+    const target = side === "single" ? launched.vault : (launched.extraVaults[0] ?? launched.vault);
+    const chooseFirst = async () => {
+      if (side === "single") return;
+      await h.clickSel(".sidebar__vault");
+      await h.waitFor("[role=menu] [role=menuitemradio]");
+      // The radios: "All vaults", then each vault in order; the first vault is the second.
+      await h.clickSel("[role=menu] [role=menuitemradio]", 1);
+      await h.idle(500);
+    };
+    const chooseAll = async () => {
+      if (side === "single") return;
+      await h.clickSel(".sidebar__vault");
+      await h.waitFor("[role=menu] [role=menuitemradio]");
+      await h.clickSel("[role=menu] [role=menuitemradio]", 0);
+      await h.idle(500);
+    };
+    // A note of the vault that is on none of Today's rows' notes: the Inbox.
+    let written = 0;
+    const outside = async (writes: number, apartMs: number) => {
+      await app.evaluate(CALLS_ON);
+      let t0 = Date.now();
+      for (let w = 0; w < writes; w++) {
+        written++;
+        const text = await target.read("Inbox.md");
+        t0 = Date.now();
+        await target.write("Inbox.md", `${text}- [ ] Written outside the app ${String(written)}\n`);
+        if (w < writes - 1) await new Promise((r) => setTimeout(r, apartMs));
+      }
+      // Timed from the last write. Quiet for 3 s: the desktop also rescans every 2 s, the web
+      // build looks for outside changes every 3 s.
+      return app.evaluate<IdleResult>(untilIdle(t0, 3000, 30_000, true));
+    };
+    const outsideCases = async (scope: string) => {
+      await h.go(formatHash({ section: "today" }), ROW);
+      await h.idle(2000);
+      const ones: IdleResult[] = [];
+      for (let r = 0; r < 5; r++) {
+        ones.push(await outside(1, 0));
+        await h.idle(1500);
+      }
+      const idle = ones.map((o) => o.idleAfter);
+      // idleAfter: from the (last) write to the last core call's answer, the event's arrival included.
+      note(`outside change, one line in ${side === "single" ? "the vault" : "another vault"} (${scope})`, {
+        idleAfterMedian: quantile(idle, 0.5),
+        idleAfterMax: Math.max(...idle),
+        eventAfterMedian: quantile(ones.map((o) => o.eventAfter ?? NaN), 0.5),
+        callsMedian: quantile(ones.map((o) => o.n), 0.5),
+        coreMsMedian: quantile(ones.map((o) => o.coreMs), 0.5),
+        peakInFlight: Math.max(...ones.map((o) => o.peak)),
+        timedOut: ones.filter((o) => o.timedOut).length,
+        methods: topMethods(ones.map((o) => ({ ...o, events: o.events })), 14),
+      });
+      const burst = await outside(20, 100);
+      note(`outside changes, 20 lines 100 ms apart (${scope})`, {
+        idleAfterLastWrite: burst.idleAfter,
+        calls: burst.n,
+        events: burst.events,
+        coreMs: burst.coreMs,
+        peakInFlight: burst.peak,
+        timedOut: burst.timedOut,
+        methods: topMethods([{ ...burst }], 14),
+      });
+      await h.idle(2000);
+    };
+    await chooseFirst();
+    await outsideCases(side === "single" ? "Today open" : "the first vault chosen, Today open");
+    if (side === "multi") {
+      await chooseAll();
+      await outsideCases("all vaults, Today open");
+    }
+    // Desktop: an agent's change through the CLI (it opens the vault itself, writes, records the
+    // agent): the app sees a history change too.
+    if (app.kind === "desktop" && target.root !== undefined) {
+      const cli = existsSync(join(appRootDir, "..", "target", "release", "allmend")) ? join(appRootDir, "..", "target", "release", "allmend") : cliBinary;
+      await chooseFirst();
+      await h.go(formatHash({ section: "today" }), ROW);
+      await h.idle(2000);
+      const runs: (IdleResult & { cliMs: number })[] = [];
+      for (let r = 0; r < 3; r++) {
+        await app.evaluate(CALLS_ON);
+        const t0 = Date.now();
+        execFileSync(cli, ["add", `Agent task from the CLI ${String(r)}`, "--vault", target.root, "--as", "agent:perf"], { encoding: "utf8" });
+        const cliMs = Date.now() - t0;
+        runs.push({ ...(await app.evaluate<IdleResult>(untilIdle(t0, 3000, 30_000, true))), cliMs });
+        await h.idle(1500);
+      }
+      note(`an agent's CLI add into ${side === "single" ? "the vault" : "another vault"} (first vault chosen, Today open)`, {
+        cliMsMedian: quantile(runs.map((r) => r.cliMs), 0.5),
+        idleAfterMedian: quantile(runs.map((r) => r.idleAfter), 0.5),
+        callsMedian: quantile(runs.map((r) => r.n), 0.5),
+        coreMsMedian: quantile(runs.map((r) => r.coreMs), 0.5),
+        methods: topMethods(runs, 14),
+      });
+      await chooseAll();
+    }
+
+    // --- Idle: nothing done for 30 s on Today (all vaults), the app's CPU and its core calls. ---
+    await h.go(formatHash({ section: "today" }), ROW);
+    await h.idle(3000);
+    // What runs on its own while idle: CSS animations and transitions in the page (each one
+    // repaints every frame; under Xvfb's software painting that costs the webview).
+    const animations = await app.evaluate<string[]>(
+      "return document.getAnimations({ subtree: true }).map((a) => (a.animationName || a.transitionProperty || a.constructor.name) + ' on ' + (a.effect && a.effect.target ? (a.effect.target.className || a.effect.target.tagName) : '?')).slice(0, 10);",
+    );
+    note("idle on Today: animations running", { count: animations.length, animations });
+    await app.evaluate(CALLS_ON);
+    const IDLE_S = 30;
+    if (app.kind === "desktop") {
+      // After every place opened, WebKitGTK paints for about 4 s more with nothing changing in
+      // the page (no DOM change, timer, frame callback or animation: 2026-12-09, measured per
+      // second and per thread: its GL painting threads, llvmpipe under Xvfb, at ~4 cores 1-5 s
+      // after a navigation, then ~0), whichever place, with one vault or five. That tail is the
+      // last action's, not idle: it is waited out (and reported) before the idle is measured, so
+      // what is measured is what keeps running on its own.
+      const settleStart = Date.now();
+      let quiet = 0;
+      let last = desktopCpuSeconds().webview;
+      while (quiet < 3 && Date.now() - settleStart < 30_000) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const now = desktopCpuSeconds().webview;
+        quiet = now - last < 0.05 ? quiet + 1 : 0;
+        last = now;
+      }
+      note("idle on Today: the webview's painting after the last action, waited out", { settleMs: Date.now() - settleStart - 3000, settled: quiet >= 3 });
+      const before = desktopCpuSeconds();
+      await new Promise((r) => setTimeout(r, IDLE_S * 1000));
+      const after = desktopCpuSeconds();
+      const shell = after.shell - before.shell;
+      const webview = after.webview - before.webview;
+      const calls = await app.evaluate<CallSummary>(CALLS_OFF);
+      note(`idle ${String(IDLE_S)} s on Today: CPU of the app (shell with the core, webview)`, {
+        shellPercentOfOneCore: round((shell / IDLE_S) * 100),
+        webviewPercentOfOneCore: round((webview / IDLE_S) * 100),
+        coreCalls: calls.n,
+        events: calls.events,
+        methods: topMethods([calls], 10),
+      });
+      // Whether anything of the page runs on its own while idle (a timer, frame loop or observer
+      // loop left running): core calls, or the webview above 5% of a core. Reported, not asserted:
+      // R-3.6.154 sets no idle budget, so it fails no run.
+      const idleWebview = (webview / IDLE_S) * 100;
+      if (calls.n > 0 || idleWebview > 5) note(`${tag} idle on Today: something runs on its own`, { coreCalls: calls.n, webviewPercentOfOneCore: round(idleWebview) });
+    } else if (page !== undefined && project === "web-chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Performance.enable");
+      const task = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration")?.value ?? 0;
+      // Where the idle time goes, by function (PERF_PROFILE=1).
+      const profiling = process.env["PERF_PROFILE"] === "1";
+      if (profiling) {
+        await cdp.send("Profiler.enable");
+        await cdp.send("Profiler.start");
+      }
+      const before = await task();
+      await new Promise((r) => setTimeout(r, IDLE_S * 1000));
+      const used = (await task()) - before;
+      if (profiling) {
+        const { profile } = (await cdp.send("Profiler.stop")) as unknown as { profile: CpuProfile };
+        const summary = summarise(profile);
+        note(`idle ${String(IDLE_S)} s on Today: CPU profile`, { byKind: summary.byKind, byFunction: summary.byFunction.slice(0, 12) });
+      }
+      const calls = await app.evaluate<CallSummary>(CALLS_OFF);
+      note(`idle ${String(IDLE_S)} s on Today: the page's main thread busy`, { busySeconds: round(used), percentOfOneCore: round((used / IDLE_S) * 100), coreCalls: calls.n, events: calls.events, methods: topMethods([calls], 10) });
+    } else {
+      await new Promise((r) => setTimeout(r, IDLE_S * 1000));
+      const calls = await app.evaluate<CallSummary>(CALLS_OFF);
+      note(`idle ${String(IDLE_S)} s on Today: core calls`, { coreCalls: calls.n, events: calls.events, methods: topMethods([calls], 10) });
+    }
+    h.assertBudgets();
+  });
+}

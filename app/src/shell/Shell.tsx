@@ -261,11 +261,13 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   // The app state is made here (it is provided below), so each load's topics are read from it
   // directly (R-3.6.154): the history for the changes count, the notes and settings for conflicts.
   const historyRev = revisionOf(state, "history");
-  const history = useLoad(() => (vault === null ? Promise.resolve([]) : core.history(scope, { limit: 500 })), [core, vault, scope, historyRev]);
+  // Counted by the core, every unreviewed change of every open vault (R-3.6.23): never the feed's
+  // entries read across only to count them.
+  const unreviewedCount = useLoad(() => (vault === null ? Promise.resolve(0) : core.historyUnreviewedCount(scope)), [core, vault, scope, historyRev]);
   // Conflict callouts, and what sync tools and git left (R-3.6.142), counted together. One load
   // for the whole app: the Conflicts page and an open note's cards read it too.
   const sharedConflicts = useConflictsSource(vault, scope, revisionOf(state, "notes", "files", "settings"));
-  const unreviewed = history.status === "ready" ? history.value.filter((e) => !e.reviewed).length : 0;
+  const unreviewed = unreviewedCount.status === "ready" ? unreviewedCount.value : 0;
   // The Agents item's badge (R-3.6.82): the decisions agents' tasks wait on you for, each once.
   // One load for the whole app: the Agents page, the Changes feed and a note's "edited by" read it too.
   const sharedAgents = useAgentsSource(vault, scope, revisionOf(state, "history", "settings"));

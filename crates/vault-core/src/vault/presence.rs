@@ -55,7 +55,7 @@ pub struct Presence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mount {
-    /// A file system of this machine's own (Linux).
+    /// Neither FUSE nor 9P (Linux): a disk of this machine's own, or a network file system.
     Local,
     /// A FUSE mount (`statfs` type 0x65735546): `VirtioFS`, gRPC FUSE, sshfs.
     Fuse,
@@ -72,7 +72,10 @@ impl Mount {
     /// Every kind, for the shells that list them (the UI decodes these names).
     pub const ALL: [Self; 4] = [Self::Local, Self::Fuse, Self::NineP, Self::Unknown];
 
-    /// The kind for a `statfs` file system type (Linux).
+    /// The kind for a `statfs` file system type (Linux). [`Mount::Local`] means only "not FUSE
+    /// or 9P": NFS and SMB come out as `Local` too. That is not the metadata scan's "disk of this
+    /// computer" (`local_fs_type` in [`super::scan`], an allow-list that leaves network file
+    /// systems out), which decides whether change events are reported (R-3.6.87).
     #[must_use]
     pub fn from_fs_type(kind: u64) -> Self {
         match kind {
@@ -99,16 +102,24 @@ impl Mount {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[must_use]
 pub fn mount_of(path: &std::path::Path) -> Mount {
-    rustix::fs::statfs(path).map_or(Mount::Unknown, |s| {
-        // The field's type differs per target (signed on some); the magic numbers are 32-bit.
+    statfs_type(path).map_or(Mount::Unknown, Mount::from_fs_type)
+}
+
+/// The `statfs` file system type of the folder `path` (Linux, Android), `None` when it fails.
+/// The one read of it: [`mount_of`] classifies it for presence, [`super::scan::events_reported`]
+/// for the metadata scan.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn statfs_type(path: &std::path::Path) -> Option<u64> {
+    rustix::fs::statfs(path).ok().map(|s| {
         #[allow(
             clippy::useless_conversion,
             clippy::unnecessary_cast,
             clippy::cast_sign_loss,
             clippy::cast_possible_wrap
-        )] // see above
+        )]
+        // the field's type differs per target (signed on some); the magic numbers are 32-bit
         let kind = (s.f_type as u64) & 0xFFFF_FFFF;
-        Mount::from_fs_type(kind)
+        kind
     })
 }
 
@@ -311,6 +322,18 @@ mod tests {
             assert_eq!(mount, Mount::Unknown);
         }
         assert_eq!(mount_of_vault(&MemoryFs::new()), None);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn statfs_type_reads_a_folder_s_32_bit_type_and_none_for_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let kind = statfs_type(dir.path()).unwrap();
+        assert!(kind <= 0xFFFF_FFFF && kind != 0, "{kind:#x}");
+        assert_eq!(
+            statfs_type(std::path::Path::new("/no/such/folder/anywhere")),
+            None
+        );
     }
 
     #[test]

@@ -8,6 +8,12 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-09 | [The folder scan runs at the interval only where the watcher is not known to report every change](decisions/2026-12-09-the-folder-scan-runs-at-the-interval-only-where-the-watcher-.md) | technical | agent | sync, ux |  |
+| 2026-12-09 | [The desktop reads the remembered vaults at once and reads across vaults in parallel](decisions/2026-12-09-the-desktop-reads-the-remembered-vaults-at-once-and-reads-ac.md) | technical | agent | ux |  |
+| 2026-12-09 | [Reloads follow the vault that changed, bursts merge within 100 ms, link states are kept per vault](decisions/2026-12-09-reloads-follow-the-vault-that-changed-bursts-merge-within-10.md) | technical | agent | ux |  |
+| 2026-12-09 | [Link suggestions come 20 ms after a key and offer the best 50](decisions/2026-12-09-link-suggestions-come-without-a-pause-after-each-key-and-off.md) | technical | agent | ux |  |
+| 2026-12-09 | [Lean reads for large vaults: an unreviewed count, a suggestion limit, kept agents, heading words, a refresh that normalises only new names](decisions/2026-12-09-lean-reads-for-large-vaults-an-unreviewed-count-a-suggestion.md) | technical | agent | ux |  |
+| 2026-12-09 | [A web refresh walks the folder beside reads](decisions/2026-12-09-a-web-refresh-walks-the-folder-beside-reads.md) | technical | agent | ux |  |
 | 2026-12-08 | [The task details' description box holds only the prose](decisions/2026-12-08-the-task-details-description-box-holds-only-the-prose.md) | product | together (product owner) | format, ux |  |
 | 2026-12-08 | [The owner confirms every assumption made up to 2026-12-08](decisions/2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08.md) | product | people (product owner) | agents, format |  |
 | 2026-12-08 | [The CLI runs on a thread with an 8 MiB stack on every OS](decisions/2026-12-08-the-cli-runs-on-a-thread-with-an-8-mib-stack-on-every-os.md) | technical | agent | cli |  |

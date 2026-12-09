@@ -138,3 +138,20 @@ Verified 15:04.
   "Could not parse script result"; a click scrolls the element into view and clicks only when the
   point at its in-view centre is it (in its own shadow root) or its label. Two one-off failures
   in the gate chains (procedures, colour scheme) were these.
+
+## 2026-12-09: Large single vaults and large multi-vault setups
+
+- Owner: "We should make sure that it works on large single vaults, and large multivaults". `make perf`
+  and `make scale` measure five large vaults too (app/scripts/perfVault.ts `--vaults`, core call log
+  app/src/core/callLog.ts, `scale:` cases, R-3.6.154 budgets enforced for both).
+- Desktop: remembered vaults open in parallel, PDFs read after startup (startup with 5 vaults
+  4.64 s → 1.5 s); the folder scan runs every minute only where the watcher works (R-3.6.87, assumed);
+  lean unreviewed count, `suggest` limit, all-vault reads in parallel (idle CPU 4.2% → ~1%).
+- UI: reloads follow the vault that changed, bursts merge within 100 ms, link states kept per vault
+  (outside change 9 → 4 calls, place switch 6 → 1); `[[` suggestions 20 ms after a key, best 50
+  (125 → ~40 ms per key).
+- Web: the 3 s refresh walks the folder beside the client's queue, a walk overlapping a write is not
+  used (R-3.12.3); WebKit 5 vaults p95: open a project 395 → 138 ms, `[[` 331 → 50 ms.
+- bundle-smoke: apt installs once more after fresh lists (Ubuntu's security mirror mid-publish: 404).
+- Five decisions 2026-12-09-*. Open: Today across 5 large vaults on the web ~225–256 ms (budget 250;
+  query ~175 ms in WASM); desktop priority and tree-toggle single outliers; Windows keeps the 2 s scan.

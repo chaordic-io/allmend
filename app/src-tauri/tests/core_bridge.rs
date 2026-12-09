@@ -1807,6 +1807,64 @@ fn scopes_read_one_vault_or_merge_all() -> TestResult {
     Ok(())
 }
 
+// R-3.6.23, R-3.10.5 (2026-12-09: lean reads for several large vaults): the sidebar's count and
+// a limited suggestion list cross the bridge over one vault and over all of them.
+#[test]
+fn several_vaults_answer_the_unreviewed_count_and_a_limited_suggestion_list() -> TestResult {
+    let f = Fixture::new()?;
+    let first = f.open()?;
+    let other = second_vault(&f, "Team")?;
+    let second = f.open_folder(&other)?;
+    f.invoke(
+        "core_capture",
+        json!({ "request": { "vault": second, "text": "Newer", "ignored": [], "locale": "en-US" } }),
+    )?;
+    // The sidebar's count of unreviewed changes (R-3.6.23; 2026-12-09: a count, not a page of
+    // the feed per vault): what the feed's unreviewed filter lists, over the scope.
+    for scope in [
+        json!({ "kind": "all" }),
+        json!({ "kind": "vault", "vault": second }),
+    ] {
+        let listed = f.invoke(
+            "core_history",
+            json!({ "scope": scope, "filter": { "unreviewed": true } }),
+        )?;
+        assert_eq!(
+            f.invoke("core_history_unreviewed_count", json!({ "scope": scope }))?,
+            json!(listed.as_array().map_or(0, Vec::len))
+        );
+    }
+    assert_eq!(
+        f.error_code(
+            "core_history_unreviewed_count",
+            json!({ "scope": { "kind": "vault", "vault": "nope" } })
+        ),
+        Some(json!("notFound"))
+    );
+    // Suggestions across both vaults are the first vault's, then the second's (R-3.2.24), the
+    // vaults read at once; a limit keeps the whole answer's first hits.
+    let suggest = |limit: Value| {
+        f.invoke(
+            "core_suggest",
+            json!({ "scope": { "kind": "all" }, "text": "Inbox", "kinds": ["notes", "headings"], "limit": limit }),
+        )
+    };
+    let whole = suggest(Value::Null)?;
+    let whole = whole.as_array().cloned().unwrap_or_default();
+    let in_vault: Vec<&str> = whole.iter().filter_map(|h| h["vault"].as_str()).collect();
+    let split = in_vault
+        .iter()
+        .position(|v| *v == second)
+        .unwrap_or(in_vault.len());
+    assert!(split > 0 && split < in_vault.len(), "{in_vault:?}");
+    assert!(in_vault[..split].iter().all(|v| *v == first));
+    assert!(in_vault[split..].iter().all(|v| *v == second));
+    for limit in [1, split, split + 1] {
+        assert_eq!(suggest(json!(limit))?, json!(whole[..limit]));
+    }
+    Ok(())
+}
+
 // A closed vault's watcher stops: an edit after closing sends no event and writes no history.
 #[test]
 fn closing_a_vault_stops_its_watcher() -> TestResult {

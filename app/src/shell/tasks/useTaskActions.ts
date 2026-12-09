@@ -59,10 +59,12 @@ const LINES_ONLY: ReadonlySet<Op["kind"]> = new Set<Op["kind"]>([
 
 /**
  * What a write changed, for the loads that read it (R-3.6.154): the files it wrote, and whether
- * a file came, went or moved (an op not known to change lines only, or a note it created).
+ * a file came, went or moved (an op not known to change lines only, or a note it created); with
+ * `vault`, the vault it was applied to (ops change their own vault only), so another vault's loads
+ * stay.
  */
-export function changeOf(ops: readonly Op[], result: Pick<ApplyResult, "files" | "created">): VaultChange {
-  return { paths: result.files.map((f) => f.path), files: result.created !== null || ops.some((op) => !LINES_ONLY.has(op.kind)) };
+export function changeOf(ops: readonly Op[], result: Pick<ApplyResult, "files" | "created">, vault?: VaultId): VaultChange {
+  return { ...(vault === undefined ? {} : { vault }), paths: result.files.map((f) => f.path), files: result.created !== null || ops.some((op) => !LINES_ONLY.has(op.kind)) };
 }
 
 /**
@@ -97,7 +99,7 @@ export function useTaskActions(own?: Optimism | null): {
         if (end !== undefined && end !== null && platform.kind === "web") await afterPaint();
         const result = await core.applyOps(row.vault, ops);
         end?.(true);
-        bump(changeOf(ops, result));
+        bump(changeOf(ops, result, row.vault));
         const holder = movedUnderneath(row, ops, result);
         if (holder !== null) {
           const text = holder.by.length === 0 ? t("task.heldMovedSomeone") : t("task.heldMoved", { names: holderNames(t, list, holder.by, false), count: holder.by.length });

@@ -104,10 +104,107 @@ fn walk(
     }
 }
 
+/// Whether this computer's file watcher is known to report every change to the files under
+/// `root` (R-3.6.87): the folder is on a disk file system of this computer, where every writer,
+/// a container's or a VM's file sharing included, writes through this computer's kernel. Then
+/// the scan is only a rare safety net. Not known (so the scan keeps the setting's interval) on
+/// FUSE and 9P mounts (Docker Desktop, WSL 2's Windows drives), network file systems (NFS, SMB:
+/// another computer's writes raise no event here), anything else, and off Linux and macOS.
+#[must_use]
+pub fn events_reported(root: &Path) -> bool {
+    events_reported_at(root)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn events_reported_at(root: &Path) -> bool {
+    super::presence::statfs_type(root).is_some_and(local_fs_type)
+}
+
+#[cfg(target_vendor = "apple")]
+fn events_reported_at(root: &Path) -> bool {
+    rustix::fs::statfs(root).is_ok_and(|s| {
+        let name: Vec<u8> = s
+            .f_fstypename
+            .iter()
+            .take_while(|c| **c != 0)
+            // A C `char`'s bytes, whatever its sign on the target.
+            .map(|c| c.to_ne_bytes()[0])
+            .collect();
+        local_fs_name(&String::from_utf8_lossy(&name))
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn events_reported_at(_root: &Path) -> bool {
+    false
+}
+
+/// A Linux `statfs` type of a disk file system of this computer: ext2/3/4, btrfs, XFS, tmpfs,
+/// overlayfs, ZFS, F2FS, bcachefs, FAT, exFAT and the kernel's NTFS. Not presence's
+/// [`super::presence::Mount::Local`], which means only "not FUSE or 9P" and so takes in NFS and
+/// SMB: here another computer's writes to those raise no event on this one.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "android")),
+    allow(dead_code) // the tests read it on every target
+)]
+fn local_fs_type(kind: u64) -> bool {
+    matches!(
+        kind,
+        0xEF53
+            | 0x9123_683E
+            | 0x5846_5342
+            | 0x0102_1994
+            | 0x794C_7630
+            | 0x2FC1_2FC1
+            | 0xF2F5_2010
+            | 0xCA45_1A4E
+            | 0x4D44
+            | 0x2011_BAB0
+            | 0x7366_746E
+    )
+}
+
+/// A macOS file system type name of a disk of this computer: APFS, HFS+.
+#[cfg_attr(not(target_vendor = "apple"), allow(dead_code))] // the tests read it on every target
+fn local_fs_name(name: &str) -> bool {
+    matches!(name, "apfs" | "hfs")
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // tests: a panic is the failure report
 mod tests {
     use super::*;
+
+    #[test]
+    fn r_3_6_87_events_are_known_only_on_this_computer_s_disks() {
+        // ext4, btrfs, XFS, tmpfs, overlayfs.
+        for local in [0xEF53, 0x9123_683E, 0x5846_5342, 0x0102_1994, 0x794C_7630] {
+            assert!(local_fs_type(local), "{local:#x}");
+        }
+        // FUSE (Docker Desktop's VirtioFS, sshfs), 9P (WSL 2), NFS, SMB/CIFS, SMB2, unknown.
+        for other in [
+            0x6573_5546,
+            0x0102_1997,
+            0x6969,
+            0xFF53_4D42,
+            0xFE53_4D42,
+            0,
+            0x1234,
+        ] {
+            assert!(!local_fs_type(other), "{other:#x}");
+        }
+        assert!(local_fs_name("apfs") && local_fs_name("hfs"));
+        for other in ["smbfs", "nfs", "afpfs", "webdav", "macfuse", "osxfuse", ""] {
+            assert!(!local_fs_name(other), "{other}");
+        }
+        // A folder that isn't there is not known.
+        assert!(!events_reported(Path::new("/no/such/folder/anywhere")));
+        // The test's own temporary folder is on this computer's disk (or its tmpfs).
+        if cfg!(any(target_os = "linux", target_vendor = "apple")) {
+            let dir = tempfile::tempdir().unwrap();
+            assert!(events_reported(dir.path()));
+        }
+    }
 
     fn names(paths: &[VaultPath]) -> Vec<&str> {
         paths.iter().map(VaultPath::as_str).collect()

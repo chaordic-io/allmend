@@ -7,11 +7,11 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError } from "../../core/errors";
-import type { ApplyResult, FileKind, NotePath, Op, ProjectStatus, VaultSummary } from "../../core/types";
+import type { ApplyResult, FileKind, NotePath, Op, ProjectStatus, VaultScope, VaultSummary } from "../../core/types";
 import { offerLink, useCopyLink } from "../links/copyLink";
 import { useList, useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useAppState, useInVault, useRevision } from "../AppState";
+import { useAppState, useInVault, useScopedRevision } from "../AppState";
 import { ERROR_MESSAGES, errorReason } from "../errors";
 import { go } from "../go";
 import { useToast } from "../Toast";
@@ -214,7 +214,9 @@ export function NotesTree({
   const keyboard = useKeyboardPlatform();
   const id = useId();
   const storageId = `${vault.id}|${root}`;
-  const filesRev = useRevision("files", "projects");
+  // This vault's own: a change in another vault reloads no tree but its own (R-3.6.154).
+  const vaultScope = useMemo((): VaultScope => ({ kind: "vault", vault: vault.id }), [vault.id]);
+  const filesRev = useScopedRevision(vaultScope, "files", "projects");
   const folders = useLoad(() => core.listFolders(vault.id, root === "" ? undefined : (root as NotePath)), [core, vault.id, root, filesRev]);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(storageId));
   const ownFilter = useTreeFilter();
@@ -222,8 +224,8 @@ export function NotesTree({
   const filter = filtering.text;
   const container = useRef<HTMLDivElement>(null);
   // Project folders carry a mark that opens the project (R-3.6.41), matched by folder.
-  const projectsRev = useRevision("projects");
-  const projects = useLoad(() => core.listProjects({ kind: "vault", vault: vault.id }), [core, vault.id, projectsRev]);
+  const projectsRev = useScopedRevision(vaultScope, "projects");
+  const projects = useLoad(() => core.listProjects(vaultScope), [core, vaultScope, projectsRev]);
   const projectAt = useMemo(() => new Map((projects.status === "ready" ? projects.value : []).map((p) => [p.folder, p])), [projects]);
   // R-3.6.60: the closed projects' folders of this vault (by shown status), and whether the
   // sidebar's tree shows them (off by default, remembered on the device).

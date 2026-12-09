@@ -1030,7 +1030,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     // hit's title or of its note's text, in the scope's vaults, in path order; `from` is not among
     // the notes, its headings and tasks are (R-3.2.24), and is refused outside one vault's scope. The core's title ranking is not copied:
     // the tests that need an order give the hits in it.
-    suggest: (scope, text, kinds, from) =>
+    suggest: (scope, text, kinds, from, limit) =>
       answer("suggest", () => {
         // As both cores: `from` names a note of the one vault in `scope`.
         if ((from ?? null) !== null && scope.kind !== "vault") throw new CoreError("invalid", "`from` names a note of one vault");
@@ -1044,7 +1044,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
             const have = [...words(hit.label), ...words(data.notes[hit.path]?.text ?? "")];
             return wanted.every((w) => have.some((h) => h.startsWith(w)));
           })
-          .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+          .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+          .slice(0, limit);
       }),
     search: (scope, request) =>
       answer("search", (): SearchResult => {
@@ -1199,6 +1200,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
           })
           .slice(0, filter.limit),
       ),
+    // As the core counts (session `unreviewed_count`): every unreviewed change of the scope's vaults.
+    historyUnreviewedCount: (scope) => answer("historyUnreviewedCount", () => data.history.filter((entry) => !entry.reviewed && (scope.kind === "all" || entry.vault === scope.vault)).length),
     noteVersions: (_vault, path, limit) =>
       answer("noteVersions", () => {
         const found = data.versions[path];

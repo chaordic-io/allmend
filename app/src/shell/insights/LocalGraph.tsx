@@ -8,7 +8,7 @@ import type { NotePath, Subgraph, VaultId } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useAppState, useInVault, useRevision } from "../AppState";
+import { useAppState, useInVault, useScopedRevision } from "../AppState";
 import { isTemplateNote } from "../notes/templates";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { useLoad } from "../useLoad";
@@ -57,7 +57,7 @@ export function LocalGraph({ vault, path, title }: { readonly vault: VaultId; re
   // recommended, assumed 2026-12-04, not confirmed). `seen` is the revision last asked for.
   const [onScreen, setOnScreen] = useState(false);
   const panel = useInView(setOnScreen, "0px");
-  const linksRev = useRevision("notes", "files");
+  const linksRev = useScopedRevision({ kind: "vault", vault }, "notes", "files");
   const [seen, setSeen] = useState<string | null>(null);
   if (onScreen && seen !== linksRev) setSeen(linksRev);
   // A template is no part of the link graph (R-3.2.36): its panel says so, and asks for nothing.

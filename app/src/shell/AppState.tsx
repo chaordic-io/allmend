@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { createContext, use, useCallback, useState, type ReactNode } from "react";
+import { createContext, use, useCallback, useMemo, useState, type ReactNode } from "react";
 import type { CoreError } from "../core/errors";
 import { usePane } from "./layout/pane";
 import type { RecentVault, VaultId, VaultScope, VaultSummary, WeekdayName } from "../core/types";
@@ -21,6 +21,8 @@ export const TOPICS: readonly Topic[] = ["history", "notes", "files", "projects"
 
 /** What changed, as far as the one who changed it knows. Nothing said: anything may have. */
 export interface VaultChange {
+  /** The vault it changed; none said: any open vault may have changed. */
+  readonly vault?: VaultId;
   /** The vault paths written. */
   readonly paths?: readonly string[];
   /** Whether a file came, went or moved (not only its text changed). */
@@ -39,6 +41,41 @@ export function topicsOf(change: VaultChange | undefined): ReadonlySet<Topic> {
   // A project is a folder whose index.md says so (R-3.1.36): any index note may change one.
   if (paths.some((p) => /(^|\/)index\.md$/i.test(p))) topics.add("projects");
   return topics;
+}
+
+/** Each topic's counter. */
+export type TopicCounts = Readonly<Record<Topic, number>>;
+
+const NO_COUNTS: TopicCounts = { history: 0, notes: 0, files: 0, projects: 0, settings: 0 };
+
+/**
+ * The counters of every change so far (R-3.6.154): the app-wide revision, each topic's own (moved
+ * by every change), and, for a load that reads one vault only, the changes that named no vault
+ * (`everywhere`, any vault may have changed) apart from each vault's own (`byVault`), so a change
+ * in one vault never reloads what another vault's lists read.
+ */
+export interface Changes {
+  readonly revision: number;
+  readonly topics: TopicCounts;
+  readonly everywhere: TopicCounts;
+  readonly byVault: Readonly<Record<VaultId, TopicCounts>>;
+}
+
+export const NO_CHANGES: Changes = { revision: 0, topics: NO_COUNTS, everywhere: NO_COUNTS, byVault: {} };
+
+const counted = (counts: TopicCounts, touched: ReadonlySet<Topic>): TopicCounts =>
+  Object.fromEntries(TOPICS.map((t) => [t, counts[t] + (touched.has(t) ? 1 : 0)])) as Record<Topic, number>;
+
+/** `changes` after `change`: every counter of a topic it touched moves, in its vault's or everywhere's. */
+export function afterChange(changes: Changes, change: VaultChange | undefined): Changes {
+  const touched = topicsOf(change);
+  const vault = change?.vault;
+  return {
+    revision: changes.revision + 1,
+    topics: counted(changes.topics, touched),
+    everywhere: vault === undefined ? counted(changes.everywhere, touched) : changes.everywhere,
+    byVault: vault === undefined ? changes.byVault : { ...changes.byVault, [vault]: counted(changes.byVault[vault] ?? NO_COUNTS, touched) },
+  };
 }
 
 /** What every view shares: the mounted vaults and a revision that changes with the vault. */
@@ -67,7 +104,9 @@ export interface AppState {
   /** Changes whenever the core reports a change, or this app made one. */
   readonly revision: number;
   /** Each topic's own revision: it changes only with a change that touches the topic. */
-  readonly topics?: Readonly<Record<Topic, number>>;
+  readonly topics?: TopicCounts;
+  /** The changes per vault (`Changes`), for the loads that read one vault; absent in a test's own state. */
+  readonly changes?: Changes;
   /** Says the vault changed; with what changed, only the loads that read it load again. */
   readonly bump: (change?: VaultChange) => void;
   readonly vaultError: CoreError | null;
@@ -116,18 +155,44 @@ export function useAppState(): AppState {
 }
 
 /**
- * The revision of what a load reads, for its dependencies in place of the app-wide `revision`:
- * it changes only with a change that touches one of `topics` (R-3.6.154). Without per-topic
- * revisions (a test's own app state), the app-wide one. In a tab kept drawn but hidden
- * (R-3.6.109) it holds still, so the hidden page loads nothing, and catches up once the tab is
- * shown again (R-3.6.154).
+ * `now`, a revision, as a load reads it: in a tab kept drawn but hidden (R-3.6.109) it holds
+ * still, so the hidden page loads nothing, and catches up once the tab is shown again
+ * (R-3.6.154).
  */
-export function useRevision(...topics: readonly Topic[]): string {
-  const now = revisionOf(useAppState(), ...topics);
+function useHeld(now: string): string {
   const { shown } = usePane();
   const [held, setHeld] = useState(now);
   if (shown && held !== now) setHeld(now);
   return shown ? now : held;
+}
+
+/**
+ * The revision of what a load reads, for its dependencies in place of the app-wide `revision`:
+ * it changes only with a change that touches one of `topics` (R-3.6.154). Without per-topic
+ * revisions (a test's own app state), the app-wide one. Held while its tab is hidden.
+ */
+export function useRevision(...topics: readonly Topic[]): string {
+  return useHeld(revisionOf(useAppState(), ...topics));
+}
+
+/**
+ * `useRevision` for a load over `scope`: over one vault, it changes only with a change of that
+ * vault (or one that named no vault), so a change in another vault reloads nothing it shows.
+ */
+export function useScopedRevision(scope: VaultScope, ...topics: readonly Topic[]): string {
+  return useHeld(scopedRevisionOf(useAppState(), scope, ...topics));
+}
+
+/**
+ * `useRevision` for a load made of one read per vault (`vaults`), each read again on its own:
+ * each vault's revision of `topics` (`vaultRevisionOf`), held while the tab is hidden.
+ */
+export function useVaultRevisions(vaults: readonly VaultId[], ...topics: readonly Topic[]): ReadonlyMap<VaultId, string> {
+  const state = useAppState();
+  // One string (held as one): the pairs [id, revision] as JSON, since a desktop vault's id is its
+  // folder's path, which may hold any character.
+  const held = useHeld(JSON.stringify(vaults.map((vault) => [vault, vaultRevisionOf(state, vault, ...topics)])));
+  return useMemo(() => new Map(JSON.parse(held) as [VaultId, string][]), [held]);
 }
 
 /** `useRevision` for an app state at hand (the shell, which makes the state it provides). */
@@ -135,6 +200,23 @@ export function revisionOf(state: Pick<AppState, "revision" | "topics">, ...topi
   const at = state.topics;
   if (at === undefined) return String(state.revision);
   return topics.map((topic) => String(at[topic])).join(".");
+}
+
+/**
+ * The revision of what vault `vault` holds of `topics`: it moves with each change of that vault,
+ * or of no vault said, that touches one of them. Without per-vault counters (a test's own app
+ * state), `revisionOf`.
+ */
+export function vaultRevisionOf(state: Pick<AppState, "revision" | "topics" | "changes">, vault: VaultId, ...topics: readonly Topic[]): string {
+  const changes = state.changes;
+  if (changes === undefined) return revisionOf(state, ...topics);
+  const own = changes.byVault[vault] ?? NO_COUNTS;
+  return topics.map((topic) => `${String(changes.everywhere[topic])}:${String(own[topic])}`).join(".");
+}
+
+/** `revisionOf` for a load over `scope`: one vault's own (`vaultRevisionOf`), or every vault's. */
+export function scopedRevisionOf(state: Pick<AppState, "revision" | "topics" | "changes">, scope: VaultScope, ...topics: readonly Topic[]): string {
+  return scope.kind === "vault" ? vaultRevisionOf(state, scope.vault, ...topics) : revisionOf(state, ...topics);
 }
 
 /**

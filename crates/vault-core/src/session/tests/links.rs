@@ -745,6 +745,31 @@ fn r_3_2_24_the_note_being_edited_keeps_its_headings_and_tasks_in_its_suggestion
 }
 
 #[test]
+fn r_3_2_24_a_limit_keeps_the_first_suggestions_across_kinds() {
+    // 2026-12-09 (the owner: `[[` lags on a large vault): a list asks for the hits it shows; they
+    // are the whole answer's first, notes then headings then tasks, and a hit left out of the
+    // answer (a heading no link can name) takes no place.
+    let (s, _) = session(&[
+        (
+            "Launch announcement.md",
+            "# Launch announcement\n\n## Launch a|b\n\n## Launch press list\n\n- [ ] Launch party invitations @id(t-lpx1)\n",
+        ),
+        ("Launch plan.md", "# Launch plan\n\nSteps.\n"),
+    ]);
+    let all = [SearchKind::Notes, SearchKind::Headings, SearchKind::Tasks];
+    let whole = s.suggest("launch", &all, None);
+    assert_eq!(whole.len(), 6);
+    for limit in 0..=whole.len() + 1 {
+        assert_eq!(
+            s.suggest_at_most("launch", &all, None, Some(limit)),
+            whole[..limit.min(whole.len())],
+            "{limit}"
+        );
+    }
+    assert_eq!(s.suggest_at_most("launch", &all, None, None), whole);
+}
+
+#[test]
 fn r_3_10_38_ensure_id_on_a_task_that_is_gone_is_not_found() {
     let (mut s, _) = session(&[("Plan.md", PLAN)]);
     let hit = s
@@ -913,5 +938,147 @@ fn r_3_10_38_a_file_link_is_written_by_its_path() {
     assert_eq!(
         s.link_for(&from, &gone, None, false).unwrap_err().code,
         "notFound"
+    );
+}
+
+/// The owner, 2026-12-09: `[[` suggestions felt slow on a large vault. What one key of a title
+/// typed after `[[` costs the core (`suggest` for notes and headings from a long note, as the
+/// editor asks, and `[[@` for tasks), on a vault the shape of app/scripts/perfVault.ts: 2,000
+/// notes with titles and text from a small vocabulary (so a word's first letters match many
+/// notes), 5,000 tasks and three notes of 2,000 lines with a heading every 20. Each prefix of
+/// "quarterly" is timed, the best of 5 warm runs (`test_support::bench`); the budget is
+/// R-3.6.154's 16 ms for a key's own work, within the 100 ms a suggestion list has.
+#[test]
+#[ignore = "release-build benchmark: `make scale`"]
+fn scale_r_3_2_24_suggestions_per_key_on_a_large_vault() {
+    use std::fmt::Write as _;
+    use std::time::Duration;
+    const WORDS: [&str; 20] = [
+        "quarterly",
+        "planning",
+        "review",
+        "northern",
+        "region",
+        "supplier",
+        "onboarding",
+        "retrospective",
+        "budget",
+        "forecast",
+        "hiring",
+        "roadmap",
+        "migration",
+        "customer",
+        "research",
+        "interview",
+        "workshop",
+        "architecture",
+        "decision",
+        "record",
+    ];
+    let word = |i: usize| WORDS[i % WORDS.len()];
+    let (mut s, fs) = session(&[]);
+    let mut task = 0usize;
+    for i in 0..2_000 {
+        let title = format!("{} {} {} {i}", word(i * 7 + 3), word(i / 3), word(i * 11));
+        let mut text = format!(
+            "# {title}\n\nNotes on the {} {} and the {} for [[{} {} {} {}]].\n\n",
+            word(i),
+            word(i + 5),
+            word(i * 3),
+            word((i + 1) * 7 + 3),
+            word((i + 1) / 3),
+            word((i + 1) * 11),
+            i + 1
+        );
+        for _ in 0..(if i < 1_000 { 3 } else { 2 }) {
+            task += 1;
+            let _ = writeln!(
+                text,
+                "- [ ] {} the {} {} #{} @due(2026-12-{:02})",
+                word(task),
+                word(task * 3 + 1),
+                task,
+                word(task * 5),
+                1 + task % 28
+            );
+        }
+        fs.write_atomic(
+            &vp(&format!("Area {}/Folder {}/{title}.md", i % 12, i % 7)),
+            text.as_bytes(),
+        )
+        .unwrap();
+    }
+    for l in 0..3 {
+        let mut text = format!("# Long note {l}\n\n");
+        for line in 0..2_000 {
+            if line % 20 == 0 {
+                let _ = writeln!(text, "## {} {} {line}", word(line + l), word(line / 20));
+            } else {
+                let _ = writeln!(
+                    text,
+                    "A line about the {} {} and the {}.",
+                    word(line),
+                    word(line * 3),
+                    word(line * 7)
+                );
+            }
+        }
+        fs.write_atomic(&vp(&format!("Long {l}.md")), text.as_bytes())
+            .unwrap();
+    }
+    s.reload().unwrap();
+    assert!(task >= 5_000);
+    let from = vp("Long 0.md");
+    let prefixes: Vec<String> = (1..="quarterly".len())
+        .map(|n| "quarterly"[..n].to_owned())
+        .collect();
+    let notes = test_support::bench::first_and_best_of(
+        "[[ suggestions (notes, headings) for",
+        &prefixes,
+        5,
+        |text| {
+            let hits = s.suggest(
+                text,
+                &[SearchKind::Notes, SearchKind::Headings],
+                Some(&from),
+            );
+            assert!(!hits.is_empty(), "{text}");
+            (hits.len(), hits.first().map(|h| h.label.clone()))
+        },
+    );
+    // What a list shows (R-3.2.24): the first hits, the same as the whole answer's first.
+    let kinds = [SearchKind::Notes, SearchKind::Headings];
+    for text in &prefixes {
+        let all = s.suggest(text, &kinds, Some(&from));
+        let first = s.suggest_at_most(text, &kinds, Some(&from), Some(50));
+        assert_eq!(first[..], all[..50.min(all.len())], "{text}");
+    }
+    let shown = test_support::bench::first_and_best_of(
+        "[[ suggestions (notes, headings), the first 50, for",
+        &prefixes,
+        5,
+        |text| s.suggest_at_most(text, &kinds, Some(&from), Some(50)).len(),
+    );
+    let tasks = test_support::bench::first_and_best_of(
+        "[[@ suggestions (tasks) for",
+        &prefixes,
+        5,
+        |text| {
+            let hits = s.suggest(text, &[SearchKind::Tasks], Some(&from));
+            (hits.len(), hits.first().map(|h| h.label.clone()))
+        },
+    );
+    eprintln!(
+        "perf: [[ suggestions per key: notes and headings {notes:?} (the first 50: {shown:?}), tasks {tasks:?}"
+    );
+    test_support::bench::within(
+        "[[ suggestions per key",
+        notes.warm,
+        Duration::from_millis(16),
+    );
+    test_support::bench::within(
+        "[[@ suggestions per key",
+        tasks.warm,
+        Duration::from_millis(16),
     );
 }

@@ -8,11 +8,12 @@ import type { NewVault, RecentVault, VaultId, VaultScope, VaultSummary } from ".
 import { BROWSER_VAULT } from "../core/webStorage";
 import { readDeviceSetting, removeDeviceSetting, writeDeviceSetting } from "../platform/deviceSettings";
 import { usePlatform } from "../platform/PlatformProvider";
-import { ALL_VAULTS, topicsOf, TOPICS, type AppState, type MakeVault, type Topic, type VaultChange } from "./AppState";
+import { afterChange, ALL_VAULTS, NO_CHANGES, type AppState, type Changes, type MakeVault, type VaultChange } from "./AppState";
 import { useReportError } from "./CoreErrorMessage";
 import type { MessageKey } from "../i18n/messages";
 import { useT } from "../i18n/useT";
 import { useToast } from "./Toast";
+import { coalescer } from "./coalesce";
 
 /**
  * The vault chosen in the vault menu, kept on this device (R-3.6.149;
@@ -49,6 +50,15 @@ export function folderName(key: string): string {
  * user's language (R-3.1.65; docs/decisions/2026-11-28-new-vaults-write-their-statuses-in-the-creator-s-language-a-pr.md).
  */
 export const NEW_VAULT_STATUSES: readonly MessageKey[] = ["status.default.inProgress", "status.default.blocked", "status.default.waiting"];
+
+/**
+ * What an outside change event says changed: its vault, and its paths; whether a file came, went
+ * or moved the event doesn't say, so it is taken to have. With no paths (folders made or removed,
+ * the whole vault read again), anything in that vault may have changed.
+ */
+export function outsideChange(vault: VaultId, paths: readonly string[]): VaultChange {
+  return paths.length === 0 ? { vault } : { vault, paths, files: true };
+}
 
 /** The shared app state: mounted vaults, and a revision bumped by every change. */
 export function useVaultState(): AppState {
@@ -91,10 +101,8 @@ export function useVaultState(): AppState {
   const [vaultError, setError] = useState<CoreError | null>(null);
   // The app-wide revision and each topic's own (R-3.6.154): a change names what it touched, and
   // only the loads that read that load again.
-  const [changes, setChanges] = useState<{ readonly revision: number; readonly topics: Readonly<Record<Topic, number>> }>(() => ({
-    revision: 0,
-    topics: { history: 0, notes: 0, files: 0, projects: 0, settings: 0 },
-  }));
+  // Each vault's own too, so a list of one vault reloads only for a change of that vault.
+  const [changes, setChanges] = useState<Changes>(NO_CHANGES);
   const revision = changes.revision;
   const topics = changes.topics;
   const report = useReportError();
@@ -108,11 +116,7 @@ export function useVaultState(): AppState {
     mounted.current = (vaults?.length ?? 0) > 0;
   }, [vaults]);
   const bump = useCallback((change?: VaultChange) => {
-    const touched = topicsOf(change);
-    setChanges((c) => ({
-      revision: c.revision + 1,
-      topics: Object.fromEntries(TOPICS.map((t) => [t, c.topics[t] + (touched.has(t) ? 1 : 0)])) as Record<Topic, number>,
-    }));
+    setChanges((c) => afterChange(c, change));
   }, []);
   // A vault mounted or closed changes what every list over the mounted vaults holds: the
   // revision moves with it, in the same render, so a list loaded before (the sidebar's Projects,
@@ -155,16 +159,22 @@ export function useVaultState(): AppState {
     };
   }, [core, setVaults]);
 
-  useEffect(
-    () =>
-      core.subscribe((event) => {
-        // A new time zone moves today and overdue (R-3.6.32): the lists are loaded again.
-        // Files changed outside the app: their paths are known, not whether they came or went.
-        if (event.kind === "vaultChanged") bump(event.paths.length === 0 ? undefined : { paths: event.paths, files: true });
-        if (event.kind === "timeZoneChanged") bump();
-      }),
-    [core, bump],
-  );
+  useEffect(() => {
+    // A burst of changes (an agent writing many files, a sync) is taken in together, at most one
+    // reload of each list per 100 ms (./coalesce.ts, R-3.6.154).
+    const taken = coalescer<VaultChange | undefined>((items) => {
+      setChanges((c) => items.reduce(afterChange, c));
+    }, 100);
+    const unsubscribe = core.subscribe((event) => {
+      // A new time zone moves today and overdue (R-3.6.32): the lists are loaded again.
+      if (event.kind === "timeZoneChanged") taken.push(undefined);
+      if (event.kind === "vaultChanged") taken.push(outsideChange(event.vault, event.paths));
+    });
+    return () => {
+      unsubscribe();
+      taken.stop();
+    };
+  }, [core]);
 
   // A folder that is not a vault yet becomes one with the statuses in the user's language; from
   // then on they are file data, never translated on screen (R-3.1.65).
@@ -328,7 +338,7 @@ export function useVaultState(): AppState {
 
   const shown = useMemo((): VaultScope => (chosen === null ? ALL_VAULTS : { kind: "vault", vault: chosen.id }), [chosen]);
   return useMemo(
-    () => ({ vaults, vault: vaults?.[0] ?? null, target: chosen ?? vaults?.[0] ?? null, scope: ALL_VAULTS, chosen, shown, choose, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault }),
-    [vaults, chosen, shown, choose, revision, topics, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault],
+    () => ({ vaults, vault: vaults?.[0] ?? null, target: chosen ?? vaults?.[0] ?? null, scope: ALL_VAULTS, chosen, shown, choose, revision, topics, changes, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault }),
+    [vaults, chosen, shown, choose, revision, topics, changes, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault],
   );
 }

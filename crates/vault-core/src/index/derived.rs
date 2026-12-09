@@ -35,6 +35,10 @@ pub(crate) struct Derived {
     pub link_keys: Multi<String, (VaultPath, usize)>,
     /// Full-text terms.
     pub terms: Multi<String, Doc>,
+    /// The folded words of each heading, to (note, the heading's place among the note's
+    /// headings): the suggestion search's headings (R-3.2.24) find theirs as notes find theirs
+    /// in [`Derived::terms`], without splitting every heading of the vault on every key.
+    pub heading_terms: Multi<String, (VaultPath, usize)>,
     /// Each note's task tree (R-3.2.32).
     pub trees: BTreeMap<VaultPath, FileTree>,
     /// The task counters (R-3.2.38).
@@ -109,6 +113,11 @@ impl Derived {
         let text = format!("{}\n{}", e.title, e.body());
         for term in words(&text) {
             put(&mut self.terms, term, (p.clone(), None), insert);
+        }
+        for (i, (_, heading)) in e.headings.iter().enumerate() {
+            for term in words(heading) {
+                put(&mut self.heading_terms, term, (p.clone(), i), insert);
+            }
         }
         if insert {
             self.trees.insert(p.clone(), tree);

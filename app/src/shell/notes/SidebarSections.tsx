@@ -10,7 +10,7 @@ import type { NotePath, ProjectSummary, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { AddButton } from "../AddButton";
-import { useAppState, useInVault, useRevision } from "../AppState";
+import { useAppState, useInVault, useScopedRevision } from "../AppState";
 import { matchesWords } from "../commands";
 import { ERROR_MESSAGES } from "../errors";
 import { go } from "../go";
@@ -194,7 +194,7 @@ export function SidebarProjects({ route, onNavigate, icon }: { readonly route: R
   // The chosen vault's projects, or every open vault's (R-3.6.149, assumed 2026-12-07).
   const { shown: scope, vault } = useAppState();
   // Each row ends with its open tasks (R-3.6.60), which a tick in any of the project's notes changes.
-  const projectsRev = useRevision("projects", "notes");
+  const projectsRev = useScopedRevision(scope, "projects", "notes");
   const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
   const menu = useProjectMenu();
   const all = projects.status === "ready" ? projects.value : [];
@@ -249,7 +249,7 @@ function RecentNotes({ route, filter, onNavigate }: { readonly route: Route; rea
   const recent = useRecentNotes();
   const headingId = useId();
   const inScope = useMemo(() => recent.filter((n) => scope.kind === "all" || n.vault === scope.vault), [recent, scope]);
-  const notesRev = useRevision("notes", "files");
+  const notesRev = useScopedRevision(scope, "notes", "files");
   const notes = useLoad(
     () =>
       Promise.all(

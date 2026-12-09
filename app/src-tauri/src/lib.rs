@@ -139,6 +139,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_context_text,
         core::core_capture,
         core::core_history,
+        core::core_history_unreviewed_count,
         core::core_note_versions,
         core::core_read_version,
         core::core_restore_version,

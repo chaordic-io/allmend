@@ -12,7 +12,7 @@ use vault_core::paths::VaultPath;
 use vault_core::session::api::Op;
 use vault_core::vault::{NativeFs, NewContent, Vault, VaultEnv};
 
-use super::{ChangeCheck, DEFAULT_SECS, MAX_BACKOFF, Poller};
+use super::{ChangeCheck, DEFAULT_SECS, MAX_BACKOFF, Poller, SAFETY_NET};
 use crate::core::{OpenVault, take_in, watch};
 
 fn p(s: &str) -> VaultPath {
@@ -262,6 +262,69 @@ fn r_3_6_87_turned_off_and_on_again_the_first_check_only_takes_stock() {
     let events = poller.tick(&open, every, due());
     assert_eq!(take_in(&open, events), Some(vec![p("Plan.md")]));
     assert!(text_in_app(&open, "Plan.md").contains("After"));
+}
+
+#[test]
+fn r_3_6_87_where_events_are_known_to_arrive_the_files_are_scanned_only_as_a_safety_net() {
+    // The owner, 2026-12-09 (several large vaults open made the app lag at rest): where the
+    // watcher reports every change, the files are scanned only every `SAFETY_NET`; another
+    // Allmend process's write still arrives at the setting's interval through the log.
+    let (dir, open) = opened("# Plan\n- [ ] One\n");
+    let every = Some(Duration::from_secs(2));
+    let start = Instant::now();
+    let at = |secs: u64| start + Duration::from_secs(secs);
+    let mut poller = Poller::new().scanning_every(Some(SAFETY_NET));
+    assert!(poller.tick(&open, every, at(3)).is_empty(), "takes stock");
+    later();
+    std::fs::write(
+        dir.path().join("Plan.md"),
+        "# Plan\n- [ ] Edited elsewhere\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    other_process(dir.path())
+        .write(
+            &p("Other.md"),
+            None,
+            &NewContent::Text("# Other\n".into()),
+            &Actor::Agent("claude".into()),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    // The next check: the log names the other process's write, the edit waits for the scan.
+    let events = poller.tick(&open, every, at(6));
+    assert_eq!(take_in(&open, events), Some(vec![p("Other.md")]));
+    assert!(!text_in_app(&open, "Plan.md").contains("Edited"));
+    assert!(poller.tick(&open, every, at(30)).is_empty(), "no scan yet");
+    // A safety net's length after the last scan, the edit is found.
+    let events = poller.tick(&open, every, at(3 + SAFETY_NET.as_secs()));
+    assert_eq!(take_in(&open, events), Some(vec![p("Plan.md")]));
+    assert!(text_in_app(&open, "Plan.md").contains("Edited elsewhere"));
+    // Off and on again keeps the pace: the first check takes stock, the next scan waits.
+    assert!(poller.tick(&open, None, at(200)).is_empty(), "off");
+    assert!(poller.tick(&open, every, at(205)).is_empty(), "takes stock");
+    later();
+    std::fs::write(dir.path().join("Plan.md"), "# Plan\n- [ ] Again\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(poller.tick(&open, every, at(210)).is_empty(), "no scan yet");
+    let events = poller.tick(&open, every, at(205 + SAFETY_NET.as_secs()));
+    assert_eq!(take_in(&open, events), Some(vec![p("Plan.md")]));
+}
+
+#[test]
+fn r_3_6_87_the_files_are_scanned_at_every_check_unless_events_are_known_to_arrive() {
+    // A folder on this computer's disk (the test's temporary folder) needs only the safety net;
+    // the checker with no folder (no watcher) scans at every check, as the setting says.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let paced = Poller::for_folder(dir.path());
+    assert_eq!(
+        format!("{paced:?}").contains(&format!("scan_every: Some({SAFETY_NET:?})")),
+        cfg!(any(target_os = "linux", target_os = "macos"))
+    );
+    assert!(format!("{:?}", Poller::new()).contains("scan_every: None"));
+    let gone = Poller::for_folder(&dir.path().join("no such folder"));
+    assert!(
+        format!("{gone:?}").contains("scan_every: None"),
+        "not known: every check"
+    );
 }
 
 #[test]

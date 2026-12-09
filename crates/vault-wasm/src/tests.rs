@@ -18,7 +18,7 @@ use vault_core::session::Session;
 use vault_core::session::api::{HistoryFilter, Op, TaskAddress};
 use vault_core::vault::{ContentHash, Fs, ManualClock, VaultConfig, VaultEnv};
 
-use crate::mirror::{MirrorFs, Pending, Verdict};
+use crate::mirror::{Known, Listed, MirrorFs, Pending, RefreshPlan, Verdict};
 
 type Storage = BTreeMap<VaultPath, Vec<u8>>;
 
@@ -843,4 +843,129 @@ fn r_3_10_26_files_added_renamed_and_listed_through_the_mirror() {
         .unwrap_err();
     assert_eq!(e.code, "conflict");
     assert_eq!(drive(&mirror, &mut storage).len(), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// R-3.12.3 the refresh's plan (2026-12-09: a file seen before at the same size and time is not
+// normalised again)
+
+/// The plan as the refresh worked it out before: every listed name made a vault path, then
+/// compared by its name's size and time.
+fn plan_by_normalising_every_name(
+    mirror: &MirrorFs,
+    listed: &[Listed],
+    known: &BTreeMap<String, Known>,
+) -> RefreshPlan {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut read = Vec::new();
+    for s in listed {
+        let Ok(p) = VaultPath::new(&s.path) else {
+            continue;
+        };
+        seen.insert(p.clone());
+        if known
+            .get(&s.path)
+            .is_some_and(|k| (k.size, k.modified) == (s.size, s.modified))
+        {
+            continue;
+        }
+        read.push((s.clone(), p));
+    }
+    let gone = mirror
+        .stored_paths()
+        .into_iter()
+        .filter(|p| !seen.contains(p))
+        .collect();
+    RefreshPlan { read, gone }
+}
+
+const NAMES: &[&str] = &[
+    "a.md",
+    "b/c.md",
+    "Cafe\u{301}.md",
+    "Café.md",
+    ".allmend/local/history/log.jsonl",
+    "../bad.md",
+    "x/",
+];
+
+fn arb_listing() -> impl Strategy<Value = Vec<Listed>> {
+    prop::collection::btree_map(prop::sample::select(NAMES.to_vec()), (0u8..3, 0u8..3), 0..7)
+        .prop_map(|m| {
+            m.into_iter()
+                .map(|(path, (size, modified))| Listed {
+                    path: path.to_owned(),
+                    size: f64::from(size),
+                    modified: f64::from(modified),
+                })
+                .collect()
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// R-3.12.3: the plan is the one normalising every name gives, whatever the walks before
+    /// saw (sizes and times kept or changed, files added and removed, a name in either Unicode
+    /// form, a name that is no vault path).
+    #[test]
+    fn r_3_12_3_the_refresh_plans_as_normalising_every_name_would(
+        before in arb_listing(),
+        now in arb_listing(),
+    ) {
+        let files: Vec<(VaultPath, Vec<u8>)> = before
+            .iter()
+            .filter_map(|s| Some((VaultPath::new(&s.path).ok()?, b"x".to_vec())))
+            .collect();
+        let mirror = MirrorFs::load(files, []).unwrap();
+        let known: BTreeMap<String, Known> = before
+            .iter()
+            .filter_map(|s| {
+                let path = VaultPath::new(&s.path).ok()?;
+                Some((s.path.clone(), Known { size: s.size, modified: s.modified, path }))
+            })
+            .collect();
+        let expected = plan_by_normalising_every_name(&mirror, &now, &known);
+        prop_assert_eq!(mirror.plan_refresh(now, &known), expected);
+    }
+}
+
+#[test]
+fn r_3_12_3_unchanged_files_are_not_read_and_removed_ones_go() {
+    let listed = |entries: &[(&str, f64)]| -> Vec<Listed> {
+        entries
+            .iter()
+            .map(|(path, modified)| Listed {
+                path: (*path).to_owned(),
+                size: 1.0,
+                modified: *modified,
+            })
+            .collect()
+    };
+    let mirror = MirrorFs::load(
+        [(vp("a.md"), b"a".to_vec()), (vp("b.md"), b"b".to_vec())],
+        [],
+    )
+    .unwrap();
+    let known: BTreeMap<String, Known> = ["a.md", "b.md"]
+        .iter()
+        .map(|p| {
+            (
+                (*p).to_owned(),
+                Known {
+                    size: 1.0,
+                    modified: 1.0,
+                    path: vp(p),
+                },
+            )
+        })
+        .collect();
+    let plan = mirror.plan_refresh(listed(&[("a.md", 1.0), ("c.md", 1.0)]), &known);
+    let read: Vec<&str> = plan.read.iter().map(|(_, p)| p.as_str()).collect();
+    assert_eq!(read, ["c.md"]);
+    assert_eq!(plan.gone, [vp("b.md")]);
+    let plan = mirror.plan_refresh(listed(&[("a.md", 2.0), ("b.md", 1.0)]), &known);
+    let read: Vec<&str> = plan.read.iter().map(|(_, p)| p.as_str()).collect();
+    assert_eq!(read, ["a.md"]);
+    assert!(plan.gone.is_empty(), "{plan:?}");
 }

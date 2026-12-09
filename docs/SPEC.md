@@ -3306,7 +3306,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   takes in another program's version, R-3.10.1); overlapping edits keep both in a conflict
   callout (R-3.4.13).
 - **R-3.6.21** Typing `[[` in the editor offers notes and headings from the core's search, and `[[@`
-  offers tasks, those without an id too (one is given when chosen, `EnsureId`). The notes come
+  offers tasks, those without an id too (one is given when chosen, `EnsureId`), the best 50, asked
+  for 20 ms after a key, the next waiting for an answer still coming (as R-3.6.55's search). The notes come
   title matches first, and the note being edited is not among them, while its headings
   (`[[#…`) and tasks are (R-3.2.24, product owner, 2026-12-08); a choice completes
   the link through `link_target`, so it resolves to the note chosen even when another note has the
@@ -3321,7 +3322,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   feed shows the newest 200 changes and "Show older changes" adds 200 more each time, offered while
   older ones exist. Each change lists what it did to tasks (R-3.6.89). Not built yet: the text diff (the core's history entries carry no diff). Changes
   in review mode carry an "Unreviewed" badge and "Mark as reviewed"; the Changes item in the sidebar
-  shows their count; an outside write over someone's recent change is flagged with Restore
+  shows their count (the `history_unreviewed_count` request over the scope: a count from each vault's
+  log, not a page of the feed, as it is asked after every change, 2026-12-09); an outside write over someone's recent change is flagged with Restore
   (R-3.6.72)
   (docs/decisions/2026-11-27-the-changes-feed-counts-app-and-cli-edits-as-people-filters-.md).
 - **R-3.6.24** When conflicts are open, the sidebar shows their count, linking to a page of conflict
@@ -3401,6 +3403,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   a newly opened folder is added, at the end. Opening an unavailable folder with "Open folder"
   opens it as "Try again" would, and it is no longer listed as unavailable. These opens and the command-line folder's run off the main
   thread, so the window shows while they index; the UI's list of vaults answers once they are done (docs/decisions/2026-11-27-the-desktop-app-opens-the-enclosing-vault-remembers-its-fold.md).
+  The remembered vaults are read at once, each on its own thread, and then listed in their
+  remembered order; their PDF scans (R-3.2.48) start once these opens are done (the owner,
+  2026-12-09: five large vaults took five times one's time to start;
+  docs/decisions/2026-12-09-the-desktop-reads-the-remembered-vaults-at-once-and-reads-ac.md).
 - **R-3.6.34** The desktop shell opens, for the webview, only folders it got from the user: the
   folder dialog's answer, the command-line folder, the remembered folders (R-3.6.33) and the
   recent vaults it keeps itself (R-3.6.149). Any other
@@ -4375,7 +4381,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   unchanged rows keep their objects, compared field by field); the narrow rows' layout hold
   (R-3.6.47) only where the actions move; a change says what it touched (the history, the notes'
   text, the files there are, the projects, the vault's own settings) and a list or page loads again
-  only for a change of what it reads; the same read asked in several places at once is answered
+  only for a change of what it reads, and a list, tree or page of one vault only for a change of
+  that vault (an outside change names its vault; one the app made without naming it counts for
+  every vault); a burst of outside changes is taken in at once and then at most every 100 ms; the
+  states of task titles' links are kept per vault until that vault's next change, so moving between
+  lists asks only for links not yet seen; the same read asked in several places at once is answered
   once, a list of names, projects, views or the notes tree kept until the next change; the editor
   draws again only what an edit or a cursor move changed (R-3.6.49's parse on every edit stays);
   the local graph is drawn at once, and asked for only while it is in view (R-3.6.125); a pane
@@ -4773,7 +4783,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   lock and recorded as `external` when history doesn't have its content (so a change the watcher
   saw too is recorded once), then re-read and the UI told (R-3.10.1). It catches writes the system
   doesn't report: a container on Docker Desktop, WSL 2's Windows drives, a network drive. The
-  choices are Off, every 1, 2, 5, 10 or 30 seconds; 2 seconds is the default. The choice is kept
+  choices are Off, every 1, 2, 5, 10 or 30 seconds; 2 seconds is the default. The scan of the files
+  runs at that interval only where the watcher is not known to report every change; where it is
+  (the vault on a disk of this computer: on Linux ext2/3/4, btrfs, XFS, tmpfs, overlayfs, ZFS,
+  F2FS, bcachefs, FAT, exFAT or NTFS; on macOS APFS or HFS+), only once a minute, as a safety net,
+  while the log is still read at the interval; on Windows, on FUSE and 9P mounts, on network file
+  systems and wherever it isn't known, at the interval (assumed 2026-12-09, not confirmed)
+  (the owner, 2026-12-09: several large vaults open made the app busy at rest;
+  docs/decisions/2026-12-09-the-folder-scan-runs-at-the-interval-only-where-the-watcher-.md). The choice is kept
   on the device with its other settings (never in a vault), given to the shell at start and
   applied at once to every open vault, without a restart; Off stops both. The first check after
   a vault opens or the check is turned on only takes stock. A scan that takes longer than a
@@ -5828,7 +5845,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   docs/decisions/2026-12-04-a-project-s-open-task-count-counts-top-level-tasks-only.md). `[[` search offers notes (by title and text), headings
   (`Note#Heading`) and only tasks with an `@id` (`@t-…`), since only those can be linked (the
   `suggest` request, R-3.2.24; its `from`, a note of a one-vault scope, is left out of the notes,
-  and `from` with every vault in scope is refused as `invalid`). The `search` request is ranked search (R-3.2.29); over several open
+  and `from` with every vault in scope is refused as `invalid`; its optional `limit` keeps only the
+  whole answer's first that many hits, so a list that shows a few doesn't wait for the thousands a
+  word's first letter matches in a large vault, 2026-12-09). The `search` request is ranked search (R-3.2.29); over several open
   vaults the hits merge by score, best first, equal scores in vault order, cut to the limit, totals
   added (`session::merge::search_results`, the same on desktop and web). A backlink names the linking note, its line, that line's
   text and the task it is in. A task row's title marks are its links and tags as byte spans of the
@@ -6558,7 +6577,12 @@ the storage adapters and a client wrapper
   and takes in those whose content differs (or that are gone): they are recorded as external
   changes and re-indexed, and the changed notes are reported. Empty folders made or removed
   outside the tab are taken in too, reported as `folders_changed` (the client: `foldersChanged`).
-  The app refreshes on focus and on a timer.
+  The app refreshes on focus and on a timer. The listing, the slow part with a large vault, is made
+  beside the client's queue (`listFolder`), so reads and writes asked meanwhile don't wait for it
+  (R-3.6.154); it is taken in, in the queue, only if this tab flushed nothing and took in no other
+  listing since it began, else the storage is listed again there (`refreshFrom`), so a note this
+  tab wrote during the listing is never taken for one removed (decision
+  2026-12-09-a-web-refresh-walks-the-folder-beside-reads).
 - **R-3.12.4** The client wrapper runs one call at a time and flushes after every write, also after a
   write that failed part-way, and before a refresh; a write resolves with the flush's conflicts. A
   flush that fails part-way puts the changes it did not write back in the journal.

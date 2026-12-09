@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { FlushReport, RefreshReport } from "../../pkg/vault_wasm";
+import type { FlushReport, Listing, RefreshReport } from "../../pkg/vault_wasm";
 import { MemoryWal, type NoteIntent, type WriteAheadLog } from "./wal";
 
 // A thin client over a `WebVault` (the wasm export): serialises calls, stores the write-ahead copy
@@ -13,7 +13,8 @@ import { MemoryWal, type NoteIntent, type WriteAheadLog } from "./wal";
  */
 export interface WebVaultLike {
   flush(): Promise<FlushReport>;
-  refresh(): Promise<RefreshReport>;
+  listFolder(): Promise<Listing>;
+  refreshFrom(listing: Listing): Promise<RefreshReport>;
   hasPending(): boolean;
   walEntries(): NoteIntent[];
   replay(intents: unknown): unknown;
@@ -117,10 +118,14 @@ export class VaultClient<V extends WebVaultLike> {
    * of pending changes found changed outside the tab count as changed too (R-3.12.2).
    * `foldersChanged`: empty folders were made or removed outside the tab (R-3.10.15).
    */
-  refresh(): Promise<{ changed: string[]; foldersChanged: boolean }> {
+  async refresh(): Promise<{ changed: string[]; foldersChanged: boolean }> {
+    // The walk of the storage, the slow part with a large vault, runs beside the queue, so the
+    // reads and writes queued meanwhile don't wait for it (R-3.6.154). A walk made while this tab
+    // wrote is not used: the core walks again in the queue (bindings.rs `refresh_from`).
+    const listing = await this.vault.listFolder();
     return this.queue(async () => {
       const conflicts = await this.flushDurably();
-      const { changed, folders_changed } = await this.vault.refresh();
+      const { changed, folders_changed } = await this.vault.refreshFrom(listing);
       return { changed: union(changed, conflicts), foldersChanged: folders_changed };
     });
   }

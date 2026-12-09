@@ -852,6 +852,25 @@ describe("R-3.6.21: [[ autocomplete", () => {
     expect(core.suggested.at(-1)).toEqual({ scope: { kind: "vault", vault: "v-personal" }, text: "Website", kinds: ["notes", "headings"], from: PROJECT_PATH });
   });
 
+  it("asks for the suggestions 20 ms after the key, well before CodeMirror's default 100 ms (R-3.6.21, R-3.6.154)", async () => {
+    // Regression: CodeMirror's default waited 100 ms after each key before asking, the most of
+    // the 124-132 ms a key took to show its suggestions in the release builds.
+    const { editor, core } = await openNote();
+    const suggest = vi.spyOn(core, "suggest");
+    const end = editor.state.doc.length;
+    const asked = core.suggested.length;
+    act(() => {
+      editor.dispatch({ changes: { from: end, insert: "\n[[Web" }, selection: EditorSelection.cursor(end + 6), userEvent: "input.type" });
+    });
+    // A timer due 50 ms on runs after one due 20 ms on, and before one due 100 ms on.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(core.suggested.slice(asked).map((s) => s.text)).toEqual(["Web"]);
+    // Only the best 50 come over from the core (LINK_SUGGESTIONS).
+    expect(suggest.mock.calls.at(-1)?.[4]).toBe(50);
+  });
+
   describe("a task without an @id (R-3.6.21, R-3.10.38)", () => {
     const at = { vault: "v-personal" as VaultId, path: "Inbox.md" as NotePath, line: 3, id: null };
     const idless = { kind: "tasks" as const, vault: at.vault, path: at.path, label: "Pick a date", insert: "", task: at };

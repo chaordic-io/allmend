@@ -119,6 +119,8 @@ describe("vault-wasm in Node", () => {
     expect(text(storage.files.get("Inbox.md")?.data)).toMatch(/- \[x\] Call Bob/);
     const feed = vault.history({ limit: 1 }) as { actor: string }[];
     expect(feed[0]?.actor).toBe("app");
+    // R-3.6.23: the sidebar's count of unreviewed changes is what the feed's filter lists.
+    expect(vault.historyUnreviewedCount()).toBe((vault.history({ unreviewed: true }) as unknown[]).length);
     expect(() => vault.applyOps([{ kind: "nonsense" }])).toThrow();
     let missing: unknown = null;
     expect(() => {
@@ -474,6 +476,44 @@ describe("vault-wasm in Node", () => {
     expect((await client.refresh()).changed).toEqual([]);
   });
 
+  it("never takes a note this tab wrote during a walk for one removed (R-3.12.3)", async () => {
+    // Decision 2026-12-09-a-web-refresh-walks-the-folder-beside-reads: the walk runs beside the
+    // client's queue, so this tab can write while it runs; a walk that missed the new note must
+    // not be applied, or the note would be taken for one removed outside the tab.
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const before = await vault.listFolder();
+    await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "New.md", expected: null, text: "# New\n\n- [ ] Keep me\n" }]));
+    const report = await vault.refreshFrom(before);
+    expect(report.changed).toEqual([]);
+    expect((vault.readNote("New.md") as { text: string }).text).toBe("# New\n\n- [ ] Keep me\n");
+    expect(text(storage.files.get("New.md")?.data)).toBe("# New\n\n- [ ] Keep me\n");
+    // A walk made after the last write is applied as it is: an outside edit comes in.
+    await storage.write("Agent.md", new TextEncoder().encode("# Agent\n"));
+    const now = await vault.listFolder();
+    expect((await vault.refreshFrom(now)).changed).toEqual(["Agent.md"]);
+    // An older walk, made before a later one was applied, is not applied after it.
+    const old = await vault.listFolder();
+    await storage.write("Late.md", new TextEncoder().encode("# Late\n"));
+    expect((await vault.refreshFrom(await vault.listFolder())).changed).toEqual(["Late.md"]);
+    expect((await vault.refreshFrom(old)).changed).toEqual([]);
+    expect((vault.readNote("Late.md") as { text: string }).text).toBe("# Late\n");
+  });
+
+  it("never applies a walk while this tab's changes are still pending (R-3.12.3)", async () => {
+    // Decision 2026-12-09-a-web-refresh-walks-the-folder-beside-reads: a walk made before an
+    // unflushed write has a current generation but lacks the note; it is walked again after a flush.
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const listing = await vault.listFolder();
+    vault.applyOps([{ kind: "write_note", vault: "v1", path: "New.md", expected: null, text: "# New\n\n- [ ] Pending\n" }]);
+    expect(storage.files.has("New.md")).toBe(false);
+    const report = await vault.refreshFrom(listing);
+    expect(report.changed).toEqual([]);
+    expect((vault.readNote("New.md") as { text: string }).text).toBe("# New\n\n- [ ] Pending\n");
+    expect(text(storage.files.get("New.md")?.data)).toBe("# New\n\n- [ ] Pending\n");
+  });
+
   it("makes empty folders in the storage and takes in others' (R-3.10.15)", async () => {
     // "New folder" makes a real, empty folder (product owner, 2026-11-27).
     const { vault, storage, client } = await fresh();
@@ -547,6 +587,9 @@ describe("vault-wasm in Node", () => {
     const without = paths(vault.suggest("overview", ["notes"], "areas/web/index.md"));
     expect(without).toEqual(found.filter((p) => p !== "areas/web/index.md"));
     expect(without).toContain("areas/web/overview.md");
+    // A limit keeps the whole answer's first hits.
+    expect(paths(vault.suggest("overview", ["notes"], null, 1))).toEqual(found.slice(0, 1));
+    expect(paths(vault.suggest("overview", ["notes"], undefined, 10))).toEqual(found);
     // A `from` that is no vault path is refused.
     expect(thrown(() => vault.suggest("overview", ["notes"], "../x.md"))).toMatchObject({ code: "invalid" });
     expect(vault.resolveLink("Inbox.md", { kind: "note", syntax: "wiki", target: "areas/web/index" })).toEqual({ note: "areas/web/index.md" });

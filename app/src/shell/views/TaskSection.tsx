@@ -5,7 +5,7 @@ import { useCore } from "../../core/CoreProvider";
 import type { AssignChoice, QueryParseError, StatusChoice, TaskQuery, VaultScope } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
-import { useAppState, useRevision } from "../AppState";
+import { useAppState, useScopedRevision } from "../AppState";
 import { EmptyState } from "../EmptyState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 
@@ -78,10 +78,11 @@ export function TaskQueryView({
     rememberAssign(listKey, next);
   };
   const assignKey = JSON.stringify(assign);
-  const notesRev = useRevision("notes");
+  // Over one vault, a change in another reloads none of these (R-3.6.154).
+  const notesRev = useScopedRevision(scope, "notes");
   const handles = useLoad(() => core.listAssignees(scope), [core, scopeKey, notesRev]);
   // The names the "Assigned to" options show (R-3.6.68, R-3.6.122).
-  const peopleRev = useRevision("settings", "notes");
+  const peopleRev = useScopedRevision(scope, "settings", "notes");
   const people = useLoad(() => core.people(scope), [core, scopeKey, peopleRev]);
   // The whole request the rows were asked for with (its scope, the query, the status and
   // "Assigned to" choices), carried with them: the previous rows stay shown while the next ones
@@ -90,7 +91,7 @@ export function TaskQueryView({
   // The list itself is left out: it is no dependency of the load, so a list that changes alone
   // would leave the rows' start behind; TaskList starts anew on a new `listKey` by itself.
   const start = JSON.stringify([scopeKey, key, status, assignKey]);
-  const tasksRev = useRevision("notes", "files", "projects", "settings");
+  const tasksRev = useScopedRevision(scope, "notes", "files", "projects", "settings");
   const result = useLoad(() => core.queryTasks(scope, query, status, assign ?? undefined).then((value) => ({ ...value, start })), [core, scopeKey, key, tasksRev, status, assignKey]);
   const intl = useIntl();
   const printItems = usePrintItems();

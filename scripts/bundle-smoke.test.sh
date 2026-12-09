@@ -56,6 +56,24 @@ for want in "ubuntu-22.04 apt deb,appimage" "ubuntu-24.04 apt deb,appimage" "deb
   echo "$targets" | grep -q "^$1 [^ ]* $2 $3\$" || fail "no '$want' in the images"
 done
 
+# apt: a failed install (a mirror mid-update, 404) gets fresh lists and one more try; a second
+# failure fails. A fake apt-get records its calls and fails the first install.
+mkdir -p "$dir/bin"
+cat >"$dir/bin/apt-get" <<'FAKE'
+#!/bin/sh
+echo "$*" >>"$APT_CALLS"
+case $1 in install) [ -e "$APT_CALLS.ok" ] || { touch "$APT_CALLS.ok"; [ -z "${APT_ALWAYS_FAIL:-}" ] || rm -f "$APT_CALLS.ok"; exit 100; } ;; esac
+exit 0
+FAKE
+chmod +x "$dir/bin/apt-get"
+export APT_CALLS="$dir/calls" APT_RETRY_WAIT=0
+PATH="$dir/bin:$PATH" sh "$smoke" --apt-install --no-install-recommends xvfb || fail "--apt-install did not try again"
+calls=$(tr '\n' '|' <"$dir/calls")
+[ "$calls" = "install -y --no-install-recommends xvfb|update|install -y --no-install-recommends xvfb|" ] || fail "apt calls: $calls"
+rm -f "$dir/calls" "$dir/calls.ok"
+if APT_ALWAYS_FAIL=1 PATH="$dir/bin:$PATH" sh "$smoke" --apt-install xvfb >/dev/null 2>&1; then fail "--apt-install passed after two failures"; fi
+[ "$(grep -c '^install' "$dir/calls")" = 2 ] || fail "not exactly two installs: $(cat "$dir/calls")"
+
 # Arch installs from the Arch Linux Archive of one day, the whole system synced to it first, never
 # from today's mirrors onto the pinned base (a partial upgrade, `pacman -Sy`).
 grep -Eq '^ARCH_ARCHIVE="https://archive\.archlinux\.org/repos/[0-9]{4}/[0-9]{2}/[0-9]{2}"$' "$smoke" || fail "Arch is not pinned to a day of the archive"

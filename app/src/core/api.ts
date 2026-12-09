@@ -233,8 +233,10 @@ export interface CoreApi {
    * Titles, headings and tasks matching what's typed, for `[[` autocomplete and the capture pickers
    * (R-3.2.24): notes whose title matches first. `from`, the note a link is being written in (a
    * note of the one vault in `scope`), is left out of the notes; its headings and tasks are not.
+   * `limit` keeps the first so many hits (over several vaults, of their lists one after another);
+   * none, every hit.
    */
-  suggest(scope: VaultScope, text: string, kinds: readonly SearchKind[], from?: NotePath | null): Promise<readonly SearchHit[]>;
+  suggest(scope: VaultScope, text: string, kinds: readonly SearchKind[], from?: NotePath | null, limit?: number): Promise<readonly SearchHit[]>;
   /**
    * Ranked full-text search (R-3.2.29): quick open (R-3.6.54) and the search page (R-3.6.55). Over
    * several vaults the hits are merged by score and cut to the limit.
@@ -312,6 +314,8 @@ export interface CoreApi {
 
   /** The Changes feed, newest first. */
   history(scope: VaultScope, filter: HistoryFilter): Promise<readonly ChangeEntry[]>;
+  /** How many changes in `scope` are unreviewed (R-3.6.23), every one counted: the sidebar's Changes count. */
+  historyUnreviewedCount(scope: VaultScope): Promise<number>;
   /**
    * A note's versions, newest first, as far as history keeps them (R-3.10.41): one author's
    * changes with no gap over 15 minutes are one entry. At most `limit` versions; `more` says

@@ -322,7 +322,44 @@ impl Drop for Starting<'_> {
     fn drop(&mut self) {
         *lock(&self.0.starting) = false;
         self.0.started.notify_all();
+        // The PDF scans held back while the vaults opened ([`Vaults::register`]) start now.
+        let helper = self.0.pdf_helper();
+        for open in self.0.all() {
+            open.start_pdfs(helper.clone());
+        }
     }
+}
+
+/// A vault read but not yet open ([`Vaults::prepare`]).
+struct Prepared {
+    id: String,
+    root: PathBuf,
+    session: Session,
+    watcher: Watcher,
+    device: Option<DeviceId>,
+}
+
+/// `f` of each of `items`, each on its own thread when there are several, in their order: the
+/// vaults' own work at once (startup reads, reads across vaults), each under its own lock. A
+/// panic in one is raised again here, as a serial loop would.
+pub(crate) fn in_parallel<I: Sync, T: Send>(items: &[I], f: impl Fn(&I) -> T + Sync) -> Vec<T> {
+    if items.len() < 2 {
+        return items.iter().map(f).collect();
+    }
+    let f = &f;
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = items
+            .iter()
+            .map(|item| scope.spawn(move || f(item)))
+            .collect();
+        threads
+            .into_iter()
+            .map(|t| {
+                t.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    })
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -500,6 +537,17 @@ impl Vaults {
         }
     }
 
+    /// `read` of each vault in the scope, the vaults at once, each under its own lock, the
+    /// answers in the scope's order (the owner, 2026-12-09: reads across several large vaults ran
+    /// one vault after another). For reads only: a write across vaults keeps their order.
+    fn each<T: Send>(
+        &self,
+        scope: &Scope,
+        read: impl Fn(&OpenVault) -> T + Sync,
+    ) -> Result<Vec<T>, ApiError> {
+        Ok(in_parallel(&self.scoped(scope)?, |v| read(v)))
+    }
+
     /// Lets the webview open `folder` ([`Vaults::open_granted`]): the shell got it from the
     /// user (R-3.6.34). A folder that can't be resolved is not granted; opening it fails anyway.
     pub fn grant(&self, folder: &Path) {
@@ -601,10 +649,47 @@ impl Vaults {
             }
             return Ok(open);
         }
+        let prepared = self.prepare(id, root, created)?;
+        Ok(self.register(prepared, app, remembered_as))
+    }
+
+    /// The slow part of an open, which needs nothing of the other vaults: the vault `root`'s
+    /// session (its whole index read) and its watcher.
+    fn prepare(
+        &self,
+        id: String,
+        root: PathBuf,
+        created: Option<&NewVault>,
+    ) -> Result<Prepared, ApiError> {
         let device = self.device();
         let session = open_session(&id, &root, created, device.as_ref())?;
         let watcher = Watcher::start(session.vault().clone(), &root, WatchOptions::default())
             .map_err(|e| ApiError::io(e.to_string()))?;
+        Ok(Prepared {
+            id,
+            root,
+            session,
+            watcher,
+            device,
+        })
+    }
+
+    /// Makes a prepared vault one of the open ones: its watcher thread runs, it is listed last
+    /// and remembered (in the place of `remembered_as`), and its PDFs are read, once the startup
+    /// opens are done ([`Vaults::start_ends`]).
+    fn register<R: Runtime>(
+        &self,
+        prepared: Prepared,
+        app: Option<AppHandle<R>>,
+        remembered_as: Option<&Path>,
+    ) -> Arc<OpenVault> {
+        let Prepared {
+            id,
+            root,
+            session,
+            watcher,
+            device,
+        } = prepared;
         let stop = Arc::new(AtomicBool::new(false));
         let open = Arc::new(OpenVault {
             id,
@@ -616,7 +701,6 @@ impl Vaults {
             pdfs: Mutex::new(None),
             device,
         });
-        open.start_pdfs(self.pdf_helper());
         let thread = std::thread::spawn({
             let open = Arc::clone(&open);
             let check = Arc::clone(&self.change_check);
@@ -629,11 +713,18 @@ impl Vaults {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(Arc::clone(&open));
+        // While the app starts, the PDF scans wait: each reads files and takes its vault's lock,
+        // which would slow the other vaults' opens (R-3.2.48; the owner, 2026-12-09). Checked
+        // only once the vault is listed: either the startup has ended and the scan starts here,
+        // or its end ([`Starting`]'s drop) comes later and finds the vault in the list.
+        if !*lock(&self.starting) {
+            open.start_pdfs(self.pdf_helper());
+        }
         lock(&self.unavailable).retain(|f| *f != open.root);
         self.save_mounts();
         // An open vault is not a recent one (R-3.6.149).
         self.change_recent(|recent| recent.retain(|v| v.path != open.root));
-        Ok(open)
+        open
     }
 
     /// The vault folder opening `folder` opens, and its kind: the nearest folder at or above it
@@ -841,14 +932,55 @@ impl Vaults {
                 }
             }
         }
+        // The vaults are read at once, each on its own thread (the owner, 2026-12-09: five large
+        // vaults took five times one's time to open), then made open one by one in the
+        // remembered order, so the list and what is remembered are as a serial open leaves them.
+        // A vault two remembered folders name is read once; an open one not again.
+        let roots: Vec<Option<Result<PathBuf, ApiError>>> = mounts
+            .folders
+            .iter()
+            .map(|folder| {
+                folder
+                    .join(VAULT_DIR)
+                    .is_dir()
+                    .then(|| self.vault_root(folder).map(|(root, _)| root))
+            })
+            .collect();
+        let mut to_read: Vec<PathBuf> = Vec::new();
+        for root in roots.iter().flatten().flatten() {
+            if !to_read.contains(root) && self.get(&root.display().to_string()).is_err() {
+                to_read.push(root.clone());
+            }
+        }
+        let read = in_parallel(&to_read, |root| {
+            self.prepare(root.display().to_string(), root.clone(), None)
+        });
+        let mut read: Vec<(PathBuf, Result<Prepared, ApiError>)> =
+            to_read.into_iter().zip(read).collect();
         let mut opened = Vec::new();
-        for folder in mounts.folders {
-            if !folder.join(VAULT_DIR).is_dir() {
+        for (folder, root) in mounts.folders.into_iter().zip(roots) {
+            let Some(root) = root else {
                 tracing::info!(folder = %folder.display(), "a remembered folder can't be reached, kept as unavailable");
                 self.keep_unavailable(folder);
                 continue;
-            }
-            match self.open_as(&folder, app.cloned(), Some(&folder), None) {
+            };
+            let prepared = root.as_ref().ok().and_then(|root| {
+                let at = read.iter().position(|(r, _)| r == root)?;
+                Some(read.swap_remove(at).1)
+            });
+            // Opened meanwhile (the user picked it while these opens ran): that one is kept, the
+            // one read here dropped.
+            let prepared = prepared.filter(|p| !matches!(p, Ok(p) if self.get(&p.id).is_ok()));
+            let result = match (root, prepared) {
+                (Err(e), _) => Err(e),
+                (Ok(_), Some(prepared)) => {
+                    prepared.map(|p| self.register(p, app.cloned(), Some(&folder)))
+                }
+                // Open already (another folder named it, or it was open before): as a serial
+                // open finds it.
+                (Ok(_), None) => self.open_as(&folder, app.cloned(), Some(&folder), None),
+            };
+            match result {
                 Ok(open) => {
                     self.grant(&open.root);
                     opened.push(open);
@@ -1115,7 +1247,9 @@ impl ZoneWatch {
 
 /// The watcher thread: outside changes go into the session, then to the UI as one event. Every
 /// interval of "Check for changes by other programs" (R-3.6.87) it also takes in what the
-/// history log and a scan of the files name ([`Poller`]); with no watcher (tests), only those.
+/// history log and a scan of the files name ([`Poller`]), the scan only every
+/// [`crate::changes::SAFETY_NET`] where the watcher is known to report every change; with no
+/// watcher (tests), only those, at every interval.
 pub(crate) fn watch<R: Runtime>(
     open: &OpenVault,
     watcher: Option<&Watcher>,
@@ -1124,7 +1258,13 @@ pub(crate) fn watch<R: Runtime>(
     app: Option<&AppHandle<R>>,
 ) {
     let tick = Duration::from_millis(200);
-    let mut poller = Poller::new();
+    // With no watcher, every check scans the files; with one known to report every change
+    // there, the scan is a safety net (R-3.6.87).
+    let mut poller = if watcher.is_some() {
+        Poller::for_folder(open.root())
+    } else {
+        Poller::new()
+    };
     while !stop.load(Ordering::SeqCst) {
         let mut events: Vec<WatchEvent> = Vec::new();
         if let Some(watcher) = watcher {
@@ -1375,14 +1515,13 @@ pub fn core_query_tasks(
     status: Option<StatusChoice>,
     assign: Option<Assignee>,
 ) -> Result<TaskQueryResult, ApiError> {
-    let scoped = vaults.scoped(&scope)?;
-    merge::task_results(scoped.iter().map(|open| {
+    merge::task_results(vaults.each(&scope, |open| {
         (
             open.id.clone(),
             open.session()
                 .query_tasks_for(&query, status, assign.as_ref()),
         )
-    }))
+    })?)
 }
 
 /// The notes tree (R-3.10.14): the vault's folders with their direct notes, or one folder's
@@ -1438,9 +1577,9 @@ pub fn core_list_projects(
     scope: Scope,
 ) -> Result<Vec<ProjectSummary>, ApiError> {
     Ok(vaults
-        .scoped(&scope)?
-        .iter()
-        .flat_map(|v| v.session().list_projects())
+        .each(&scope, |v| v.session().list_projects())?
+        .into_iter()
+        .flatten()
         .collect())
 }
 
@@ -1456,9 +1595,9 @@ pub fn core_list_notes(
     limit: Option<usize>,
 ) -> Result<Vec<NoteSummary>, ApiError> {
     Ok(vaults
-        .scoped(&scope)?
-        .iter()
-        .flat_map(|v| v.session().list_notes(limit))
+        .each(&scope, |v| v.session().list_notes(limit))?
+        .into_iter()
+        .flatten()
         .take(limit.unwrap_or(usize::MAX))
         .collect())
 }
@@ -1474,9 +1613,9 @@ pub fn core_list_views(
     scope: Scope,
 ) -> Result<Vec<NoteSummary>, ApiError> {
     Ok(vaults
-        .scoped(&scope)?
-        .iter()
-        .flat_map(|v| v.session().list_views())
+        .each(&scope, |v| v.session().list_views())?
+        .into_iter()
+        .flatten()
         .collect())
 }
 
@@ -1491,10 +1630,7 @@ pub fn core_list_assignees(
     scope: Scope,
 ) -> Result<Vec<String>, ApiError> {
     Ok(merge::assignees(
-        vaults
-            .scoped(&scope)?
-            .iter()
-            .map(|v| v.session().list_assignees()),
+        vaults.each(&scope, |v| v.session().list_assignees())?,
     ))
 }
 
@@ -1510,8 +1646,8 @@ pub fn core_list_agents(
     scope: Scope,
 ) -> Result<Vec<AgentSummary>, ApiError> {
     let mut out = Vec::new();
-    for open in vaults.scoped(&scope)? {
-        out.extend(open.session().list_agents()?);
+    for agents in vaults.each(&scope, |open| open.session().list_agents())? {
+        out.extend(agents?);
     }
     Ok(out)
 }
@@ -1544,8 +1680,8 @@ pub fn core_set_agent(
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
 pub fn core_people(vaults: State<'_, Vaults>, scope: Scope) -> Result<Vec<Person>, ApiError> {
     let mut out = Vec::new();
-    for open in vaults.scoped(&scope)? {
-        out.extend(open.session().people()?);
+    for people in vaults.each(&scope, |open| open.session().people())? {
+        out.extend(people?);
     }
     Ok(out)
 }
@@ -1668,8 +1804,8 @@ pub fn core_agent_activity(
     scope: Scope,
 ) -> Result<Vec<AgentActivity>, ApiError> {
     let mut out = Vec::new();
-    for open in vaults.scoped(&scope)? {
-        out.extend(open.session().agent_activity()?);
+    for activity in vaults.each(&scope, |open| open.session().agent_activity())? {
+        out.extend(activity?);
     }
     Ok(out)
 }
@@ -1687,8 +1823,8 @@ pub fn core_agent_reads(
     filter: ReadsFilter,
 ) -> Result<Vec<AgentReads>, ApiError> {
     let mut out = Vec::new();
-    for open in vaults.scoped(&scope)? {
-        out.extend(open.session().agent_reads(&filter)?);
+    for reads in vaults.each(&scope, |open| open.session().agent_reads(&filter))? {
+        out.extend(reads?);
     }
     newest_first(&mut out);
     Ok(out)
@@ -1716,9 +1852,9 @@ fn newest_first(groups: &mut [AgentReads]) {
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
 pub fn core_reads_enabled(vaults: State<'_, Vaults>, scope: Scope) -> Result<bool, ApiError> {
     Ok(vaults
-        .scoped(&scope)?
-        .iter()
-        .all(|open| open.session().reads_enabled()))
+        .each(&scope, |open| open.session().reads_enabled())?
+        .into_iter()
+        .all(|on| on))
 }
 
 /// Turns the read log on or off in every vault in scope on this device (R-3.6.90).
@@ -2049,7 +2185,8 @@ pub fn core_template_text(
 
 /// Notes, headings and tasks matching text, across the scope: the suggestion search
 /// (R-3.2.24) of `[[` and the capture pickers. `from`, the note a link is being written in, is
-/// left out of the notes; it names a note of a one-vault scope.
+/// left out of the notes; it names a note of a one-vault scope. With `limit`, only the first that
+/// many hits of the whole answer.
 ///
 /// # Errors
 /// An unknown vault; `invalid` for a bad `from`, or one with every vault in scope.
@@ -2061,15 +2198,20 @@ pub fn core_suggest(
     text: String,
     kinds: Vec<SearchKind>,
     from: Option<String>,
+    limit: Option<usize>,
 ) -> Result<Vec<SearchHit>, ApiError> {
     let from = from.as_deref().map(note_path).transpose()?;
     if from.is_some() && matches!(scope, Scope::All) {
         return Err(ApiError::invalid("`from` names a note of one vault"));
     }
     Ok(vaults
-        .scoped(&scope)?
-        .iter()
-        .flat_map(|v| v.session().suggest(&text, &kinds, from.as_ref()))
+        .each(&scope, |v| {
+            v.session()
+                .suggest_at_most(&text, &kinds, from.as_ref(), limit)
+        })?
+        .into_iter()
+        .flatten()
+        .take(limit.unwrap_or(usize::MAX))
         .collect())
 }
 
@@ -2086,9 +2228,8 @@ pub fn core_search(
     request: SearchRequest,
 ) -> Result<SearchResult, ApiError> {
     let results = vaults
-        .scoped(&scope)?
-        .iter()
-        .map(|v| v.session().search(&request))
+        .each(&scope, |v| v.session().search(&request))?
+        .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
     Ok(merge::search_results(results, request.limit))
 }
@@ -2106,9 +2247,10 @@ pub fn core_search_status(
     locale: Option<String>,
 ) -> Result<Vec<SearchIndexStatus>, ApiError> {
     vaults
-        .scoped(&scope)?
-        .iter()
-        .map(|v| v.session().search_index_status(locale.as_deref()))
+        .each(&scope, |v| {
+            v.session().search_index_status(locale.as_deref())
+        })?
+        .into_iter()
         .collect()
 }
 
@@ -2262,11 +2404,29 @@ pub fn core_history(
     scope: Scope,
     filter: HistoryFilter,
 ) -> Result<Vec<ChangeEntry>, ApiError> {
-    let mut lists = Vec::new();
-    for open in vaults.scoped(&scope)? {
-        lists.push(open.session().history(&filter)?);
-    }
+    let lists = vaults
+        .each(&scope, |open| open.session().history(&filter))?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(merge::history(lists, filter.limit))
+}
+
+/// How many changes in the scope are unreviewed (R-3.6.23): the Changes item's count in the
+/// sidebar, asked after every change, so a count from each vault's log, not a page of the feed
+/// (the owner, 2026-12-09: a page of 500 per vault per change).
+///
+/// # Errors
+/// An unknown vault; history can't be read.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_history_unreviewed_count(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<usize, ApiError> {
+    vaults
+        .each(&scope, |open| open.session().unreviewed_count())?
+        .into_iter()
+        .sum()
 }
 
 /// A note's versions, newest first, as far as history keeps them (R-3.10.41).
@@ -2401,13 +2561,18 @@ pub fn core_sync_conflicts(
     scope: Scope,
 ) -> Result<Vec<SyncConflictCard>, ApiError> {
     let mut out = Vec::new();
-    for open in vaults.scoped(&scope)? {
-        for conflict in open.session().sync_conflicts()? {
-            out.push(SyncConflictCard {
-                differences: conflict.differences(),
-                conflict,
-            });
-        }
+    for conflicts in vaults.each(&scope, |open| {
+        open.session().sync_conflicts().map(|conflicts| {
+            conflicts
+                .into_iter()
+                .map(|conflict| SyncConflictCard {
+                    differences: conflict.differences(),
+                    conflict,
+                })
+                .collect::<Vec<_>>()
+        })
+    })? {
+        out.extend(conflicts?);
     }
     Ok(out)
 }
@@ -2542,6 +2707,151 @@ mod tests {
         let other = Helper::allmend("/elsewhere/allmend".into());
         vaults.set_pdf_helper(other.clone());
         assert_eq!(vaults.pdf_helper(), other);
+    }
+
+    // The owner, 2026-12-09 (several large vaults open were slow to start and to answer): the
+    // vaults' own work runs at once, each item on its own thread, and the answers keep the
+    // items' order.
+    #[test]
+    fn work_on_several_vaults_runs_at_once_in_their_order() {
+        use std::sync::{Condvar, Mutex};
+        use std::time::Duration;
+        let items: Vec<usize> = (0..5).collect();
+        let arrived = (Mutex::new(0usize), Condvar::new());
+        // Each waits until all have started: only work run at once gets there.
+        let out = super::in_parallel(&items, |i| {
+            let (count, all) = &arrived;
+            let mut n = count.lock().unwrap_or_else(|e| panic!("{e}"));
+            *n += 1;
+            all.notify_all();
+            let (n, timeout) = all
+                .wait_timeout_while(n, Duration::from_secs(10), |n| *n < items.len())
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert!(
+                !timeout.timed_out(),
+                "{} of {} ran at once",
+                *n,
+                items.len()
+            );
+            i * 10
+        });
+        assert_eq!(out, [0, 10, 20, 30, 40]);
+        assert_eq!(super::in_parallel(&[7usize], |i| i + 1), [8]);
+        assert!(
+            super::in_parallel(&Vec::<usize>::new(), |i| *i).is_empty(),
+            "nothing to do"
+        );
+        // A panic in one is raised again.
+        let panicked = std::panic::catch_unwind(|| {
+            super::in_parallel(&[1usize, 2], |i| assert_ne!(*i, 2, "the second fails"))
+        });
+        assert!(panicked.is_err());
+    }
+
+    // R-3.6.33, R-3.2.48 (the owner, 2026-12-09): the remembered vaults are read at once and
+    // listed in their remembered order; their PDF scans start only once the startup opens are
+    // done, so they don't slow them.
+    #[test]
+    fn startup_opens_read_the_vaults_at_once_and_start_the_pdf_scans_after() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let folders: Vec<PathBuf> = ["C", "A", "B", "D"]
+            .iter()
+            .map(|name| {
+                let folder = dir.path().join(name);
+                std::fs::create_dir_all(folder.join(".allmend")).unwrap_or_else(|e| panic!("{e}"));
+                std::fs::write(folder.join("Note.md"), format!("# {name}\n"))
+                    .unwrap_or_else(|e| panic!("{e}"));
+                folder
+            })
+            .collect();
+        let file = dir.path().join("mounts.json");
+        // The second entry names the first's vault again: opened once.
+        let mut remembered = folders.clone();
+        remembered.insert(1, folders[0].join("."));
+        std::fs::write(
+            &file,
+            serde_json::json!({ "folders": remembered }).to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let vaults = Vaults::default();
+        vaults.set_pdf_helper(vault_core::pdf::runner::Helper::allmend(
+            "/no/such/allmend".into(),
+        ));
+        vaults.remember_in(file);
+        vaults.start_begins();
+        let starting = vaults.start_ends();
+        let opened = vaults.restore::<tauri::test::MockRuntime>(None);
+        let roots: Vec<PathBuf> = opened.iter().map(|v| v.root().to_path_buf()).collect();
+        let canonical: Vec<PathBuf> = folders
+            .iter()
+            .map(|f| f.canonicalize().map_or_else(|e| panic!("{e}"), simplified))
+            .collect();
+        // The first vault twice (its own folder, then the same by another name), then the others.
+        let mut expected = vec![canonical[0].clone()];
+        expected.extend(canonical.iter().cloned());
+        assert_eq!(roots, expected);
+        let listed: Vec<PathBuf> = vaults
+            .all()
+            .iter()
+            .map(|v| v.root().to_path_buf())
+            .collect();
+        assert_eq!(
+            listed, canonical,
+            "listed once each, in the remembered order"
+        );
+        assert!(
+            vaults.all().iter().all(|v| super::lock(&v.pdfs).is_none()),
+            "no PDF scan while the app starts"
+        );
+        drop(starting);
+        assert!(
+            vaults.all().iter().all(|v| super::lock(&v.pdfs).is_some()),
+            "every PDF scan once it started"
+        );
+        // A vault opened after the start reads its PDFs at once.
+        let later = dir.path().join("Later");
+        std::fs::create_dir_all(later.join(".allmend")).unwrap_or_else(|e| panic!("{e}"));
+        let open = vaults
+            .open::<tauri::test::MockRuntime>(&later, None)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(super::lock(&open.pdfs).is_some());
+        for v in vaults.all() {
+            vaults.close(&v.id).unwrap_or_else(|e| panic!("{e:?}"));
+        }
+    }
+
+    // R-3.2.48: a vault opened while the startup ends still reads its PDFs. The open is held at
+    // `remember` (just before it is listed, after its watcher thread took the change check),
+    // and the startup ends right then, over a list without the vault.
+    #[test]
+    fn r_3_2_48_a_vault_opened_as_the_startup_ends_reads_its_pdfs() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let folder = dir.path().join("Opened");
+        std::fs::create_dir_all(folder.join(".allmend")).unwrap_or_else(|e| panic!("{e}"));
+        let vaults = Vaults::default();
+        vaults.set_pdf_helper(vault_core::pdf::runner::Helper::allmend(
+            "/no/such/allmend".into(),
+        ));
+        vaults.start_begins();
+        let starting = vaults.start_ends();
+        let open = std::thread::scope(|s| {
+            let remembered = super::lock(&vaults.remembered);
+            let opening = s.spawn(|| {
+                vaults
+                    .open::<tauri::test::MockRuntime>(&folder, None)
+                    .unwrap_or_else(|e| panic!("{e:?}"))
+            });
+            while std::sync::Arc::strong_count(&vaults.change_check) == 1 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            drop(starting);
+            drop(remembered);
+            opening
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e))
+        });
+        assert!(super::lock(&open.pdfs).is_some(), "its PDF scan started");
+        vaults.close(&open.id).unwrap_or_else(|e| panic!("{e:?}"));
     }
 
     // R-3.3.12, E9: a history compaction that fails while the app opens a vault never stops

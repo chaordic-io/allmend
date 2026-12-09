@@ -4,7 +4,11 @@
 //! interval the app reads what other Allmend processes appended to the history log and scans
 //! the vault's files by size and modification time, and takes in what changed the way the
 //! watcher does. It catches writes the system doesn't report (a container on Docker Desktop,
-//! WSL 2, a network drive). The interval is a setting of this device; off stops both.
+//! WSL 2, a network drive). The interval is a setting of this device; off stops both. Where the
+//! watcher is known to report every change (a disk of this computer,
+//! [`vault_core::vault::scan::events_reported`]), the scan of the files runs only every
+//! [`SAFETY_NET`] (the owner, 2026-12-09: idle cost with several large vaults open), the log's
+//! tail at the interval as before.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -26,6 +30,11 @@ pub const DEFAULT_SECS: u64 = 2;
 
 /// The longest a slow scan stretches the interval to.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
+
+/// How often the files are scanned where the watcher is known to report every change: a
+/// safety net for what it can still miss without saying so (a folder it could not add a watch
+/// for once the system's limit of watches was reached).
+pub const SAFETY_NET: Duration = Duration::from_secs(60);
 
 /// The interval, shared by every open vault's watcher thread; 0 is off.
 #[derive(Debug)]
@@ -73,10 +82,15 @@ pub struct Poller {
     scan: Scan,
     stretched: Option<Duration>,
     last: Instant,
+    /// How often the files are scanned: at every check (`None`), or at most every so often
+    /// where the watcher is known to report every change ([`SAFETY_NET`]).
+    scan_every: Option<Duration>,
+    /// When the files were last scanned (`None`: not yet, the next check takes stock).
+    scanned: Option<Instant>,
 }
 
 impl Poller {
-    /// A checker that takes stock at its first run.
+    /// A checker that takes stock at its first run and scans the files at every check.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -84,6 +98,31 @@ impl Poller {
             scan: Scan::new(),
             stretched: None,
             last: Instant::now(),
+            scan_every: None,
+            scanned: None,
+        }
+    }
+
+    /// The checker for the vault folder `root`: where the watcher is known to report every
+    /// change there ([`vault_core::vault::scan::events_reported`]), its files are scanned only
+    /// every [`SAFETY_NET`]; elsewhere at every check.
+    #[must_use]
+    pub fn for_folder(root: &std::path::Path) -> Self {
+        let reported = vault_core::vault::scan::events_reported(root);
+        tracing::debug!(
+            folder = %root.display(),
+            reported,
+            "whether the watcher is known to report every change (else the files are scanned at every check)"
+        );
+        Self::new().scanning_every(reported.then_some(SAFETY_NET))
+    }
+
+    /// This checker, scanning the files at most every `every` (`None`: at every check).
+    #[must_use]
+    pub fn scanning_every(self, every: Option<Duration>) -> Self {
+        Self {
+            scan_every: every,
+            ..self
         }
     }
 
@@ -126,14 +165,21 @@ impl Poller {
         now: Instant,
     ) -> Vec<WatchEvent> {
         let Some(every) = every else {
-            *self = Self::new();
+            *self = Self::new().scanning_every(self.scan_every);
             return Vec::new();
         };
         if !self.due(Some(every), now) {
             return Vec::new();
         }
         let started = Instant::now();
-        let events = self.changes(open);
+        let scan = match (self.scan_every, self.scanned) {
+            (Some(pace), Some(at)) => now.duration_since(at) >= pace,
+            _ => true,
+        };
+        if scan {
+            self.scanned = Some(now);
+        }
+        let events = self.check(open, scan);
         self.ran(every, started.elapsed(), Instant::now());
         events
     }
@@ -144,6 +190,11 @@ impl Poller {
     /// so a change the watcher recorded already is not recorded again), and the events are
     /// what the watcher would have sent. None at the first check, which takes stock.
     pub fn changes(&mut self, open: &OpenVault) -> Vec<WatchEvent> {
+        self.check(open, true)
+    }
+
+    /// [`Poller::changes`], the files scanned only when `scan` says so (the log's tail always).
+    fn check(&mut self, open: &OpenVault, scan: bool) -> Vec<WatchEvent> {
         let vault = open.session().vault().clone();
         let mut paths: Vec<VaultPath> = Vec::new();
         match &mut self.tail {
@@ -156,7 +207,9 @@ impl Poller {
                 Err(e) => tracing::warn!(vault = %open.id, "reading the history log failed: {e}"),
             },
         }
-        paths.extend(self.scan.changes(open.root()));
+        if scan {
+            paths.extend(self.scan.changes(open.root()));
+        }
         paths.sort();
         paths.dedup();
         let mut events = Vec::new();

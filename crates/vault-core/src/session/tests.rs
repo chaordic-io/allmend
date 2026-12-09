@@ -2480,6 +2480,16 @@ fn history_unreviewed_filter_and_paging_by_limit() {
         })
         .unwrap();
     assert_eq!(unreviewed, Vec::new());
+    // The sidebar's count (2026-12-09: one count, not a page of 500 entries per change) counts
+    // what the filter lists, unlimited.
+    let all_unreviewed = s
+        .history(&HistoryFilter {
+            unreviewed: true,
+            ..HistoryFilter::default()
+        })
+        .unwrap();
+    assert_eq!(s.unreviewed_count().unwrap(), all_unreviewed.len());
+    assert!(!page(usize::MAX).is_empty(), "the history has changes");
     let f: HistoryFilter = serde_json::from_value(
         serde_json::json!({ "actorKind": "apps", "unreviewed": true, "limit": 201 }),
     )

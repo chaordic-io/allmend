@@ -90,7 +90,7 @@ export function useLinkSuggest<E extends Field = HTMLInputElement>({
     asked.current += 1;
     const id = asked.current;
     // Links resolve in the field's vault only (R-3.2.22), so only its notes and tasks are offered.
-    core.suggest({ kind: "vault", vault }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"]).then(
+    core.suggest({ kind: "vault", vault }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"], null, FIELD_SUGGESTIONS).then(
       (list) => {
         if (id === asked.current) setHits({ query: found.query, tasks: found.tasks, list: list.slice(0, FIELD_SUGGESTIONS) });
       },

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Link chips in task titles (R-3.6.96; docs/proposals/friendlier-linking.md §3.7): a list asks the
 // core once for the states of all its titles' links (one `linkStates` per vault in the list, each
-// link resolved from the note its title is written in), never once per row, and again when the
-// vault's revision changes; its titles read them from here.
+// link resolved from the note its title is written in), never once per row, and again only for
+// links that vault has not answered since its last change; its titles read them from here.
 import { createContext, use, useMemo, type ReactNode } from "react";
 import { useCore } from "../../core/CoreProvider";
+import { writesTo } from "../../core/sharedReads";
 import type { LinkQuery, LinkState, NotePath, TaskRow, TitleMark, VaultId } from "../../core/types";
-import { useRevision } from "../AppState";
+import { useVaultRevisions } from "../AppState";
 import { linkKey } from "../editor/linkChips";
 import { useLoad } from "../useLoad";
 import { useKept } from "./stableRows";
@@ -41,27 +42,78 @@ export function titleQueries(rows: readonly Titled[]): ReadonlyMap<VaultId, Read
   return out;
 }
 
-/** The states of `rows`' title links: one `linkStates` call per vault for all of them (R-3.6.96). */
+/**
+ * The link states each vault answered, per core, at that vault's revision of what they read (its
+ * notes and files): a list asks only for the links its vault has not answered since its last
+ * change, so moving between Today, Upcoming and the Inbox asks again only for links not yet seen,
+ * and a change in one vault asks again only that vault (R-3.6.154).
+ */
+export interface Answered {
+  readonly revision: string;
+  readonly states: Map<string, LinkState>;
+}
+const answeredBy = new WeakMap<object, Map<VaultId, Answered>>();
+/** The most a vault's answers keep before they start again: a bound, never reached by a list's own links. */
+const MOST_KEPT = 20_000;
+
+/**
+ * The states of `queries` (per vault, by key) from `ask`, each vault's taken from `answered`
+ * while it is at `revisions`' revision there and asked for what it lacks: one call per vault, for
+ * the links not yet answered at that revision, none when every one was.
+ */
+export async function linkStatesOf(
+  queries: ReadonlyMap<VaultId, ReadonlyMap<string, LinkQuery>>,
+  revisions: ReadonlyMap<VaultId, string>,
+  answered: Map<VaultId, Answered>,
+  ask: (vault: VaultId, from: NotePath, asked: readonly LinkQuery[]) => Promise<readonly LinkState[]>,
+): Promise<Map<string, LinkState>> {
+  const pairs = await Promise.all(
+    [...queries].map(async ([vault, byKey]) => {
+      const revision = revisions.get(vault) ?? "";
+      let kept = answered.get(vault);
+      if (kept?.revision !== revision || kept.states.size > MOST_KEPT) {
+        kept = { revision, states: new Map() };
+        answered.set(vault, kept);
+      }
+      const states = kept.states;
+      const missing = [...byKey].filter(([key]) => !states.has(key));
+      const first = missing[0];
+      if (first !== undefined) {
+        const answer = await ask(vault, first[1].from ?? ("" as NotePath), missing.map(([, query]) => query));
+        missing.forEach(([key], i) => {
+          // Without an answer the link is missing (as before), but not kept: it is asked again.
+          const state = answer[i];
+          if (state !== undefined) states.set(key, state);
+        });
+      }
+      return [...byKey.keys()].map((key) => [key, states.get(key) ?? ({ kind: "missing" } as const)] as const);
+    }),
+  );
+  return new Map<string, LinkState>(pairs.flat());
+}
+
+/** The states of `rows`' title links: one `linkStates` call per vault for those not yet answered (R-3.6.96, R-3.6.154). */
 export function useTitleLinkStates(rows: readonly Titled[]): ReadonlyMap<string, LinkState> {
   const core = useCore();
-  const linksRev = useRevision("notes", "files");
   const queries = useMemo(() => titleQueries(rows), [rows]);
-  // Asked again only when the links asked about, or the vault's revision, change.
+  // Each vault's own revision: a change in one vault asks again only for its links.
+  const revisions = useVaultRevisions([...queries.keys()], "notes", "files");
+  // Asked again only when the links asked about, or one of their vaults' revision, change.
   const signature = [...queries.values()].flatMap((m) => [...m.keys()]).join("\n");
   const states = useLoad(
-    () =>
-      Promise.all(
-        [...queries].map(async ([vault, byKey]) => {
-          const keys = [...byKey.keys()];
-          const asked = [...byKey.values()];
-          const first = asked[0];
-          if (first === undefined) return [];
-          const answer = await core.linkStates(vault, first.from ?? ("" as NotePath), asked);
-          return keys.map((key, i) => [key, answer[i] ?? ({ kind: "missing" } as const)] as const);
-        }),
-      ).then((pairs) => new Map<string, LinkState>(pairs.flat())),
+    () => {
+      let answered = answeredBy.get(core);
+      if (answered === undefined) {
+        answered = new Map();
+        answeredBy.set(core, answered);
+      }
+      // The UI's revision moves with the changes it is told of; the writes count also moves with
+      // those it is not (a note the editor saved), so a list opened after either asks again.
+      const at = new Map([...queries.keys()].map((vault) => [vault, `${revisions.get(vault) ?? ""}\u0000${writesTo(core, vault)}`]));
+      return linkStatesOf(queries, at, answered, (vault, from, asked) => core.linkStates(vault, from, asked));
+    },
     // `queries` follows `signature`: the rows' other changes ask nothing (R-3.6.96).
-    [core, signature, linksRev],
+    [core, signature, revisions],
   );
   // Without states (asking, or the core failed), chips show the links' own words: never an error in a title.
   const next = states.status === "ready" ? states.value : EMPTY;

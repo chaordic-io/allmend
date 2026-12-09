@@ -7,7 +7,7 @@ import type { NotePath, TaskDetail, TaskRef, TaskRow } from "../../core/types";
 import { AttachmentList, PdfViewer } from "../attachments/Attachments";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useInVault, useRevision } from "../AppState";
+import { useInVault, useScopedRevision } from "../AppState";
 import { ActorName, ChangeText } from "../changes/describe";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 
@@ -77,7 +77,8 @@ export function TaskDetailPanel({
   // The address each answer is for: opening another task (a blocker, R-3.6.69) shows it loading,
   // never the last task's details judged against the new one as "not found".
   const at = `${task.vault}\n${task.path}\n${String(task.line)}\n${task.id ?? ""}`;
-  const taskRev = useRevision("notes", "files", "projects", "settings");
+  // Its own vault's changes only (R-3.6.154).
+  const taskRev = useScopedRevision({ kind: "vault", vault: task.vault }, "notes", "files", "projects", "settings");
   const loaded = useLoad(() => core.getTask(task).then((value) => ({ at, ref: task, value })), [core, at, taskRev]);
   // Never show (or act on) another task that now sits at the old address. The one task whose
   // address changed only by the `@id` a write gave it (Give, R-3.10.34) stays shown while it loads

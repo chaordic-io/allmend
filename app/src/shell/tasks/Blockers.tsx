@@ -9,7 +9,7 @@ import { useCore } from "../../core/CoreProvider";
 import type { Answer, LinkedTask, Op, TaskDetail, TaskRef, TaskRow, TaskStatus, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { useInVault, useRevision } from "../AppState";
+import { useInVault, useScopedRevision } from "../AppState";
 import { arrowStep } from "../commands";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { GLYPHS } from "../format";
@@ -105,7 +105,7 @@ function AddBlocker({ row, onAdd }: { readonly row: TaskRow; readonly onAdd: (bl
   const asTyped = useSearchAsTyped(query);
   const settled = asTyped.settled;
   const asked = BLOCKER_MATCHES + row.blocked_by.length + 1;
-  const tasksRev = useRevision("notes", "files");
+  const tasksRev = useScopedRevision({ kind: "vault", vault: row.vault }, "notes", "files");
   const found = useLoad(
     () =>
       open && settled !== ""

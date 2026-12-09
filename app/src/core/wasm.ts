@@ -115,7 +115,7 @@ export interface WebVaultLike {
   readFile(path: string): unknown;
   listAttachments(note: string | null): unknown;
   fileInfo(path: string): unknown;
-  suggest(text: string, kinds: unknown, from: string | null): unknown;
+  suggest(text: string, kinds: unknown, from: string | null, limit?: number): unknown;
   search(request: unknown): unknown;
   searchIndexStatus(locale: string | null): unknown;
   readPdfsAgain(): unknown;
@@ -124,6 +124,7 @@ export interface WebVaultLike {
   pdfTakeIn(hash: string, entry: unknown): unknown;
   setPdfScanning(scanning: boolean): unknown;
   history(filter: unknown): unknown;
+  historyUnreviewedCount(): number;
   noteVersions(note: string, limit: number | null): unknown;
   readVersion(note: string, change: string): unknown;
   restoreVersion(note: string, change: string, expected: string | null): unknown;
@@ -519,11 +520,13 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),
     listAttachments: (vault, note) => call(() => read(get(vault), (v) => v.listAttachments(note ?? null))),
     fileInfo: (vault, path) => call(() => read(get(vault), (v) => v.fileInfo(path))),
-    suggest: (scope, text, kinds, from) =>
-      call(() => {
+    suggest: (scope, text, kinds, from, limit) =>
+      call(async () => {
         // `from` names a note of one vault, as on the desktop (core_suggest).
         if ((from ?? null) !== null && scope.kind !== "vault") throw new CoreError("invalid", "`from` names a note of one vault");
-        return all(scope, (v) => v.suggest(text, kinds, from ?? null));
+        // Each vault's first `limit`, and of their lists one after another the first `limit`.
+        const hits = await all<unknown>(scope, (v) => v.suggest(text, kinds, from ?? null, limit));
+        return (limit === undefined ? hits : hits.slice(0, limit)) as never;
       }),
     // Each vault's ranked hits, merged by score and cut to the limit by the core (merge::search_results).
     search: (scope, request) =>
@@ -559,6 +562,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         const lists = await each<readonly unknown[]>(scope, (v) => v.history(filter));
         return (await wasm()).merge.history(lists, filter.limit ?? undefined) as never;
       }),
+    historyUnreviewedCount: (scope) => call(async () => (await each<number>(scope, (v) => v.historyUnreviewedCount())).reduce((sum, n) => sum + n, 0)),
     noteVersions: (vault, path, limit) => call(() => read(get(vault), (v) => v.noteVersions(path, limit ?? null))),
     readVersion: (vault, path, change) => call(() => read(get(vault), (v) => v.readVersion(path, change))),
     restoreVersion: (vault, path, change, expected) => call(() => write(get(vault), (v) => v.restoreVersion(path, change, expected))),

@@ -461,6 +461,9 @@ struct LogState {
     by_id: HashMap<ChangeId, usize>,
     /// The position of the last record touching each path (its `path` or `from`).
     last_touching: HashMap<VaultPath, usize>,
+    /// Every agent that made a change, with the time of its newest one ([`History::agents`]),
+    /// kept as records come in, so the Agents listing after each change reads no whole log.
+    agents: BTreeMap<String, Timestamp>,
 }
 
 impl LogState {
@@ -474,6 +477,10 @@ impl LogState {
             self.latest.insert(record.path.clone(), record.after);
             self.last_touching.insert(record.path.clone(), at);
             self.by_id.entry(record.id.clone()).or_insert(at);
+            if let Actor::Agent(name) = &record.actor {
+                let newest = self.agents.entry(name.clone()).or_insert(record.time);
+                *newest = (*newest).max(record.time);
+            }
         }
         self.records.extend(records);
     }
@@ -875,20 +882,23 @@ impl History {
     }
 
     /// Every agent that made a change, with the time of its newest one (R-3.3.88), after a
-    /// [`History::refresh`]: one pass over the records, none of them copied.
+    /// [`History::refresh`]: kept as the records are read, so no pass over the log.
     ///
     /// # Errors
     /// Storage errors.
     pub fn agents(&self) -> Result<BTreeMap<String, Timestamp>, FsError> {
         self.refresh()?;
-        let mut out: BTreeMap<String, Timestamp> = BTreeMap::new();
-        for r in &self.state().records {
-            if let Actor::Agent(name) = &r.actor {
-                let at = out.entry(name.clone()).or_insert(r.time);
-                *at = (*at).max(r.time);
-            }
-        }
-        Ok(out)
+        Ok(self.state().agents.clone())
+    }
+
+    /// How many records `counted` holds for, after a [`History::refresh`]: one pass over the
+    /// records, none of them copied.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub fn count(&self, counted: impl Fn(&ChangeRecord) -> bool) -> Result<usize, FsError> {
+        self.refresh()?;
+        Ok(self.state().records.iter().filter(|r| counted(r)).count())
     }
 
     /// The records that pass `filter`, oldest first (R-3.3.10).

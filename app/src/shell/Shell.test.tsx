@@ -115,6 +115,22 @@ describe("R-3.6.1: the sidebar", () => {
   });
 });
 
+describe("R-3.6.23: the Changes item's count", () => {
+  // Regression (R-3.6.154): the count read the newest 500 changes of every vault after each change
+  // only to count the unreviewed ones; the core counts them, every one, not only the newest 500.
+  it("is the core's count of every unreviewed change, never the feed read across", async () => {
+    const core = createDemoCore({ conflicts: false });
+    core.data.history = core.data.history.map((e, i) => (i < 2 ? { ...e, reviewed: false } : e));
+    const feed = vi.spyOn(core, "history");
+    const counted = vi.spyOn(core, "historyUnreviewedCount");
+    renderApp({ core });
+    await ready();
+    expect(await screen.findByLabelText("2 unreviewed changes")).toHaveTextContent("2");
+    expect(counted).toHaveBeenCalledWith({ kind: "all" });
+    expect(feed).not.toHaveBeenCalled();
+  });
+});
+
 describe("R-3.6.10: empty states", () => {
   it("explains what a vault is and offers to open a folder on desktop", async () => {
     const { core } = renderApp();

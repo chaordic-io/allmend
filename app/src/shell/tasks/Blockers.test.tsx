@@ -7,12 +7,13 @@ import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { Blocker, LinkedTask, NotePath, Op, TaskId, TaskRow } from "../../core/types";
+import type { Blocker, LinkedTask, NotePath, Op, TaskId, TaskRow, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { detailOf, keyOf, refOf, task } from "../../test/fakeCore";
 import { openDetails, present, rowOf, showInbox } from "../../test/render";
 import { BLOCKER_MATCHES, blockerQuery, openBlockers } from "./Blockers";
+import { REST_MS } from "./rest";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const lastOps = (core: { applied: { ops: readonly Op[] }[] }) => core.applied.at(-1)?.ops ?? [];
@@ -302,6 +303,36 @@ describe("R-3.6.69: Add blocker…", () => {
     });
     await within(panel).findByText("Review the copy");
     expect(close).toHaveFocus();
+  });
+
+  // R-3.6.154: the panel's task details and its blocker search follow the task's own vault only.
+  it("asks the details and the search nothing again for a change in another vault, and again for one in the task's", async () => {
+    const { panel, field, core, post } = await openSearch();
+    await userEvent.type(field, "the");
+    await within(panel).findByText("Review the copy");
+    // The pointer left resting on the row's details button asks for them ahead once (R-3.6.154): done before counting.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, REST_MS + 50));
+    });
+    const details = vi.spyOn(core, "getTask");
+    const searches = () => core.queried.filter((q) => q.query.kind === "query" && q.query.text === blockerQuery("the")).length;
+    const asked = searches();
+    const change = async (vault: VaultId) => {
+      act(() => {
+        core.emit({ kind: "vaultChanged", vault, paths: [post.path] });
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 150));
+      });
+    };
+    await change("v-other" as VaultId);
+    expect(details).not.toHaveBeenCalled();
+    expect(searches()).toBe(asked);
+    await change(post.vault);
+    await waitFor(() => {
+      expect(details).toHaveBeenCalled();
+      expect(searches()).toBeGreaterThan(asked);
+    });
   });
 
   it("searches the vault's open tasks, leaving out the task itself and its blockers", async () => {

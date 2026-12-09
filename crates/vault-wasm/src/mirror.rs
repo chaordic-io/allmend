@@ -73,6 +73,38 @@ impl Pending {
     }
 }
 
+/// A file as one walk of the browser storage lists it: its name there, its size and its
+/// modification time.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct Listed {
+    /// The file's path as the storage names it.
+    pub path: String,
+    /// Its size in bytes.
+    pub size: f64,
+    /// Its modification time, in milliseconds since the epoch.
+    pub modified: f64,
+}
+
+/// What the walks so far saw of a file: its size and time, and its vault path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Known {
+    /// Its size in bytes.
+    pub size: f64,
+    /// Its modification time.
+    pub modified: f64,
+    /// The vault path its name is.
+    pub path: VaultPath,
+}
+
+/// What a refresh does ([`MirrorFs::plan_refresh`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefreshPlan {
+    /// The files to read again, in the walk's order, each with its vault path.
+    pub read: Vec<(Listed, VaultPath)>,
+    /// The files the mirror holds that the walk didn't find, in path order.
+    pub gone: Vec<VaultPath>,
+}
+
 #[derive(Debug, Default)]
 struct State {
     journal: Vec<Pending>,
@@ -260,6 +292,48 @@ impl MirrorFs {
         }
         self.adopt(path, data)?;
         Ok(true)
+    }
+
+    /// What a refresh does with one walk of the browser storage (R-3.12.3), given what the
+    /// walks before saw (`known`, by each file's name as the storage gives it): the files to read
+    /// again (new to the walks, or of another size or time) and the files the mirror holds that
+    /// the walk didn't find. A file a walk saw before at the same size and time is passed over
+    /// without working out its path again (the owner, 2026-12-09: with several large vaults
+    /// open, the refresh every few seconds spent most of its time normalising unchanged names).
+    /// A name that is no vault path is left out, as at the open.
+    #[must_use]
+    pub fn plan_refresh(
+        &self,
+        listed: Vec<Listed>,
+        known: &BTreeMap<String, Known>,
+    ) -> RefreshPlan {
+        let mut seen: std::collections::BTreeSet<&VaultPath> = std::collections::BTreeSet::new();
+        let mut read = Vec::new();
+        for file in listed {
+            let path = match known.get(&file.path) {
+                // Exact: both are whole numbers the storage gives (bytes, milliseconds).
+                Some(k) if (k.size, k.modified) == (file.size, file.modified) => {
+                    seen.insert(&k.path);
+                    continue;
+                }
+                Some(k) => {
+                    seen.insert(&k.path);
+                    k.path.clone()
+                }
+                None => match VaultPath::new(&file.path) {
+                    Ok(p) => p,
+                    Err(_) => continue,
+                },
+            };
+            read.push((file, path));
+        }
+        let new: std::collections::BTreeSet<&VaultPath> = read.iter().map(|(_, p)| p).collect();
+        let gone = self
+            .stored_paths()
+            .into_iter()
+            .filter(|p| !seen.contains(p) && !new.contains(p))
+            .collect();
+        RefreshPlan { read, gone }
     }
 
     /// Every path the mirror has seen holding a file in the browser storage, in path order.

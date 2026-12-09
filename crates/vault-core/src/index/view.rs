@@ -3,7 +3,7 @@
 //! the built-in lists (agenda, inbox, projects, views).
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Index;
 use super::blockers::Blocker;
-use super::derived::{Doc, fold, words};
+use super::derived::{fold, words};
 use super::links::LinkTarget;
 use super::order::{self, CompletedAt, GroupOrder, OrderKeys};
 use super::record::{FileEntry, TaskRecord};
@@ -1075,28 +1075,19 @@ impl Index {
     /// in path and line order (R-3.2.24).
     #[must_use]
     pub fn search_headings(&self, text: &str) -> Vec<HeadingHit> {
-        let wanted = words(text);
-        if wanted.is_empty() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        for e in self.files.values() {
-            for (line, heading) in &e.headings {
-                let have = words(heading);
-                if wanted
-                    .iter()
-                    .all(|w| have.iter().any(|h| h.starts_with(w.as_str())))
-                {
-                    out.push(HeadingHit {
-                        path: e.path.clone(),
-                        note_title: e.title.clone(),
-                        line: *line,
-                        text: heading.clone(),
-                    });
-                }
-            }
-        }
-        out
+        prefix_matches(&self.derived.heading_terms, text)
+            .into_iter()
+            .filter_map(|(path, i)| {
+                let e = self.files.get(path)?;
+                let (line, heading) = e.headings.get(*i)?;
+                Some(HeadingHit {
+                    path: e.path.clone(),
+                    note_title: e.title.clone(),
+                    line: *line,
+                    text: heading.clone(),
+                })
+            })
+            .collect()
     }
 
     /// Every note carrying `tag` or a tag nested under it, case-insensitively, in path order.
@@ -1118,25 +1109,7 @@ impl Index {
     /// Results are in path order, each note before its tasks.
     #[must_use]
     pub fn search(&self, text: &str, kind: SearchKind) -> Vec<SearchHit> {
-        let mut result: Option<BTreeSet<&Doc>> = None;
-        for word in words(text) {
-            let docs: BTreeSet<&Doc> = self
-                .derived
-                .terms
-                .range::<str, _>((
-                    std::ops::Bound::Included(word.as_str()),
-                    std::ops::Bound::Unbounded,
-                ))
-                .take_while(|(term, _)| term.starts_with(&word))
-                .flat_map(|(_, docs)| docs.iter())
-                .collect();
-            result = Some(match result {
-                None => docs,
-                Some(prev) => prev.intersection(&docs).copied().collect(),
-            });
-        }
-        result
-            .unwrap_or_default()
+        prefix_matches(&self.derived.terms, text)
             .into_iter()
             .filter(|(_, task)| match kind {
                 SearchKind::Notes => task.is_none(),
@@ -1157,6 +1130,30 @@ impl Index {
             })
             .collect()
     }
+}
+
+/// The values of `terms` (folded word to the documents holding it) whose documents hold, for
+/// every word of `text`, a word it starts (R-3.2.24), in their order; none for a text of no words.
+fn prefix_matches<'a, V: Ord>(
+    terms: &'a BTreeMap<String, BTreeSet<V>>,
+    text: &str,
+) -> BTreeSet<&'a V> {
+    let mut result: Option<BTreeSet<&V>> = None;
+    for word in words(text) {
+        let docs: BTreeSet<&V> = terms
+            .range::<str, _>((
+                std::ops::Bound::Included(word.as_str()),
+                std::ops::Bound::Unbounded,
+            ))
+            .take_while(|(term, _)| term.starts_with(&word))
+            .flat_map(|(_, docs)| docs.iter())
+            .collect();
+        result = Some(match result {
+            None => docs,
+            Some(prev) => prev.intersection(&docs).copied().collect(),
+        });
+    }
+    result.unwrap_or_default()
 }
 
 /// The names the links of a note's task (`Some(position)`), or of the whole note (`None`),

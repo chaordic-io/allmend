@@ -8,7 +8,13 @@
 // 2,000-line notes (headings, paragraphs, tables, task lines, links), [[links]] between notes,
 // members, and saved views.
 //
+// Several large vaults at once (the owner, 2026-12-09: lag with several large vaults open):
+// `generateMultiVault` / `--vaults N` writes N vaults side by side, each from its own seed, with
+// task ids distinct across all of them, and a few text PDFs each (the PDF scanner's work).
+//
 // Run (from app/): node scripts/perfVault.ts <folder> [--notes 2000] [--tasks 5000] [--long 3] [--seed 1] [--today YYYY-MM-DD]
+//   Several: node scripts/perfVault.ts <folder> --vaults 5 [--notes 1500] [--tasks 3000] [--pdfs 8] …
+//   (each vault in <folder>/<name>, MULTI_VAULT_NAMES).
 // The folder must not exist or be empty.
 
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
@@ -22,6 +28,11 @@ export interface PerfVaultOptions {
   readonly seed: number;
   /** The day dates are spread around (YYYY-MM-DD). */
   readonly today: string;
+  /**
+   * Where this vault's task ids start counting (default 0): vaults opened together get distinct
+   * ranges, so no `@id` is in two of them.
+   */
+  readonly idBase?: number;
 }
 
 export const DEFAULT_OPTIONS: PerfVaultOptions = { notes: 2000, tasks: 5000, longNotes: 3, seed: 1, today: "2026-12-04" };
@@ -73,7 +84,7 @@ export function generatePerfVault(options: PerfVaultOptions = DEFAULT_OPTIONS): 
   const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const base = Date.parse(`${options.today}T00:00:00Z`);
   const day = (offset: number) => new Date(base + offset * 86_400_000).toISOString().slice(0, 10);
-  let idCounter = 0;
+  let idCounter = options.idBase ?? 0;
   const ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
   const taskId = () => {
     let n = idCounter++;
@@ -246,38 +257,132 @@ export function generatePerfVault(options: PerfVaultOptions = DEFAULT_OPTIONS): 
   return files;
 }
 
-/** Writes the vault into `folder` (created; must be empty). */
-export function writePerfVault(folder: string, options: PerfVaultOptions = DEFAULT_OPTIONS): number {
-  if (existsSync(folder) && readdirSync(folder).length > 0) throw new Error(`${folder} is not empty`);
-  const files = generatePerfVault(options);
-  for (const [path, text] of files) {
+function writeFiles(folder: string, files: ReadonlyMap<string, string | Uint8Array>): void {
+  for (const [path, content] of files) {
     const full = join(folder, ...path.split("/"));
     mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, text);
+    writeFileSync(full, content);
   }
+}
+
+function ensureEmpty(folder: string): void {
+  if (existsSync(folder) && readdirSync(folder).length > 0) throw new Error(`${folder} is not empty`);
+}
+
+/** Writes the vault into `folder` (created; must be empty). */
+export function writePerfVault(folder: string, options: PerfVaultOptions = DEFAULT_OPTIONS): number {
+  ensureEmpty(folder);
+  const files = generatePerfVault(options);
+  writeFiles(folder, files);
   return files.size;
 }
 
-function parseArgs(argv: readonly string[]): { folder: string; options: PerfVaultOptions } {
-  const [folder, ...rest] = argv;
-  if (folder === undefined) throw new Error("usage: node scripts/perfVault.ts <folder> [--notes N] [--tasks N] [--long N] [--seed N] [--today YYYY-MM-DD]");
-  const options: { -readonly [K in keyof PerfVaultOptions]: PerfVaultOptions[K] } = { ...DEFAULT_OPTIONS };
-  for (let i = 0; i < rest.length; i += 2) {
-    const value = rest[i + 1] ?? "";
-    switch (rest[i] ?? "") {
-      case "--notes": options.notes = Number(value); break;
-      case "--tasks": options.tasks = Number(value); break;
-      case "--long": options.longNotes = Number(value); break;
-      case "--seed": options.seed = Number(value); break;
-      case "--today": options.today = value; break;
-      default: throw new Error(`unknown option ${String(rest[i])}`);
+export interface MultiVaultOptions {
+  readonly vaults: number;
+  /** Each vault's notes, tasks and long notes. */
+  readonly notes: number;
+  readonly tasks: number;
+  readonly longNotes: number;
+  /** Text PDFs per vault (a few pages each), in `Documents/`. */
+  readonly pdfs: number;
+  /** The first vault's seed; vault i takes `seed + i`. */
+  readonly seed: number;
+  readonly today: string;
+}
+
+export const DEFAULT_MULTI_OPTIONS: MultiVaultOptions = { vaults: 5, notes: 1500, tasks: 3000, longNotes: 1, pdfs: 8, seed: 11, today: DEFAULT_OPTIONS.today };
+
+/** The vaults' folder names, in order (more than these: `Vault 6`, `Vault 7`, …). */
+export const MULTI_VAULT_NAMES = ["Work", "Personal", "Clients", "Research", "Team wiki"];
+
+/** How far apart the vaults' task-id ranges start: more ids than any one vault uses. */
+const ID_STRIDE = 1 << 20;
+
+export interface GeneratedVault {
+  /** The vault's folder name. */
+  readonly name: string;
+  /** Path (with `/`) to text or, for a PDF, bytes. */
+  readonly files: ReadonlyMap<string, string | Uint8Array>;
+}
+
+/** Makes a PDF with one page per line of text (app/src/test/fixtures/pdfs.ts `textPdf`). */
+export type TextPdf = (lines: readonly string[]) => Uint8Array;
+
+/**
+ * N large vaults opened together: each its own seed, task ids distinct across all, and
+ * `options.pdfs` PDFs each when given `pdf` to make them (without it, none: this file is also
+ * compiled with the app's tests, which can't import a script's `.ts` module by name).
+ */
+export function generateMultiVault(options: MultiVaultOptions = DEFAULT_MULTI_OPTIONS, pdf?: TextPdf): GeneratedVault[] {
+  return Array.from({ length: options.vaults }, (_, i) => {
+    const name = MULTI_VAULT_NAMES[i] ?? `Vault ${String(i + 1)}`;
+    const files = new Map<string, string | Uint8Array>(
+      generatePerfVault({ notes: options.notes, tasks: options.tasks, longNotes: options.longNotes, seed: options.seed + i, today: options.today, idBase: i * ID_STRIDE }),
+    );
+    for (let p = 0; pdf !== undefined && p < options.pdfs; p++) {
+      const lines = Array.from({ length: 3 + (p % 4) }, (_, page) => `${name} document ${String(p + 1)}, page ${String(page + 1)}: quarterly supplier contract terms and the renewal schedule`);
+      files.set(`Documents/${name} document ${String(p + 1)}.pdf`, pdf(lines));
     }
+    return { name, files };
+  });
+}
+
+/** Writes the vaults into `folder` (created; must be empty), each in `folder/<name>`; returns their folders. */
+export function writeMultiVault(folder: string, options: MultiVaultOptions = DEFAULT_MULTI_OPTIONS, pdf?: TextPdf): string[] {
+  ensureEmpty(folder);
+  return generateMultiVault(options, pdf).map(({ name, files }) => {
+    const root = join(folder, name);
+    writeFiles(root, files);
+    return root;
+  });
+}
+
+/** The command line's folder and options: one vault, or with `--vaults N` several. */
+export function parseArgs(argv: readonly string[]): { folder: string; options: PerfVaultOptions } | { folder: string; multi: MultiVaultOptions } {
+  const [folder, ...rest] = argv;
+  if (folder === undefined)
+    throw new Error("usage: node scripts/perfVault.ts <folder> [--vaults N] [--notes N] [--tasks N] [--long N] [--pdfs N] [--seed N] [--today YYYY-MM-DD]");
+  const given = new Map<string, string>();
+  for (let i = 0; i < rest.length; i += 2) {
+    const flag = rest[i] ?? "";
+    if (!["--vaults", "--notes", "--tasks", "--long", "--pdfs", "--seed", "--today"].includes(flag)) throw new Error(`unknown option ${flag}`);
+    given.set(flag, rest[i + 1] ?? "");
   }
-  return { folder, options };
+  const number = (flag: string, fallback: number) => (given.has(flag) ? Number(given.get(flag)) : fallback);
+  if (given.has("--vaults")) {
+    const d = DEFAULT_MULTI_OPTIONS;
+    return {
+      folder,
+      multi: {
+        vaults: number("--vaults", d.vaults),
+        notes: number("--notes", d.notes),
+        tasks: number("--tasks", d.tasks),
+        longNotes: number("--long", d.longNotes),
+        pdfs: number("--pdfs", d.pdfs),
+        seed: number("--seed", d.seed),
+        today: given.get("--today") ?? d.today,
+      },
+    };
+  }
+  if (given.has("--pdfs")) throw new Error("--pdfs is for several vaults (--vaults N)");
+  const d = DEFAULT_OPTIONS;
+  return {
+    folder,
+    options: { notes: number("--notes", d.notes), tasks: number("--tasks", d.tasks), longNotes: number("--long", d.longNotes), seed: number("--seed", d.seed), today: given.get("--today") ?? d.today },
+  };
 }
 
 if (import.meta.url === `file://${process.argv[1] ?? ""}`) {
-  const { folder, options } = parseArgs(process.argv.slice(2));
-  const count = writePerfVault(folder, options);
-  process.stdout.write(`wrote ${String(count)} files to ${folder}\n`);
+  const parsed = parseArgs(process.argv.slice(2));
+  if ("multi" in parsed) {
+    // By a name held in a variable: Node needs the module's own file name, the app's tests'
+    // compiler refuses one written out.
+    const fixtures = "../src/test/fixtures/pdfs.ts";
+    const { textPdf } = (await import(fixtures)) as { textPdf: TextPdf };
+    const roots = writeMultiVault(parsed.folder, parsed.multi, textPdf);
+    process.stdout.write(`wrote ${String(roots.length)} vaults to ${parsed.folder}\n`);
+  } else {
+    const count = writePerfVault(parsed.folder, parsed.options);
+    process.stdout.write(`wrote ${String(count)} files to ${parsed.folder}\n`);
+  }
 }

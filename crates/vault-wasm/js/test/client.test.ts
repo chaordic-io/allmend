@@ -2,6 +2,7 @@
 // R-3.12.4: the client runs one call at a time and flushes after every write.
 // R-3.12.6: it stores the write-ahead copy before flushing and replays it after a reopen.
 import { describe, expect, it } from "vitest";
+import type { Listing } from "../../pkg/vault_wasm";
 import { VaultClient, conflictsOf, type WebVaultLike } from "../src/client";
 import { MemoryWal } from "../src/wal";
 
@@ -29,7 +30,15 @@ class Fake implements WebVaultLike {
     this.pending = false;
     return { written: 1, conflicts: this.conflicts };
   }
-  async refresh() {
+  /** Resolves the walk `listFolder` started; until then it is still walking. */
+  walked: () => void = () => undefined;
+  holdWalk = false;
+  async listFolder() {
+    this.log.push("list");
+    if (this.holdWalk) await new Promise<void>((resolve) => (this.walked = resolve));
+    return {} as Listing;
+  }
+  async refreshFrom(_listing: Listing) {
     this.log.push("refresh");
     return { changed: ["a.md"], folders_changed: true };
   }
@@ -78,10 +87,29 @@ describe("VaultClient (R-3.12.4)", () => {
         throw new Error("x");
       })
       .catch(() => order.push("b failed"));
-    const r = c.refresh().then(() => order.push("refresh"));
+    // No refresh here: by decision 2026-12-09-a-web-refresh-walks-the-folder-beside-reads a
+    // refresh walks the folder before it enters the queue, so it is no longer ordered with calls
+    // asked at the same time (the test below covers where it runs).
     const f = c.flush().then(() => order.push("flush"));
-    await Promise.all([a, b, r, f]);
-    expect(order).toEqual(["a", "b failed", "refresh", "flush"]);
+    await Promise.all([a, b, f]);
+    expect(order).toEqual(["a", "b failed", "flush"]);
+  });
+
+  it("walks the folder for a refresh beside the queue, then takes the walk in its turn (R-3.6.154)", async () => {
+    // Decision 2026-12-09-a-web-refresh-walks-the-folder-beside-reads: a read asked while the
+    // walk of a large vault runs is answered at once, not after the walk.
+    const v = new Fake();
+    v.holdWalk = true;
+    const c = new VaultClient(v);
+    const order: string[] = [];
+    const r = c.refresh().then(() => order.push("refresh"));
+    await Promise.resolve();
+    await c.read(() => order.push("read"));
+    expect(order).toEqual(["read"]);
+    v.walked();
+    await r;
+    expect(order).toEqual(["read", "refresh"]);
+    expect(v.log).toEqual(["list", "refresh"]);
   });
 });
 
@@ -154,6 +182,8 @@ describe("write-ahead copy (R-3.12.6)", () => {
     const v = new Fake();
     v.pending = true;
     await new VaultClient(v).refresh();
-    expect(v.log).toEqual(["flush", "refresh"]);
+    // "list" first: decision 2026-12-09-a-web-refresh-walks-the-folder-beside-reads walks the
+    // folder before the refresh enters the queue; the flush still runs before the walk is applied.
+    expect(v.log).toEqual(["list", "flush", "refresh"]);
   });
 });

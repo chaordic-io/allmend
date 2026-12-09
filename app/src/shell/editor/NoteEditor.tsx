@@ -25,7 +25,7 @@ import { usePressOutside } from "../usePressOutside";
 import { formatSize, isFileTarget, kindOf, MAX_ATTACHMENT_BYTES, namesOnlyText, pastedStamp } from "../attachments/files";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
-import { AppStateProvider, useAppState, useInVault, type AppState, useRevision } from "../AppState";
+import { AppStateProvider, useAppState, useInVault, type AppState, useScopedRevision } from "../AppState";
 import { ConflictCard } from "../ConflictCard";
 import { useConflicts } from "../SharedConflicts";
 import { SyncConflictCard, syncConflictKey } from "../SyncConflictCard";
@@ -263,6 +263,9 @@ function renderQueryWidget(widget: QueryWidgetRoot, context: WidgetContext, labe
 interface Tracked {
   pos: number;
 }
+
+/** How many `[[` suggestions the menu offers at most (R-3.6.21): the best ranked. */
+export const LINK_SUGGESTIONS = 50;
 
 export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary; readonly path: NotePath; readonly line?: number }) {
   const t = useT();
@@ -666,7 +669,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           return;
         }
         const result = await core.applyOps(vault.id, [made.op]);
-        bump(changeOf([made.op], result));
+        bump(changeOf([made.op], result, vault.id));
         made.after?.(result);
         // Typed on while the change ran: the editor keeps those keystrokes (E13).
         note.applyIfUntouched(await core.readNote(vault.id, path), editsBefore);
@@ -1002,6 +1005,12 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 open: openInEditor,
               }),
               autocompletion({
+                // A short pause after the typing (R-3.6.21, R-3.6.154): the `[[` suggestions are
+                // asked for 20 ms after a key; while an answer is coming the next waits for it and
+                // then asks for the text as it is then. CodeMirror's default waited 100 ms after each
+                // key. Not 0: on the desktop (WebKitGTK) no pause at all left the "/" menu (R-3.6.99)
+                // closed every time, its source asked before the "/" was in (linking.e2e.ts, 8 of 8).
+                activateOnTypingDelay: 20,
                 override: [
                   // The "/" menu (R-3.6.99): offered where a "/" starts something, never in code,
                   // frontmatter, a link, an address or mid-word; anything else types as before.
@@ -1052,7 +1061,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     if (found === null) return null;
                     // Links resolve in this note's vault only (R-3.2.22), so only its notes are offered;
                     // the core leaves this note out of them, not its headings or tasks (R-3.2.24).
-                    const hits = await core.suggest({ kind: "vault", vault: vault.id }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"], path);
+                    // The first 50 (LINK_SUGGESTIONS): the core ranks them, and sends no more over.
+                    const hits = await core.suggest({ kind: "vault", vault: vault.id }, found.query, found.tasks ? ["tasks"] : ["notes", "headings"], path, LINK_SUGGESTIONS);
                     return {
                       from: lineStart + found.offset,
                       filter: false,
@@ -1316,7 +1326,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
 
   // A new revision of the vault may change what the chips' links point at (a task completed
   // elsewhere): ask for their states again (R-3.6.96).
-  const linksRev = useRevision("notes", "files");
+  // Links resolve in the note's own vault (R-3.2.22): another vault's change asks nothing.
+  const linksRev = useScopedRevision({ kind: "vault", vault: vault.id }, "notes", "files");
   useEffect(() => {
     view.current?.dispatch({ effects: refreshLinkStates.of(null) });
   }, [linksRev]);

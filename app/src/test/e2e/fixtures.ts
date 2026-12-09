@@ -11,7 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 import { resolveLocale } from "../../i18n/locales";
 import type { AppDriver } from "./app";
@@ -43,6 +43,10 @@ export interface Launched {
   readonly consoleErrors: readonly string[];
   /** Web only: the browser page, for what only a browser can do (perf.e2e.ts profiles the CPU through it). */
   readonly page?: Page;
+  /** The vaults of `extraVaults`, in their order. */
+  readonly extraVaults: readonly VaultFiles[];
+  /** Web: how long each of `extraVaults` took to open through the vault menu (ms). */
+  readonly vaultOpenMs?: readonly number[];
 }
 
 export interface LaunchOptions {
@@ -81,6 +85,13 @@ export interface LaunchOptions {
    * probe that must be there before React loads (perf.e2e.ts counts React's commits through it).
    */
   readonly initScript?: string;
+  /**
+   * More vaults mounted beside the first (the folders whose files they are): several large vaults
+   * open at once (perf.e2e.ts). Desktop: remembered in the app's `mounts.json` (R-3.6.33), so
+   * the app opens them at start as it does a person's; web: each in a folder of the browser's
+   * storage, opened through the vault menu's "Open folder…" (the folder picker answered with it).
+   */
+  readonly extraVaults?: readonly string[];
 }
 
 /** Writes `files` into the vault through `vault`. */
@@ -136,9 +147,9 @@ const OPFS_DIR = "vault-browser";
  * remembered so the app opens it (`app/src/core/webStorage.ts`). Reads and writes go through the
  * page, like another tab or program changing the files.
  */
-async function browserVault(page: Page, source = fixtureDir): Promise<VaultFiles> {
+async function browserVault(page: Page, source = fixtureDir, dir = OPFS_DIR): Promise<VaultFiles> {
   await page.evaluate(
-    async ({ dir, files }) => {
+    async ({ dir, files, remember }) => {
       const root = await navigator.storage.getDirectory();
       await root.removeEntry(dir, { recursive: true }).catch(() => undefined);
       const vault = await root.getDirectoryHandle(dir, { create: true });
@@ -151,13 +162,13 @@ async function browserVault(page: Page, source = fixtureDir): Promise<VaultFiles
         await writable.write(file.text);
         await writable.close();
       }
-      localStorage.setItem("web-vault", "browser");
+      if (remember) localStorage.setItem("web-vault", "browser");
     },
-    { dir: OPFS_DIR, files: fixtureFiles(source) },
+    { dir, files: fixtureFiles(source), remember: dir === OPFS_DIR },
   );
   /** Finds the folder of `path`; `create` makes the missing ones (a write), else they are NotFound. */
   const handle = (path: string, create = false) =>
-    `const root = await navigator.storage.getDirectory(); let folder = await root.getDirectoryHandle(${JSON.stringify(OPFS_DIR)});` +
+    `const root = await navigator.storage.getDirectory(); let folder = await root.getDirectoryHandle(${JSON.stringify(dir)});` +
     `const parts = ${JSON.stringify(path)}.split("/"); const name = parts.pop(); for (const p of parts) folder = await folder.getDirectoryHandle(p, { create: ${String(create)} });`;
   /**
    * Reads the file's text. A `File` from `getFile()` is a snapshot: when the app replaces the file
@@ -178,12 +189,49 @@ async function browserVault(page: Page, source = fixtureDir): Promise<VaultFiles
       ),
     writeBytes: (path, base64) =>
       page.evaluate(
-        `(async () => { const root = await navigator.storage.getDirectory(); let folder = await root.getDirectoryHandle(${JSON.stringify(OPFS_DIR)});` +
+        `(async () => { const root = await navigator.storage.getDirectory(); let folder = await root.getDirectoryHandle(${JSON.stringify(dir)});` +
           `const parts = ${JSON.stringify(path)}.split("/"); const name = parts.pop(); for (const p of parts) folder = await folder.getDirectoryHandle(p, { create: true });` +
           `const bytes = Uint8Array.from(atob(${JSON.stringify(base64)}), (c) => c.charCodeAt(0));` +
           `const w = await (await folder.getFileHandle(name, { create: true })).createWritable(); await w.write(bytes); await w.close(); })()`,
       ),
   };
+}
+
+/** The app's identifier (tauri.conf.json): its config folder's name. */
+const APP_IDENTIFIER = "app.allmend";
+
+/** An extra vault's folder in the browser's storage: named as its source folder, so the vault is. */
+const extraDir = (source: string, i: number) => basename(source) || `vault-${String(i + 2)}`;
+
+/** Init script (web): the folder picker answers with the browser-storage folder `window.__e2ePick` names. */
+const PICK_FROM_STORAGE = `window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle(window.__e2ePick, { create: true });`;
+
+/**
+ * Opens the browser-storage folder `dir` through the vault menu's "Open folder…", and waits until
+ * `count` vaults are open (web): the menu then lists them and "All vaults".
+ */
+async function openPicked(app: AppDriver, dir: string, count: number): Promise<void> {
+  await app.evaluate(`window.__e2ePick = ${JSON.stringify(dir)}; return true;`);
+  await app.click({ role: "button", name: /^(Vault: .*|Open a vault)$/ });
+  await app.waitFor({ role: "menu", name: "Vaults" });
+  await app.click({ role: "menuitem", name: "Open folder…" });
+  // A folder without `.allmend/config.toml` is asked about first (R-3.6.149), as for a person.
+  const make = { role: "button", name: "Make it a vault" } as const;
+  await app.waitFor(make, 5_000).then(
+    () => app.click(make),
+    () => undefined,
+  );
+  await expect
+    .poll(
+      async () => {
+        await app.click({ role: "button", name: /^Vault: / });
+        const n = await app.evaluate<number>("return document.querySelectorAll('[role=menu] [role=menuitemradio]').length;");
+        await app.press("Escape");
+        return n;
+      },
+      { message: `vault ${dir} did not open`, timeout: 120_000, intervals: [1000] },
+    )
+    .toBeGreaterThanOrEqual(count + 1);
 }
 
 /** A private window keeps no vault files to read or write. */
@@ -265,6 +313,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
       let app: AppDriver;
       let webPage: Page | undefined;
       let vault: VaultFiles;
+      let extraVaults: VaultFiles[] = [];
       const consoleErrors: string[] = [];
       if (testInfo.project.name === "desktop") {
         const folder = folderVault(options.vaultDir);
@@ -274,6 +323,21 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           rmSync(folder.root, { recursive: true, force: true });
           return Promise.resolve();
         });
+        // More vaults: copied, and remembered in a config folder of the journey's own, as the
+        // app remembers what a person had open (R-3.6.33).
+        let mounts: NodeJS.ProcessEnv = {};
+        if (options.extraVaults !== undefined && options.extraVaults.length > 0) {
+          const extras = options.extraVaults.map((source) => folderVault(source));
+          extraVaults = extras;
+          const config = mkdtempSync(join(tmpdir(), "vault-e2e-config-"));
+          mkdirSync(join(config, APP_IDENTIFIER), { recursive: true });
+          writeFileSync(join(config, APP_IDENTIFIER, "mounts.json"), JSON.stringify({ folders: [folder.root, ...extras.map((e) => e.root)] }));
+          mounts = { XDG_CONFIG_HOME: config };
+          cleanups.push(() => {
+            for (const extra of [...extras.map((e) => e.root), config]) rmSync(extra, { recursive: true, force: true });
+            return Promise.resolve();
+          });
+        }
         // A driver per journey: its fresh profile is what a fresh browser profile is on the web,
         // so nothing the app keeps on the device carries over from another journey. The app takes
         // its language from the environment, which the driver passes on.
@@ -283,6 +347,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           // variable does (the profile's known folder ignores HOME).
           ...(options.home === undefined ? {} : { HOME: options.home, ALLMEND_TEST_HOME: options.home }),
           ...(options.pickedFolder === undefined ? {} : { ALLMEND_TEST_PICKED_FOLDER: options.pickedFolder }),
+          ...mounts,
         });
         cleanups.push(() => driver.stop());
         app = await desktopApp(driver, appBinary, [folder.root]);
@@ -309,6 +374,9 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           context = persistent;
         }
         if (options.initScript !== undefined) await context.addInitScript(options.initScript);
+        // More vaults: the folder picker answers with the folder of the browser's storage that
+        // `window.__e2ePick` names (each extra vault's), as a person picks one (R-3.12.6).
+        if (options.extraVaults !== undefined && options.extraVaults.length > 0) await context.addInitScript(PICK_FROM_STORAGE);
         const page = await context.newPage();
         page.on("pageerror", (error) => {
           throw error;
@@ -322,6 +390,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         } else {
           vault = await browserVault(page, options.vaultDir);
           await putFiles(vault, options.files);
+          for (const [i, source] of (options.extraVaults ?? []).entries()) extraVaults.push(await browserVault(page, source, extraDir(source, i)));
           await page.reload();
         }
         app = webApp(page);
@@ -330,7 +399,14 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
       cleanups.push(() => app.close().catch(() => undefined));
       const narrow = options.viewport !== undefined && options.viewport.width < DRAWER_BELOW;
       await ready(app, options.privateWindow === true, narrow ? openMenuName(options.locale ?? "en-US") : null);
-      return { app, vault, consoleErrors, ...(webPage === undefined ? {} : { page: webPage }) };
+      const vaultOpenMs: number[] = [];
+      if (app.kind === "web")
+        for (const [i, source] of (options.extraVaults ?? []).entries()) {
+          const started = Date.now();
+          await openPicked(app, extraDir(source, i), i + 2);
+          vaultOpenMs.push(Date.now() - started);
+        }
+      return { app, vault, consoleErrors, extraVaults, ...(vaultOpenMs.length === 0 ? {} : { vaultOpenMs }), ...(webPage === undefined ? {} : { page: webPage }) };
     });
     for (const cleanup of cleanups.reverse()) await cleanup();
   },
