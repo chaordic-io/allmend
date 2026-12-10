@@ -34,9 +34,9 @@ COVERAGE_SHELL_MIN := 65
 
 PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
 
-.PHONY: setup setup-test tools case-check name-check licence-check notices-check image smoke bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
+.PHONY: setup setup-test tools case-check name-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 
-check: setup-test bundle-smoke-test case-check name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
+check: setup-test bundle-smoke-test smoke-test case-check name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
 
 # Everything building and testing needs, in one command: the pinned tools (mise), the Rust
 # components and targets, the system libraries (sudo), npm packages, Playwright browsers and
@@ -256,6 +256,10 @@ ALLMEND_SERVER_IMAGE ?= allmend-server:local
 image:
 	git ls-files -z -co --exclude-standard | tar --null -T - --ignore-failed-read -cf - 2>/dev/null \
 	  | docker build -f deploy/allmend-server/Dockerfile -t $(ALLMEND_SERVER_IMAGE) -
+
+# The self-hosting smoke's own test (fake docker; part of `make check`).
+smoke-test:
+	bash deploy/smoke.test.sh
 
 # The self-hosting smoke test: the image, deploy/compose.yml, and the critical path through the
 # HTTP API (deploy/smoke.sh). Leaves nothing running.

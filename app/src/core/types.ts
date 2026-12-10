@@ -909,6 +909,33 @@ export interface ProcedureSummary {
   readonly inputs: readonly string[];
 }
 
+/** The per-note procedure problems lint reports (R-3.1.80), each named by its stable code. */
+export type ProcedureProblemCode = "procedure-missing-section" | "procedure-unknown-input" | "procedure-invalid-inputs";
+
+/** session::api `ProcedureProblem` (R-3.10.52): one per-note problem of a procedure being written. */
+export interface ProcedureProblem {
+  readonly code: ProcedureProblemCode;
+  readonly severity: "error" | "warning";
+  /** The 1-based line it is on. */
+  readonly line: number;
+  /** The section an option names, or the input a `{{…}}` names; null for `inputs:`. */
+  readonly name: string | null;
+}
+
+/** session::api `ProcedureCheck` (R-3.10.52): a procedure being written, as the core reads its text. */
+export interface ProcedureCheck {
+  /** The inputs `inputs:` lists, in order. */
+  readonly inputs: readonly string[];
+  /** How many steps: the top-level tasks of the main path and of every section. */
+  readonly steps: number;
+  /** Its `##` sections' names, in order. */
+  readonly sections: readonly string[];
+  /** How many decision points it has (R-3.1.77). */
+  readonly decisions: number;
+  /** Its per-note problems, in the order of their lines. */
+  readonly problems: readonly ProcedureProblem[];
+}
+
 /** session::api `Bookmark`: one bookmark, a list item of the bookmarks note and its first link (R-3.3.99). */
 export interface Bookmark {
   /** Its line in the bookmarks note, 1-based: what `unbookmark` and `move_bookmark` take. */

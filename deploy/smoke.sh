@@ -64,10 +64,14 @@ step "check deploy/allmend-server.toml parses"
 cid=$(docker create --entrypoint /usr/local/bin/allmend-server "$IMAGE" --config /tmp/example.toml migrate)
 docker cp "$HERE/allmend-server.toml" "$cid:/tmp/example.toml" >/dev/null
 # `migrate` loads the config first (exit 2 on a config error), then migrates a fresh SQLite file.
-rc=0
-docker start -a "$cid" >"$TMP/example.log" 2>&1 || rc=$?
+# Not `docker start -a`: behind the Docker API, Podman 5.7 can leave the attach open after the
+# container has exited, and the smoke then hangs for ever (seen 2026-12-09). `docker wait` returns
+# the exit code once the container stops, and is bounded in case it never does.
+docker start "$cid" >/dev/null
+rc=$(timeout "${SMOKE_WAIT_SECONDS:-300}" docker wait "$cid") || rc="no exit within ${SMOKE_WAIT_SECONDS:-300}s"
+docker logs "$cid" >"$TMP/example.log" 2>&1 || true
 docker rm -f "$cid" >/dev/null
-[ "$rc" -eq 0 ] || fail "deploy/allmend-server.toml: allmend-server migrate exited $rc: $(cat "$TMP/example.log")"
+[ "$rc" = 0 ] || fail "deploy/allmend-server.toml: allmend-server migrate exited $rc: $(cat "$TMP/example.log")"
 
 # --- start ------------------------------------------------------------------------------------
 # Rootless Podman can race when publishing host ports; try a few random ones.

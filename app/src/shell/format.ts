@@ -3,7 +3,7 @@ import type { IntlShape } from "react-intl";
 import { formatNumericDate, formatNumericParts, type DateFormat } from "../i18n/dateFormat";
 
 /** Typographic glyphs used between or beside words; not text in any language. */
-export const GLYPHS = { separator: " · ", repeat: "↻", remove: "×", add: "+", more: "…", menu: "▾" } as const;
+export const GLYPHS = { separator: " · ", repeat: "↻", remove: "×", add: "+", more: "…", menu: "▾", help: "?" } as const;
 
 /**
  * The year option for a floating date (R-3.6.13, R-3.6.30): the year is shown only when the date

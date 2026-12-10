@@ -990,6 +990,42 @@ fn capture_ops_history_and_undo_write_the_files_as_the_app() -> TestResult {
 }
 
 #[test]
+fn r_3_10_52_a_procedure_being_written_is_checked_without_a_vault() -> TestResult {
+    // R-3.10.52: the check of unsaved text, as JSON: null for no procedure, else its parts and
+    // its problems, each with its code, severity, line and name; a path that is none refused.
+    let f = Fixture::new()?;
+    assert_eq!(
+        f.invoke(
+            "core_procedure_check",
+            json!({ "path": "a.md", "text": "# A\n- [ ] B → [[#Gone]]\n" })
+        )?,
+        json!(null)
+    );
+    let text = "---\ntype: procedure\ninputs: [client]\n---\n# P\n- [ ] Ask {{client}}\n- [ ] Pick\n  - [ ] Yes → [[#Contract]]\n";
+    assert_eq!(
+        f.invoke(
+            "core_procedure_check",
+            json!({ "path": "procedures/P.md", "text": text })
+        )?,
+        json!({
+            "inputs": ["client"],
+            "steps": 2,
+            "sections": [],
+            "decisions": 1,
+            "problems": [{ "code": "procedure-missing-section", "severity": "error", "line": 8, "name": "Contract" }],
+        })
+    );
+    assert_eq!(
+        f.error_code(
+            "core_procedure_check",
+            json!({ "path": "../x.md", "text": text })
+        ),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
+
+#[test]
 fn r_3_6_85_a_note_for_the_agent_is_checked_without_a_vault() -> TestResult {
     // R-3.6.85 (review question app-ui#2): the core's verdict on a text, as JSON.
     let f = Fixture::new()?;

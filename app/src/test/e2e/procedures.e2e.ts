@@ -3,10 +3,11 @@
 // procedure from its "…" (R-3.6.117), started with an input (R-3.6.118), its decision completed
 // with an option in the decision dialog, and the chosen branch's steps in the file, the other
 // branch's not, the option not chosen cancelled (R-3.6.121, R-3.1.79); on desktop a run started by an agent through the real CLI
-// shows in the app with its progress (R-3.3.102, R-3.6.120). Each journey attaches screenshots
-// for the visual check.
+// shows in the app with its progress (R-3.3.102, R-3.6.120); a procedure note's side panel explains
+// its parts and lists its problems (R-3.6.165). Each journey attaches screenshots for the visual
+// check.
 import { execFileSync } from "node:child_process";
-import { keep, shot, showNotes, showTasks } from "./app";
+import { keep, openNote, shot, showNotes, showTasks } from "./app";
 import { cliBinary, expect, test } from "./fixtures";
 
 const PROCEDURE = `---
@@ -130,4 +131,50 @@ test("R-3.6.119, R-3.1.90: before there are any, a project's Procedures tab says
   await app.waitFor({ role: "textbox", name: "Text of Hand-over" }, 15_000);
   await app.waitForText("Draft the contract for {{client}}", 15_000);
   await keep(app, testInfo, "a new procedure with its example");
+});
+
+test("R-3.6.165: a procedure note's side panel explains its parts and shows a broken section link as a problem", async ({ launch }, testInfo) => {
+  // docs/proposals/procedure-guidance.md §3.3, step 4: "Writing a procedure" first in the side
+  // panel, the problems of the live text above it (the core's `procedureCheck`, R-3.10.52).
+  const { app, vault } = await launch();
+  await vault.write("Hand-over.md", `---
+type: procedure
+inputs: [client]
+---
+# Hand-over
+
+- [ ] Send {{client}} the welcome email @due(+1d)
+- [ ] Is a contract needed?
+  - [ ] Yes → [[#Contract]]
+  - [ ] No
+
+## Contract
+- [ ] Draft the contract for {{client}} @due(+3d)
+`);
+  await openNote(app, "Hand-over");
+  const sheet = { role: "region", name: "Writing a procedure" } as const;
+  await app.waitFor(sheet, 20_000);
+  await app.waitForText("Options under a step. The arrow names the section that follows.", 15_000);
+  await app.waitFor({ role: "button", name: "Start procedure…", within: sheet }, 15_000);
+  await keep(app, testInfo, "writing a procedure");
+
+  // Rename the section the option points at: the option's link breaks, and the problem shows.
+  await app.click({ role: "button", name: "Contract", within: { role: "navigation", name: "Outline" } });
+  await app.press("End");
+  await app.type({ role: "textbox", name: "Text of Hand-over" }, "s");
+  const problems = { role: "region", name: "Problems" } as const;
+  await app.waitFor(problems, 15_000);
+  await app.waitForText("No section “Contract” for this option to lead to.", 15_000);
+  await expect.poll(() => vault.read("Hand-over.md"), { timeout: 10_000 }).toContain("\n## Contracts\n");
+  await keep(app, testInfo, "a broken section link as a problem");
+
+  // Hide the sheet: "?" takes its place, the problem stays; "?" brings the sheet back.
+  await app.click({ role: "button", name: "Hide", within: sheet });
+  await app.waitFor({ role: "button", name: "Show procedure help" }, 15_000);
+  await app.waitFor(problems, 15_000);
+  expect(await app.exists(sheet)).toBe(false);
+  await keep(app, testInfo, "procedure help hidden");
+  await app.click({ role: "button", name: "Show procedure help" });
+  await app.waitFor(sheet, 15_000);
+  await keep(app, testInfo, "procedure help shown again");
 });

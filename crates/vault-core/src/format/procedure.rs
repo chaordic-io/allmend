@@ -42,6 +42,18 @@ pub fn is_procedure(note: &ParsedNote) -> bool {
     is_procedure_type(note.frontmatter.as_ref().and_then(|f| f.note_type()))
 }
 
+/// Whether `source`, a note's text, is a procedure, read from its frontmatter alone: the same
+/// answer as [`is_procedure`] of its parse (a property test pins it), without parsing the body.
+#[must_use]
+pub fn is_procedure_source(source: &str) -> bool {
+    let lines = super::lines::Lines::new(source);
+    is_procedure_type(
+        super::frontmatter::parse(source, &lines)
+            .as_ref()
+            .and_then(|f| f.note_type()),
+    )
+}
+
 /// Whether a note whose frontmatter `type:` is `note_type` is a procedure (R-3.1.77).
 #[must_use]
 pub fn is_procedure_type(note_type: Option<&str>) -> bool {

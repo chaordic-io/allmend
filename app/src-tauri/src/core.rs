@@ -1913,6 +1913,20 @@ pub fn core_parse_note(path: String, text: String) -> Result<ParsedNote, ApiErro
     vault_core::session::parse_note(&path, text)
 }
 
+/// The check of a procedure being written (R-3.10.52, R-3.6.165): null for text that is no
+/// procedure, else its parts and its per-note problems. Needs no vault.
+///
+/// # Errors
+/// A path that isn't one.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_procedure_check(
+    path: String,
+    text: String,
+) -> Result<Option<vault_core::session::api::ProcedureCheck>, ApiError> {
+    vault_core::session::procedure_check(&path, text)
+}
+
 /// One table op on the table whose first line is `table_line` in text the editor holds: the
 /// replacement it makes and the cell to focus (R-3.1.69, R-3.6.65). Needs no vault.
 ///

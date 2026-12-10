@@ -56,6 +56,7 @@ import type {
   NoteVersions,
   Op,
   ParsedNote,
+  ProcedureCheck,
   ProjectSummary,
   ReadsFilter,
   SearchHit,
@@ -181,6 +182,13 @@ export interface CoreApi {
    * for the same text. Pure: needs no open vault, reads and writes nothing.
    */
   parseNote(path: NotePath, text: string): Promise<ParsedNote>;
+  /**
+   * The check of a procedure being written (R-3.10.52, R-3.6.165): null for text that is no
+   * procedure (no `type: procedure`), else its inputs, steps, sections, decisions and the per-note
+   * problems lint reports for the same text (R-3.1.80). Pure: needs no open vault, reads and
+   * writes nothing. `invalid` when `path` is not a vault path.
+   */
+  procedureCheck(path: NotePath, text: string): Promise<ProcedureCheck | null>;
   /**
    * One table op on the table whose first line is `tableLine` (1-based, the parse's `Block.line`)
    * in text the editor holds (R-3.1.69, R-3.6.65): one replacement over the table's lines that

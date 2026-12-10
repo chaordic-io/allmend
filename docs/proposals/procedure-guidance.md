@@ -3,7 +3,7 @@ title: Procedure guidance — an explaining empty state, a worked example, a che
 status: building             # proposal | accepted | building | built | dropped
 date: 2026-12-09
 area: [ux, format]
-decisions: [2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, 2026-12-09-new-procedure-is-one-core-op-create-procedure-writing-the-ex]  # the docs/decisions/ files this proposal led to
+decisions: [2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, 2026-12-09-new-procedure-is-one-core-op-create-procedure-writing-the-ex, 2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat]  # the docs/decisions/ files this proposal led to
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -495,3 +495,27 @@ Steps 1 and 2 (2026-12-09): SPEC R-3.1.90 (new), R-3.6.117 to R-3.6.119 and R-3.
 - **The fakes** (`app/src/test/fakeCore.ts`, `fakeFolders.ts`) make the note and list it as a
   procedure with the input `client`; the fake writes no example text (the core's tests pin it).
 - No e2e journey yet (step 8).
+
+Steps 3 and 4 (2026-12-09): SPEC R-3.10.52 and R-3.6.165 (new), R-3.6.101 amended, 06-ux.md
+"Procedures"; decision 2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat.
+
+- **One function for the problems:** `lint::procedure_problems` gives lint's per-note diagnostics
+  with the section or input each names; `lint` and `session::procedure_check` both use it (a
+  property test compares them). The check tells a plain note from its frontmatter alone
+  (`format::procedure::is_procedure_source`), so it parses only procedures; the WASM timing test
+  measures it.
+- **The shape:** `steps` counts the top-level tasks of the main path and the sections, `sections`
+  are names, `decisions` a count; each problem `{ code, severity, line, name }`, `name` null for
+  `inputs:`, in line order.
+- **The examples are words, the syntax is the sheet's:** the catalogues hold
+  `procedure.helpStepExample`, `helpDecisionExample`, `helpOptionExample`, `helpSectionExample`
+  and `helpInputExample`, the last four the locale's worked example's own (a test reads the
+  example files); the sheet writes `- [ ] `, `→ [[#…]]`, `## `, `inputs: [...]`, `{{…}}` and
+  `@due(+3d)` around them as display text. ICU would read `{{…}}` in a catalogue as an argument.
+- **Not shown yet:** the closing line "Type / for Decision, Section and Input." waits for the "/"
+  items (step 6). "Start procedure…" shows only while the core lists the note as a procedure
+  (assumed, R-3.6.165).
+- **Per device:** `procedureHelpOpen` in browser storage ("false" once hidden), through
+  `remembered`, now in `platform/deviceSettings.ts` and shared with the project filters.
+- **E2E:** "R-3.6.165: a procedure note's side panel …" in app/src/test/e2e/procedures.e2e.ts
+  (sheet, a renamed section as a problem, Hide and "?"), written for both drivers, not yet run.

@@ -2677,6 +2677,7 @@ mod overwrites;
 mod pdfs;
 mod people;
 mod people_list;
+mod procedure_check;
 mod procedures;
 mod projects;
 mod reads;

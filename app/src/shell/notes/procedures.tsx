@@ -324,9 +324,15 @@ export function useNewProcedure(): { readonly open: (vault: VaultId, folder: str
 /**
  * The lines a note's "…" gains (R-3.6.117): "Mark as procedure", or for a procedure "Start
  * procedure…" and "Unmark as procedure". Marking saves the note's open editor first, so its
- * unsaved text is never lost under the core's write (E13); the toast has Undo.
+ * unsaved text is never lost under the core's write (E13); the toast has Undo. The side panel's
+ * "Start procedure…" saves it first too, and starts the procedure as saved then.
  */
-export function useProcedureItems(vault: VaultId | null): { readonly items: (path: NotePath, name: string) => MenuItem[]; readonly dialog: ReactNode } {
+export function useProcedureItems(vault: VaultId | null): {
+  readonly items: (path: NotePath, name: string) => MenuItem[];
+  /** "Start procedure…" for the note at `path` (R-3.6.165's button), null while the core doesn't list it as a procedure. */
+  readonly start: (path: NotePath) => (() => void) | null;
+  readonly dialog: ReactNode;
+} {
   const t = useT();
   const list = useList();
   const core = useCore();
@@ -369,7 +375,36 @@ export function useProcedureItems(vault: VaultId | null): { readonly items: (pat
       { key: "unmarkProcedure", label: t("procedure.unmark"), onSelect: () => void mark(vault, path, name, false) },
     ];
   };
-  return { items, dialog: starting.dialog };
+  // The panel's button sits beside the editor whose text its problems are of: the editor is saved
+  // first and the procedure read again, so the dialog asks for the inputs just written and the run
+  // is built from that text, not the one saved before it (E13).
+  const openStart = starting.start;
+  const startSaved = useCallback(
+    async (into: VaultId, listed: ProcedureSummary) => {
+      const unsaved = await saveOpenEditor(into, listed.path);
+      if (unsaved !== null) {
+        toast({ text: t("notes.failed", { name: listed.title, reason: errorReason(t, list, unsaved) }) });
+        return;
+      }
+      try {
+        const fresh = (await core.procedures(into)).find((p) => p.path === listed.path);
+        bump();
+        if (fresh !== undefined) openStart(fresh, null);
+      } catch (raw: unknown) {
+        toast({ text: t("notes.failed", { name: listed.title, reason: errorReason(t, list, toCoreError(raw)) }) });
+      }
+    },
+    [core, bump, toast, t, list, openStart],
+  );
+  const start = (path: NotePath): (() => void) | null => {
+    const procedure = vault === null ? undefined : procedures.get(path);
+    return vault === null || procedure === undefined
+      ? null
+      : () => {
+          void startSaved(vault, procedure);
+        };
+  };
+  return { items, start, dialog: starting.dialog };
 }
 
 /** The procedure picker (R-3.6.118): the procedures offered here, by title; with none, the brief and New procedure. */

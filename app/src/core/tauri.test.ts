@@ -68,6 +68,7 @@ describe("the Tauri core adapter", () => {
     await core.forgetReads(all);
     await core.readNote(vault, "Inbox.md" as NotePath);
     await core.parseNote("Inbox.md" as NotePath, "# Inbox\n");
+    await core.procedureCheck("P.md" as NotePath, "---\ntype: procedure\n---\n# P\n");
     await core.editTable("| a |\n|---|\n", 1, { kind: "insert_row", at: 1 });
     await core.newTable(3, 2);
     await core.backlinks(vault, "Inbox.md" as NotePath);
@@ -159,6 +160,8 @@ describe("the Tauri core adapter", () => {
     expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });
     expect(args["core_apply_ops"]).toEqual({ vault, ops });
     expect(args["core_parse_note"]).toEqual({ path: "Inbox.md", text: "# Inbox\n" });
+    // R-3.10.52: the procedure check, as `core_procedure_check(path, text)`.
+    expect(args["core_procedure_check"]).toEqual({ path: "P.md", text: "---\ntype: procedure\n---\n# P\n" });
     // R-3.1.69: a table op and a new table, as `core_edit_table(text, table_line, op)` and `core_new_table(columns, rows)`.
     expect(args["core_edit_table"]).toEqual({ text: "| a |\n|---|\n", tableLine: 1, op: { kind: "insert_row", at: 1 } });
     expect(args["core_new_table"]).toEqual({ columns: 3, rows: 2 });

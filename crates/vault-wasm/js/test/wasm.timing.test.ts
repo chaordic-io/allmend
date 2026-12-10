@@ -59,6 +59,18 @@ describe("vault-wasm frame budgets", () => {
       const parsed = wasm.parseNote("Big.md", text) as { tasks: unknown[] };
       expect(parsed.tasks.length).toBeGreaterThan(600);
     });
+    // R-3.10.52: the editor asks for the procedure check after each parse; a note that is no
+    // procedure is told from its frontmatter, so the parse and the check together fit the frame.
+    withinFrame(() => {
+      wasm.parseNote("Big.md", text);
+      expect(wasm.procedureCheck("Big.md", text)).toBeNull();
+    });
+    // A 2,000-line procedure's check (its own parse, read and lint) fits a frame of its own.
+    const procedure = `---\ntype: procedure\ninputs: [client]\n---\n${text}`;
+    withinFrame(() => {
+      const check = wasm.procedureCheck("Big.md", procedure) as { steps: number };
+      expect(check.steps).toBeGreaterThan(600);
+    });
   });
   // R-3.6.102, R-3.1.73: formulas keep the parse in its frame. A 2,000-line note with 500
   // formulas (every fifth display math) and prose with prices, parsed with its crossing into

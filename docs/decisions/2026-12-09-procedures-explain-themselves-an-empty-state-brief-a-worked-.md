@@ -5,8 +5,8 @@ kind: product                # product | technical
 decided-by: people           # agent | together | people
 people: [product owner]      # who decided (names or roles); empty when an agent decided alone
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
-spec: [R-3.1.77, R-3.1.90, R-3.6.99, R-3.6.117, R-3.6.118, R-3.6.119]  # the docs/SPEC.md section(s)
-tests: [crates/vault-core/src/vault/procedure_example/tests.rs, crates/vault-core/src/session/tests/procedures.rs, app/src/shell/notes/procedures.test.tsx, app/src/shell/VaultMenu.test.tsx]
+spec: [R-3.1.77, R-3.1.90, R-3.6.99, R-3.6.117, R-3.6.118, R-3.6.119, R-3.6.165, R-3.10.52]  # the docs/SPEC.md section(s)
+tests: [crates/vault-core/src/vault/procedure_example/tests.rs, crates/vault-core/src/session/tests/procedures.rs, app/src/shell/notes/procedures.test.tsx, app/src/shell/VaultMenu.test.tsx, crates/vault-core/src/session/tests/procedure_check.rs, app/src/shell/editor/ProcedureHelp.test.tsx]
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 

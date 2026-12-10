@@ -382,6 +382,17 @@ pub fn parse_note(note: &str, text: String) -> Result<JsValue, JsValue> {
     to_js(&vault_core::session::parse_note(note, text).map_err(|e| err(&e))?)
 }
 
+/// `procedureCheck`: the check of a procedure being written (R-3.10.52, R-3.6.165): null for
+/// text that is no procedure, else its parts and per-note problems
+/// (`vault_core::session::procedure_check`). Needs no vault.
+///
+/// # Errors
+/// `invalid` when `note` is not a vault path.
+#[wasm_bindgen(js_name = procedureCheck)]
+pub fn procedure_check(note: &str, text: String) -> Result<JsValue, JsValue> {
+    to_js(&vault_core::session::procedure_check(note, text).map_err(|e| err(&e))?)
+}
+
 /// `editTable`: one table op (`{ kind: "set_cell", row, col, text }`, …) on the table whose first
 /// line is `tableLine` in text the editor holds, as `{ span, insert, caret }` (R-3.1.69, R-3.6.65;
 /// `vault_core::session::edit_table`). Needs no vault.

@@ -78,6 +78,7 @@ import { OutcomeBridge, useAskOutcome, useCompleteOp } from "../tasks/Outcome";
 import { Outline } from "./Outline";
 import { useBookmarkItem } from "../notes/bookmarks";
 import { useProcedureItems } from "../notes/procedures";
+import { ProcedureHelp, useProcedureCheck } from "./ProcedureHelp";
 import { currentHeading, onGoToHeadingRequest, sameOutline } from "./outlineTree";
 import { publishContextCommands } from "../contextCommands";
 import type { Command } from "../commands";
@@ -337,6 +338,12 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   useEffect(() => {
     reportErrorRef.current = reportError;
   }, [reportError]);
+  /** The core's check of the procedure the editor holds (R-3.6.165), asked for after each parse. */
+  const procedure = useProcedureCheck(path, reportError);
+  const checkProcedureRef = useRef(procedure.request);
+  useEffect(() => {
+    checkProcedureRef.current = procedure.request;
+  }, [procedure.request]);
   /** A new vault revision, for the drop that gives a task an id: the handler is made with the editor. */
   const bumpRef = useRef(bump);
   useEffect(() => {
@@ -1104,6 +1111,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                 if (parsed) {
                   const fresh = freshParse(update.state);
                   if (fresh !== null) followOutline(update.view, fresh.headings);
+                  // The procedure check follows each parse, one at a time (R-3.6.165).
+                  checkProcedureRef.current(update.state.doc.toString());
                 }
                 const states = update.transactions.some((tr) => tr.effects.some((e) => e.is(setLinkStates)));
                 if (update.docChanged || update.selectionSet || parsed || states) {
@@ -1298,16 +1307,24 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     "mousedown",
   );
 
-  /** Jumps to a heading (R-3.6.101): the cursor at its line, the line at the top of the view. */
-  const jumpToHeading = useCallback((index: number) => {
+  /** Puts the cursor at a 1-based line and scrolls it to the top of the view (R-3.6.101, R-3.6.165). */
+  const goToLine = useCallback((line: number) => {
     const editor = view.current;
-    const heading = headingsRef.current[index];
-    if (editor === null || heading === undefined) return;
-    const at = editor.state.doc.line(Math.min(Math.max(heading.line, 1), editor.state.doc.lines)).from;
+    if (editor === null) return false;
+    const at = editor.state.doc.line(Math.min(Math.max(line, 1), editor.state.doc.lines)).from;
     editor.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, { y: "start" }) });
     editor.focus();
-    setCurrentAt(index);
+    return true;
   }, []);
+
+  /** Jumps to a heading (R-3.6.101): the cursor at its line, the line at the top of the view. */
+  const jumpToHeading = useCallback(
+    (index: number) => {
+      const heading = headingsRef.current[index];
+      if (heading !== undefined && goToLine(heading.line)) setCurrentAt(index);
+    },
+    [goToLine],
+  );
 
   // The text's accessible name follows the language and the title (R-3.6.5).
   useEffect(() => {
@@ -1719,6 +1736,16 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             onClose={() => {
               setHistoryOpen(false);
               bar.current?.querySelector<HTMLButtonElement>(".note__more button")?.focus();
+            }}
+          />
+        )}
+        {/* On a procedure, its problems and "Writing a procedure" come first (R-3.6.165). */}
+        {state === "ready" && (
+          <ProcedureHelp
+            check={procedure.check}
+            onStart={procedureItems.start(path)}
+            onGoToLine={(line) => {
+              goToLine(line);
             }}
           />
         )}

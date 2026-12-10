@@ -1042,6 +1042,21 @@ describe("the bytes a flush writes", () => {
     expect(table.blocks[0]?.table.escapes).toEqual([{ start: 24, end: 25 }]);
     expect(thrown(() => wasm.parseNote("../a.md", ""))).toMatchObject({ code: "invalid" });
   });
+  it("checks a procedure being written, null for any other note (R-3.10.52)", () => {
+    expect(wasm.procedureCheck("a.md", "# A\n- [ ] B → [[#Gone]]\n")).toBeNull();
+    const text = "---\ntype: procedure\ninputs: [client]\n---\n# P\n- [ ] Ask {{client}} and {{owner}}\n- [ ] Pick\n  - [ ] Yes → [[#Contract]]\n";
+    expect(wasm.procedureCheck("procedures/P.md", text)).toEqual({
+      inputs: ["client"],
+      steps: 2,
+      sections: [],
+      decisions: 1,
+      problems: [
+        { code: "procedure-unknown-input", severity: "warning", line: 6, name: "owner" },
+        { code: "procedure-missing-section", severity: "error", line: 8, name: "Contract" },
+      ],
+    });
+    expect(thrown(() => wasm.procedureCheck("../a.md", text))).toMatchObject({ code: "invalid" });
+  });
   it("edits a table and writes a new one through the core's table ops (R-3.1.69)", () => {
     const text = "| a | b |\n|---|---|\n| c | d |\n";
     expect(wasm.editTable(text, 1, { kind: "set_cell", row: 1, col: 0, text: "x|y" })).toEqual({

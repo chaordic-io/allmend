@@ -4781,6 +4781,82 @@ svg {
   margin: 8px;
 }
 
+/* A procedure note's side panel (R-3.6.165): its problems, then "Writing a procedure" or "?". */
+.procedure-problems__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.procedure-problems__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-inline-start: 3px solid var(--muted);
+  border-radius: 0 6px 6px 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.procedure-problems__item--error {
+  border-inline-start-color: var(--danger);
+}
+
+.procedure-problems__item:hover {
+  background: var(--accent-soft);
+}
+
+.procedure-problems__item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.procedure-problems__line {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.procedure-help__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.procedure-help__parts {
+  margin: 0 0 12px;
+  font-size: 0.875rem;
+}
+
+.procedure-help__part {
+  margin: 8px 0 2px;
+  font-weight: 600;
+}
+
+.procedure-help__about {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+
+.procedure-help__example {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.procedure-help__show {
+  margin: 16px 0 0;
+}
+
 .outcome__choices {
   margin: 0 0 12px;
   padding: 0;

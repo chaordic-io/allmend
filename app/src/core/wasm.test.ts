@@ -233,6 +233,8 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.readNote(v, "a.md" as NotePath)).toEqual({ text: "a.md" });
     // R-3.6.49: the module's parse, which needs no vault.
     expect(await core.parseNote("a.md" as NotePath, "# A\n")).toEqual({ path: "a.md", text: "# A\n" });
+    // R-3.10.52: the module's procedure check, which needs no vault either.
+    expect(await core.procedureCheck("p.md" as NotePath, "# P\n")).toEqual({ check: "p.md", text: "# P\n" });
     // R-3.1.69: the module's table ops, which need no vault either; the op goes as it is.
     expect(await core.editTable("| a |\n|---|\n", 1, { kind: "align", col: 0, alignment: "right" })).toEqual({
       text: "| a |\n|---|\n",

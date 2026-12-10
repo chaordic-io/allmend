@@ -118,6 +118,42 @@ pub fn parse_note(path: &str, text: String) -> Result<ParsedNote, ApiError> {
     Ok(ParsedNote::parse(path, text))
 }
 
+/// The check of a procedure being written (R-3.10.52, R-3.6.165): null when the text is no
+/// procedure (no `type: procedure` in its frontmatter, R-3.1.77), told from the frontmatter
+/// alone so a plain note costs no second parse; else the procedure as `Procedure::read` reads it
+/// and the per-note problems lint reports for the same text (R-3.1.80), each with its line and
+/// the section or input it names. Pure: no vault is read and nothing is written.
+///
+/// # Errors
+/// `invalid` when `path` is not a vault path.
+pub fn procedure_check(path: &str, text: String) -> Result<Option<api::ProcedureCheck>, ApiError> {
+    let path = VaultPath::new(path).map_err(|e| ApiError::invalid(e.to_string()))?;
+    if !crate::format::procedure::is_procedure_source(&text) {
+        return Ok(None);
+    }
+    let note = ParsedNote::parse(path, text);
+    let Some(p) = crate::format::procedure::Procedure::read(&note) else {
+        return Ok(None);
+    };
+    let mut problems: Vec<api::ProcedureProblem> = crate::lint::procedure_problems(&note, &p)
+        .into_iter()
+        .map(|(d, name)| api::ProcedureProblem {
+            code: d.code,
+            severity: d.severity,
+            line: d.line.unwrap_or(1),
+            name,
+        })
+        .collect();
+    problems.sort_by_key(|q| q.line);
+    Ok(Some(api::ProcedureCheck {
+        steps: p.main.len() + p.sections.iter().map(|s| s.steps.len()).sum::<usize>(),
+        sections: p.sections.iter().map(|s| s.name.clone()).collect(),
+        decisions: p.decisions.len(),
+        inputs: p.inputs,
+        problems,
+    }))
+}
+
 /// One table op on text the editor holds (R-3.1.69, R-3.6.65): the replacement it makes over
 /// the table's lines (`format::edit_table`). The app applies it as an editor change, saved as
 /// typing is. Pure: no vault is read and nothing is written.

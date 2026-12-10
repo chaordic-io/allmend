@@ -21,6 +21,8 @@ use crate::vault::{CONFIG_PATH, GuideBlock, VaultConfig, guide_block};
 mod blockers;
 mod procedures;
 
+pub(crate) use procedures::procedure_problems;
+
 /// How much a diagnostic matters. A vault is lint-clean when it has no errors or warnings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

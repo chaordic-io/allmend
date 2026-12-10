@@ -4985,7 +4985,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   heading puts the cursor at its line and scrolls that line to the top of the view, in source mode
   too. It is a `nav` landmark named "Outline" holding nested lists, the current heading
   `aria-current="location"`; one tab stop, the arrows, Home and End moving between the headings (a
-  roving tab index). "Linked from" stays its own landmark beside it. Where the side panel is beside
+  roving tab index). "Linked from" stays its own landmark beside it. On a procedure note, the
+  procedure's problems and "Writing a procedure" come before the Outline (R-3.6.165). Where the side panel is beside
   the note (a window at least 1,100 px wide, one pane), it stays in view as the note scrolls,
   scrolling on its own when taller than the window (confirmed 2026-12-08). In the
   normal view the formatting toolbar ends with an "Outline" button (R-3.6.50; `aria-expanded`,
@@ -5347,6 +5348,40 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (R-3.1.79; the other options cancelled confirmed 2026-12-08); Cancel and Escape
   complete nothing. The Outcome is not pre-filled from a decision's ticked options, which the
   choice records. That an option must be chosen is confirmed 2026-12-08.
+- **R-3.6.165** "Writing a procedure" (docs/proposals/procedure-guidance.md §3.3, step 4; §Q4 (a);
+  decision 2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-): while the open
+  note is a procedure by the core's check of the text the editor holds (`procedureCheck`,
+  R-3.10.52: `type: procedure`, the test of R-3.1.77), so from the moment the line is typed, its
+  side panel's first block, above the Outline (R-3.6.101), beside the note or under it (below
+  1,100 px, a pane of a split view), is the procedure's: first its problems, then the cheat sheet.
+  The check runs after each parse the editor already makes (R-3.6.49), one at a time (while one
+  runs, only the latest text waits); the app reads no procedure's text itself (R-3.6.117).
+  **Problems:** the per-note problems of the live text (`procedure-missing-section`,
+  `procedure-unknown-input`, `procedure-invalid-inputs`, R-3.1.80; the run codes stay in lint and
+  the run's panel, R-3.6.120), in a region named "Problems", each a button with "Line N" and the
+  catalogue's message for its code naming the section or input ("No section “Contract” for this
+  option to lead to. Add a “## Contract” heading or fix the link."), an error marked apart from a
+  warning; a click or Enter puts the cursor on its line, scrolled to the top of the view, as the
+  Outline does. A polite status region says how many problems there are ("1 problem in this
+  procedure"), empty while there are none; the problems are never hidden with the sheet. **The
+  sheet:** a region named "Writing a procedure" listing five parts, each its name, its example as
+  written and one line: Step (`- [ ] Send the welcome email`: each checklist item is a step, a run
+  copies them in order), Decision (`- [ ] Is a contract needed?` with `  - [ ] Yes → [[#Contract]]`:
+  options under a step, the arrow names the section that follows), Section (`## Contract`: its
+  steps run only when an option points to it), Input (`inputs: [client]` and `{{client}}`: asked
+  for when the run starts and filled into the steps), Relative date (`@due(+3d)`: counted from the
+  day the steps are added, in days, weeks or months). The examples' words are each language's own
+  and the same as its worked example's (R-3.1.90: the input, the section, the decision and its
+  option; a test pins them, and that the examples put together are a procedure the core finds
+  nothing wrong with). It ends with "Start procedure…", the same action as the note's "…" (R-3.6.118),
+  shown only while the core lists the note as a procedure, so not for a note marked in unsaved
+  text *(assumed 2026-12-09, not confirmed)*; the proposal's closing line "Type / for Decision,
+  Section and Input." comes with those "/" items (proposal step 6) and is not shown before them.
+  **Open and closed (§Q4 (a)):** open on every procedure until "Hide" (`aria-expanded`,
+  `aria-controls` the sheet) is pressed; then closed on every procedure on this device,
+  remembered as the app's other per-device choices are, until the "?" button that takes its place
+  ("Show procedure help", `aria-expanded="false"`) opens it again; the focus moves to the button
+  that takes the pressed one's place. It never closes on its own.
 - **R-3.6.122** The assignee combobox (`AssigneePicker`, docs/proposals/people-and-agents-list.md §3.6, step 5; §Q3 (a) (product owner, 2026-12-01: recommendations)) is the
   task detail's Assignees field, in place of the free-text field with its datalist. It follows the
   WAI-ARIA combobox pattern: an input with `role="combobox"`, `aria-expanded`, `aria-controls` naming
@@ -6464,6 +6499,21 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   project }` and the WASM `offeredProcedures(project)`. A value an input refuses (R-3.1.78) is
   `invalid` with field `inputs` and the refusal `invalidInput { input }`, `input` the input as the
   procedure names it, empty when the values together are refused.
+- **R-3.10.52** The check of a procedure being written (docs/proposals/procedure-guidance.md §3.3,
+  step 3): `session::procedure_check(path, text)`, pure and vault-free as `parse_note` is
+  (R-3.6.49), gives null for text that is no procedure (no `type: procedure` in its frontmatter,
+  R-3.1.77, told from the frontmatter alone so a plain note costs no second parse), else
+  `ProcedureCheck { inputs, steps, sections, decisions, problems }`: the inputs `inputs:` lists in
+  order, how many steps (the top-level tasks of the main path and of every section), the `##`
+  sections' names in order, how many decision points, and the per-note problems lint reports for
+  the same text (`procedure-missing-section`, `procedure-unknown-input`,
+  `procedure-invalid-inputs`, R-3.1.80; one function makes both, so they never disagree, and a
+  property test pins it), each `{ code, severity, line, name }` in line order: `line` 1-based,
+  `name` the section an option names or the input a `{{…}}` names (as written, trimmed), null for
+  `inputs:`. A path that is none is `invalid`. It crosses as the desktop command
+  `core_procedure_check { path, text }` and the WASM `procedureCheck(path, text)`
+  (`CoreApi.procedureCheck`); a 2,000-line note's parse and check fit one frame together, and a
+  2,000-line procedure's check one of its own (the WASM timing test).
 - **R-3.10.45** The people list (docs/proposals/people-and-agents-list.md §3.2, step 2; decisions docs/decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md and docs/decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md): `people()` gives whom a
   task in the vault can be assigned to, each `{ vault, handle, name, kind, sources, role, former,
   color, open_tasks }`. People: in a local-only vault the collaborators in `.allmend/members.json`

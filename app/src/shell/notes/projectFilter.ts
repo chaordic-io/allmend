@@ -6,7 +6,7 @@
 // project folders the notes tree leaves out, and what a project's menu offers. Pure, but for two
 // remembered choices per device (browser storage, which may refuse: the page's filter then shows
 // Active, and the notes tree leaves closed projects out).
-import { useSyncExternalStore } from "react";
+import { remembered } from "../../platform/deviceSettings";
 import type { ProjectStatus, ProjectSummary } from "../../core/types";
 import { isWithin } from "./tree";
 
@@ -97,40 +97,6 @@ export function projectActions(status: ProjectStatus): readonly ProjectAction[] 
 /** The status an action sets; reopening and unarchiving make the project active. */
 export function actionStatus(action: ProjectAction): ProjectStatus {
   return action === "markDone" ? "done" : action === "archive" ? "archived" : "active";
-}
-
-/** One choice remembered on the device (browser storage; a storage that refuses keeps it until
- * the app is reloaded), shared by every component on screen that reads it. */
-function remembered<T>(key: string, fallback: T, parse: (stored: string | null) => T, format: (value: T) => string) {
-  const listeners = new Set<() => void>();
-  let unstored: { readonly value: T } | null = null;
-  const read = (): T => {
-    try {
-      return parse(window.localStorage.getItem(key));
-    } catch {
-      return fallback;
-    }
-  };
-  /** Remembers the choice (the default is not stored) and tells every reader on screen. */
-  const write = (value: T): void => {
-    try {
-      if (value === fallback) window.localStorage.removeItem(key);
-      else window.localStorage.setItem(key, format(value));
-      unstored = null;
-    } catch {
-      // Not remembered on this device; what is on screen still follows it.
-      unstored = { value };
-    }
-    for (const listener of listeners) listener();
-  };
-  const subscribe = (listener: () => void) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  };
-  const use = (): [T, (value: T) => void] => [useSyncExternalStore(subscribe, () => (unstored === null ? read() : unstored.value)), write];
-  return { read, write, use };
 }
 
 // The Projects page's filter (R-3.6.60), its own since the sidebar has none

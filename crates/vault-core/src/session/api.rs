@@ -685,6 +685,38 @@ pub struct ProcedureSummary {
     pub inputs: Vec<String>,
 }
 
+/// What the side panel shows of a procedure being written (R-3.10.52, R-3.6.165): the check of
+/// text the editor holds, read as `Procedure::read` reads it, with the per-note problems lint
+/// reports for it (R-3.1.80). `session::procedure_check` gives null for a note that is no
+/// procedure.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcedureCheck {
+    /// The inputs `inputs:` lists, in order.
+    pub inputs: Vec<String>,
+    /// How many steps it has: the top-level tasks of the main path and of every section.
+    pub steps: usize,
+    /// Its `##` sections' names, in order.
+    pub sections: Vec<String>,
+    /// How many decision points it has (R-3.1.77).
+    pub decisions: usize,
+    /// Its per-note problems, in the order of their lines.
+    pub problems: Vec<ProcedureProblem>,
+}
+
+/// One per-note problem of a procedure (R-3.1.80, R-3.10.52): `procedure-missing-section`,
+/// `procedure-unknown-input` or `procedure-invalid-inputs`, as lint reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcedureProblem {
+    /// Lint's code.
+    pub code: crate::lint::Code,
+    /// Lint's severity for the code.
+    pub severity: crate::lint::Severity,
+    /// The 1-based line it is on.
+    pub line: u32,
+    /// The section an option names, or the input a `{{…}}` names; null for `inputs:`.
+    pub name: Option<String>,
+}
+
 /// A note's text, hash and parse.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NoteDocument {

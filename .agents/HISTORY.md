@@ -178,3 +178,16 @@ Verified 15:04.
   (a section drawn above moved the Settings radio between the check and the click).
 - Also committed: docs/proposals/headless-sync.md (owner's `allmend login` + pick or create a vault).
 - Next: proposal steps 3–8 (cheat sheet and problems in the side panel, "/" entries, run preview).
+
+## 2026-12-10: Procedures say how they are written and what is wrong (proposal steps 3–4); the smoke no longer hangs on Podman
+
+- Side panel of a procedure note: a cheat sheet (step, decision, section, input, relative date)
+  with Hide/"?" remembered per device, and the procedure's problems with line numbers, from one core
+  check (`procedure_check`, R-3.10.52) that shares lint's problem function (R-3.6.165). Start
+  procedure shows only once the note is saved as a procedure (assumed 2026-12-09, not confirmed).
+  Decision 2026-12-09-the-procedure-check-shares-lint-s-problem-function-….
+- deploy/smoke.sh hung 12 h: `docker start -a` behind Podman 5.7 never closed after the container
+  exited 0. Now start + bounded `docker wait` + logs; deploy/smoke.test.sh (fake docker, in
+  `make check`) fails on the old script.
+- Follow-up: a section link whose heading is gone still renders as a working chip in the editor.
+- Next: proposal steps 5–8 (edit_procedure, "/" entries, run preview, e2e and spec review).

@@ -41,28 +41,49 @@ pub(super) fn lint_procedures(
 }
 
 fn lint_procedure(n: &ParsedNote, p: &Procedure, out: &mut Vec<Diagnostic>) {
+    out.extend(procedure_problems(n, p).into_iter().map(|(d, _)| d));
+}
+
+/// The per-note problems of the procedure `p` read from `n` (R-3.1.80): an `inputs:` that is no
+/// list of names, an option naming no `##` section, a `{{…}}` in a step that is no input. Each
+/// with the section or input it names (`None` for `inputs:`), which the app's message names
+/// (`session::procedure_check`, R-3.10.52); lint reports the same diagnostics, so the two never
+/// disagree.
+pub(crate) fn procedure_problems(
+    n: &ParsedNote,
+    p: &Procedure,
+) -> Vec<(Diagnostic, Option<String>)> {
     let path = n.path.as_str();
+    let mut out = Vec::new();
     if p.inputs_invalid {
-        out.push(diag(
-            Code::ProcedureInvalidInputs,
-            path,
-            Some(n),
-            n.frontmatter.as_ref().map(|f| f.span),
-            "`inputs:` is a list of names (no `:`, `{`, `}` or line break, and none of \
-             title, date, time or cursor)"
-                .to_owned(),
+        out.push((
+            diag(
+                Code::ProcedureInvalidInputs,
+                path,
+                Some(n),
+                n.frontmatter.as_ref().map(|f| f.span),
+                "`inputs:` is a list of names (no `:`, `{`, `}` or line break, and none of \
+                 title, date, time or cursor)"
+                    .to_owned(),
+            ),
+            None,
         ));
     }
     for d in &p.decisions {
         for o in &d.options {
             let Some(section) = &o.section else { continue };
             if p.section(section).is_none() {
-                out.push(diag(
-                    Code::ProcedureMissingSection,
-                    path,
-                    Some(n),
-                    Some(n.tasks[o.task].location.line_span),
-                    format!("the option points at `{section}`, which is no `##` section of the procedure"),
+                out.push((
+                    diag(
+                        Code::ProcedureMissingSection,
+                        path,
+                        Some(n),
+                        Some(n.tasks[o.task].location.line_span),
+                        format!(
+                            "the option points at `{section}`, which is no `##` section of the procedure"
+                        ),
+                    ),
+                    Some(section.clone()),
                 ));
             }
         }
@@ -79,18 +100,22 @@ fn lint_procedure(n: &ParsedNote, p: &Procedure, out: &mut Vec<Diagnostic>) {
                 continue;
             }
             let start = span.start + at;
-            out.push(diag(
-                Code::ProcedureUnknownInput,
-                path,
-                Some(n),
-                Some(Span::new(start, start + inner.len() + 4)),
-                format!(
-                    "`{{{{{inner}}}}}` is no input of the procedure (`inputs:`) and no template \
-                     variable, so a run keeps it as written"
+            out.push((
+                diag(
+                    Code::ProcedureUnknownInput,
+                    path,
+                    Some(n),
+                    Some(Span::new(start, start + inner.len() + 4)),
+                    format!(
+                        "`{{{{{inner}}}}}` is no input of the procedure (`inputs:`) and no template \
+                         variable, so a run keeps it as written"
+                    ),
                 ),
+                Some(inner.trim().to_owned()),
             ));
         }
     }
+    out
 }
 
 /// Each `{{…}}` on one line of `text`: its offset and the text inside.
