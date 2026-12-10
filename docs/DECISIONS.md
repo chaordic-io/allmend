@@ -9,6 +9,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-10 | [The slash procedure items are one pure core call edit_procedure; blocks never adopt a list's items](decisions/2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced.md) | technical | agent | ux, format |  |
+| 2026-12-10 | [The run preview runs start_procedure without applying it](decisions/2026-12-10-the-run-preview-runs-start-procedure-without-applying-it.md) | technical | agent | ux, format |  |
+| 2026-12-10 | [The owner confirms the assumptions of 2026-12-09 and 2026-12-10](decisions/2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12.md) | product | together (product owner) | ux |  |
 | 2026-12-10 | [The gate's shell scripts bound waits with deploy/bounded.sh, not GNU timeout](decisions/2026-12-10-the-gate-s-shell-scripts-bound-waits-with-deploy-bounded-sh-.md) | technical | agent | server |  |
 | 2026-12-10 | [Start procedure in the writing guide shows only once the note is saved as a procedure](decisions/2026-12-10-start-procedure-in-the-writing-guide-shows-only-once-the-not.md) | product | together (product owner) | ux |  |
 | 2026-12-10 | [Notes are shown on white in every light colour scheme](decisions/2026-12-10-notes-are-shown-on-white-in-every-light-colour-scheme.md) | product | together (product owner) | ux |  |

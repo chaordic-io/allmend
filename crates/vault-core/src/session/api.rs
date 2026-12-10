@@ -670,6 +670,25 @@ pub struct NoteSummary {
     pub title: String,
 }
 
+/// What the "Start procedure" dialog previews (R-3.10.54): the fields `start_procedure` takes
+/// (R-3.10.43), read the same way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunPreviewRequest {
+    /// The procedure note (letter case ignored).
+    pub procedure: VaultPath,
+    /// The inputs' values by name; an empty one is left as `{{name}}`, as the run keeps it.
+    #[serde(default)]
+    pub inputs: std::collections::BTreeMap<String, String>,
+    /// Where the run would go; absent or null: the default (§Q2 (a)).
+    #[serde(default)]
+    pub target: Option<Target>,
+    /// The run's title; absent: the procedure's title, then `: ` and the first input given.
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+pub use crate::ops::{PreviewOption, PreviewSection, PreviewStep, RunPreview};
+
 /// A procedure (R-3.10.43): a note marked `type: procedure` (R-3.1.77).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcedureSummary {

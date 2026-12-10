@@ -48,7 +48,7 @@ every new vault.
 ## Conventions taken during the build
 
 - The checkbox starts ticked, keeping the behaviour of every vault made so far (assumed
-  2026-12-10, not confirmed: user-visible; the spec marks it).
+  2026-12-10; confirmed by the owner the same day, 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12.md).
 - Each question starts ticked again; an earlier answer is not remembered.
 - The checkbox's label is the catalogue's existing "Add starter templates" wording in each
   locale; the hint names two of that locale's starters by their own names.

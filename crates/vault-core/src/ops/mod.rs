@@ -47,8 +47,9 @@ pub use create::{NewTask, Target, add_task_lines, append_to_note, create_task};
 pub use links::{relative_path, resolve_relative};
 pub(crate) use procedure::then;
 pub use procedure::{
-    RunStart, RunView, continue_pending, continue_run, continue_run_of, decide, hides_tasks,
-    mark_procedure, procedure_link, procedure_note, run_view, start_procedure, unmark_procedure,
+    PreviewOption, PreviewSection, PreviewStep, RunPreview, RunStart, RunView, continue_pending,
+    continue_run, continue_run_of, decide, hides_tasks, mark_procedure, preview_run,
+    procedure_link, procedure_note, run_view, start_procedure, unmark_procedure,
 };
 pub use project::{
     NewProject, create_project, mark_project, plan_project, set_project_status, unmark_project,

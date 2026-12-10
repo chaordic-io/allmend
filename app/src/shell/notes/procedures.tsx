@@ -11,7 +11,7 @@ import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
-import type { ApplyResult, NotePath, ProcedureSummary, ProjectSummary, TaskTarget, VaultId } from "../../core/types";
+import type { ApplyResult, NotePath, ProcedureSummary, ProjectSummary, RunPreviewRequest, TaskTarget, VaultId } from "../../core/types";
 import { useList, useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { AddButton } from "../AddButton";
@@ -28,6 +28,7 @@ import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { NameDialog } from "./NotesDialogs";
 import { pickableProjects } from "./projectFilter";
+import { RunPreviewRegion, useRunPreview } from "./RunPreview";
 import { NotePicker, type PickerSource } from "./templates";
 
 /** The folder "New procedure" makes a procedure in (R-3.6.119): `procedures/` in the vault's top level or in a project's folder. */
@@ -75,8 +76,9 @@ export function useProcedures(vault: VaultId | null): ReadonlyMap<string, Proced
 
 /**
  * "Start procedure" (R-3.6.118): one field per input, in the procedure's order, and where the run
- * goes. A value the core refuses is marked on its field with why; anything else is said above
- * the buttons. Escape or Cancel starts nothing.
+ * goes, then a preview of the run as the core would write it (R-3.10.54), following the fields. A
+ * value the core refuses, on Start or in the preview, is marked on its field with why until it is
+ * changed; anything else is said above the buttons. Escape or Cancel starts nothing.
  */
 export function StartProcedureDialog({
   procedure,
@@ -102,9 +104,18 @@ export function StartProcedureDialog({
   const [error, setError] = useState<CoreError | null>(null);
   const [busy, setBusy] = useState(false);
   const projects = useLoad(() => core.listProjects({ kind: "vault", vault: procedure.vault }), [core, procedure.vault]);
+  const known: readonly ProjectSummary[] = projects.status === "ready" ? projects.value : [];
   // Active projects, and the one chosen even when it is not (a paused project's page).
-  const places: readonly ProjectSummary[] = projects.status === "ready" ? projects.value.filter((p) => pickableProjects([p]).length > 0 || (place.kind === "project" && p.key === place.key)) : [];
-  const refused = error === null ? null : refusedInput(error);
+  const places = known.filter((p) => pickableProjects([p]).length > 0 || (place.kind === "project" && p.key === place.key));
+  const request: RunPreviewRequest = useMemo(() => ({ procedure: procedure.path, inputs: givenInputs(values), target: targetOf(place) }), [procedure.path, values, place]);
+  const previewed = useRunPreview(procedure.vault, request);
+  // The preview's refusal marks a field as Start's does, until that field changes (`dismissed`).
+  const [dismissed, setDismissed] = useState<CoreError | null>(null);
+  const previewRefusal = previewed.error !== null && previewed.error !== dismissed && refusedInput(previewed.error) !== null ? previewed.error : null;
+  const shown = error ?? previewRefusal;
+  const refused = shown === null ? null : refusedInput(shown);
+  const placeName = (target: TaskTarget) =>
+    target.kind === "inbox" ? t("nav.inbox") : target.kind === "project" ? (known.find((p) => p.key === target.key)?.title ?? target.key) : target.path;
   const idOf = (i: number) => `${fieldId}-${String(i)}`;
 
   const submit = async () => {
@@ -132,62 +143,68 @@ export function StartProcedureDialog({
         <h2 id={titleId} className="dialog__title">
           {t("procedure.startTitle", { title: procedure.title })}
         </h2>
-        <p id={introId} className="dialog__note">
-          {procedure.inputs.length === 0 ? t("procedure.noInputs") : t("procedure.inputsHint")}
-        </p>
-        {procedure.inputs.map((name, i) => {
-          const wrong = refused === name;
-          return (
-            <div key={name} className="procedure__field">
-              <label htmlFor={idOf(i)} className="procedure__label">
-                {name}
-              </label>
-              <input
-                id={idOf(i)}
-                className="capture__input procedure__input"
-                type="text"
-                autoComplete="off"
-                value={values[name] ?? ""}
-                aria-invalid={wrong ? true : undefined}
-                aria-describedby={wrong ? `${idOf(i)}-error` : undefined}
-                onChange={(event) => {
-                  setValues((v) => ({ ...v, [name]: event.target.value }));
-                  if (wrong) setError(null);
-                }}
-              />
-              {wrong && (
-                <p id={`${idOf(i)}-error`} className="procedure__error" role="alert">
-                  {t("procedure.inputRefused")}
-                </p>
-              )}
-            </div>
-          );
-        })}
-        <div className="procedure__field">
-          <label htmlFor={`${fieldId}-place`} className="procedure__label">
-            {t("procedure.where")}
-          </label>
-          <select
-            id={`${fieldId}-place`}
-            className="procedure__select"
-            value={placeValue(place)}
-            onChange={(event) => {
-              setPlace(placeOf(event.target.value));
-            }}
-          >
-            <option value="inbox">{t("nav.inbox")}</option>
-            {/* The chosen project shows by its key until the projects are loaded (or when they can't be), so the field never reads Inbox while the run would go to a project. */}
-            {place.kind === "project" && !places.some((p) => p.key === place.key) && <option value={placeValue(place)}>{place.key}</option>}
-            {places.map((p) => (
-              <option key={p.key} value={placeValue({ kind: "project", key: p.key })}>
-                {p.title}
-              </option>
-            ))}
-          </select>
+        <div className="procedure__body">
+          <p id={introId} className="dialog__note">
+            {procedure.inputs.length === 0 ? t("procedure.noInputs") : t("procedure.inputsHint")}
+          </p>
+          {procedure.inputs.map((name, i) => {
+            const wrong = refused === name;
+            return (
+              <div key={name} className="procedure__field">
+                <label htmlFor={idOf(i)} className="procedure__label">
+                  {name}
+                </label>
+                <input
+                  id={idOf(i)}
+                  className="capture__input procedure__input"
+                  type="text"
+                  autoComplete="off"
+                  value={values[name] ?? ""}
+                  aria-invalid={wrong ? true : undefined}
+                  aria-describedby={wrong ? `${idOf(i)}-error` : undefined}
+                  onChange={(event) => {
+                    setValues((v) => ({ ...v, [name]: event.target.value }));
+                    if (wrong) {
+                      setError(null);
+                      setDismissed(previewed.error);
+                    }
+                  }}
+                />
+                {wrong && (
+                  <p id={`${idOf(i)}-error`} className="procedure__error" role="alert">
+                    {t("procedure.inputRefused")}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+          <div className="procedure__field">
+            <label htmlFor={`${fieldId}-place`} className="procedure__label">
+              {t("procedure.where")}
+            </label>
+            <select
+              id={`${fieldId}-place`}
+              className="procedure__select"
+              value={placeValue(place)}
+              onChange={(event) => {
+                setPlace(placeOf(event.target.value));
+              }}
+            >
+              <option value="inbox">{t("nav.inbox")}</option>
+              {/* The chosen project shows by its key until the projects are loaded (or when they can't be), so the field never reads Inbox while the run would go to a project. */}
+              {place.kind === "project" && !places.some((p) => p.key === place.key) && <option value={placeValue(place)}>{place.key}</option>}
+              {places.map((p) => (
+                <option key={p.key} value={placeValue({ kind: "project", key: p.key })}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <RunPreviewRegion state={previewed} place={previewed.preview === null ? "" : placeName(previewed.preview.target)} />
         </div>
-        {error !== null && (refused === null || refused === "") && (
+        {shown !== null && (refused === null || refused === "") && (
           <p className="procedure__error" role="alert">
-            {refused === "" ? t("procedure.inputsRefused") : t("procedure.startFailed", { title: procedure.title, reason: errorReason(t, list, error) })}
+            {refused === "" ? t("procedure.inputsRefused") : t("procedure.startFailed", { title: procedure.title, reason: errorReason(t, list, shown) })}
           </p>
         )}
         <div className="dialog__actions">

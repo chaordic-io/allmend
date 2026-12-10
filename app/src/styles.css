@@ -4778,6 +4778,81 @@ svg {
   margin: 0 0 16px;
 }
 
+/* The start dialog scrolls between its title and its buttons when the preview is long: the
+   title, the refusal and the buttons stay in view, the fields and the preview scroll. */
+.dialog--procedure > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.procedure__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The start dialog's preview of the run (R-3.6.118, R-3.10.54). */
+.run-preview {
+  margin: 16px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.run-preview__heading {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.run-preview__run {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.run-preview__place,
+.run-preview__note {
+  margin: 2px 0 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.run-preview__steps,
+.run-preview__options {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.run-preview__step,
+.run-preview__option {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.run-preview__options {
+  list-style: circle;
+}
+
+.run-preview__mark {
+  margin-inline-end: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.75rem;
+}
+
+.run-preview__dates,
+.run-preview__then {
+  margin-inline-start: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.run-preview__then.link-button {
+  color: var(--accent);
+}
+
 /* The brief where there are no procedures yet (R-3.6.117, R-3.6.118). */
 .procedures-intro {
   max-width: 36rem;

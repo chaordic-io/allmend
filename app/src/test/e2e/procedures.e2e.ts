@@ -5,10 +5,11 @@
 // branch's not, the option not chosen cancelled (R-3.6.121, R-3.1.79); on desktop a run started by an agent through the real CLI
 // shows in the app with its progress (R-3.3.102, R-3.6.120); a procedure note's side panel explains
 // its parts and lists its problems (R-3.6.165); in a procedure note "/" offers Decision, Section and
-// Input, whose text the core writes (R-3.10.53). Each journey attaches screenshots for the visual
-// check.
+// Input, whose text the core writes (R-3.10.53); the Start dialog previews the run as it would be
+// written, following what is typed (R-3.6.118, R-3.10.54). Each journey attaches screenshots for the
+// visual check.
 import { execFileSync } from "node:child_process";
-import { keep, MOD, openNote, openNoteAtEnd, shot, showNotes, showTasks } from "./app";
+import { keep, localDay, MOD, openNote, openNoteAtEnd, shot, showNotes, showTasks } from "./app";
 import { cliBinary, expect, test } from "./fixtures";
 
 const PROCEDURE = `---
@@ -232,4 +233,79 @@ test("R-3.10.53, R-3.6.99: in a procedure note \"/\" adds a decision, a section 
   expect(await vault.read("Hand-over.md")).toContain("\n## Later\n- [ ] {{owner}}");
   expect(await app.exists({ role: "region", name: "Problems" })).toBe(false);
   await keep(app, testInfo, "a procedure written with the slash items");
+});
+
+test("R-3.6.118, R-3.10.54: the Start dialog previews the run with the values typed, its dates and its branches", async ({ launch }, testInfo) => {
+  // docs/proposals/procedure-guidance.md §3.5, step 7: the core's `previewRun`, nothing written.
+  const { app, vault } = await launch();
+  const text = `---
+type: procedure
+inputs: [client]
+---
+# Hand-over
+
+- [ ] Send {{client}} the welcome email @due(+2d)
+- [ ] Is a contract needed?
+  - [ ] Yes → [[#Contract]]
+  - [ ] No
+
+## Contract
+- [ ] Draft the contract for {{client}}
+`;
+  await vault.write("Hand-over.md", text);
+  await openNote(app, "Hand-over");
+  await app.click({ role: "button", name: "More for this note" });
+  await app.click({ role: "menuitem", name: "Start procedure…" });
+  const dialog = { role: "dialog", name: "Start “Hand-over”" } as const;
+  await app.waitFor(dialog, 15_000);
+  const preview = { role: "region", name: "Preview", within: dialog } as const;
+  await app.waitFor(preview, 15_000);
+  // Before a value: the run keeps `{{client}}`, as it would be written.
+  await app.waitForText("Send {{client}} the welcome email", 15_000);
+  await app.type({ role: "textbox", name: "client", within: dialog }, "Acme");
+  await app.waitForText("Hand-over: Acme", 15_000);
+  await app.waitForText("Send Acme the welcome email", 15_000);
+  await app.waitForText("Goes to Inbox", 15_000);
+  // The relative date as a date, in the app's date format.
+  const due = new Date(`${localDay(2)}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  await app.waitForText(new RegExp(`Due .*${due}`, "u"), 15_000);
+  await keep(app, testInfo, "start dialog with the run preview");
+  // The branch under its option, closed until opened.
+  const then = { role: "button", name: "Then: Contract", within: dialog } as const;
+  await app.waitFor(then, 15_000);
+  expect(await app.evaluate<string | null>('return document.querySelector(".run-preview__then[aria-controls]")?.getAttribute("aria-expanded") ?? null;')).toBe("false");
+  await app.click(then);
+  await app.waitForText("Draft the contract for Acme", 15_000);
+  expect(await app.evaluate<string | null>('return document.querySelector(".run-preview__then[aria-controls]")?.getAttribute("aria-expanded") ?? null;')).toBe("true");
+  await keep(app, testInfo, "run preview with a branch open");
+  // Nothing was written by the preview.
+  expect((await vault.readIfThere("Inbox.md")) ?? "").not.toContain("Hand-over");
+  expect(await vault.read("Hand-over.md")).toBe(text);
+  await app.press("Escape");
+});
+
+test("R-3.6.118: with a long preview the Start dialog keeps its title and its buttons in view, the fields and preview scroll", async ({ launch }, testInfo) => {
+  // docs/proposals/procedure-guidance.md, implementation notes, "The dialog": the form scrolls
+  // between title and buttons.
+  const { app, vault } = await launch();
+  const steps = Array.from({ length: 30 }, (_, i) => `- [ ] Step ${String(i + 1)} for {{client}}`).join("\n");
+  await vault.write("Long run.md", `---\ntype: procedure\ninputs: [client]\n---\n# Long run\n\n${steps}\n`);
+  await openNote(app, "Long run");
+  await app.click({ role: "button", name: "More for this note" });
+  await app.click({ role: "menuitem", name: "Start procedure…" });
+  const dialog = { role: "dialog", name: "Start “Long run”" } as const;
+  await app.waitFor(dialog, 15_000);
+  // The note itself holds the same step, so wait for it in the dialog's preview (it comes after a
+  // 150 ms pause and the core's answer); measuring before it arrived saw a short dialog.
+  await expect
+    .poll(() => app.evaluate<boolean>(`return document.querySelector(".dialog--procedure .run-preview")?.textContent?.includes("Step 30 for {{client}}") ?? false;`), { timeout: 15_000 })
+    .toBe(true);
+  const layout = await app.evaluate<{ scrolls: boolean; titleIn: boolean; actionsIn: boolean }>(`
+    const d = document.querySelector(".dialog--procedure").getBoundingClientRect();
+    const inside = (sel) => { const r = document.querySelector(".dialog--procedure " + sel).getBoundingClientRect(); return r.top >= d.top && r.bottom <= d.bottom; };
+    const body = document.querySelector(".dialog--procedure .procedure__body");
+    return { scrolls: body.scrollHeight > body.clientHeight, titleIn: inside(".dialog__title"), actionsIn: inside(".dialog__actions") };`);
+  expect(layout).toEqual({ scrolls: true, titleIn: true, actionsIn: true });
+  await keep(app, testInfo, "start dialog with a long preview");
+  await app.press("Escape");
 });

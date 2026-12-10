@@ -85,6 +85,7 @@ describe("the Tauri core adapter", () => {
     await core.templates(vault);
     await core.procedures(vault);
     await core.offeredProcedures(vault, "web");
+    await core.previewRun(vault, { procedure: "procedures/Onboarding.md" as NotePath, inputs: { client: "Acme" }, target: null });
     await core.templateText(vault, "templates/Meeting.md" as NotePath, "Plan.md" as NotePath);
     await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
     await core.addFile(vault, "Work", "a.pdf", new Uint8Array([1]));
@@ -201,6 +202,8 @@ describe("the Tauri core adapter", () => {
     expect(args["core_procedures"]).toEqual({ vault });
     // R-3.10.44: the offered ones, for a project by its key.
     expect(args["core_offered_procedures"]).toEqual({ vault, project: "web" });
+    // R-3.10.54: the run preview takes its request whole.
+    expect(args["core_preview_run"]).toEqual({ vault, request: { procedure: "procedures/Onboarding.md", inputs: { client: "Acme" }, target: null } });
     expect(args["core_template_text"]).toEqual({ vault, template: "templates/Meeting.md", into: "Plan.md" });
     // R-3.10.37, R-3.10.36: the Agents page's activity and reads, by scope.
     expect(args["core_agent_activity"]).toEqual({ scope: all });

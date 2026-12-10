@@ -194,3 +194,18 @@ Verified 15:04.
 - Review loop: 10 found, 11 fixed (a dropped `inputs:` comment, an underflow, an unchecked column,
   the format layer's applier reused, a UTF-8 boundary test); second pass clean, 181/181 pairs current.
 - Next: proposal steps 7 (run preview in the Start dialog) and 8.
+
+## 2026-12-10: the Start dialog previews the run (proposal step 7); the owner confirms the open assumptions
+
+- "Start procedure" shows a Preview below its fields (R-3.6.118): title, "Goes to <place>", the
+  steps with the values filled in and dates in the user's format, decisions with their options,
+  and each branch behind a closed "Then: <section>" button. It follows typing (150 ms), never
+  shows a stale answer, and writes nothing. Core `preview_run` (R-3.10.54) runs `start_procedure`
+  without applying it, so preview and run can't disagree (property test). Assumed 2026-12-10:
+  branch dates as if decided today, a section already open named not reopened, no stale preview
+  while a value is refused, `@` tokens dropped from titles. Decision 2026-12-10-the-run-preview-….
+- Owner, "Agree with recommendations on the open items": assumptions of 2026-12-09/10 confirmed
+  (decision 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12).
+- Review loop: 11 found, 10 fixed, 1 rejected; the long-preview e2e first measured before the
+  preview arrived (its wait matched the note's own text) and now waits in the preview.
+- Next: proposal step 8; the Start dialog's intro needs space before the first field.

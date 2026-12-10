@@ -337,7 +337,12 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     // R-3.10.44: the offered ones, the project handed over as it is.
     expect(await core.offeredProcedures(v, "web")).toHaveLength(1);
     expect(await core.offeredProcedures(v, null)).toHaveLength(1);
-    expect(fake.vaults[0]?.calls).toEqual(expect.arrayContaining(["bookmarks", "templates", "templateText", "procedures", "offeredProcedures web", "offeredProcedures null"]));
+    // R-3.10.54: the run preview, the request handed over as it is.
+    const request = { procedure: "procedures/Onboarding.md" as NotePath, inputs: { client: "Acme" }, target: null };
+    expect(await core.previewRun(v, request)).toMatchObject({ title: "Onboarding", steps: [] });
+    expect(fake.vaults[0]?.calls).toEqual(
+      expect.arrayContaining(["bookmarks", "templates", "templateText", "procedures", "offeredProcedures web", "offeredProcedures null", `previewRun ${JSON.stringify(request)}`]),
+    );
     const nope = "nope" as VaultId;
     await expect(core.bookmarks(nope)).rejects.toMatchObject({ code: "notFound" });
     await expect(core.templates(nope)).rejects.toMatchObject({ code: "notFound" });

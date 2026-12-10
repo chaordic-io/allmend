@@ -829,6 +829,14 @@ impl WebVault {
         read_session!(self, |s| to_js(&s.offered_procedures(project.as_deref())))
     }
 
+    /// `previewRun` (R-3.10.54, R-3.6.118): a `RunPreviewRequest` to the `RunPreview` of what
+    /// starting the procedure would write; nothing is written. Refused as `start_procedure` is.
+    #[wasm_bindgen(js_name = previewRun)]
+    pub fn preview_run(&self, request: JsValue) -> Result<JsValue, JsValue> {
+        let r: vault_core::session::api::RunPreviewRequest = from_js(request)?;
+        read_session!(self, |s| to_js(&s.preview_run(&r).map_err(|e| err(&e))?))
+    }
+
     /// `templateText`: what "Insert template" puts at the cursor of the note `into`,
     /// `{text, cursor}` (R-3.10.39).
     #[wasm_bindgen(js_name = templateText)]

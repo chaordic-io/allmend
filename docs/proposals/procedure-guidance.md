@@ -3,7 +3,7 @@ title: Procedure guidance — an explaining empty state, a worked example, a che
 status: building             # proposal | accepted | building | built | dropped
 date: 2026-12-09
 area: [ux, format]
-decisions: [2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, 2026-12-09-new-procedure-is-one-core-op-create-procedure-writing-the-ex, 2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat, 2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced]  # the docs/decisions/ files this proposal led to
+decisions: [2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, 2026-12-09-new-procedure-is-one-core-op-create-procedure-writing-the-ex, 2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat, 2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced, 2026-12-10-the-run-preview-runs-start-procedure-without-applying-it]  # the docs/decisions/ files this proposal led to
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -546,3 +546,28 @@ Steps 5 and 6 (2026-12-10): SPEC R-3.10.53 (new), R-3.6.99 and R-3.6.165 amended
   on 2026-12-10.
 - **E2E:** "R-3.10.53, R-3.6.99: in a procedure note "/" adds a decision, a section and an input"
   in app/src/test/e2e/procedures.e2e.ts (screenshots of the menu and the refused name), not yet run.
+
+Step 7 (2026-12-10): SPEC R-3.10.54 (new), R-3.6.118 amended, 06-ux.md "Procedures"; decision
+2026-12-10-the-run-preview-runs-start-procedure-without-applying-it.
+
+- **One code path:** `ops::preview_run` runs `start_procedure` and reads the run back from its
+  unapplied outcome, ids from a generator of its own (the vault's untouched); a property test
+  (`r_3_10_54_the_preview_is_what_start_procedure_writes`) compares it with the run then written.
+- **The request** is `RunPreviewRequest { procedure, inputs, target?, title? }`, crossing whole:
+  `core_preview_run { vault, request }`, WASM `previewRun(request)`, `CoreApi.previewRun`; a
+  neutral read in `sharedReads.ts` (not shared or kept: it follows typing and the clock).
+- **Titles** are the tasks' titles without tokens (links, tags, markdown as written), read as §3.5's
+  "markup removed" (R-3.10.54) (assumed 2026-12-10, not confirmed). `remind` is the first `@remind`.
+- **Branches** are every section filled in as `continue_run` would fill it today
+  (R-3.6.118) (assumed 2026-12-10, not confirmed); a branch looping back to a section open above it is named, not opened
+  again (assumed 2026-12-10, not confirmed); each option's section is spelt as the heading is.
+- **The dialog:** a region headed "Preview" after "Add to", no live region; dates through the
+  chips' own words (`chip.due`, `chip.start`, `chip.remind`) and `formatDateValue` in the user's
+  date format; "Decision" is `procedure.helpDecision`. New keys `procedure.previewTitle`,
+  `previewGoesTo`, `previewThen`, `previewNoSteps`, `previewRefused`, `previewFailed`. While a value
+  is refused the region says the preview returns, not the last preview (assumed 2026-12-10, not confirmed). The form scrolls
+  between title and buttons.
+- **Fakes:** `fakeCore.runPreview` (default: the procedure's title, no steps) and `runPreviews`;
+  `fakeWasm`'s `previewRun` records its request.
+- **E2E:** "R-3.6.118, R-3.10.54: the Start dialog previews the run …" in
+  app/src/test/e2e/procedures.e2e.ts, not yet run.

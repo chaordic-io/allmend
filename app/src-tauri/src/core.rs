@@ -2206,6 +2206,21 @@ pub fn core_offered_procedures(
         .offered_procedures(project.as_deref()))
 }
 
+/// What starting a procedure would write (R-3.10.54, R-3.6.118): the run's title and target,
+/// its steps and the procedure's sections, read without writing.
+///
+/// # Errors
+/// An unknown vault; as `start_procedure` (an input's refusal included).
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_preview_run(
+    vaults: State<'_, Vaults>,
+    vault: String,
+    request: vault_core::session::api::RunPreviewRequest,
+) -> Result<vault_core::session::api::RunPreview, ApiError> {
+    vaults.get(&vault)?.session().preview_run(&request)
+}
+
 /// What "Insert template" puts at the cursor of the note `into` (R-3.10.39).
 ///
 /// # Errors

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import fc from "fast-check";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, Op, ProcedureSummary, VaultId } from "../../core/types";
+import type { NotePath, Op, PreviewStep, ProcedureSummary, RunPreview, RunPreviewRequest, VaultId } from "../../core/types";
 import de from "../../i18n/locales/de-CH.json";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
@@ -12,6 +13,7 @@ import { present, renderApp } from "../../test/render";
 import { settle } from "../../test/settle";
 import { registerEditor } from "../editor/openEditor";
 import { defaultPlace, givenInputs, proceduresFolderIn, refusedInput, targetOf } from "./procedures";
+import { nestSteps, PREVIEW_PAUSE_MS } from "./RunPreview";
 
 // R-3.6.117 to R-3.6.119: procedures in the app (docs/proposals/procedures.md step 4), on the
 // core's lists of procedures and its procedure ops (R-3.10.43, R-3.10.44).
@@ -185,6 +187,214 @@ describe("R-3.6.118: Start procedure", () => {
       expect(opsOf(core, "start_procedure")).toHaveLength(1);
     });
     await settle();
+  });
+});
+
+/** A preview step with nothing but its title (and depth). */
+const step = (title: string, more: Partial<PreviewStep> = {}): PreviewStep => ({ depth: 0, title, due: null, start: null, remind: null, decision: false, options: [], ...more });
+
+/** The core's preview of Client onboarding, filled from the request as the core fills it (`{{client}}` while empty). */
+function onboardingPreview(_vault: VaultId, request: RunPreviewRequest): RunPreview {
+  const client = request.inputs["client"] ?? "{{client}}";
+  return {
+    title: request.inputs["client"] === undefined ? "Client onboarding" : `Client onboarding: ${client}`,
+    target: request.target ?? { kind: "inbox" },
+    steps: [
+      step(`Create the shared folder for ${client}`),
+      step("Send the welcome pack", { due: "2026-11-27" as PreviewStep["due"] }),
+      step("Check the address", { depth: 1 }),
+      step(`Decide: which plan is ${client} on?`, {
+        decision: true,
+        options: [
+          { label: "Standard", section: "Standard setup" },
+          { label: "Enterprise", section: "Enterprise setup" },
+          { label: "Undecided", section: null },
+        ],
+      }),
+    ],
+    sections: [
+      { name: "Standard setup", steps: [step("Turn on the standard workspace")] },
+      {
+        name: "Enterprise setup",
+        steps: [step("Ask security for the review"), step("Decide: did it pass?", { decision: true, options: [{ label: "No", section: "Enterprise setup" }] })],
+      },
+    ],
+  };
+}
+
+describe("R-3.6.118, R-3.10.54: the run preview in Start procedure", () => {
+  it("nests the steps by depth", () => {
+    const tree = nestSteps([step("a"), step("a1", { depth: 1 }), step("a11", { depth: 2 }), step("a2", { depth: 1 }), step("b")]);
+    const names = (nodes: ReturnType<typeof nestSteps>): unknown[] => nodes.map((n) => (n.children.length === 0 ? n.step.title : [n.step.title, names(n.children)]));
+    expect(names(tree)).toEqual([["a", [["a1", ["a11"]], "a2"]], "b"]);
+  });
+
+  it("nests any depths without dropping or reordering a step, each under the last earlier step less deep", () => {
+    // A pre-order walk gives the steps back as given, and a step's parent is the last step before
+    // it with a lower depth (none: at the top), also for depths the core does not write (a first
+    // step at depth 2, a jump from 0 to 3, a step less deep than the one it follows).
+    fc.assert(
+      fc.property(fc.array(fc.nat({ max: 5 }), { maxLength: 30 }), (depths) => {
+        const steps = depths.map((depth, i) => step(String(i), { depth }));
+        const parentOf = new Map<PreviewStep, PreviewStep | null>();
+        const walked: PreviewStep[] = [];
+        const walk = (nodes: ReturnType<typeof nestSteps>, parent: PreviewStep | null) => {
+          for (const n of nodes) {
+            walked.push(n.step);
+            parentOf.set(n.step, parent);
+            walk(n.children, n.step);
+          }
+        };
+        walk(nestSteps(steps), null);
+        expect(walked).toEqual(steps);
+        walked.forEach((s, i) => {
+          expect(walked[i]).toBe(steps[i]);
+          const before = steps.slice(0, i).filter((p) => p.depth < s.depth);
+          expect(parentOf.get(s)).toBe(before.at(-1) ?? null);
+        });
+      }),
+    );
+  });
+
+  it("shows the title, where it goes and the steps with values and dates; a branch opens under its option", async () => {
+    const { core } = await setup("#/notes");
+    core.runPreview = onboardingPreview;
+    const dialog = await startFromSidebar("Client onboarding");
+    const region = await within(dialog).findByRole("region", { name: en["procedure.previewTitle"] });
+    // No live region: a screen reader is not read the whole preview on each keystroke.
+    expect(region.closest("[aria-live]")).toBeNull();
+    expect(region.querySelector("[aria-live]")).toBeNull();
+    expect(await within(region).findByText("Create the shared folder for {{client}}")).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "client" }), "Acme");
+    expect(await within(region).findByText("Client onboarding: Acme")).toBeInTheDocument();
+    expect(within(region).getByText(say("procedure.previewGoesTo", { place: en["nav.inbox"] }))).toBeInTheDocument();
+    expect(within(region).getByText("Create the shared folder for Acme")).toBeInTheDocument();
+    // A relative date as a date in the user's format.
+    expect(within(region).getByText(/^Due .*Nov 27/)).toBeInTheDocument();
+    // A deeper step is in its parent's list.
+    expect(within(region).getByText("Check the address").closest("ul")?.closest("li")).toHaveTextContent("Send the welcome pack");
+    // The decision is marked as one, with its options.
+    const decision = within(region).getByText("Decide: which plan is Acme on?").closest("li") as HTMLElement;
+    expect(within(decision).getByText(en["procedure.helpDecision"])).toBeInTheDocument();
+    expect(within(decision).getAllByRole("listitem").map((li) => li.firstChild?.textContent)).toEqual(["Standard", "Enterprise", "Undecided"]);
+    // Each branching option has a closed disclosure; one that only records the choice has none.
+    const then = within(decision).getByRole("button", { name: say("procedure.previewThen", { section: "Enterprise setup" }) });
+    expect(within(decision).getAllByRole("button")).toHaveLength(2);
+    expect(then).toHaveAttribute("aria-expanded", "false");
+    expect(within(region).queryByText("Ask security for the review")).toBeNull();
+    await userEvent.click(then);
+    expect(then).toHaveAttribute("aria-expanded", "true");
+    const branch = present(document.getElementById(then.getAttribute("aria-controls") ?? ""));
+    expect(within(branch).getByText("Ask security for the review")).toBeInTheDocument();
+    // A branch back to a section open above it is named, not opened again.
+    expect(within(branch).getByText(say("procedure.previewThen", { section: "Enterprise setup" })).tagName).toBe("SPAN");
+    await userEvent.click(then);
+    expect(within(region).queryByText("Ask security for the review")).toBeNull();
+    // Another place: the preview asks with it, and names the project.
+    await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: en["procedure.where"] }), "project:website");
+    await waitFor(() => {
+      expect(core.runPreviews.at(-1)?.request.target).toEqual({ kind: "project", key: "website", section: null });
+    });
+    expect(await within(region).findByText(say("procedure.previewGoesTo", { place: "Website relaunch" }))).toBeInTheDocument();
+    // Nothing is started by the preview.
+    expect(opsOf(core, "start_procedure")).toEqual([]);
+  });
+
+  it("asks once typing pauses, with only the values typed", async () => {
+    const { core } = await setup("#/notes");
+    const dialog = await startFromSidebar("Client onboarding");
+    await waitFor(() => {
+      expect(core.runPreviews).toHaveLength(1);
+    });
+    expect(core.runPreviews[0]).toEqual({ vault: VAULT.id, request: { procedure: ONBOARDING.path, inputs: {}, target: { kind: "inbox" } } });
+    // The pause is timed on a fake clock, so a slow runner cannot end it between two keys.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // Each key as its own change (user-event waits on a timer of its own, which would not run).
+      const field = within(dialog).getByRole("textbox", { name: "client" });
+      for (const value of ["A", "Ac", "Acm", "Acme"]) fireEvent.change(field, { target: { value } });
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      await advance(PREVIEW_PAUSE_MS - 1);
+      expect(core.runPreviews).toHaveLength(1);
+      await advance(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => {
+      expect(core.runPreviews.at(-1)?.request.inputs).toEqual({ client: "Acme" });
+    });
+    // Four keys within the pause: one more question, not four.
+    expect(core.runPreviews).toHaveLength(2);
+    expect(within(dialog).getByText("Client onboarding: Acme")).toBeInTheDocument();
+  });
+
+  it("never lets an older answer replace a newer one", async () => {
+    const { core } = await setup("#/notes");
+    const pending: { request: RunPreviewRequest; resolve: (p: RunPreview) => void }[] = [];
+    core.runPreview = (_vault, request) =>
+      new Promise((resolve) => {
+        pending.push({ request, resolve });
+      });
+    const dialog = await startFromSidebar("Client onboarding");
+    await waitFor(() => {
+      expect(pending).toHaveLength(1);
+    });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "client" }), "Acme");
+    await waitFor(() => {
+      expect(pending).toHaveLength(2);
+    });
+    const [older, newer] = pending;
+    newer?.resolve(onboardingPreview(VAULT.id, present(newer).request));
+    const region = within(dialog).getByRole("region", { name: en["procedure.previewTitle"] });
+    expect(await within(region).findByText("Client onboarding: Acme")).toBeInTheDocument();
+    older?.resolve({ ...onboardingPreview(VAULT.id, present(older).request), title: "Stale" });
+    await settle();
+    expect(within(region).queryByText("Stale")).toBeNull();
+    expect(within(region).getByText("Client onboarding: Acme")).toBeInTheDocument();
+  });
+
+  it("marks a value the core refuses on its field, as Start does, until it changes", async () => {
+    const { core } = await setup("#/notes");
+    core.runPreview = (vault, request) => {
+      if ((request.inputs["client"] ?? "").includes("@")) throw new CoreError("invalid", "no", "inputs", { kind: "invalidInput", input: "client" });
+      return onboardingPreview(vault, request);
+    };
+    const dialog = await startFromSidebar("Client onboarding");
+    const client = within(dialog).getByRole("textbox", { name: "client" });
+    await userEvent.type(client, "Acme @due(+1d)");
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(en["procedure.inputRefused"]);
+    expect(client).toHaveAttribute("aria-invalid", "true");
+    const region = within(dialog).getByRole("region", { name: en["procedure.previewTitle"] });
+    expect(within(region).getByText(en["procedure.previewRefused"])).toBeInTheDocument();
+    // Changing the value clears the mark at once; the next answer decides again.
+    await userEvent.clear(client);
+    expect(client).not.toHaveAttribute("aria-invalid");
+    await userEvent.type(client, "Acme");
+    expect(await within(region).findByText("Client onboarding: Acme")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    // The values together: said above the buttons, as Start says it.
+    core.runPreview = () => {
+      throw new CoreError("invalid", "together", "inputs", { kind: "invalidInput", input: "" });
+    };
+    await userEvent.type(client, "!");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["procedure.inputsRefused"]);
+    // Any other failure only says the preview isn't there.
+    core.runPreview = () => {
+      throw new CoreError("io");
+    };
+    await userEvent.type(client, "?");
+    expect(await within(region).findByText(en["procedure.previewFailed"])).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("says when the run would have no steps", async () => {
+    await setup("#/notes");
+    const dialog = await startFromSidebar("Client onboarding");
+    expect(await within(dialog).findByText(en["procedure.previewNoSteps"])).toBeInTheDocument();
   });
 });
 

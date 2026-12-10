@@ -69,6 +69,8 @@ import type {
   TaskRef,
   TaskRow,
   ProcedureSummary,
+  RunPreview,
+  RunPreviewRequest,
   TemplateText,
   VaultId,
   VaultScope,
@@ -336,6 +338,10 @@ export interface FakeCore extends CoreApi {
   readonly syncResolved: { vault: VaultId; request: ResolveSyncConflict }[];
   /** The vaults excludeFromDropbox was asked for, in order (R-3.3.118). */
   readonly dropboxExcluded: VaultId[];
+  /** Every previewRun call, in order (R-3.10.54). */
+  readonly runPreviews: { vault: VaultId; request: RunPreviewRequest }[];
+  /** What previewRun answers; the default is the procedure's title (and the first value) with no steps. */
+  runPreview: (vault: VaultId, request: RunPreviewRequest) => RunPreview | Promise<RunPreview>;
   /** What capturePreview answers; the default has the text as title and no chips. */
   preview: (text: string, ignored: readonly Span[]) => CapturePreview;
   /** What applyOps answers. */
@@ -706,6 +712,13 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     contextAsked: [],
     syncResolved: [],
     dropboxExcluded: [],
+    runPreviews: [],
+    // As the core titles a run (R-3.1.78): the procedure's title, then the first value given.
+    runPreview: (_vault, request) => {
+      const title = data.procedures.find((p) => p.path === request.procedure)?.title ?? request.procedure;
+      const first = Object.values(request.inputs).find((v) => v !== "");
+      return { title: first === undefined ? title : `${title}: ${first}`, target: request.target ?? { kind: "inbox" }, steps: [], sections: [] };
+    },
     preview: (text, ignored) => emptyPreview(text, ignored),
     result: () => okResult(),
     failNext: (method, error) => failures.set(method, error),
@@ -1159,6 +1172,11 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         core.restored.push(change);
         return okResult({ change: `c-restore-${change}` });
       }),
+    previewRun: (vault, request) =>
+      answer("previewRun", () => {
+        core.runPreviews.push({ vault, request });
+        return core.runPreview(vault, request);
+      }).then((preview) => preview),
     capturePreview: (text, ignored, locale, vault, dateOrder) =>
       answer("capturePreview", () => {
         core.previews.push({ text, ignored, locale, ...(vault === undefined ? {} : { vault }), ...(dateOrder === undefined ? {} : { dateOrder }) });

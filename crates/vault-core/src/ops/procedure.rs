@@ -24,7 +24,7 @@ use crate::format::{
 };
 use crate::ids::{IdGen, TaskId};
 use crate::model::fold::fold;
-use crate::model::{DateValue, KnownKey, TaskStatus};
+use crate::model::{DateValue, KnownKey, LinkSyntax, TaskStatus};
 use crate::paths::{VaultPath, without_md};
 
 /// The procedure note at `path` (letter case ignored, R-3.1.3).
@@ -374,12 +374,20 @@ pub fn start_procedure(
 }
 
 /// The run's title as `{{title}}` takes it: its task's title without the link to the
-/// procedure at its end.
-fn run_title(note: &ParsedNote, root: usize) -> String {
+/// procedure `procedure` at its end. A last link to anything else is the title's own, kept: a
+/// procedure [`procedure_link`] cannot name gets no link, and the title may end with one.
+fn run_title(set: &NoteSet<'_>, note: &ParsedNote, root: usize, procedure: &VaultPath) -> String {
     let task = &note.tasks[root];
     let title = task.title.trim_end();
     task.links
         .last()
+        .filter(|l| {
+            l.syntax == LinkSyntax::Wiki
+                && l.heading.is_none()
+                && set
+                    .resolve_wiki(&l.target)
+                    .is_some_and(|n| n.path.case_key() == procedure.case_key())
+        })
         .and_then(|l| note.source().get(l.span.range()))
         .and_then(|raw| title.strip_suffix(raw))
         .map_or(title, str::trim_end)
@@ -408,7 +416,7 @@ pub fn continue_run(
         return Ok(OpOutcome::default());
     };
     let inputs = read_inputs(&note.tasks[root]);
-    let title = run_title(note, root);
+    let title = run_title(set, note, root, &proc_note.path);
     let proc_link = procedure_link(set, &proc_note.path);
     let vars = RunVars {
         inputs: &inputs,
@@ -867,6 +875,9 @@ pub fn decide(
         id_gen,
     )
 }
+
+mod preview;
+pub use preview::{PreviewOption, PreviewSection, PreviewStep, RunPreview, preview_run};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report

@@ -115,6 +115,7 @@ export interface WebVaultLike {
   templates(): unknown;
   procedures(): unknown;
   offeredProcedures(project: string | null): unknown;
+  previewRun(request: unknown): unknown;
   templateText(template: string, into: string | null): unknown;
   addAttachment(note: string, fileName: string, bytes: Uint8Array): unknown;
   addFile(folder: string, fileName: string, bytes: Uint8Array): unknown;
@@ -532,6 +533,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     templates: (vault) => call(() => read(get(vault), (v) => v.templates())),
     procedures: (vault) => call(() => read(get(vault), (v) => v.procedures())),
     offeredProcedures: (vault, project) => call(() => read(get(vault), (v) => v.offeredProcedures(project))),
+    previewRun: (vault, request) => call(() => read(get(vault), (v) => v.previewRun(request))),
     templateText: (vault, template, into) => call(() => read(get(vault), (v) => v.templateText(template, into))),
     addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
     addFile: (vault, folder, fileName, bytes) => call(() => write(get(vault), (v) => v.addFile(folder, fileName, bytes))),

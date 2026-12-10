@@ -15,7 +15,7 @@ superseded-by:               # set later: the file of the decision that replaced
 Amends docs/decisions/2026-11-30-the-app-also-checks-for-changes-on-a-timer.md. **Assumed
 2026-12-09, not confirmed:** the owner's open question was whether "the 2-second folder check runs
 only where the system's file watcher doesn't work"; this is the recommended answer, taken so the
-work could go on, and marked so in the spec.
+work could go on, and marked so in the spec. Confirmed by the owner 2026-12-10 (2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12.md).
 
 ## Trigger
 

@@ -74,6 +74,8 @@ import type {
   TaskQueryResult,
   TaskRef,
   ProcedureSummary,
+  RunPreview,
+  RunPreviewRequest,
   TemplateText,
   VaultId,
   VaultScope,
@@ -247,6 +249,11 @@ export interface CoreApi {
    * (its key), its own first, then the vault-wide ones; with null, only the vault-wide ones.
    */
   offeredProcedures(vault: VaultId, project: string | null): Promise<readonly ProcedureSummary[]>;
+  /**
+   * What starting a procedure would write (R-3.10.54, R-3.6.118): the run's title and target,
+   * its steps and the procedure's sections, read without writing; refused as `start_procedure` is.
+   */
+  previewRun(vault: VaultId, request: RunPreviewRequest): Promise<RunPreview>;
   /** What "Insert template" puts at the cursor of the note `into` (R-3.10.39). */
   templateText(vault: VaultId, template: NotePath, into: NotePath | null): Promise<TemplateText>;
   /**

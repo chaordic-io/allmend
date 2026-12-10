@@ -91,6 +91,7 @@ const NEUTRAL: ReadonlySet<string> = new Set<keyof CoreApi>([
   "linkPreview",
   "embed",
   "templateText",
+  "previewRun",
   "suggest",
   "search",
   "searchStatus",

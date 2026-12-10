@@ -4601,7 +4601,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   docs/decisions/2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md):
   ticked, the vault gets the eight starter templates in the app's language (R-3.3.3); unticked,
   none and no templates folder. It starts ticked on every question, an earlier answer not
-  remembered *(assumed 2026-12-10, not confirmed)*. The answer reaches the core as `starters`
+  remembered (confirmed by the owner 2026-12-10, 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12). The answer reaches the core as `starters`
   (`core_open_vault`, the web build's `openVault` `init.starters`); the browser's own storage and
   a folder given on the command line (R-3.6.5), made vaults without the question, get them. The shell says what opening a picked folder would do
   without writing (`core_folder_kind`: `vault` or `new`, R-3.6.34's check first); the web build
@@ -4832,7 +4832,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (the vault on a disk of this computer: on Linux ext2/3/4, btrfs, XFS, tmpfs, overlayfs, ZFS,
   F2FS, bcachefs, FAT, exFAT or NTFS; on macOS APFS or HFS+), only once a minute, as a safety net,
   while the log is still read at the interval; on Windows, on FUSE and 9P mounts, on network file
-  systems and wherever it isn't known, at the interval (assumed 2026-12-09, not confirmed)
+  systems and wherever it isn't known, at the interval (confirmed by the owner 2026-12-10, 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12)
   (the owner, 2026-12-09: several large vaults open made the app busy at rest;
   docs/decisions/2026-12-09-the-folder-scan-runs-at-the-interval-only-where-the-watcher-.md). The choice is kept
   on the device with its other settings (never in a vault), given to the shell at start and
@@ -5003,7 +5003,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   brace, one of the template variables, an `inputs:` that is no list) and the field stays open;
   Escape closes it and gives the note the focus. When the core can't put a Decision or Section
   where the cursor is, the note's polite live region says so and nothing is written
-  (assumed 2026-12-10, not confirmed).
+  (confirmed by the owner 2026-12-10, 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12).
 - **R-3.6.100** "Copy link" and drag to link (friendlier-linking §3.6): "Copy link" in the tree's
   note menu, a note's "…" menu, a task row's menu, the detail panel and the preview card copies plain
   text `[[<link_target>]]` or `[[@id]]` (an id given first, `EnsureId`) and says "Link copied". A
@@ -5356,6 +5356,25 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   refusal of the values together, or any other failure, is said above the buttons. Once started a
   toast says so, with Undo, and the place the run went opens. No input is required, as the core
   requires none (confirmed 2026-12-08).
+  **The preview** (docs/proposals/procedure-guidance.md §3.5, §Q5 (a); confirmed 2026-12-09): below
+  "Add to" a region headed "Preview" shows the run as the core's `previewRun` (R-3.10.54) reads it
+  for the values typed and the place chosen: the run's title, "Goes to <place>" (the Inbox, or the
+  project by its title), and the steps as nested lists, the values filled in (an empty one shown as
+  `{{name}}`, as the run keeps it, R-3.1.78), `@start`, `@due` and the first `@remind` as the
+  task's date chips word them ("Due <date>"), in the user's date format (R-3.6.7); a decision is
+  marked "Decision" and lists its options, and under each option that leads to a section a button
+  "Then: <section>" (`aria-expanded`, closed at first) opens that section's steps, as deciding the
+  option would add them today, the day it is decided not being known yet
+  (assumed 2026-12-10, not confirmed); one leading back to a section open above it is named, not
+  opened again (assumed 2026-12-10, not confirmed). A run with no steps says so. It asks again
+  150 ms after the last change of a field or of "Add to" (a convention), only the answer to the newest values is shown (an earlier one coming
+  back later is dropped), and it has no live region, so a screen reader is not read the preview on
+  each keystroke. A value the preview refuses (`invalidInput`) marks its field as Start's refusal
+  does, until the field changes, and the region says the preview returns once the values can go
+  into the steps instead of showing an earlier preview (assumed 2026-12-10, not confirmed); a
+  refusal of the values together is said above the buttons; any other failure only says, in the region, that the preview can't be shown. The preview writes nothing; Start
+  makes the run as before. The dialog scrolls between its title and its buttons when the preview
+  is long.
 - **R-3.6.119** "New procedure" (step 4; proposal §3 "Where", a convention): asks for a name, makes
   the note in `procedures/` at the vault's top level (the Notes tab's "+", the one field's command,
   the picker's brief) or in the project's folder (its Procedures tab), and opens it. It sends one
@@ -6570,7 +6589,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   comment after it kept), a block list one more `- name` item indented as its last, the order and
   every other field kept, the name written plain when YAML reads it back so and quoted otherwise;
   a name `inputs:` has already (as R-3.1.76 compares names) changes no frontmatter and `{{…}}` is
-  written as `inputs:` spells it. **Where a block goes** (assumed 2026-12-10, not confirmed): on a
+  written as `inputs:` spells it. **Where a block goes** (confirmed by the owner 2026-12-10, 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12): on a
   blank line, or one holding only a list marker (`- `, `- [ ] `, `1. `) with nothing under it, in
   its place, at its indentation; on a list item's line or inside it, after the whole item (its
   subtasks and description included, so they never become a decision's options), at the item's
@@ -6591,7 +6610,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   can be no input carries field `name` and the refusal `inputName { reason }`, `reason` one of
   `empty`, `character` (a `:`, `{`, `}` or line break), `variable` (`title`, `date`, `time`,
   `cursor`, R-3.1.76), `inputs` (the note's `inputs:` is a mapping, so no name can be added;
-  assumed 2026-12-10, not confirmed) and `unwritable`. Property tests pin, for generated
+  confirmed by the owner 2026-12-10) and `unwritable`. Property tests pin, for generated
   procedures and any line, that Decision and Section succeed, keep every line but the one they
   take the place of and every heading, add no problem, and add one decision and one section; that
   any edit given, on any text, reads back as a procedure with no new problem; and that Input on
@@ -6600,6 +6619,34 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   (`crates/vault-core/fuzz/fuzz_targets/procedure_edit.rs`) runs any text, line, op and name. It
   crosses as the desktop command `core_edit_procedure { text, line, op }` and the WASM
   `editProcedure(text, line, op)` (`CoreApi.editProcedure`).
+- **R-3.10.54** The run preview (docs/proposals/procedure-guidance.md §3.5, step 7): the session's
+  `preview_run(request)`, `request` a `RunPreviewRequest { procedure, inputs, target?, title? }`
+  read as `start_procedure`'s fields are (R-3.10.43), gives what starting the procedure now would
+  write, without writing it: it runs `start_procedure`'s own code on the vault as it is, with ids
+  from a generator of its own (the vault's is not advanced), and reads the run back from the
+  outcome, which is never applied, so the preview and the run cannot disagree. The answer is a
+  `RunPreview { title, target, steps, sections }`: `title` the run's title without the link to the
+  procedure; `target` the `TaskTarget` it goes to (the one given, else the default, §Q2 (a));
+  `steps` the run's steps in document order, each `{ depth, title, due, start, remind, decision,
+  options }`, `depth` 0 right under the run's task, `title` the task's title as task lists give it
+  (the line without its tokens, links, tags and other markdown as written, trimmed: the
+  proposal's "markup removed" read as the tokens, as lists show a title
+  (assumed 2026-12-10, not confirmed)), `due`,
+  `start` and the first `remind` as `DateValue`s (relative ones made dates, R-3.1.77) or null,
+  `decision` whether it is a decision point, and `options` a decision's options in order, each
+  `{ label, section }` (`section` the section it leads to as the procedure's heading spells it,
+  null for one that only records the choice), a decision's options and their subtasks never listed
+  among the steps; `sections` every `##` section of the procedure in order, each `{ name, steps }`,
+  its steps filled in from the same values as `continue_run` fills a branch (R-3.1.79), counted
+  from today. No ids are given. An empty value is left `{{name}}`, as the run keeps it (R-3.1.78).
+  Errors are `start_procedure`'s for the same request, the input's refusal `invalidInput { input }`
+  included (R-3.10.44). Nothing is written and nothing recorded in history. A property test pins,
+  for generated procedures (inputs, steps with relative dates and subtasks, a decision with options
+  leading to sections, one with a subtask of its own) and values (some refused), that the preview's
+  title, target and every step's depth, title, dates and options equal the run `start_procedure`
+  then writes, or that both refuse alike, and that the preview changes no file and no history. It
+  crosses as the desktop command `core_preview_run { vault, request }` and the WASM
+  `previewRun(request)` (`CoreApi.previewRun`). MCP has no such tool (an agent reads the procedure).
 - **R-3.10.45** The people list (docs/proposals/people-and-agents-list.md §3.2, step 2; decisions docs/decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md and docs/decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md): `people()` gives whom a
   task in the vault can be assigned to, each `{ vault, handle, name, kind, sources, role, former,
   color, open_tasks }`. People: in a local-only vault the collaborators in `.allmend/members.json`

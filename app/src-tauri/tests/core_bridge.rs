@@ -31,6 +31,33 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Every file of the vault folder at `root` with its bytes, by path; the app's own dot folders
+/// (index, history) are left out, as history is compared through `core_history`.
+fn vault_files(
+    root: &Path,
+) -> std::io::Result<std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>> {
+    fn walk(
+        dir: &Path,
+        out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                walk(&entry.path(), out)?;
+            } else {
+                out.insert(entry.path(), std::fs::read(entry.path())?);
+            }
+        }
+        Ok(())
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, &mut out)?;
+    Ok(out)
+}
+
 /// The argument that makes this binary the PDF helper ([`pdf_helper_process`]).
 const PDF_HELPER: &str = "as-pdf-helper";
 
@@ -4367,6 +4394,75 @@ fn r_3_10_44_offered_procedures_take_the_project_across_the_bridge() -> TestResu
         .call(
             "core_offered_procedures",
             json!({ "vault": "nope", "project": null }),
+        )
+        .err()
+        .ok_or("an unknown vault is refused")?;
+    assert_eq!(unknown["code"], "notFound");
+    Ok(())
+}
+
+#[test]
+fn r_3_10_54_the_run_preview_crosses_the_bridge() -> TestResult {
+    // R-3.10.54: `core_preview_run { vault, request }` gives what the run would hold, in the
+    // app's shape, writes nothing, and refuses a value as `start_procedure` does; an unknown
+    // vault is refused.
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [
+            { "kind": "write_note", "vault": id, "path": "sops/Onboarding.md", "expected": null, "text": "---\ntype: procedure\ninputs: [client]\n---\n# Onboarding\n- [ ] Call {{client}} @due(+2d)\n- [ ] Pick\n  - [ ] Large → [[#Large]]\n  - [ ] Small\n## Large\n- [ ] Large step for {{client}}\n" },
+        ] }),
+    )?;
+    let history = || {
+        f.invoke(
+            "core_history",
+            json!({ "scope": { "kind": "all" }, "filter": {} }),
+        )
+    };
+    // Taken before any preview, so both the one given and the one refused are held to it.
+    let before = (history()?, vault_files(&f.root)?);
+    let request = json!({ "procedure": "sops/Onboarding.md", "inputs": { "client": "Acme" }, "target": null });
+    let p = f.invoke(
+        "core_preview_run",
+        json!({ "vault": id, "request": request }),
+    )?;
+    assert_eq!(
+        (history()?, vault_files(&f.root)?),
+        before,
+        "the preview writes nothing"
+    );
+    assert_eq!(p["title"], "Onboarding: Acme");
+    assert_eq!(p["target"], json!({ "kind": "inbox" }));
+    assert_eq!(p["steps"][0]["title"], "Call Acme");
+    assert!(p["steps"][0]["due"].as_str().is_some_and(|d| d.len() == 10));
+    assert_eq!(p["steps"][1]["decision"], true);
+    assert_eq!(
+        p["steps"][1]["options"],
+        json!([{ "label": "Large", "section": "Large" }, { "label": "Small", "section": null }])
+    );
+    assert_eq!(p["sections"][0]["steps"][0]["title"], "Large step for Acme");
+    let refused = f
+        .call(
+            "core_preview_run",
+            json!({ "vault": id, "request": { "procedure": "sops/Onboarding.md", "inputs": { "client": "Acme @due(+1d)" } } }),
+        )
+        .err()
+        .ok_or("a value that changes the steps is refused")?;
+    assert_eq!(refused["field"], "inputs");
+    assert_eq!(
+        refused["refusal"],
+        json!({ "kind": "invalidInput", "input": "client" })
+    );
+    assert_eq!(
+        (history()?, vault_files(&f.root)?),
+        before,
+        "the refused preview writes nothing"
+    );
+    let unknown = f
+        .call(
+            "core_preview_run",
+            json!({ "vault": "nope", "request": request }),
         )
         .err()
         .ok_or("an unknown vault is refused")?;

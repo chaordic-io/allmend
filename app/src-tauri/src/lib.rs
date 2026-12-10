@@ -128,6 +128,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_templates,
         core::core_procedures,
         core::core_offered_procedures,
+        core::core_preview_run,
         core::core_template_text,
         core::core_suggest,
         core::core_search,

@@ -865,6 +865,59 @@ describe("vault-wasm in Node", () => {
     expect(titles(null)).toEqual([["Onboarding", null]]);
   });
 
+  it("previews a run without writing, refusing a value as the start does (R-3.10.54)", async () => {
+    const { vault, storage, client } = await fresh();
+    await storage.write(
+      "sops/Onboarding.md",
+      new TextEncoder().encode("---\ntype: procedure\ninputs: [client]\n---\n# Onboarding\n- [ ] Call {{client}} @due(+2d)\n- [ ] Pick\n  - [ ] Large → [[#Large]]\n  - [ ] Small\n## Large\n- [ ] Large step for {{client}}\n"),
+    );
+    await client.refresh();
+    // Written changes wait in the mirror until a flush: start from none, so one a preview made shows.
+    await vault.flush();
+    expect(vault.hasPending()).toBe(false);
+    const before = [...storage.files.keys()].map((k) => [k, text(storage.files.get(k)?.data)]);
+    const preview = vault.previewRun({ procedure: "sops/Onboarding.md", inputs: { client: "Acme" }, target: null }) as {
+      title: string;
+      target: unknown;
+      steps: { depth: number; title: string; due: string | null; decision: boolean; options: unknown[] }[];
+      sections: { name: string; steps: { title: string }[] }[];
+    };
+    expect(preview.title).toBe("Onboarding: Acme");
+    expect(preview.target).toEqual({ kind: "inbox" });
+    expect(preview.steps.map((s) => [s.depth, s.title, s.decision])).toEqual([
+      [0, "Call Acme", false],
+      [0, "Pick", true],
+    ]);
+    expect(preview.steps[0]?.due).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(preview.steps[1]?.options).toEqual([
+      { label: "Large", section: "Large" },
+      { label: "Small", section: null },
+    ]);
+    expect(preview.sections).toEqual([{ name: "Large", steps: [expect.objectContaining({ title: "Large step for Acme", depth: 0 })] }]);
+    // An empty value stays `{{client}}`, as the run keeps it.
+    expect((vault.previewRun({ procedure: "sops/Onboarding.md", inputs: {} }) as { steps: { title: string }[] }).steps[0]?.title).toBe("Call {{client}}");
+    expect(thrown(() => vault.previewRun({ procedure: "sops/Onboarding.md", inputs: { client: "Acme @due(+1d)" } }))).toMatchObject({
+      code: "invalid",
+      field: "inputs",
+      refusal: { kind: "invalidInput", input: "client" },
+    });
+    expect(vault.hasPending()).toBe(false);
+    await vault.flush();
+    expect([...storage.files.keys()].map((k) => [k, text(storage.files.get(k)?.data)])).toEqual(before);
+    // The refusals the dialog gets for a procedure gone or not one, and for a request that does not decode.
+    expect(thrown(() => vault.previewRun({ procedure: "sops/Gone.md" }))).toMatchObject({ code: "notFound" });
+    await storage.write("Plain.md", new TextEncoder().encode("# Plain\n- [ ] A task\n"));
+    await client.refresh();
+    await vault.flush();
+    const files = [...storage.files.keys()].map((k) => [k, text(storage.files.get(k)?.data)]);
+    expect(thrown(() => vault.previewRun({ procedure: "Plain.md" }))).toMatchObject({ code: "invalid", field: "procedure" });
+    expect(thrown(() => vault.previewRun({ procedure: "../x.md" }))).toMatchObject({ code: "invalid" });
+    expect(thrown(() => vault.previewRun({ procedure: "sops/Onboarding.md", target: { kind: "nowhere" } }))).toMatchObject({ code: "invalid" });
+    expect(vault.hasPending()).toBe(false);
+    await vault.flush();
+    expect([...storage.files.keys()].map((k) => [k, text(storage.files.get(k)?.data)])).toEqual(files);
+  });
+
   it("adds, reads and lists attachments as bytes (R-3.10.10, R-3.10.11)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();

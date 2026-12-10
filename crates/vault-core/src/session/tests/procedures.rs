@@ -10,9 +10,9 @@ use super::*;
 use crate::format::procedure::tests::ONBOARDING;
 use crate::ops::Target;
 
-const PROC: &str = "procedures/Client onboarding.md";
+pub(super) const PROC: &str = "procedures/Client onboarding.md";
 
-fn vault() -> (Session, Arc<MemoryFs>) {
+pub(super) fn vault() -> (Session, Arc<MemoryFs>) {
     session(&[
         (PROC, ONBOARDING),
         ("Web/index.md", "---\ntype: project\nkey: web\n---\n# Web\n"),
@@ -344,7 +344,7 @@ fn rewrite(s: &mut Session, path: &str, text: &str) {
 }
 
 /// The 1-based line of the first line of `path` holding `needle`.
-fn line_of(s: &Session, path: &str, needle: &str) -> u32 {
+pub(super) fn line_of(s: &Session, path: &str, needle: &str) -> u32 {
     let at = text(s, path)
         .lines()
         .position(|l| l.contains(needle))

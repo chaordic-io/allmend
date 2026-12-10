@@ -966,6 +966,57 @@ export interface ProcedureCheck {
   readonly problems: readonly ProcedureProblem[];
 }
 
+/** session::api `RunPreviewRequest` (R-3.10.54): the fields `start_procedure` takes. */
+export interface RunPreviewRequest {
+  readonly procedure: NotePath;
+  /** The values by input; an empty one is not sent, so the run keeps its `{{name}}` (R-3.1.78). */
+  readonly inputs: Readonly<Record<string, string>>;
+  /** Where the run would go; null for the default. */
+  readonly target: TaskTarget | null;
+  /** The run's title; absent or null: the procedure's title, then `: ` and the first input given. */
+  readonly title?: string | null;
+}
+
+/** ops `PreviewOption`: one option of a previewed decision. */
+export interface PreviewOption {
+  readonly label: string;
+  /** The section it leads to, as the procedure's heading spells it; null for one that only records the choice. */
+  readonly section: string | null;
+}
+
+/** ops `PreviewStep` (R-3.10.54): one step as its task would be written. */
+export interface PreviewStep {
+  /** 0 right under the run's task (or at a section's top level). */
+  readonly depth: number;
+  /** The line without its tokens, the inputs filled in. */
+  readonly title: string;
+  readonly due: DateValueText | null;
+  readonly start: DateValueText | null;
+  /** The first `@remind`. */
+  readonly remind: DateValueText | null;
+  /** Whether it is a decision point (R-3.1.77). */
+  readonly decision: boolean;
+  /** A decision's options, in order; empty otherwise. */
+  readonly options: readonly PreviewOption[];
+}
+
+/** ops `PreviewSection`: a section as deciding an option for it would add it today (R-3.1.79). */
+export interface PreviewSection {
+  readonly name: string;
+  readonly steps: readonly PreviewStep[];
+}
+
+/** ops `RunPreview` (R-3.10.54): what starting a procedure would write, nothing written. */
+export interface RunPreview {
+  /** The run's title, without the link to the procedure. */
+  readonly title: string;
+  /** Where it goes: the target given, else the default. */
+  readonly target: TaskTarget;
+  readonly steps: readonly PreviewStep[];
+  /** Every `##` section of the procedure, in order. */
+  readonly sections: readonly PreviewSection[];
+}
+
 /** session::api `Bookmark`: one bookmark, a list item of the bookmarks note and its first link (R-3.3.99). */
 export interface Bookmark {
   /** Its line in the bookmarks note, 1-based: what `unbookmark` and `move_bookmark` take. */
