@@ -142,6 +142,11 @@ export function chipView(spec: LinkSpecData, state: LinkState | undefined, t: T,
     case "note": {
       const title = spec.heading === null ? state.title : `${state.title} › ${spec.heading}`;
       const text = own ?? title;
+      // A section link whose heading isn't in the note (any more): a missing link, which still
+      // opens the note (R-3.6.96).
+      if (spec.heading !== null && state.heading_found === false) {
+        return { kind: "missing", text, check: null, marks: [], label: t("link.chip.missingHeading", { heading: spec.heading, title: state.title }) };
+      }
       return { kind: "note", text, check: null, marks: [], label: t("link.chip.note", { text }) };
     }
     case "task": {

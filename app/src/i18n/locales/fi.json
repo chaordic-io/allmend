@@ -862,6 +862,7 @@
   "link.chip.web": "Verkkolinkki: {text}",
   "link.chip.file": "Tiedosto: {text}",
   "link.chip.missing": "Puuttuva linkki: ”{target}” ei ole tässä vaultissa",
+  "link.chip.missingHeading": "Puuttuva linkki: muistiinpanossa ”{title}” ei ole otsikkoa ”{heading}”",
   "link.chip.blocked": "Estetty",
   "link.chip.done": "valmis",
   "link.chip.cancelled": "peruttu",

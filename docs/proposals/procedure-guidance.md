@@ -559,15 +559,15 @@ Step 7 (2026-12-10): SPEC R-3.10.54 (new), R-3.6.118 amended, 06-ux.md "Procedur
   `core_preview_run { vault, request }`, WASM `previewRun(request)`, `CoreApi.previewRun`; a
   neutral read in `sharedReads.ts` (not shared or kept: it follows typing and the clock).
 - **Titles** are the tasks' titles without tokens (links, tags, markdown as written), read as §3.5's
-  "markup removed" (R-3.10.54) (assumed 2026-12-10, not confirmed). `remind` is the first `@remind`.
+  "markup removed" (R-3.10.54) (confirmed 2026-12-10). `remind` is the first `@remind`.
 - **Branches** are every section filled in as `continue_run` would fill it today
-  (R-3.6.118) (assumed 2026-12-10, not confirmed); a branch looping back to a section open above it is named, not opened
-  again (assumed 2026-12-10, not confirmed); each option's section is spelt as the heading is.
+  (R-3.6.118) (confirmed 2026-12-10); a branch looping back to a section open above it is named, not opened
+  again (confirmed 2026-12-10); each option's section is spelt as the heading is.
 - **The dialog:** a region headed "Preview" after "Add to", no live region; dates through the
   chips' own words (`chip.due`, `chip.start`, `chip.remind`) and `formatDateValue` in the user's
   date format; "Decision" is `procedure.helpDecision`. New keys `procedure.previewTitle`,
   `previewGoesTo`, `previewThen`, `previewNoSteps`, `previewRefused`, `previewFailed`. While a value
-  is refused the region says the preview returns, not the last preview (assumed 2026-12-10, not confirmed). The form scrolls
+  is refused the region says the preview returns, not the last preview (confirmed 2026-12-10). The form scrolls
   between title and buttons.
 - **Fakes:** `fakeCore.runPreview` (default: the procedure's title, no steps) and `runPreviews`;
   `fakeWasm`'s `previewRun` records its request.

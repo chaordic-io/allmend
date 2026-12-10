@@ -862,6 +862,7 @@
   "link.chip.web": "Nettlenke: {text}",
   "link.chip.file": "Fil: {text}",
   "link.chip.missing": "Manglende lenke: «{target}» finnes ikke i denne vaulten",
+  "link.chip.missingHeading": "Manglende lenke: «{title}» har ingen overskrift «{heading}»",
   "link.chip.blocked": "Blokkert",
   "link.chip.done": "fullført",
   "link.chip.cancelled": "avbrutt",

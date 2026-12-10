@@ -862,6 +862,7 @@
   "link.chip.web": "Enlace web: {text}",
   "link.chip.file": "Archivo: {text}",
   "link.chip.missing": "Enlace roto: «{target}» no está en este vault",
+  "link.chip.missingHeading": "Enlace roto: «{title}» no tiene el encabezado «{heading}»",
   "link.chip.blocked": "Bloqueada",
   "link.chip.done": "completada",
   "link.chip.cancelled": "cancelada",

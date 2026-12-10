@@ -192,3 +192,8 @@ Verified 15:04.
   R-3.10.53, 06-ux.md); docs/proposals/procedure-guidance.md is built.
 - Open: CI's gate failed on a71401e in `mcp_session_database_failures_are_logged_once::sqlite`
   (passes locally, also under coverage); the panic message is needed.
+- **2026-12-10 (follow-ups):** a section link whose heading is gone draws as a missing link and still
+  opens the note (R-3.6.96, `link.chip.missingHeading` in 12 catalogues); a note's "Linked from" leaves
+  out its own links to itself and its headings and lists a line once (R-3.6.166; MCP `backlinks`
+  unchanged); the owner confirmed the run preview's assumptions (f)–(i). Decisions
+  2026-12-10-a-section-link-…, 2026-12-10-the-owner-confirms-the-run-preview-…. Verified 21:28.

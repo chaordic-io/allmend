@@ -4923,7 +4923,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (note icon and the link's text, else the note's title, `Title › Heading` for a heading link), a
   task chip (a checkbox showing open, done or cancelled, the text or the task's title, and "Blocked",
   its status and "Taken by <name>", worded as the task row's hold chip (R-3.6.70; confirmed 2026-12-08), when they apply; the checkbox shows state only), a web chip (globe
-  icon and the text), a missing link (the target as written, dashed, a warning icon). The cursor
+  icon and the text), a missing link (the target as written, dashed, a warning icon). A heading
+  link whose heading isn't in the note (deleted or renamed; the core's `heading_found: false`)
+  draws as a missing link with the text a note chip would have, named "Missing link: “Budget”
+  isn't in “Q3 plan”", and still opens the note (decision
+  2026-12-10-a-section-link-whose-heading-is-gone-shows-as-missing-and-li). The cursor
   steps over a chip as one character until it enters; only the link the cursor is inside or beside
   shows its syntax, the rest of the line keeps its chips. A chip is at most about 40 characters wide
   and ellipsizes; its accessible name says the kind, the full text and the state ("Note: Q3 plan",
@@ -5366,14 +5370,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   task's date chips word them ("Due <date>"), in the user's date format (R-3.6.7); a decision is
   marked "Decision" and lists its options, and under each option that leads to a section a button
   "Then: <section>" (`aria-expanded`, closed at first) opens that section's steps, as deciding the
-  option would add them today, the day it is decided not being known yet
-  (assumed 2026-12-10, not confirmed); one leading back to a section open above it is named, not
-  opened again (assumed 2026-12-10, not confirmed). A run with no steps says so. It asks again
+  option would add them today, the day it is decided not being known yet (confirmed 2026-12-10); one leading back to a section open above it is named, not
+  opened again (confirmed 2026-12-10). A run with no steps says so. It asks again
   150 ms after the last change of a field or of "Add to" (a convention), only the answer to the newest values is shown (an earlier one coming
   back later is dropped), and it has no live region, so a screen reader is not read the preview on
   each keystroke. A value the preview refuses (`invalidInput`) marks its field as Start's refusal
   does, until the field changes, and the region says the preview returns once the values can go
-  into the steps instead of showing an earlier preview (assumed 2026-12-10, not confirmed); a
+  into the steps instead of showing an earlier preview (confirmed 2026-12-10); a
   refusal of the values together is said above the buttons; any other failure only says, in the region, that the preview can't be shown. The preview writes nothing; Start
   makes the run as before. The dialog scrolls between its title and its buttons when the preview
   is long.
@@ -5405,6 +5408,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (R-3.1.79; the other options cancelled confirmed 2026-12-08); Cancel and Escape
   complete nothing. The Outcome is not pre-filled from a decision's ticked options, which the
   choice records. That an option must be chosen is confirmed 2026-12-08.
+- **R-3.6.166** "Linked from" in a note's side panel (R-3.6.101) lists the links to the note
+  from other notes and their tasks, one entry per line (two links on one line are one entry, its
+  excerpt the line); the note's own links to itself and to its headings (`[[#Budget]]`,
+  `[[Plan#Budget]]` written in Plan) are not listed, as the graph counts them for nothing (02 "The
+  graph"). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
+  2026-12-10-a-section-link-whose-heading-is-gone-shows-as-missing-and-li).
 - **R-3.6.165** "Writing a procedure" (docs/proposals/procedure-guidance.md §3.3, step 4; §Q4 (a);
   decision 2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-): while the open
   note is a procedure by the core's check of the text the editor holds (`procedureCheck`,
@@ -6633,8 +6642,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `steps` the run's steps in document order, each `{ depth, title, due, start, remind, decision,
   options }`, `depth` 0 right under the run's task, `title` the task's title as task lists give it
   (the line without its tokens, links, tags and other markdown as written, trimmed: the
-  proposal's "markup removed" read as the tokens, as lists show a title
-  (assumed 2026-12-10, not confirmed)), `due`,
+  proposal's "markup removed" read as the tokens, as lists show a title (confirmed 2026-12-10)), `due`,
   `start` and the first `remind` as `DateValue`s (relative ones made dates, R-3.1.77) or null,
   `decision` whether it is a decision point, and `options` a decision's options in order, each
   `{ label, section }` (`section` the section it leads to as the procedure's heading spells it,

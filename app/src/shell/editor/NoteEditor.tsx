@@ -1836,6 +1836,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               {[...backlinks.value]
                 .sort((a, b) => Number(a.task?.status === "done") - Number(b.task?.status === "done"))
                 .map((link) => (
+                  // The core lists each line once (R-3.6.166), so path and line are unique.
                   <li key={`${link.path}:${String(link.line)}`}>
                     <a href={formatHash({ section: "notes", path: link.path, line: link.line, ...inVault(link.vault) })}>{link.task?.title ?? link.title}</a>
                     <span className="list__detail">{link.task === null ? link.excerpt : link.title}</span>

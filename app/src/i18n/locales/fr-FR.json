@@ -862,6 +862,7 @@
   "link.chip.web": "Lien web : {text}",
   "link.chip.file": "Fichier : {text}",
   "link.chip.missing": "Lien manquant : « {target} » est absent de ce vault",
+  "link.chip.missingHeading": "Lien manquant : « {title} » n’a pas de titre « {heading} »",
   "link.chip.blocked": "Bloquée",
   "link.chip.done": "terminée",
   "link.chip.cancelled": "annulée",

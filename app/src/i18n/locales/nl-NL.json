@@ -862,6 +862,7 @@
   "link.chip.web": "Weblink: {text}",
   "link.chip.file": "Bestand: {text}",
   "link.chip.missing": "Ontbrekende link: ‘{target}’ staat niet in deze vault",
+  "link.chip.missingHeading": "Ontbrekende link: ‘{title}’ heeft geen kop ‘{heading}’",
   "link.chip.blocked": "Geblokkeerd",
   "link.chip.done": "afgerond",
   "link.chip.cancelled": "geannuleerd",

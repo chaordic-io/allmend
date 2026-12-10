@@ -27,6 +27,15 @@ describe("R-3.6.96: what a chip shows and says", () => {
     expect(chipView(note("Q3", { heading: "Budget" }), state, t, list).text).toBe("Q3 plan › Budget");
   });
 
+  // Regression: a section link whose heading was deleted or renamed still drew as a working
+  // note chip; the core said `heading_found: false` and the chip didn't read it.
+  it("a section link whose heading isn't in the note as a missing link, saying which", () => {
+    const gone: LinkState = { kind: "note", path: "Q3 plan.md" as NotePath, title: "Q3 plan", heading_found: false };
+    expect(chipView(note("Q3", { heading: "Budget" }), gone, t, list)).toMatchObject({ kind: "missing", text: "Q3 plan › Budget", label: "Missing link: “Budget” isn’t in “Q3 plan”" });
+    expect(chipView(note("Q3", { heading: "Budget", text: "the budget" }), gone, t, list)).toMatchObject({ kind: "missing", text: "the budget" });
+    expect(chipView(note("Q3", { heading: "Budget" }), { ...gone, heading_found: true }, t, list).kind).toBe("note");
+  });
+
   // "Taken by", as the task's row says it (R-3.6.70; review question app-ui-core#1, assumed
   // 2026-11-30): it said "Held by", a second word for the same state.
   it("a task with its box, its state in words and in its name", () => {

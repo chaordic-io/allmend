@@ -862,6 +862,7 @@
   "link.chip.web": "Weblink: {text}",
   "link.chip.file": "Fil: {text}",
   "link.chip.missing": "Manglende link: »{target}« findes ikke i denne vault",
+  "link.chip.missingHeading": "Manglende link: »{title}« har ingen overskrift »{heading}«",
   "link.chip.blocked": "Blokeret",
   "link.chip.done": "fuldført",
   "link.chip.cancelled": "annulleret",

@@ -862,6 +862,7 @@
   "link.chip.web": "Webblänk: {text}",
   "link.chip.file": "Fil: {text}",
   "link.chip.missing": "Saknad länk: ”{target}” finns inte i det här vaultet",
+  "link.chip.missingHeading": "Saknad länk: ”{title}” har ingen rubrik ”{heading}”",
   "link.chip.blocked": "Blockerad",
   "link.chip.done": "slutförd",
   "link.chip.cancelled": "avbruten",

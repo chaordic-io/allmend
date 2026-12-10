@@ -1082,3 +1082,36 @@ fn scale_r_3_2_24_suggestions_per_key_on_a_large_vault() {
         Duration::from_millis(16),
     );
 }
+
+#[test]
+fn r_3_6_166_linked_from_leaves_out_a_notes_links_to_itself() {
+    // Regression: a note's "Linked from" listed its own links to its headings (`[[#Budget]]`,
+    // `[[Plan#Budget]]`) and to itself, which the graph already counts for nothing (02 "The
+    // graph"). Other notes' links, and the note's tasks' links from elsewhere, stay.
+    let (s, _) = session(&[
+        (
+            "Plan.md",
+            "# Plan\n\nSee [[#Budget]], [[Plan#Budget]] and [[Plan]].\n\n- [ ] Book it, see [[Plan]]\n\n## Budget\n\nTen.\n",
+        ),
+        (
+            "Work/Notes.md",
+            "# Notes\n\nFrom [[Plan#Budget]] and [[Plan]].\n\nAgain [[Plan]].\n",
+        ),
+    ]);
+    let back = s.backlinks(&vp("Plan.md"));
+    assert_eq!(
+        back.iter().map(|b| b.path.clone()).collect::<Vec<_>>(),
+        [vp("Work/Notes.md"), vp("Work/Notes.md")],
+        "{back:?}"
+    );
+    // One entry per line: two links on line 3 are one entry, line 5 another.
+    assert_eq!(back.iter().map(|b| b.line).collect::<Vec<_>>(), [3, 5]);
+    // The index's backlinks (MCP `backlinks`, R-3.2.23) keep every link that resolves here.
+    let all = s
+        .index()
+        .backlinks(&crate::index::BacklinkTarget::Note(vp("Plan.md")));
+    assert!(
+        all.iter().filter(|b| b.source == vp("Plan.md")).count() >= 2,
+        "{all:?}"
+    );
+}

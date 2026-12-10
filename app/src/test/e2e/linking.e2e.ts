@@ -5,7 +5,7 @@
 // and drag (R-3.6.100) are covered by the component tests: neither the clipboard nor an HTML drag
 // can be driven alike through WebDriver and Playwright. A note link's card opens the note in a new
 // tab and to the side (R-3.6.107).
-import { MOD, openNote, openNoteAtEnd } from "./app";
+import { keep, MOD, openNote, openNoteAtEnd } from "./app";
 import { expect, test } from "./fixtures";
 
 const editor = { role: "textbox", name: "Text of Landing page" } as const;
@@ -95,4 +95,27 @@ test("R-3.6.97, R-3.6.107: a note link's preview card opens the note in a new ta
   await app.waitFor({ role: "textbox", name: "Text of Meeting notes", within: right }, 15_000);
   await app.waitFor({ role: "textbox", name: "Text of Link hub", within: { role: "region", name: "Left pane" } });
   await testInfo.attach("opened to the side", { body: await app.screenshot(), contentType: "image/png" });
+});
+
+test("R-3.6.96, R-3.6.166: a section link whose heading is gone is a missing link; Linked from leaves out a note's own links", async ({ launch }, testInfo) => {
+  const { app } = await launch({
+    files: {
+      "Plan.md": "# Plan\n\nSee [[#Budget]] and [[Plan#Budget]].\n\n## Budget\n\nTen.\n",
+      "Reading.md": "# Reading\n\nThe [[Plan#Budget]] and the [[Plan#Timeline]].\n",
+    },
+  });
+  await openNote(app, "Reading");
+  // The heading is there: a note chip. It isn't: a missing link, named for what is missing.
+  await app.waitFor({ role: "link", name: "Note: Plan › Budget" }, 15_000);
+  await app.waitFor({ role: "link", name: "Missing link: “Timeline” isn’t in “Plan”" }, 15_000);
+  await keep(app, testInfo, "section link missing");
+  // Plan's "Linked from": Reading once for its line with two links, not Plan's own links to its
+  // heading.
+  await openNote(app, "Plan");
+  const linkedFrom = () =>
+    app.evaluate<string[]>(
+      `const h = [...document.querySelectorAll("h2.note__side-title")].find((e) => e.textContent === "Linked from" && (typeof e.checkVisibility !== "function" || e.checkVisibility())); return h === undefined ? [] : [...h.closest("aside").querySelectorAll("li > a")].map((a) => a.textContent);`,
+    );
+  await expect.poll(linkedFrom, { timeout: 15_000 }).toEqual(["Reading"]);
+  await keep(app, testInfo, "linked from");
 });

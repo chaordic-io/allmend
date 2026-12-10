@@ -1016,10 +1016,15 @@ impl Session {
         })
     }
 
-    /// Notes and tasks linking to a note.
+    /// Notes and tasks linking to a note, for its "Linked from" (R-3.6.166), one entry per line:
+    /// the note's own links to itself and its headings are no backlinks, as in the graph's counts
+    /// (02 "The graph"). The index's [`Index::backlinks`] (MCP, R-3.2.23) keeps every link.
     #[must_use]
     pub fn backlinks(&self, path: &VaultPath) -> Vec<Backlink> {
-        self.backlinks_to(&BacklinkTarget::Note(path.clone()))
+        let own = path.case_key();
+        let mut found = self.backlinks_to(&BacklinkTarget::Note(path.clone()));
+        found.retain(|b| b.path.case_key() != own);
+        found
     }
 
     /// What a link written in the note `from` points at (R-3.2.22), for the editor's
@@ -1038,6 +1043,7 @@ impl Session {
         // each bookmark (R-3.3.99; assumed 2026-11-30, not confirmed). Its links still follow
         // a rename like any other.
         let bookmarks = self.config().bookmarks().case_key();
+        let mut seen = std::collections::HashSet::new();
         self.index
             .backlinks(target)
             .into_iter()
@@ -1066,6 +1072,8 @@ impl Session {
                     task,
                 })
             })
+            // One entry per line (R-3.6.166): two links on one line show the same line twice.
+            .filter(|b| seen.insert((b.path.clone(), b.line)))
             .collect()
     }
 
