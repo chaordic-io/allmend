@@ -188,3 +188,30 @@ The older entries of `.agents/HISTORY.md`, moved here when it passed its budget 
   `make wasm` runs the WebAssembly build itself (npm used cmd.exe on Windows); the Windows
   credentials file restricted by SID and read back. A project's open-task count counts top-level
   work only; New project asks only for a name.
+
+## 2026-12-06/07: task comments and notes, the chosen vault, build-only setup
+
+- Task comments: a `Comments:` list under the task (author, local time; multi-line), add/edit/
+  delete own through the app's thread, MCP `add_comment`/`edit_comment`/`delete_comment`, CLI
+  `allmend comment [--edit|--delete N] [--expected]`; `Log:` read as comments; guide v23 (R-3.1.89,
+  R-3.3.123, R-3.10.51, R-3.6.162–164). Task notes: Link a note…, New note for this task, `[[` in
+  capture fields (R-3.6.159–161). Proposal docs/proposals/task-comments-and-notes.md (§Q assumed).
+- The vault chosen in the vault menu applies to every view, Notes included, kept per device; new
+  things go to it (`AppState.target`); Close per vault (R-3.6.149; decision 2026-12-07-the-vault-chosen-…).
+- `make bundles` and other build targets install only what building needs (decision
+  2026-12-03-the-build-installs-… amended). serde_json 1.0.157 (RUSTSEC-2026-0649/0650).
+- Verified 2026-12-07 11:28: 3 review loops clean; check; e2e web 211, desktop 118; smoke;
+  bundles; bundle-smoke; AppImage 124. Two French vitest flakes seen once each, not reproduced
+  (work file).
+- (same day, evening) Agents claim, take next and complete a task only once it is ready: from its
+  `@start`, else its `@due`, a date from local midnight, a time from its instant (owner); people
+  unrestricted; refusal `claim_refused` `not_ready` with `ready_at`, CLI exit 7, `force` overrides;
+  guide v24 (R-3.3.79; decision 2026-12-07-agents-claim-take-next-and-complete-…). Verified 17:33:
+  review loop clean; check; e2e web 211, desktop 118; smoke; bundles; bundle-smoke; AppImage 124.
+- (same day, night) An agent completes only a task it has claimed (owner): `not_claimed` with the
+  holder, CLI exit 7, `force` overrides; a subtask needs its own claim, and a parent is refused
+  while anyone else holds an open subtask; guide v25 (R-3.3.79; decision
+  2026-12-07-an-agent-completes-only-a-task-it-has-claimed). allmend-server installs its signal
+  handlers before startup and a second signal stops it at once (R-3.8.16); the flaky process test's
+  root cause (port handed over, lazy handlers) fixed. Verified 20:59: review loops clean; check;
+  e2e web 211, desktop 118; smoke; bundles; bundle-smoke; AppImage 124.

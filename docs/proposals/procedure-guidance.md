@@ -1,6 +1,6 @@
 ---
 title: Procedure guidance — an explaining empty state, a worked example, a cheat sheet, "/" items and a run preview
-status: building             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-09
 area: [ux, format]
 decisions: [2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, 2026-12-09-new-procedure-is-one-core-op-create-procedure-writing-the-ex, 2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat, 2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced, 2026-12-10-the-run-preview-runs-start-procedure-without-applying-it]  # the docs/decisions/ files this proposal led to
@@ -514,7 +514,8 @@ Steps 3 and 4 (2026-12-09): SPEC R-3.10.52 and R-3.6.165 (new), R-3.6.101 amende
   `@due(+3d)` around them as display text. ICU would read `{{…}}` in a catalogue as an argument.
 - **Not shown yet:** the closing line "Type / for Decision, Section and Input." waits for the "/"
   items (step 6). "Start procedure…" shows only while the core lists the note as a procedure
-  (assumed, R-3.6.165).
+  (R-3.6.165; confirmed by the owner 2026-12-10, decision
+  2026-12-10-start-procedure-in-the-writing-guide-shows-only-once-the-not).
 - **Per device:** `procedureHelpOpen` in browser storage ("false" once hidden), through
   `remembered`, now in `platform/deviceSettings.ts` and shared with the project filters.
 - **E2E:** "R-3.6.165: a procedure note's side panel …" in app/src/test/e2e/procedures.e2e.ts
@@ -529,13 +530,14 @@ Steps 5 and 6 (2026-12-10): SPEC R-3.10.53 (new), R-3.6.99 and R-3.6.165 amended
   and the note's end are never rewritten. Input's op carries `column`, the cursor in UTF-8 bytes.
 - **Checked before it is given:** each edit is parsed again; it must read back as asked and add no
   per-note problem, else `invalid` and the app says "Couldn't add that here" in the note's live
-  region (assumed, R-3.6.99).
-- **Placement** (assumed, R-3.10.53): a blank line or a bare list marker is replaced; on a list
+  region (R-3.6.99; confirmed by the owner 2026-12-10).
+- **Placement** (R-3.10.53; confirmed by the owner 2026-12-10): a blank line or a bare list marker is replaced; on a list
   item the block goes after the whole item (subtasks would otherwise become the decision's
   options); above a deeper list a Decision takes its indentation and a Section's step joins it; a
   setext heading is never split; a blank line follows when the next line would read on.
 - **`inputs:`** keeps its shape (flow list, block list, one name, empty, missing); a mapping is
-  refused with the reason `inputs` (assumed); a name there already writes `{{…}}` as `inputs:`
+  refused with the reason `inputs` (confirmed by the owner 2026-12-10, decision
+  2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12); a name there already writes `{{…}}` as `inputs:`
   spells it. Refusals are `inputName { reason }` (`empty`, `character`, `variable`, `inputs`,
   `unwritable`), worded by the catalogue on the field.
 - **The new section's step** is `- [ ] …`, the ellipsis as §3.4 writes it; the Decision's labels are
@@ -571,3 +573,26 @@ Step 7 (2026-12-10): SPEC R-3.10.54 (new), R-3.6.118 amended, 06-ux.md "Procedur
   `fakeWasm`'s `previewRun` records its request.
 - **E2E:** "R-3.6.118, R-3.10.54: the Start dialog previews the run …" in
   app/src/test/e2e/procedures.e2e.ts, not yet run.
+
+Step 8 (2026-12-10): the whole journey, the decision's "Where", the spec review.
+
+- **E2E:** "R-3.6.119, R-3.1.90, R-3.6.165, R-3.6.118, R-3.10.54, R-3.6.121, R-3.10.53, R-3.10.52:
+  the guidance end to end, …", the last journey of app/src/test/e2e/procedures.e2e.ts, as §5 "End
+  to end" lists it: the brief on a fresh vault's project tab; New procedure writes the example and
+  the sheet shows; Start from the sheet previews "Hand-over: Acme", "Goes to Website relaunch" and
+  the example's `+1d` and `+1w` as dates; Start writes the run into the project; "Yes" adds the
+  contract step; "/" Decision leaves no problem; deleting `## Contract` shows its problem in the
+  panel. Written for both drivers, not yet run. The earlier journeys share its steps as helpers in
+  the file (`openStartDialog`, `waitInPreview`, `decide`, `newProcedure`, `pickSlash`); every wait
+  on the preview now reads the preview's own region, since the note behind the dialog holds the
+  same steps.
+- **The Start dialog's intro** stands 12 px above the first field, as the fields stand apart
+  (`.procedure__body > .dialog__note`), measured in the journey.
+- **i18n:** the per-locale test that the sheet's input, section, decision and option are the
+  worked example's (§5) is in app/src/shell/editor/ProcedureHelp.test.tsx since step 4; nothing
+  added.
+- **Spec review:** R-3.6.118 names "Writing a procedure" among the places a run starts from and the
+  picker's brief as below its empty list (as built); R-3.6.99 and R-3.10.53 name the `unwritable`
+  refusal; 06-ux.md "Starting one" lists every place. The four step-7 assumptions stay open.
+- **Decision:** 2026-12-09-procedures-explain-themselves-… gains "Where", pointing at the rules and
+  the step decisions.

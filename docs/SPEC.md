@@ -5000,7 +5000,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `## ` with the cursor after it and an empty step; Input opens a small name field at the "/" (as
   the table size picker opens there, R-3.6.66): Enter or Add puts `{{name}}` at the cursor and the
   name in `inputs:`, a name the core refuses is marked on the field with why (empty, a `:` or a
-  brace, one of the template variables, an `inputs:` that is no list) and the field stays open;
+  brace, one of the template variables, an `inputs:` that is no list, a name that would not read
+  back as that input) and the field stays open;
   Escape closes it and gives the note the focus. When the core can't put a Decision or Section
   where the cursor is, the note's polite live region says so and nothing is written
   (confirmed by the owner 2026-12-10, 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12).
@@ -5342,9 +5343,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   note's open editor saves first, and a toast says what changed, with Undo. The lists come from
   the core (`offered_procedures`, R-3.10.44); the app reads no procedure's text. The section's
   place and the tab are confirmed 2026-12-08.
-- **R-3.6.118** "Start procedure" (step 4; §Q2 (a)): from a procedure's "…", a project's tab or the
+- **R-3.6.118** "Start procedure" (step 4; §Q2 (a)): from a procedure's "…", a project's tab, the
+  end of "Writing a procedure" (R-3.6.165) or the
   one field's "Start procedure" (a picker over the vault-wide procedures by title, as the template
-  picker, R-3.6.104; with none, the picker shows R-3.6.117's brief beside its empty list, and its
+  picker, R-3.6.104; with none, the picker shows R-3.6.117's brief below its empty list, and its
   "New procedure" closes the picker and asks for a name, the procedure made in the vault's
   `procedures/`), a dialog titled "Start “<procedure>”" asks for each input in the procedure's
   order, one labelled text field each, the first focused, and "Add to": the Inbox or an active
@@ -6610,7 +6612,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   can be no input carries field `name` and the refusal `inputName { reason }`, `reason` one of
   `empty`, `character` (a `:`, `{`, `}` or line break), `variable` (`title`, `date`, `time`,
   `cursor`, R-3.1.76), `inputs` (the note's `inputs:` is a mapping, so no name can be added;
-  confirmed by the owner 2026-12-10) and `unwritable`. Property tests pin, for generated
+  confirmed by the owner 2026-12-10) and `unwritable` (the edit would not read back with the name
+  as an input). Property tests pin, for generated
   procedures and any line, that Decision and Section succeed, keep every line but the one they
   take the place of and every heading, add no problem, and add one decision and one section; that
   any edit given, on any text, reads back as a procedure with no new problem; and that Input on

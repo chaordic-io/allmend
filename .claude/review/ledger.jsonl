@@ -7705,3 +7705,12 @@
 {"at": 1796913643678, "hash": "34117a55ac363ebd", "lens": "simplicity", "unit": "vault-core-format"}
 {"at": 1796913643678, "hash": "34117a55ac363ebd", "lens": "performance", "unit": "vault-core-format"}
 {"at": 1796913643678, "hash": "34117a55ac363ebd", "lens": "contracts", "unit": "vault-core-format"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "security", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "behaviour", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "tests", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "architecture", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "duplication", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "simplicity", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "performance", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "contracts", "unit": "app-ui"}
+{"at": 1796918569203, "hash": "5b01866015e276fb", "lens": "localisation", "unit": "app-ui"}

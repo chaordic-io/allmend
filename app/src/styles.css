@@ -4792,6 +4792,11 @@ svg {
   overflow-y: auto;
 }
 
+/* The intro stands as far from the first field as the fields stand apart. */
+.procedure__body > .dialog__note {
+  margin-bottom: 12px;
+}
+
 /* The start dialog's preview of the run (R-3.6.118, R-3.10.54). */
 .run-preview {
   margin: 16px 0 0;
