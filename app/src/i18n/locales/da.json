@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Skal »{name}« være en vault?",
   "vaultMenu.makeBody": "Allmend opretter en mappe .allmend, AGENTS.md, Inbox.md og tre visninger i en mappe views. Filer, der allerede ligger i mappen, bliver ikke rørt.",
   "vaultMenu.makeConfirm": "Gør den til en vault",
+  "vaultMenu.makeStartersHint": "Otte skabeloner, fx et mødereferat og en dagsnote, kommer i en mappe templates. Du kan også tilføje dem senere under Indstillinger → Vaults.",
   "command.openRecent": "Åbn seneste vault: {name}",
   "command.clearRecent": "Ryd listen over seneste vaults",
   "menu.openRecent": "Åbn seneste",

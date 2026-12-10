@@ -313,3 +313,76 @@ fn r_3_3_3_init_writes_starters_into_the_folder_as_spelt_and_only_those_missing(
     check(&Arc::new(MemoryFs::new()));
     check(&Arc::new(crate::vault::FoldingFs::default()));
 }
+
+#[test]
+fn r_3_6_149_a_vault_made_without_the_starters_has_no_templates_folder_until_asked() {
+    // R-3.6.149, R-3.3.3, R-3.6.146 (docs/decisions/
+    // 2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md): unticked,
+    // the vault gets everything `init` writes but the starters, and no templates folder at all,
+    // not even an empty one; "Add starter templates" later makes the folder with all eight.
+    let fs = Arc::new(MemoryFs::new());
+    let mut s = Session::init_choosing_starters(
+        "v1",
+        fs.clone(),
+        VaultConfig::new("Personal", "UTC"),
+        None,
+        &APP,
+        env(),
+    )
+    .unwrap()
+    .with_now(now());
+    // The layout of a vault made with no starters at all (pinned by
+    // vault::tests::r_3_3_3_init_creates_the_layout).
+    let plain = Arc::new(MemoryFs::new());
+    Session::init(
+        "v2",
+        plain.clone(),
+        VaultConfig::new("Personal", "UTC"),
+        &APP,
+        env(),
+    )
+    .unwrap();
+    assert_eq!(fs.list().unwrap().files, plain.list().unwrap().files);
+    assert!(
+        fs.list()
+            .unwrap()
+            .files
+            .iter()
+            .any(|p| p.as_str() == "AGENTS.md")
+    );
+    assert_eq!(fs.shown_empty_folders().unwrap(), Vec::<VaultPath>::new());
+    assert_eq!(template_paths(&s), Vec::<String>::new());
+    let r = add_starters(&mut s, "fr");
+    assert_eq!(r.files.len(), STARTER_COUNT);
+    let paths = template_paths(&s);
+    assert_eq!(paths.len(), STARTER_COUNT, "{paths:?}");
+    assert!(
+        paths.iter().all(|p| p.starts_with("templates/")),
+        "{paths:?}"
+    );
+    assert!(
+        starter_set("fr")
+            .templates
+            .iter()
+            .all(|t| paths.contains(&format!("templates/{}", t.file_name()))),
+        "{paths:?}"
+    );
+}
+
+#[test]
+fn r_3_6_149_choosing_the_starters_writes_them_as_init_with_starters_does() {
+    // R-3.6.149: ticked (the default), the vault is the one `init_with_starters` makes.
+    let (with, _) = created("de-CH");
+    let fs = Arc::new(MemoryFs::new());
+    let chosen = Session::init_choosing_starters(
+        "v1",
+        fs,
+        VaultConfig::new("Personal", "UTC"),
+        Some("de-CH"),
+        &APP,
+        env(),
+    )
+    .unwrap();
+    assert_eq!(template_paths(&chosen), template_paths(&with));
+    assert_eq!(template_paths(&chosen).len(), STARTER_COUNT);
+}

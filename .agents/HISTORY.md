@@ -191,3 +191,15 @@ Verified 15:04.
   `make check`) fails on the old script.
 - Follow-up: a section link whose heading is gone still renders as a working chip in the editor.
 - Next: proposal steps 5–8 (edit_procedure, "/" entries, run preview, e2e and spec review).
+
+## 2026-12-10: New vaults ask whether to add the starter templates; the owner confirms the Start button
+
+- Owner, 2026-12-10, "agree with recommendations": the "Make … a vault?" question has "Add starter
+  templates" (ticked at first: assumed 2026-12-10, not confirmed, R-3.6.149); unticked, the vault
+  gets no templates folder at all. `allmend init --no-templates` does the same (R-3.3.3, R-3.3.121).
+  One core path, `init_choosing_starters`; the browser vault and a folder given on the command line
+  keep the templates. Decision 2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-….
+- R-3.6.165: Start procedure only once the note is saved as a procedure, confirmed (decision
+  2026-12-10-start-procedure-in-the-writing-guide-…).
+- Review loop: 6 found, 6 fixed; among them deploy/bounded.sh, as macOS has no `timeout` for the smoke's test.
+- Next: procedures proposal steps 5–8.

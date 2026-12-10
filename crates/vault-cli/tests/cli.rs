@@ -4352,6 +4352,53 @@ fn r_3_3_3_init_writes_the_starter_templates_in_the_system_s_language() {
 }
 
 #[test]
+fn r_3_3_56_init_no_templates_writes_no_templates_folder() {
+    // R-3.3.56, R-3.6.149 (docs/decisions/
+    // 2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md):
+    // `--no-templates` makes the vault with everything else and no templates folder;
+    // `templates add-starter` makes it later. `--locale` picks the starters' language, so it is
+    // refused beside `--no-templates`.
+    let tmp = tempfile::tempdir().unwrap();
+    let bare = tmp.path().join("bare");
+    init_ok(
+        tmp.path(),
+        &["init", bare.to_str().unwrap(), "--no-templates"],
+        "de_CH.UTF-8",
+    );
+    for f in [
+        ".allmend/config.toml",
+        "AGENTS.md",
+        "Inbox.md",
+        "views/Today.md",
+        "views/Upcoming.md",
+        "views/By project.md",
+    ] {
+        assert!(bare.join(f).is_file(), "{f}");
+    }
+    assert!(!bare.join("templates").exists());
+    assert_eq!(template_paths(&bare), Vec::<String>::new());
+    let r = vault(&bare, &["lint"]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let v = json(&bare, &["templates", "add-starter", "--locale", "de-CH"]);
+    assert_eq!(v["written"].as_array().unwrap().len(), 8, "{v}");
+    assert!(bare.join("templates/Sitzungsnotizen.md").is_file());
+
+    let both = tmp.path().join("both");
+    let r = run_in(
+        tmp.path(),
+        &[
+            "init",
+            both.to_str().unwrap(),
+            "--no-templates",
+            "--locale",
+            "fr",
+        ],
+    );
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+    assert!(!both.exists());
+}
+
+#[test]
 fn r_3_3_121_templates_add_starter_adds_only_the_missing_ones() {
     // R-3.3.121, R-3.10.50: a deleted starter comes back only when asked for; an edited one is
     // never overwritten; nothing missing writes nothing; the day's note is the Daily note's.

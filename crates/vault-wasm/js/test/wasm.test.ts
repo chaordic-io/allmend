@@ -91,6 +91,22 @@ describe("vault-wasm in Node", () => {
     expect((english.templates() as { path: string }[]).map((t) => t.path)).toContain("templates/Meeting notes.md");
   });
 
+  it("creates a vault without the starter templates or their folder when the user unticks them (R-3.6.149)", async () => {
+    const init = { name: "Web", timezone: "UTC", locale: "de-CH" };
+    const paths = (v: WebVault) => (v.templates() as { path: string }[]).map((t) => t.path).sort();
+    const storage = new MemoryStorage();
+    const without = (await wasm.openVault("v2", storage, { init: { ...init, starters: false } })) as WebVault;
+    expect(without.templates()).toEqual([]);
+    await without.flush();
+    expect([...storage.files.keys()].filter((p) => p.startsWith("templates/"))).toEqual([]);
+    expect([...storage.folders].filter((p) => p === "templates" || p.startsWith("templates/"))).toEqual([]);
+    // Ticked (`true`) writes the same set as leaving the option out.
+    const ticked = (await wasm.openVault("v2", new MemoryStorage(), { init: { ...init, starters: true } })) as WebVault;
+    const omitted = (await wasm.openVault("v2", new MemoryStorage(), { init })) as WebVault;
+    expect(paths(ticked)).toHaveLength(8);
+    expect(paths(ticked)).toEqual(paths(omitted));
+  });
+
   it("rejects invalid init statuses as `invalid` and writes nothing (R-3.1.65)", async () => {
     for (const statuses of [["A", "a"], [""]]) {
       const storage = new MemoryStorage();

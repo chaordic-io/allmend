@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Van ‘{name}’ een vault maken?",
   "vaultMenu.makeBody": "Allmend zet er een map .allmend, AGENTS.md, Inbox.md en drie weergaven in een map views in. Bestanden die er al staan, blijven zoals ze zijn.",
   "vaultMenu.makeConfirm": "Vault maken",
+  "vaultMenu.makeStartersHint": "Acht sjablonen, zoals vergadernotities en een dagnotitie, komen in een map templates. Je kunt ze ook later toevoegen via Instellingen → Vaults.",
   "command.openRecent": "Recente vault openen: {name}",
   "command.clearRecent": "Lijst met recente vaults wissen",
   "menu.openRecent": "Open recent",

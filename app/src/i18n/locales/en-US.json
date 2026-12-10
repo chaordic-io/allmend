@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Make “{name}” a vault?",
   "vaultMenu.makeBody": "Allmend adds a .allmend folder, AGENTS.md, Inbox.md and three views in a views folder. Files already in the folder stay as they are.",
   "vaultMenu.makeConfirm": "Make it a vault",
+  "vaultMenu.makeStartersHint": "Eight templates, such as meeting notes and a daily note, go in a templates folder. You can also add them later in Settings → Vaults.",
   "command.openRecent": "Open recent vault: {name}",
   "command.clearRecent": "Clear recent vaults",
   "menu.openRecent": "Open Recent",

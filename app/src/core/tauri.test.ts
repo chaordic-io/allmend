@@ -153,8 +153,9 @@ describe("the Tauri core adapter", () => {
     expect(args["core_undo_changes"]).toEqual({ vault, changes: ["c-2"], dryRun: false });
     // R-3.1.65, R-3.3.3: what a vault the open creates gets goes along as `statuses` and `locale`.
     calls.length = 0;
-    await core.openVault("/home/me/Neu", { statuses: ["In Arbeit", "Blockiert", "Wartet"], locale: "de-DE" });
-    expect(calls).toEqual([["core_open_vault", { folder: "/home/me/Neu", statuses: ["In Arbeit", "Blockiert", "Wartet"], locale: "de-DE" }]]);
+    // R-3.6.149: whether it gets the starter templates, as the dialog's checkbox answered.
+    await core.openVault("/home/me/Neu", { statuses: ["In Arbeit", "Blockiert", "Wartet"], locale: "de-DE", starters: false });
+    expect(calls).toEqual([["core_open_vault", { folder: "/home/me/Neu", statuses: ["In Arbeit", "Blockiert", "Wartet"], locale: "de-DE", starters: false }]]);
     expect(args["core_file_info"]).toEqual({ vault, path: "Work/a.pdf" });
     expect(args["core_forget_vault"]).toEqual({ folder: "/media/usb/Notes" });
     expect(args["core_query_tasks"]).toEqual({ scope: all, query: { kind: "builtin", view: "today" } });

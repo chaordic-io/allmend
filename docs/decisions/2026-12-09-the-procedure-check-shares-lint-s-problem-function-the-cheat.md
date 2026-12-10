@@ -59,7 +59,8 @@ left to the build.
 - `steps` counts the top-level tasks of the main path and of every section (an option is no step);
   `sections` are names; `decisions` a count; `name` is the input as written, trimmed.
 - "Start procedure…" is shown only while the core lists the note as a procedure (an unsaved
-  `type: procedure` line shows the sheet without it), assumed 2026-12-09 in the spec.
+  `type: procedure` line shows the sheet without it); confirmed by the owner 2026-12-10
+  (2026-12-10-start-procedure-in-the-writing-guide-shows-only-once-the-not.md).
 - The closing line "Type / for Decision, Section and Input." is left out until the "/" items exist
   (proposal step 6): claims match the code.
 - The "?" glyph is `GLYPHS.help`, the button named by `procedure.helpShow`.

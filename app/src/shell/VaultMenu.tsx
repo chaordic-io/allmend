@@ -185,17 +185,44 @@ export function VaultMenu({
 /**
  * The question before a picked plain folder becomes a vault (R-3.6.149, Q2 (a), assumed
  * 2026-12-03), wherever it was picked: the vault menu, the one field and Settings. Cancel leaves
- * the folder untouched.
+ * the folder untouched. "Add starter templates", ticked at first, says whether the vault gets them;
+ * unticked it gets no templates folder at all (owner, 2026-12-10).
  */
 export function MakeVaultDialog({ ask }: { readonly ask: MakeVault }) {
   const t = useT();
+  const hintId = useId();
+  const [starters, setStarters] = useState(true);
   return (
     <ChoiceDialog
       title={t("vaultMenu.makeTitle", { name: ask.name })}
       onClose={ask.cancel}
-      body={() => <p>{t("vaultMenu.makeBody")}</p>}
+      body={() => (
+        <>
+          <p>{t("vaultMenu.makeBody")}</p>
+          <label className="dialog__check">
+            <input
+              type="checkbox"
+              checked={starters}
+              aria-describedby={hintId}
+              onChange={(event) => {
+                setStarters(event.target.checked);
+              }}
+            />
+            {t("template.addStarters")}
+          </label>
+          <p id={hintId} className="dialog__note">
+            {t("vaultMenu.makeStartersHint")}
+          </p>
+        </>
+      )}
       action={
-        <button type="button" className="button button--primary" onClick={ask.confirm}>
+        <button
+          type="button"
+          className="button button--primary"
+          onClick={() => {
+            ask.confirm(starters);
+          }}
+        >
           {t("vaultMenu.makeConfirm")}
         </button>
       }

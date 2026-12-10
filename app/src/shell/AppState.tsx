@@ -135,10 +135,13 @@ export interface AppState {
   readonly makeVault: MakeVault | null;
 }
 
-/** The question before a plain folder becomes a vault: its name, and the two answers. */
+/**
+ * The question before a plain folder becomes a vault: its name, and the two answers; making it one
+ * says whether it gets the starter templates (R-3.6.149).
+ */
 export interface MakeVault {
   readonly name: string;
-  readonly confirm: () => void;
+  readonly confirm: (starters: boolean) => void;
   readonly cancel: () => void;
 }
 

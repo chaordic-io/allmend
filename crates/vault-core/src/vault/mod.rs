@@ -337,8 +337,9 @@ fn gitignore_path() -> VaultPath {
 
 impl Vault {
     /// Creates a vault (R-3.3.3): `.allmend/config.toml`, `AGENTS.md`, the inbox and the default
-    /// views, without the starter templates ([`Vault::init_with_starters`] adds them). Files that
-    /// already exist are left as they are; each new file is a change by `actor` in history.
+    /// views, without the starter templates ([`Vault::init_choosing_starters`] with `Some(set)`
+    /// adds them). Files that already exist are left as they are; each new file is a change by
+    /// `actor` in history.
     ///
     /// The config always gets `statuses` written (R-3.1.65): the names in `config.statuses`,
     /// which the caller gives in its user's language (the app's catalogue defaults), else
@@ -356,20 +357,21 @@ impl Vault {
         Self::init_with(fs, config, None, actor, env)
     }
 
-    /// [`Vault::init`] plus the starter templates of `starters` in the templates folder
-    /// (R-3.3.3, R-3.1.88), each a change by `actor`: what `allmend init` and the apps create.
-    /// [`Vault::init`] alone writes none.
+    /// [`Vault::init`] plus, with `Some(set)`, that set's starter templates in the templates
+    /// folder (R-3.3.3, R-3.1.88), each a change by `actor`: what `allmend init` and the apps
+    /// create. With `None`, no starter templates and no templates folder at all (R-3.3.56,
+    /// R-3.6.149: the user chose not to add them), as [`Vault::init`].
     ///
     /// # Errors
     /// As [`Vault::init`].
-    pub fn init_with_starters(
+    pub fn init_choosing_starters(
         fs: Arc<dyn Fs>,
         config: VaultConfig,
-        starters: &starter::StarterSet,
+        starters: Option<&starter::StarterSet>,
         actor: &Actor,
         env: VaultEnv,
     ) -> Result<Self, VaultError> {
-        Self::init_with(fs, config, Some(starters), actor, env)
+        Self::init_with(fs, config, starters, actor, env)
     }
 
     fn init_with(

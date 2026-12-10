@@ -3,7 +3,7 @@ title: Starter templates in every new vault
 status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-03
 area: [format, ux]
-decisions: [2026-12-03-new-vaults-get-eight-starter-templates-written-per-market.md]
+decisions: [2026-12-03-new-vaults-get-eight-starter-templates-written-per-market.md, 2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
@@ -285,7 +285,18 @@ no diagnostic at all (a property test). Adjustments to §2 *(conventions)*:
 - **One history change per note** written by "Add starter templates"; Undo takes them all back.
 - **jscpd** leaves out `crates/vault-core/src/vault/starter/*/*.md` as it leaves out the UI's locale
   catalogues: a language's variants share most of their words.
-- **`Vault::init`** (tests, tools) still writes no starters; `Vault::init_with_starters` is what the CLI
-  and the apps call.
+- **`Vault::init`** (tests, tools) still writes no starters; `Vault::init_choosing_starters` is what the CLI
+  and the apps call (`None` when the user unticks "Add starter templates", R-3.6.149).
 
 The final English texts are `crates/vault-core/src/vault/starter/en-US/*.md`.
+
+## Addendum (2026-12-10): choosing whether a new vault gets them
+
+The owner, 2026-12-09: "new vault: choose whether to add starter templates"; on the recommendation
+that no templates means no templates folder, 2026-12-10: "agree with recommendations". Built:
+"Make “<folder>” a vault?" has a checkbox "Add starter templates" (ticked at first, assumed
+2026-12-10); unticked, the vault gets no starters and no templates folder, and Settings → Vaults
+adds them later. `allmend init --no-templates` does the same. The browser's own storage and a
+folder given on the desktop app's command line, asked nothing, still get them. Spec R-3.3.3,
+R-3.3.56, R-3.6.146, R-3.6.149; decision
+2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md.

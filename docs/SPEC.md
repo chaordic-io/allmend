@@ -1608,7 +1608,11 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   grouped by project: every open task, dated or not; docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md),
   and the eight starter templates in the templates folder (R-3.1.88), in the creator's language:
   the app's (R-3.6.146); for `allmend init`, `--locale <tag>`, else the system's (`LC_ALL`, then
-  `LC_MESSAGES`, then `LANG`, the first set and not empty). A file that already exists is kept as it is. Each new file is a change by the
+  `LC_MESSAGES`, then `LANG`, the first set and not empty). Unless its creator chose none ("Add
+  starter templates" unticked, R-3.6.149; `allmend init --no-templates`, R-3.3.56): then no
+  starter templates and no templates folder at all, not even an empty one, and everything else as
+  above (owner, 2026-12-10;
+  docs/decisions/2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md). A file that already exists is kept as it is. Each new file is a change by the
   actor that ran `init`. `init` fails if `.allmend/config.toml` exists.
 - **R-3.3.4** `open` reads `.allmend/config.toml` (TOML) with 01's keys `name`, `timezone`, `inbox` (a
   portable path), `daily_note` (a path pattern, R-3.1.74), `week_start` (`monday` … `sunday`), `attachments` (a portable
@@ -2055,9 +2059,12 @@ routes write the same way. Text output is English.
   that has a `.allmend/` folder.
 - **R-3.3.55** Every read command (`ls`, `show`, `search`, `lint`, `history`) and every write
   command prints JSON with `--json`: the tool's result for task commands.
-- **R-3.3.56** `allmend init [path] [--name] [--timezone]` creates the folder if needed and the vault
-  (R-3.3.3) as the actor `cli`; the name defaults to the folder's name and the timezone to `UTC`
-  (an unknown IANA zone is refused); an existing vault is exit code 1.
+- **R-3.3.56** `allmend init [path] [--name] [--timezone] [--no-templates]` creates the folder if
+  needed and the vault (R-3.3.3) as the actor `cli`; the name defaults to the folder's name and the
+  timezone to `UTC` (an unknown IANA zone is refused); an existing vault is exit code 1.
+  `--no-templates` writes no starter templates and no templates folder (R-3.6.149; `allmend
+  templates add-starter` adds them later); beside `--locale`, which only picks their language, it
+  is a usage error (exit 2).
 - **R-3.3.57** `allmend add <words…> [--locale]` captures (R-3.3.45); `allmend ls [query] [--sort]
   [--limit]` lists tasks (default query `is:open`, limit 100); `allmend show <id>`; `allmend done <id>
   [--date]`; `allmend edit <id>` with `--title`, `--due`, `--start`, `--p` (`high`, `medium`,
@@ -2867,7 +2874,8 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   "Models, as stated by the agent: a, b" (with "; not stated for some work" when some was not),
   or "Model not stated", and a client's row adds "; client claude-code 2.1.3".
 - **R-3.3.121** Starter templates in the CLI (docs/proposals/starter-templates.md, step 3):
-  `allmend init [--locale <tag>]` writes them in the locale R-3.3.3 names; `allmend templates
+  `allmend init [--locale <tag>]` writes them in the locale R-3.3.3 names (none with
+  `--no-templates`, R-3.3.56); `allmend templates
   add-starter [--locale <tag>]` runs `add_starter_templates` (R-3.10.50) as the actor `cli`, the
   locale picked the same way, and prints each note written (`Added templates/Meeting notes.md`)
   or, when nothing was missing, "All starter templates are there already"; `--json` gives
@@ -4494,7 +4502,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tree` resolves for those programs, or a shipped package, that it leaves out fails the bundle;
   `make notices-check` runs the same in the gate.
 - **R-3.6.146** Starter templates in the app (docs/proposals/starter-templates.md, step 4): a vault
-  the app creates gets them in the app's language (R-3.3.3). For an existing vault nothing appears
+  the app creates gets them in the app's language (R-3.3.3), unless "Add starter templates" was
+  unticked when it was made (R-3.6.149): then it has no templates folder, and "Add starter
+  templates" in Settings → Vaults makes it with all eight. For an existing vault nothing appears
   unasked: "Add starter templates" is a button on each vault's row in Settings → Vaults, and an item
   of the templates folder's row menu in the notes tree (the folder `VaultSummary.templates` names,
   letter case ignored). Either runs `add_starter_templates` (R-3.10.50) in the app's language; a
@@ -4579,9 +4589,17 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   With one vault open nothing changes. A picked folder in no vault becomes
   one only once the user answers "Make “<folder>” a vault?" ("Allmend adds a .allmend folder,
   AGENTS.md, Inbox.md and three views in a views folder. Files already in the folder stay as they
-  are.", Cancel or "Make it a vault"), wherever it was picked: this menu, the one field, Settings
+  are.", a checkbox "Add starter templates" with the line "Eight templates, such as meeting notes
+  and a daily note, go in a templates folder. You can also add them later in Settings → Vaults.",
+  Cancel or "Make it a vault"), wherever it was picked: this menu, the one field, Settings
   and the no-vault screen (Q2 (a), confirmed 2026-12-08); a folder in a vault opens
-  without a question, as R-3.6.28 says. The shell says what opening a picked folder would do
+  without a question, as R-3.6.28 says. **Add starter templates** (owner, 2026-12-10;
+  docs/decisions/2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md):
+  ticked, the vault gets the eight starter templates in the app's language (R-3.3.3); unticked,
+  none and no templates folder. It starts ticked on every question, an earlier answer not
+  remembered *(assumed 2026-12-10, not confirmed)*. The answer reaches the core as `starters`
+  (`core_open_vault`, the web build's `openVault` `init.starters`); the browser's own storage and
+  a folder given on the command line (R-3.6.5), made vaults without the question, get them. The shell says what opening a picked folder would do
   without writing (`core_folder_kind`: `vault` or `new`, R-3.6.34's check first); the web build
   reads whether the picked folder has `.allmend/config.toml`. Built before 0.1.0 (Q3 (a), confirmed 2026-12-08).
   **Recent vaults** are kept by the desktop shell in `recent.json` in the app's config folder,
@@ -5375,7 +5393,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   option; a test pins them, and that the examples put together are a procedure the core finds
   nothing wrong with). It ends with "Start procedure…", the same action as the note's "…" (R-3.6.118),
   shown only while the core lists the note as a procedure, so not for a note marked in unsaved
-  text *(assumed 2026-12-09, not confirmed)*; the proposal's closing line "Type / for Decision,
+  text (the owner, 2026-12-10; docs/decisions/2026-12-10-start-procedure-in-the-writing-guide-shows-only-once-the-not.md); the proposal's closing line "Type / for Decision,
   Section and Input." comes with those "/" items (proposal step 6) and is not shown before them.
   **Open and closed (§Q4 (a)):** open on every procedure until "Hide" (`aria-expanded`,
   `aria-controls` the sheet) is pressed; then closed on every procedure on this device,

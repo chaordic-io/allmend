@@ -271,24 +271,58 @@ describe("R-3.6.149: the vault menu", () => {
     expect(await within(sidebar()).findByRole("button", { name: say(en["vaultMenu.button"], { name: "Personal" }) })).toBeInTheDocument();
   });
 
-  it("asks before Open folder… makes a plain folder a vault: Cancel leaves it, the answer makes it one", async () => {
-    const { core, platform } = await start({ plainFolders: ["/home/me/Plain"] });
-    platform.picked = "/home/me/Plain";
+  /** Picks `folder` with Open folder… from the vault menu; resolves to the question it asks. */
+  async function pickPlain(platform: ReturnType<typeof createFakePlatform>, folder: string): Promise<HTMLElement> {
+    platform.picked = `/home/me/${folder}`;
     await userEvent.click(menuButton("Personal"));
     await userEvent.click(within(menu()).getByRole("menuitem", { name: en["vault.open"] }));
-    const dialog = await screen.findByRole("dialog", { name: say(en["vaultMenu.makeTitle"], { name: "Plain" }) });
+    return screen.findByRole("dialog", { name: say(en["vaultMenu.makeTitle"], { name: folder }) });
+  }
+
+  /** Answers the question "Make it a vault"; resolves to what the core was asked to create. */
+  async function makeIt(core: ReturnType<typeof createFakeCore>, dialog: HTMLElement) {
+    await userEvent.click(within(dialog).getByRole("button", { name: en["vaultMenu.makeConfirm"] }));
+    await waitFor(() => {
+      expect(core.opened.map((o) => o.folder)).toEqual(["/home/me/Plain"]);
+    });
+    // The new vault gets the statuses in the user's language (R-3.1.65), whatever the answer.
+    expect(core.opened[0]?.created?.statuses).toEqual([en["status.default.inProgress"], en["status.default.blocked"], en["status.default.waiting"]]);
+    return core.opened[0]?.created;
+  }
+
+  const startersBox = (dialog: HTMLElement) => within(dialog).getByRole("checkbox", { name: en["template.addStarters"] });
+
+  it("asks before Open folder… makes a plain folder a vault: Cancel leaves it, the answer makes it one", async () => {
+    const { core, platform } = await start({ plainFolders: ["/home/me/Plain"] });
+    const dialog = await pickPlain(platform, "Plain");
     expect(within(dialog).getByText(en["vaultMenu.makeBody"])).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: en["capture.cancel"] }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(core.opened).toEqual([]);
-    await userEvent.click(menuButton("Personal"));
-    await userEvent.click(within(menu()).getByRole("menuitem", { name: en["vault.open"] }));
-    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: en["vaultMenu.makeConfirm"] }));
-    await waitFor(() => {
-      expect(core.opened.map((o) => o.folder)).toEqual(["/home/me/Plain"]);
-    });
-    // The new vault gets the statuses in the user's language (R-3.1.65), as before.
-    expect(core.opened[0]?.created?.statuses).toEqual([en["status.default.inProgress"], en["status.default.blocked"], en["status.default.waiting"]]);
+    // Left ticked, as it starts, "Add starter templates" gives it the starters (R-3.6.149).
+    expect((await makeIt(core, await pickPlain(platform, "Plain")))?.starters).toBe(true);
+  });
+
+  // R-3.6.149 (owner 2026-12-10; decision 2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md):
+  // the question asks whether the new vault gets the starter templates, ticked at first.
+  it("asks whether the new vault gets the starter templates, ticked at first; unticked, it gets none", async () => {
+    const { core, platform } = await start({ plainFolders: ["/home/me/Plain"] });
+    const dialog = await pickPlain(platform, "Plain");
+    const box = startersBox(dialog);
+    expect(box).toBeChecked();
+    expect(box).toHaveAccessibleDescription(en["vaultMenu.makeStartersHint"]);
+    await userEvent.click(box);
+    expect(box).not.toBeChecked();
+    expect((await makeIt(core, dialog))?.starters).toBe(false);
+  });
+
+  it("asks afresh each time: unticked once, the next question starts ticked again", async () => {
+    const { core, platform } = await start({ plainFolders: ["/home/me/Plain", "/home/me/Other"] });
+    const first = await pickPlain(platform, "Plain");
+    await userEvent.click(startersBox(first));
+    await userEvent.click(within(first).getByRole("button", { name: en["capture.cancel"] }));
+    expect(startersBox(await pickPlain(platform, "Other"))).toBeChecked();
+    expect(core.opened).toEqual([]);
   });
 
   it("opens a folder that is in a vault without asking, from the one field too", async () => {

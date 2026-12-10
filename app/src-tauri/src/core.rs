@@ -1159,6 +1159,9 @@ pub struct NewVault {
     pub statuses: Option<Vec<String>>,
     /// The UI's locale (`de-CH`), which picks the starter templates' set (R-3.1.88).
     pub locale: Option<String>,
+    /// The user left "Add starter templates" unticked (R-3.6.149): no starter templates and no
+    /// templates folder. False (the default) writes them.
+    pub without_starters: bool,
 }
 
 /// The session of the vault in `root`, its storage stamped with `device` (R-3.3.115: the lock
@@ -1190,10 +1193,12 @@ fn open_session(
             // starter templates (R-3.3.3, R-3.1.88).
             let mut config = VaultConfig::new(name, "UTC");
             config.statuses = created.and_then(|c| c.statuses.clone());
-            let locale = created
-                .and_then(|c| c.locale.as_deref())
-                .unwrap_or_default();
-            Session::init_with_starters(id, fs, config, locale, &ACTOR, env()?)?
+            // Unless the user said no (R-3.6.149): then none, and no templates folder.
+            let starters = match created {
+                Some(c) if c.without_starters => None,
+                c => Some(c.and_then(|c| c.locale.as_deref()).unwrap_or_default()),
+            };
+            Session::init_choosing_starters(id, fs, config, starters, &ACTOR, env()?)?
         }
         Err(e) => return Err(e),
     };
@@ -1380,7 +1385,8 @@ pub fn core_list_vaults(vaults: State<'_, Vaults>) -> Vec<VaultSummary> {
 /// Opens the vault a folder belongs to; only a folder the user gave the shell (R-3.6.34). A
 /// folder in no vault becomes one with `statuses`, the UI's default names in the user's
 /// language (R-3.1.65), and the starter templates in `locale`, the UI's language (R-3.3.3);
-/// without them, the English ones.
+/// without them, the English ones. `starters: false` (the user unticked "Add starter
+/// templates", R-3.6.149) writes no starter templates and no templates folder.
 ///
 /// # Errors
 /// As [`Vaults::open_granted`].
@@ -1392,8 +1398,13 @@ pub fn core_open_vault<R: Runtime>(
     folder: String,
     statuses: Option<Vec<String>>,
     locale: Option<String>,
+    starters: Option<bool>,
 ) -> Result<VaultSummary, ApiError> {
-    let created = NewVault { statuses, locale };
+    let created = NewVault {
+        statuses,
+        locale,
+        without_starters: starters == Some(false),
+    };
     let open = vaults.open_granted(Path::new(&folder), Some(app.clone()), Some(&created))?;
     // A recent vault opened this way leaves "Open Recent" in the macOS menu too (R-3.6.149).
     crate::menu::refresh(&app);

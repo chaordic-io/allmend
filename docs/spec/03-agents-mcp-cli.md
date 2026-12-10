@@ -113,6 +113,7 @@ Prompts (optional): `daily-review`, `weekly-review`, `triage-inbox`, `work-on-ta
 
 ```
 allmend init [path] [--locale <tag>]    # create a vault, AGENTS.md and the starter templates (SPEC R-3.3.3)
+allmend init [path] --no-templates      # the same without the starter templates: no templates folder (SPEC R-3.3.56)
 allmend init [path] --git [--dry-run]   # also (or, on a vault that exists, only) set git's merge to allmend for this clone (SPEC R-3.3.120)
 allmend merge-driver %O %A %B %P        # git's merge driver for notes: never stops, keeps clashes in a callout (SPEC R-3.3.119)
 allmend clone <server>/<vault> [path]   # local folder that syncs

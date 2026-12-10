@@ -437,6 +437,31 @@ fn r_3_3_3_a_vault_the_app_creates_gets_the_starter_templates_in_its_language() 
 }
 
 #[test]
+fn r_3_6_149_a_vault_made_without_the_starters_has_no_templates_folder() -> TestResult {
+    // R-3.6.149, R-3.3.3, R-3.6.146: "Add starter templates" unticked crosses the bridge as
+    // `starters: false`; the vault gets AGENTS.md, the inbox and the views but no templates
+    // folder, and "Add starter templates" later makes it with all eight.
+    let f = Fixture::new()?;
+    f.app.state::<Vaults>().grant(&f.root);
+    let summary = f.invoke(
+        "core_open_vault",
+        json!({ "folder": f.root, "locale": "de-CH", "starters": false }),
+    )?;
+    assert!(f.root.join(".allmend/config.toml").is_file());
+    assert!(f.root.join("AGENTS.md").is_file());
+    assert!(f.root.join("views/Today.md").is_file());
+    assert!(!f.root.join("templates").exists());
+    let op = json!([{ "kind": "add_starter_templates", "locale": "de-CH" }]);
+    let added = f.invoke(
+        "core_apply_ops",
+        json!({ "vault": summary["id"], "ops": op }),
+    )?;
+    assert_eq!(added["files"].as_array().map(Vec::len), Some(8), "{added}");
+    assert!(f.root.join("templates/Sitzungsnotizen.md").is_file());
+    Ok(())
+}
+
+#[test]
 fn r_3_2_29_ranked_search_crosses_the_bridge() -> TestResult {
     let f = Fixture::new()?;
     f.open()?;

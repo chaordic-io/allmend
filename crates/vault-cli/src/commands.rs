@@ -389,13 +389,16 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
             git,
             dry_run,
             locale,
+            no_templates,
         } => init(
             given,
             path,
             name,
             &timezone,
             (git, dry_run),
-            locale.as_deref(),
+            (!no_templates)
+                .then(|| starter_locale(locale.as_deref()))
+                .as_deref(),
             json,
             out,
         ),
@@ -897,7 +900,7 @@ fn init(
     name: Option<String>,
     timezone: &str,
     (git, dry_run): (bool, bool),
-    locale: Option<&str>,
+    starters: Option<&str>,
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
@@ -941,18 +944,13 @@ fn init(
     // assumed 2026-11-28).
     let mut config = VaultConfig::new(name.clone(), timezone);
     config.statuses = Some(vault_core::vault::default_statuses());
-    let starters = vault_core::vault::starter::starter_set(&starter_locale(locale));
-    Vault::init_with_starters(
-        Arc::new(native_fs(&root)),
-        config,
-        starters,
-        &Actor::Cli,
-        env()?,
-    )
-    .map_err(|e| match e {
-        VaultError::AlreadyInitialised => fail(1, e.to_string()),
-        e => vault_failure(&e),
-    })?;
+    // `--no-templates` (R-3.3.56): no starter templates and no templates folder.
+    let set = starters.map(vault_core::vault::starter::starter_set);
+    Vault::init_choosing_starters(Arc::new(native_fs(&root)), config, set, &Actor::Cli, env()?)
+        .map_err(|e| match e {
+            VaultError::AlreadyInitialised => fail(1, e.to_string()),
+            e => vault_failure(&e),
+        })?;
     let mut v = json!({ "path": root.display().to_string(), "name": name });
     if git {
         v["git"] = crate::git::set_up(&root, dry_run)?;

@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Faire de « {name} » un vault ?",
   "vaultMenu.makeBody": "Allmend y crée un dossier .allmend, AGENTS.md, Inbox.md et trois vues dans un dossier views. Les fichiers déjà présents restent tels quels.",
   "vaultMenu.makeConfirm": "En faire un vault",
+  "vaultMenu.makeStartersHint": "Huit modèles, dont le compte rendu de réunion et la note du jour, sont rangés dans un dossier templates. Tu peux aussi les ajouter plus tard dans Réglages → Vaults.",
   "command.openRecent": "Ouvrir un vault récent : {name}",
   "command.clearRecent": "Effacer la liste des vaults récents",
   "menu.openRecent": "Ouvrir l’élément récent",

@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Vil du gjøre «{name}» til en vault?",
   "vaultMenu.makeBody": "Allmend legger til en mappe .allmend, AGENTS.md, Inbox.md og tre visninger i en mappe views. Filer som allerede ligger i mappen, blir ikke rørt.",
   "vaultMenu.makeConfirm": "Gjør den til en vault",
+  "vaultMenu.makeStartersHint": "Åtte maler, for eksempel møtereferat og dagsnotat, havner i en mappe templates. Du kan også legge dem til senere under Innstillinger → Vaults.",
   "command.openRecent": "Åpne nylig brukt vault: {name}",
   "command.clearRecent": "Tøm listen over nylig brukte vaults",
   "menu.openRecent": "Åpne nylig brukte",

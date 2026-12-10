@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Tehdäänkö kansiosta ”{name}” vault?",
   "vaultMenu.makeBody": "Allmend lisää kansioon .allmend-kansion, AGENTS.md:n, Inbox.md:n ja views-kansioon kolme näkymää. Kansiossa jo olevat tiedostot pysyvät ennallaan.",
   "vaultMenu.makeConfirm": "Tee siitä vault",
+  "vaultMenu.makeStartersHint": "Kahdeksan valmista pohjaa, esimerkiksi kokousmuistio ja päivämuistio, tulevat templates-kansioon. Voit lisätä ne myös myöhemmin kohdassa Asetukset → Vaultit.",
   "command.openRecent": "Avaa viimeksi käytetty vault: {name}",
   "command.clearRecent": "Tyhjennä viimeksi käytettyjen vaultien luettelo",
   "menu.openRecent": "Avaa viimeaikainen",

@@ -337,6 +337,11 @@ export interface NewVault {
   readonly statuses: readonly string[];
   /** The app's locale (`de-CH`): the starter templates are written in it (R-3.3.3, R-3.1.88). */
   readonly locale: string;
+  /**
+   * Whether it gets the starter templates: the answer to "Add starter templates" (R-3.6.149);
+   * false writes none and no templates folder.
+   */
+  readonly starters: boolean;
 }
 
 /** Where a task is, for ops that address it before it has an `@id`. */

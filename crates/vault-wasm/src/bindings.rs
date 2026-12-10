@@ -217,6 +217,10 @@ struct InitOptions {
     /// it, en-US.
     #[serde(default)]
     locale: Option<String>,
+    /// `false` when the user unticked "Add starter templates" (R-3.6.149): no starter templates
+    /// and no templates folder; absent or `true` writes them.
+    #[serde(default)]
+    starters: Option<bool>,
 }
 
 struct State {
@@ -439,8 +443,9 @@ pub fn vault_dir() -> String {
 }
 
 /// Opens the vault kept in `storage` (a `VaultStorage`), loading every file into memory.
-/// `options.init = { name, timezone, statuses?, locale? }` creates a vault when the storage holds
-/// none, with the starter templates in `locale` (R-3.3.3).
+/// `options.init = { name, timezone, statuses?, locale?, starters? }` creates a vault when the
+/// storage holds none, with the starter templates in `locale` (R-3.3.3), or with none and no
+/// templates folder when `starters` is `false` (R-3.6.149).
 /// `id` is how the app names the vault. Resolves to a `WebVault`.
 #[wasm_bindgen(js_name = openVault)]
 pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
@@ -467,7 +472,8 @@ pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
                     let mut config = VaultConfig::new(init.name, init.timezone);
                     config.statuses = init.statuses;
                     let locale = init.locale.unwrap_or_default();
-                    Session::init_with_starters(&id, fs.clone(), config, &locale, &APP, env()?)
+                    let starters = (init.starters != Some(false)).then_some(locale.as_str());
+                    Session::init_choosing_starters(&id, fs.clone(), config, starters, &APP, env()?)
                         .map_err(|e| err(&e))?
                 }
                 None => return Err(err(&e)),

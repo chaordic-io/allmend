@@ -8,6 +8,9 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-10 | [The gate's shell scripts bound waits with deploy/bounded.sh, not GNU timeout](decisions/2026-12-10-the-gate-s-shell-scripts-bound-waits-with-deploy-bounded-sh-.md) | technical | agent | server |  |
+| 2026-12-10 | [Start procedure in the writing guide shows only once the note is saved as a procedure](decisions/2026-12-10-start-procedure-in-the-writing-guide-shows-only-once-the-not.md) | product | together (product owner) | ux |  |
+| 2026-12-10 | [New vaults ask whether to add the starter templates; without them there is no templates folder](decisions/2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md) | product | together (product owner) | ux, format |  |
 | 2026-12-09 | [The procedure check shares lint's problem function; the cheat sheet builds its examples from per-market words](decisions/2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat.md) | technical | agent | ux, format |  |
 | 2026-12-09 | [The folder scan runs at the interval only where the watcher is not known to report every change](decisions/2026-12-09-the-folder-scan-runs-at-the-interval-only-where-the-watcher-.md) | technical | agent | sync, ux |  |
 | 2026-12-09 | [The desktop reads the remembered vaults at once and reads across vaults in parallel](decisions/2026-12-09-the-desktop-reads-the-remembered-vaults-at-once-and-reads-ac.md) | technical | agent | ux |  |

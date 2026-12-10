@@ -179,15 +179,20 @@ export function useVaultState(): AppState {
   // A folder that is not a vault yet becomes one with the statuses in the user's language; from
   // then on they are file data, never translated on screen (R-3.1.65).
   // Its starter templates are written in the app's language, too (R-3.3.3, R-3.6.146).
-  const created = useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)), locale: intl.locale }), [t, intl.locale]);
+  // Whether it gets them is the user's answer in the question before it becomes one (R-3.6.149);
+  // the browser's own storage, made a vault without that question, gets them.
+  const created = useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)), locale: intl.locale, starters: true }), [t, intl.locale]);
   const loadRecent = useCallback(() => {
     core.listRecentVaults().then(setRecent, () => undefined);
   }, [core]);
-  /** Mounts the vault `key` names (a folder becomes one with `created`), saying what failed. */
+  /**
+   * Mounts the vault `key` names (a folder becomes one with `created`, the starter templates only
+   * with `starters`), saying what failed.
+   */
   const mount = useCallback(
-    async (key: string) => {
+    async (key: string, starters = true) => {
       try {
-        const vault = await core.openVault(key, created);
+        const vault = await core.openVault(key, { ...created, starters });
         setError(null);
         setVaults((list) => [...(list ?? []).filter((v) => v.id !== vault.id), vault]);
         follow(vault);
@@ -237,9 +242,9 @@ export function useVaultState(): AppState {
         ? null
         : {
             name: folderName(asking),
-            confirm: () => {
+            confirm: (starters) => {
               setAsking(null);
-              void mount(asking);
+              void mount(asking, starters);
             },
             cancel: () => {
               setAsking(null);

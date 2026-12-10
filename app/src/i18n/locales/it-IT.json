@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Trasformare «{name}» in un vault?",
   "vaultMenu.makeBody": "Allmend vi crea una cartella .allmend, AGENTS.md, Inbox.md e tre viste nella cartella views. I file che ci sono già restano come sono.",
   "vaultMenu.makeConfirm": "Trasforma in vault",
+  "vaultMenu.makeStartersHint": "Otto modelli, tra cui il verbale di riunione e la nota del giorno, finiscono in una cartella templates. Puoi aggiungerli anche più tardi da Impostazioni → Vault.",
   "command.openRecent": "Apri un vault recente: {name}",
   "command.clearRecent": "Svuota l’elenco dei vault recenti",
   "menu.openRecent": "Apri recenti",

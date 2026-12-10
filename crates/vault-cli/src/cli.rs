@@ -30,7 +30,7 @@ pub struct Args {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Create a vault: `.allmend/config.toml`, `AGENTS.md`, the inbox, default views and the
-    /// starter templates.
+    /// starter templates (unless `--no-templates`).
     Init {
         /// The folder (default: the current one; created if missing).
         path: Option<PathBuf>,
@@ -54,6 +54,11 @@ pub enum Command {
         /// The language of the starter templates (`de-CH`, `fr`; default: the system's).
         #[arg(long)]
         locale: Option<String>,
+        // R-3.3.56, R-3.6.149.
+        /// Write no starter templates, and no templates folder (`allmend templates
+        /// add-starter` adds them later).
+        #[arg(long, conflicts_with = "locale")]
+        no_templates: bool,
     },
     // R-3.3.119.
     /// git's merge driver for notes (`.gitattributes` `merge=allmend`): merges `<ours>` with

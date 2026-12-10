@@ -1608,6 +1608,7 @@
   "vaultMenu.makeTitle": "Aus „{name}“ einen Vault machen?",
   "vaultMenu.makeBody": "Allmend legt darin einen Ordner .allmend, AGENTS.md, Inbox.md und im Ordner views drei Ansichten an. Was schon im Ordner liegt, bleibt unverändert.",
   "vaultMenu.makeConfirm": "Vault anlegen",
+  "vaultMenu.makeStartersHint": "Acht Vorlagen, etwa für Besprechungsnotizen oder die Tagesnotiz, landen im Ordner templates. Du kannst sie auch später unter Einstellungen → Vaults hinzufügen.",
   "command.openRecent": "Zuletzt geöffneten Vault öffnen: {name}",
   "command.clearRecent": "Liste der zuletzt geöffneten Vaults leeren",
   "menu.openRecent": "Zuletzt geöffnet",

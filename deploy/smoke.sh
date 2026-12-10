@@ -12,6 +12,8 @@ set -euo pipefail
 
 IMAGE="${1:-allmend-server:local}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=deploy/bounded.sh
+. "$HERE/bounded.sh"
 PROJECT="allmend-server-smoke-$(date +%s)-$$"
 export ALLMEND_SERVER_IMAGE="$IMAGE"
 export ALLMEND_SERVER_PUBLIC_URL="http://localhost"
@@ -66,9 +68,21 @@ docker cp "$HERE/allmend-server.toml" "$cid:/tmp/example.toml" >/dev/null
 # `migrate` loads the config first (exit 2 on a config error), then migrates a fresh SQLite file.
 # Not `docker start -a`: behind the Docker API, Podman 5.7 can leave the attach open after the
 # container has exited, and the smoke then hangs for ever (seen 2026-12-09). `docker wait` returns
-# the exit code once the container stops, and is bounded in case it never does.
-docker start "$cid" >/dev/null
-rc=$(timeout "${SMOKE_WAIT_SECONDS:-300}" docker wait "$cid") || rc="no exit within ${SMOKE_WAIT_SECONDS:-300}s"
+# the exit code once the container stops, and is bounded in case it never does (deploy/bounded.sh:
+# macOS has no `timeout`). A failed start or wait is reported as such, and the container is
+# removed whatever happened.
+wait_s="${SMOKE_WAIT_SECONDS:-300}"
+rc=""
+docker start "$cid" >/dev/null || rc="? (docker start failed)"
+if [ -z "$rc" ]; then
+  wait_status=0
+  rc=$(bounded "$wait_s" docker wait "$cid") || wait_status=$?
+  case "$wait_status" in
+    0) ;;
+    124) rc="no exit within ${wait_s}s" ;;
+    *) rc="? (docker wait failed with status $wait_status)" ;;
+  esac
+fi
 docker logs "$cid" >"$TMP/example.log" 2>&1 || true
 docker rm -f "$cid" >/dev/null
 [ "$rc" = 0 ] || fail "deploy/allmend-server.toml: allmend-server migrate exited $rc: $(cat "$TMP/example.log")"

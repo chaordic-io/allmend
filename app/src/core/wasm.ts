@@ -402,7 +402,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     // files would list every task twice and share one write-ahead copy (E13).
     const already = [...open.values()].find((o) => o.walId === walId);
     if (already !== undefined) return already.summary;
-    const vault = await m.openVault(key, folder.storage, { init: { name: folder.name, timezone: NEW_VAULT_TIMEZONE, ...(created === undefined ? {} : { statuses: created.statuses, locale: created.locale }) } });
+    const vault = await m.openVault(key, folder.storage, { init: { name: folder.name, timezone: NEW_VAULT_TIMEZONE, ...(created === undefined ? {} : { statuses: created.statuses, locale: created.locale, starters: created.starters }) } });
     const summary = vault.summary() as VaultSummary;
     const client = m.createClient(vault, walId);
     // A write the last visit didn't finish is replayed first; its notes count as changed.

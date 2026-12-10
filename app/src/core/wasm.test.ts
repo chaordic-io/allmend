@@ -93,11 +93,13 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     await expect(core.openVault(key)).rejects.toMatchObject({ code: "notFound" });
   });
 
-  it("R-3.1.65, R-3.3.3: gives a vault it creates the statuses and the starter templates' locale the open names", async () => {
+  it("R-3.1.65, R-3.3.3, R-3.6.149: gives a vault it creates the statuses, the starter templates' locale and whether it gets them, as the open names", async () => {
     const fake = fakeModule();
     const core = createWasmCore(() => Promise.resolve(fake.module));
-    await core.openVault(BROWSER_VAULT, { statuses: ["En cours", "Bloquée", "En attente"], locale: "fr-FR" });
-    expect(fake.opened[0]?.init).toEqual({ init: { name: "Vault", timezone: "UTC", statuses: ["En cours", "Bloquée", "En attente"], locale: "fr-FR" } });
+    await core.openVault(BROWSER_VAULT, { statuses: ["En cours", "Bloquée", "En attente"], locale: "fr-FR", starters: true });
+    expect(fake.opened[0]?.init).toEqual({ init: { name: "Vault", timezone: "UTC", statuses: ["En cours", "Bloquée", "En attente"], locale: "fr-FR", starters: true } });
+    await core.openVault(registerFolder("Bare", { folderId: "id-bare" }), { statuses: ["En cours"], locale: "fr-FR", starters: false });
+    expect(fake.opened[1]?.init).toEqual({ init: { name: "Bare", timezone: "UTC", statuses: ["En cours"], locale: "fr-FR", starters: false } });
   });
 
   it("opens the same folder picked twice once: one session, one write-ahead copy (E13)", async () => {

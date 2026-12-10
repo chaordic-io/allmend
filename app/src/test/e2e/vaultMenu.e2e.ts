@@ -7,7 +7,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { showNotes, type AppDriver } from "./app";
+import { keep, showNotes, type AppDriver } from "./app";
 import { expect, test } from "./fixtures";
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -51,28 +51,62 @@ test("R-3.6.149: close a vault, then reopen it from Open recent", async ({ launc
   expect(await app.exists(recentEntry(root))).toBe(false);
 });
 
-test("R-3.6.149: Open folder asks before a plain folder becomes a vault; Cancel leaves it untouched", async ({ launch }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop", "desktop only: the journey answers the shell's folder dialog");
+/** Opens the plain folder `plain` with Open folder…; resolves to the question it asks. */
+async function askAbout(app: AppDriver, plain: string): Promise<{ readonly role: string; readonly name: string }> {
+  await openMenu(app);
+  await app.click({ role: "menuitem", name: "Open folder…" });
+  const question = { role: "dialog", name: `Make “${basename(plain)}” a vault?` };
+  await app.waitFor(question);
+  return question;
+}
+
+/** Answers `question` "Make it a vault": the folder becomes a vault, opened beside the first. */
+async function makeIt(app: AppDriver, plain: string, question: { readonly role: string; readonly name: string }): Promise<void> {
+  await app.click({ role: "button", name: "Make it a vault", within: question });
+  await expect.poll(() => existsSync(join(plain, ".allmend", "config.toml")), { timeout: 15_000 }).toBe(true);
+  await app.waitFor({ role: "button", name: "Vault: All vaults" });
+}
+
+/** The app launched on its vault with `plain` (a new empty folder) to be picked; removed after `journey`. */
+async function withPlainFolder(launch: (options: { pickedFolder: string }) => Promise<{ readonly app: AppDriver }>, journey: (app: AppDriver, plain: string) => Promise<void>): Promise<void> {
   const plain = mkdtempSync(join(tmpdir(), "vault-e2e-plain-"));
   try {
     const { app } = await launch({ pickedFolder: plain });
     await app.waitFor({ role: "heading", name: "Today" });
-    await openMenu(app);
-    await app.click({ role: "menuitem", name: "Open folder…" });
-    const question = { role: "dialog", name: `Make “${basename(plain)}” a vault?` };
-    await app.waitFor(question);
+    await journey(app, plain);
+  } finally {
+    rmSync(plain, { recursive: true, force: true });
+  }
+}
+
+test("R-3.6.149: Open folder asks before a plain folder becomes a vault; Cancel leaves it untouched", async ({ launch }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop only: the journey answers the shell's folder dialog");
+  await withPlainFolder(launch, async (app, plain) => {
+    const question = await askAbout(app, plain);
     await app.click({ role: "button", name: "Cancel", within: question });
     await expect.poll(() => app.exists(question)).toBe(false);
     expect(readdirSync(plain)).toEqual([]);
     // Answered: it becomes a vault, opened beside the first.
-    await openMenu(app);
-    await app.click({ role: "menuitem", name: "Open folder…" });
-    await app.click({ role: "button", name: "Make it a vault", within: question });
-    await expect.poll(() => existsSync(join(plain, ".allmend", "config.toml")), { timeout: 15_000 }).toBe(true);
-    await app.waitFor({ role: "button", name: "Vault: All vaults" });
-  } finally {
-    rmSync(plain, { recursive: true, force: true });
-  }
+    await makeIt(app, plain, await askAbout(app, plain));
+    // "Add starter templates" was left ticked, as it starts: the starters are there (R-3.3.3).
+    await expect.poll(() => existsSync(join(plain, "templates", "Meeting notes.md")), { timeout: 15_000 }).toBe(true);
+  });
+});
+
+// Owner, 2026-12-10 (decision 2026-12-10-new-vaults-ask-whether-to-add-the-starter-templates-without-.md).
+test("R-3.6.149: with Add starter templates unticked, the new vault has no templates folder", async ({ launch }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop only: the journey answers the shell's folder dialog");
+  await withPlainFolder(launch, async (app, plain) => {
+    const question = await askAbout(app, plain);
+    await keep(app, testInfo, "make a vault, starter templates ticked");
+    await app.click({ role: "checkbox", name: "Add starter templates", within: question });
+    await keep(app, testInfo, "make a vault, starter templates unticked");
+    await makeIt(app, plain, question);
+    // Everything else a new vault gets is there; no templates folder, not even an empty one.
+    expect(existsSync(join(plain, "AGENTS.md"))).toBe(true);
+    expect(existsSync(join(plain, "views", "Today.md"))).toBe(true);
+    expect(readdirSync(plain).filter((f) => f.toLowerCase() === "templates")).toEqual([]);
+  });
 });
 
 test("R-3.6.149: a recent vault that can't be reached is shown so and never made a vault", async ({ launch }, testInfo) => {

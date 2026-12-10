@@ -220,6 +220,7 @@ pub fn open_argument_in<R: Runtime, A: Into<OsString>>(
     let created = core::NewVault {
         statuses: None,
         locale: Some(locale.to_owned()),
+        without_starters: false,
     };
     let opened = commands::folder_to_string(folder.clone()).and_then(|path| {
         let path = std::path::Path::new(&path);

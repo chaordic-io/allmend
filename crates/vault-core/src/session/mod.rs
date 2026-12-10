@@ -307,10 +307,28 @@ impl Session {
         actor: &Actor,
         env: VaultEnv,
     ) -> Result<Self, ApiError> {
-        let starters = crate::vault::starter::starter_set(locale);
+        Self::init_choosing_starters(id, fs, config, Some(locale), actor, env)
+    }
+
+    /// Creates a vault as the apps do once the user has answered whether it gets the starter
+    /// templates (R-3.6.149): with `starters`, the set that locale picks
+    /// ([`Session::init_with_starters`]); with `None`, none and no templates folder at all
+    /// ([`Session::init`]).
+    ///
+    /// # Errors
+    /// As [`Session::init`].
+    pub fn init_choosing_starters(
+        id: &str,
+        fs: Arc<dyn Fs>,
+        config: VaultConfig,
+        starters: Option<&str>,
+        actor: &Actor,
+        env: VaultEnv,
+    ) -> Result<Self, ApiError> {
+        let set = starters.map(crate::vault::starter::starter_set);
         Ok(Self::from_vault(
             id,
-            Vault::init_with_starters(fs, config, starters, actor, env)?,
+            Vault::init_choosing_starters(fs, config, set, actor, env)?,
         ))
     }
 

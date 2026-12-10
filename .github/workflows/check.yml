@@ -104,3 +104,13 @@ jobs:
         with:
           version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
       - run: cargo test --locked -p vault-cli --test pdf
+
+  # The self-hosting smoke's own test on macOS, which ships no GNU `timeout` and only bash 3.2: the
+  # gate runs it on the developers' Macs too (deploy/bounded.sh).
+  smoke-test-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing later needs the token in .git/config
+      - run: bash deploy/smoke.test.sh
