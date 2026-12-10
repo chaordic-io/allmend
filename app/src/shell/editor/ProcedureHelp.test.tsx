@@ -83,6 +83,9 @@ describe("R-3.6.165: Writing a procedure", () => {
       "@due(+3d)",
     ]);
     expect(within(region).getByText(en["procedure.helpDecisionText"])).toBeInTheDocument();
+    // The "/" menu's procedure items, before Start procedure… (R-3.6.165, R-3.10.53).
+    const slash = within(region).getByText(en["procedure.helpSlash"]);
+    expect(slash.compareDocumentPosition(within(region).getByRole("button", { name: en["procedure.start"] })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // A clean procedure has no problems to list.
     expect(problems()).toBeNull();
     expect(status()).toHaveTextContent("");
@@ -265,6 +268,14 @@ describe("R-3.6.165: Writing a procedure", () => {
 
 describe("R-3.6.165: the sheet's words per market", () => {
   const dir = join(import.meta.dirname, "../../i18n/locales");
+  it.each(LOCALES)("%s: the closing line names the \"/\" menu's Decision, Section and Input as the menu does (R-3.10.53)", (locale) => {
+    const words = JSON.parse(readFileSync(join(dir, `${locale}.json`), "utf8")) as Record<string, string>;
+    const line = present(words["procedure.helpSlash"]).toLocaleLowerCase(locale);
+    expect(line).toContain("/");
+    for (const key of ["procedure.helpDecision", "procedure.helpSection", "procedure.helpInput"]) {
+      expect(line).toContain(present(words[key]).toLocaleLowerCase(locale));
+    }
+  });
   const examples = join(import.meta.dirname, "../../../../crates/vault-core/src/vault/procedure_example");
   it.each(LOCALES)("%s: names the input, section, decision and option of its worked example, and its examples check clean", (locale) => {
     const words = JSON.parse(readFileSync(join(dir, `${locale}.json`), "utf8")) as Record<string, string>;

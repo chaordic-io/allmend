@@ -1051,6 +1051,66 @@ fn r_3_10_52_a_procedure_being_written_is_checked_without_a_vault() -> TestResul
 }
 
 #[test]
+fn r_3_10_53_a_procedure_item_is_written_by_the_core_without_a_vault() -> TestResult {
+    // R-3.10.53: the "/" menu's procedure items as JSON: the replacements and the selection; a
+    // name that can be no input refused with its reason; text that is no procedure refused.
+    let f = Fixture::new()?;
+    let text = "---\ntype: procedure\n---\n# P\n\n";
+    assert_eq!(
+        f.invoke(
+            "core_edit_procedure",
+            json!({ "text": text, "line": 5, "op": { "kind": "section" } })
+        )?,
+        json!({ "changes": [{ "span": { "start": 28, "end": 28 }, "insert": "## \n- [ ] " }], "selection": { "start": 31, "end": 31 } })
+    );
+    assert_eq!(
+        f.invoke(
+            "core_edit_procedure",
+            json!({ "text": text, "line": 5, "op": { "kind": "input", "name": "client", "column": 0 } })
+        )?,
+        json!({
+            "changes": [
+                { "span": { "start": 20, "end": 20 }, "insert": "inputs: [client]\n" },
+                { "span": { "start": 28, "end": 28 }, "insert": "{{client}}" },
+            ],
+            "selection": { "start": 55, "end": 55 },
+        })
+    );
+    let decision = f.invoke(
+        "core_edit_procedure",
+        json!({ "text": text, "line": 5, "op": { "kind": "decision", "question": "Q?", "yes": "Yes", "no": "No", "section": "New section" } }),
+    )?;
+    assert_eq!(
+        decision["changes"],
+        json!([
+            { "span": { "start": 28, "end": 28 }, "insert": "- [ ] Q?\n  - [ ] Yes → [[#New section]]\n  - [ ] No" },
+            { "span": { "start": 29, "end": 29 }, "insert": "\n## New section\n- [ ] …\n" },
+        ])
+    );
+    assert_eq!(decision["selection"], json!({ "start": 34, "end": 36 }));
+    let refused = f
+        .call(
+            "core_edit_procedure",
+            json!({ "text": text, "line": 5, "op": { "kind": "input", "name": "date", "column": 0 } }),
+        )
+        .err()
+        .ok_or("a template variable is no input")?;
+    assert_eq!(refused["code"], "invalid");
+    assert_eq!(
+        refused["refusal"],
+        json!({ "kind": "inputName", "reason": "variable" })
+    );
+    assert_eq!(
+        f.error_code(
+            "core_edit_procedure",
+            json!({ "text": "# P\n", "line": 1, "op": { "kind": "section" } })
+        ),
+        Some(json!("invalid"))
+    );
+    Ok(())
+}
+
+#[test]
 fn r_3_6_85_a_note_for_the_agent_is_checked_without_a_vault() -> TestResult {
     // R-3.6.85 (review question app-ui#2): the core's verdict on a text, as JSON.
     let f = Fixture::new()?;

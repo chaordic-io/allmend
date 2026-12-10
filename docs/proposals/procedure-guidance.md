@@ -3,7 +3,7 @@ title: Procedure guidance — an explaining empty state, a worked example, a che
 status: building             # proposal | accepted | building | built | dropped
 date: 2026-12-09
 area: [ux, format]
-decisions: [2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, 2026-12-09-new-procedure-is-one-core-op-create-procedure-writing-the-ex, 2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat]  # the docs/decisions/ files this proposal led to
+decisions: [2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-, 2026-12-09-new-procedure-is-one-core-op-create-procedure-writing-the-ex, 2026-12-09-the-procedure-check-shares-lint-s-problem-function-the-cheat, 2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced]  # the docs/decisions/ files this proposal led to
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -519,3 +519,30 @@ Steps 3 and 4 (2026-12-09): SPEC R-3.10.52 and R-3.6.165 (new), R-3.6.101 amende
   `remembered`, now in `platform/deviceSettings.ts` and shared with the project filters.
 - **E2E:** "R-3.6.165: a procedure note's side panel …" in app/src/test/e2e/procedures.e2e.ts
   (sheet, a renamed section as a problem, Hide and "?"), written for both drivers, not yet run.
+
+Steps 5 and 6 (2026-12-10): SPEC R-3.10.53 (new), R-3.6.99 and R-3.6.165 amended, 06-ux.md
+"Procedures"; decision 2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced.
+
+- **The answer:** `edit_procedure(text, line, op)` (no path: a procedure is one by its
+  frontmatter) gives `{ changes: [{ span, insert }], selection }`, several replacements apart, one
+  editor change (`isolateHistory`), not `editTable`'s one span, so the lines between the cursor
+  and the note's end are never rewritten. Input's op carries `column`, the cursor in UTF-8 bytes.
+- **Checked before it is given:** each edit is parsed again; it must read back as asked and add no
+  per-note problem, else `invalid` and the app says "Couldn't add that here" in the note's live
+  region (assumed, R-3.6.99).
+- **Placement** (assumed, R-3.10.53): a blank line or a bare list marker is replaced; on a list
+  item the block goes after the whole item (subtasks would otherwise become the decision's
+  options); above a deeper list a Decision takes its indentation and a Section's step joins it; a
+  setext heading is never split; a blank line follows when the next line would read on.
+- **`inputs:`** keeps its shape (flow list, block list, one name, empty, missing); a mapping is
+  refused with the reason `inputs` (assumed); a name there already writes `{{…}}` as `inputs:`
+  spells it. Refusals are `inputName { reason }` (`empty`, `character`, `variable`, `inputs`,
+  `unwritable`), worded by the catalogue on the field.
+- **The new section's step** is `- [ ] …`, the ellipsis as §3.4 writes it; the Decision's labels are
+  `slash.decisionQuestion`, `slash.decisionYes`, `slash.decisionNo`, `slash.decisionSection`.
+- **Names:** the menu items reuse `procedure.helpDecision`, `helpSection`, `helpInput`; the
+  cheat sheet's new line `procedure.helpSlash` names them in each language (a test per locale).
+- **Fuzz:** `crates/vault-core/fuzz/fuzz_targets/procedure_edit.rs` with seeds; 426,000 runs clean
+  on 2026-12-10.
+- **E2E:** "R-3.10.53, R-3.6.99: in a procedure note "/" adds a decision, a section and an input"
+  in app/src/test/e2e/procedures.e2e.ts (screenshots of the menu and the refused name), not yet run.

@@ -57,6 +57,8 @@ import type {
   Op,
   ParsedNote,
   ProcedureCheck,
+  ProcedureEdit,
+  ProcedureOp,
   ProjectSummary,
   ReadsFilter,
   SearchHit,
@@ -189,6 +191,16 @@ export interface CoreApi {
    * writes nothing. `invalid` when `path` is not a vault path.
    */
   procedureCheck(path: NotePath, text: string): Promise<ProcedureCheck | null>;
+  /**
+   * One of the "/" menu's procedure items (Decision, Section, Input; R-3.10.53, R-3.6.99) on a
+   * procedure the editor holds, the cursor on `line` (1-based): the replacements it makes (byte
+   * spans into `text`) and the selection afterwards (byte offsets into the edited text). Pure:
+   * needs no open vault. `invalid` for text that is no procedure; a line it lacks or one in its
+   * frontmatter; a column outside the line; an edit that would not read back as intended (for an
+   * Input, with the refusal `inputName`, reason `unwritable`; for a Decision or a Section, no
+   * refusal); and a name that can be no input, with the refusal `inputName`.
+   */
+  editProcedure(text: string, line: number, op: ProcedureOp): Promise<ProcedureEdit>;
   /**
    * One table op on the table whose first line is `tableLine` (1-based, the parse's `Block.line`)
    * in text the editor holds (R-3.1.69, R-3.6.65): one replacement over the table's lines that

@@ -280,6 +280,31 @@ export interface TableEdit {
   readonly caret: TableCell;
 }
 
+/**
+ * session::api `ProcedureOp` (R-3.10.53): one of the "/" menu's procedure items. The labels come
+ * from the app's catalogue; `column` is the cursor's place in its line in UTF-8 bytes.
+ */
+export type ProcedureOp =
+  | { readonly kind: "decision"; readonly question: string; readonly yes: string; readonly no: string; readonly section: string }
+  | { readonly kind: "section" }
+  | { readonly kind: "input"; readonly name: string; readonly column: number };
+
+/** session::api `TextChange`: `span` (byte offsets into the text the edit was asked of) replaced by `insert`. */
+export interface TextChange {
+  readonly span: Span;
+  readonly insert: string;
+}
+
+/**
+ * session::api `ProcedureEdit` (R-3.10.53): a "/" procedure item's replacements, in order and
+ * apart, applied as one editor change, and the selection afterwards (byte offsets into the edited
+ * text, `start` the anchor, `end` the head).
+ */
+export interface ProcedureEdit {
+  readonly changes: readonly TextChange[];
+  readonly selection: Span;
+}
+
 /** session::api `NoteDocument`: what `readNote` returns: the text, its hash and the core's parse of it. */
 export interface NoteDocument {
   readonly vault: VaultId;

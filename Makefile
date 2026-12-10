@@ -115,13 +115,13 @@ scale:
 	[ $$status -eq 0 ] || exit $$status; \
 	printf '%s\n' "$$out" | grep -q 'test result: ok\. [1-9]' || { echo "make scale: no scale benchmark ran" >&2; exit 1; }
 
-# Fuzzing (cargo-fuzz, libFuzzer; R-3.2.48's PDF helper, R-3.1.69's table ops): each target for
+# Fuzzing (cargo-fuzz, libFuzzer; R-3.2.48's PDF helper, R-3.1.69's table ops, R-3.10.53's procedure items): each target for
 # FUZZ_SECONDS, the PDF ones seeded with the PDF corpus, every target with its committed seeds in
 # crates/vault-core/fuzz/seeds/<target> (the corpus itself is gitignored). Pinned like the other
 # ad-hoc tools: a dated nightly (`rustup toolchain install $(FUZZ_NIGHTLY)` once) and cargo-fuzz installed locked
 # under target/tools; the fuzz workspace builds from its own Cargo.lock (fetched `--locked`), which
 # `make deny` checks. Not in `check` (the same properties run bounded there as proptests,
-# crates/vault-core/src/pdf/tests.rs and tests/format/table_props.rs).
+# crates/vault-core/src/pdf/tests.rs, tests/format/table_props.rs and src/session/procedure_edit/tests.rs).
 FUZZ_SECONDS ?= 300
 FUZZ_NIGHTLY := nightly-2026-11-01
 CARGO_FUZZ_VERSION := 0.13.2

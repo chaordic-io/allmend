@@ -54,6 +54,11 @@ export type CoreRefusal =
       readonly input: string;
     }
   | {
+      /** `inputName`: the "/" menu's Input field gave a name that can be no input of the procedure (R-3.10.53); nothing was edited. */
+      readonly kind: "inputName";
+      readonly reason: InputNameProblem;
+    }
+  | {
       /** `claimRefused`: "Take this" (or an agent's claim) was refused (R-3.10.30), `reason` says why. */
       readonly kind: "claimRefused";
       readonly reason: ClaimRefusal;
@@ -137,6 +142,11 @@ function claimRefusalIn(raw: object): ClaimRefusal | undefined {
   }
 }
 
+/** session::InputNameProblem (R-3.10.53): why a name can be no input of a procedure. */
+export type InputNameProblem = "empty" | "character" | "variable" | "inputs" | "unwritable";
+
+const INPUT_NAME_PROBLEMS: readonly InputNameProblem[] = ["empty", "character", "variable", "inputs", "unwritable"];
+
 /** The refusal in `raw`, when it is one the app knows; anything else is left out. */
 function refusalIn(raw: unknown): CoreRefusal | undefined {
   if (typeof raw !== "object" || raw === null || !("kind" in raw)) return undefined;
@@ -154,6 +164,9 @@ function refusalIn(raw: unknown): CoreRefusal | undefined {
   }
   if (raw.kind === "invalidInput" && "input" in raw && typeof raw.input === "string") {
     return { kind: "invalidInput", input: raw.input };
+  }
+  if (raw.kind === "inputName" && "reason" in raw && (INPUT_NAME_PROBLEMS as readonly unknown[]).includes(raw.reason)) {
+    return { kind: "inputName", reason: raw.reason as InputNameProblem };
   }
   if (raw.kind === "syncedVault" || raw.kind === "damagedMembersFile") return { kind: raw.kind };
   if (raw.kind === "notOwnComment" && "index" in raw && typeof raw.index === "number" && "author" in raw && (typeof raw.author === "string" || raw.author === null)) {

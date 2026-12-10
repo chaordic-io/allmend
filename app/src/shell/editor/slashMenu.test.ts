@@ -2,6 +2,7 @@
 // R-3.6.99: where a typed "/" opens the menu, which items match what follows it, and the diagram
 // fence it writes. The menu only offers: prose with a "/" types as before.
 import { EditorSelection, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import fc from "fast-check";
 import { createIntl } from "react-intl";
 import { describe, expect, it } from "vitest";
@@ -10,7 +11,9 @@ import en from "../../i18n/locales/en-US.json";
 import type { MessageKey } from "../../i18n/messages";
 import { coreParse } from "../../test/coreParse";
 import { asEditorText } from "./sharedNote";
-import { insertDiagram, insertMath, insertTemplate, SLASH_ITEMS, slashBlocked, slashMatches, slashStarts } from "./slashMenu";
+import { insertDiagram, insertMath, insertTemplate, procedureChange, runProcedureItem, SLASH_ITEMS, slashBlocked, slashMatches, slashStarts, utf8Column } from "./slashMenu";
+import { coreEditProcedure } from "../../test/coreParse";
+import type { ProcedureOp } from "../../core/types";
 
 const sayIn = (messages: Record<string, string>, locale: string) => {
   const intl = createIntl({ locale, messages });
@@ -47,11 +50,34 @@ describe("R-3.6.99: the items", () => {
   const say = sayIn(en, "en-US");
 
   it("all fifteen with nothing typed, in order", () => {
-    expect(slashMatches("", say, "en-US").map((i) => i.id)).toEqual(SLASH_ITEMS.map((i) => i.id));
+    // R-3.10.53 amends R-3.6.99: Decision, Section and Input are offered in a procedure note only.
+    expect(slashMatches("", say, "en-US").map((i) => i.id)).toEqual(SLASH_ITEMS.filter((i) => i.procedure !== true).map((i) => i.id));
     // R-3.6.99 as amended by R-3.6.102 (docs/proposals/notes-round.md step 2): Math is the fourteenth.
     // R-3.6.104 (docs/proposals/notes-round.md step 5): Template is the fifteenth, last.
-    expect(SLASH_ITEMS).toHaveLength(15);
+    expect(slashMatches("", say, "en-US")).toHaveLength(15);
     expect(SLASH_ITEMS.at(-1)?.id).toBe("template");
+  });
+
+  it("in a procedure note, Decision, Section and Input after Task, named as the cheat sheet names them (R-3.10.53)", () => {
+    const ids = slashMatches("", say, "en-US", true).map((i) => i.id);
+    expect(ids).toHaveLength(18);
+    expect(ids.slice(0, 6)).toEqual(["link", "taskLink", "task", "decision", "section", "input"]);
+    expect(ids.slice(6)).toEqual(slashMatches("", say, "en-US").slice(3).map((i) => i.id));
+    expect(SLASH_ITEMS.filter((i) => i.procedure === true).map((i) => i.name)).toEqual(["procedure.helpDecision", "procedure.helpSection", "procedure.helpInput"]);
+  });
+
+  it("finds the procedure items by their names and the locale's keywords, never outside a procedure (R-3.10.53)", () => {
+    const ids = (filter: string, procedure: boolean, s = say, locale = "en-US") => slashMatches(filter, s, locale, procedure).map((i) => i.id);
+    expect(ids("decision", true)).toEqual(["decision"]);
+    expect(ids("branch", true)).toEqual(["decision", "section"]);
+    expect(ids("variable", true)).toEqual(["input"]);
+    expect(ids("sect", true)).toEqual(["section"]);
+    expect(ids("decision", false)).toEqual([]);
+    expect(ids("variable", false)).toEqual([]);
+    const sayDe = sayIn(de, "de-DE");
+    expect(ids("verzweigung", true, sayDe, "de-DE")).toEqual(["decision", "section"]);
+    expect(ids("angabe", true, sayDe, "de-DE")).toEqual(["input"]);
+    expect(ids("platzhalter", false, sayDe, "de-DE")).toEqual([]);
   });
 
   it("finds Template by its name and keywords, and Date alone still by \"date\" (R-3.6.104)", () => {
@@ -168,5 +194,92 @@ describe("R-3.6.104: \"/\" Template inserts the core's text (R-3.10.39)", () => 
         expect(head).toBe(at + kept.length);
       }),
     );
+  });
+});
+
+describe("R-3.10.53: the core's procedure edit as one editor change", () => {
+  it("counts the cursor's column in UTF-8 bytes, as the core does", () => {
+    expect(utf8Column("- [ ] Café 🎉 x", 0)).toBe(0);
+    expect(utf8Column("- [ ] Café 🎉 x", "- [ ] Café".length)).toBe(11);
+    expect(utf8Column("- [ ] Café 🎉 x", "- [ ] Café 🎉 ".length)).toBe(17);
+  });
+
+  it("applies the core's byte spans and selection at the editor's positions, in a history step of its own", () => {
+    // Non-ASCII before and between the changes: bytes and UTF-16 units differ.
+    const text = "---\ntype: procedure\ninputs: [Kunde]\n---\n# Übergabe\n- [ ] Grüße an 🎉 ";
+    const op: ProcedureOp = { kind: "input", name: "Größe", column: new TextEncoder().encode("- [ ] Grüße an 🎉 ").length };
+    const edit = coreEditProcedure(text, 6, op);
+    const state = EditorState.create({ doc: text });
+    const tr = state.update(procedureChange(text, edit));
+    expect(tr.state.doc.toString()).toBe("---\ntype: procedure\ninputs: [Kunde, Größe]\n---\n# Übergabe\n- [ ] Grüße an 🎉 {{Größe}}");
+    expect(tr.state.selection.main.head).toBe(tr.state.doc.length);
+    expect(tr.isUserEvent("input.format")).toBe(true);
+    const decision = coreEditProcedure("---\ntype: procedure\n---\n# Ä\n\n", 5, { kind: "decision", question: "Frage?", yes: "Ja", no: "Nein", section: "Neuer Abschnitt" });
+    const next = EditorState.create({ doc: "---\ntype: procedure\n---\n# Ä\n\n" }).update(procedureChange("---\ntype: procedure\n---\n# Ä\n\n", decision)).state;
+    expect(next.sliceDoc(next.selection.main.from, next.selection.main.to)).toBe("Frage?");
+  });
+
+  it("gives the text the core's changes make, for any procedure body and cursor", () => {
+    const chars = fc.constantFrom("a", " ", "\n", "é", "🎉", "- [ ] ", "## ");
+    fc.assert(
+      fc.property(fc.string({ unit: chars, maxLength: 40 }), fc.nat(), fc.constantFrom<ProcedureOp>({ kind: "section" }, { kind: "decision", question: "Q?", yes: "Y", no: "N", section: "S" }), (body, pick, op) => {
+        const text = `---\ntype: procedure\n---\n# P\n${body}`;
+        const lines = text.split("\n").length;
+        const line = 5 + (pick % (lines - 4));
+        let edit;
+        try {
+          edit = coreEditProcedure(text, line, op);
+        } catch {
+          return;
+        }
+        const bytes = new TextEncoder().encode(text);
+        const decoder = new TextDecoder();
+        let want = "";
+        let from = 0;
+        for (const c of edit.changes) {
+          want += decoder.decode(bytes.slice(from, c.span.start)) + c.insert;
+          from = c.span.end;
+        }
+        want += decoder.decode(bytes.slice(from));
+        expect(EditorState.create({ doc: text }).update(procedureChange(text, edit)).state.doc.toString()).toBe(want);
+      }),
+    );
+  });
+});
+
+describe("R-3.10.53: a procedure item asks again when the text changed while the core answered", () => {
+  const head = "---\ntype: procedure\n---\n# P\n- [ ] Call ";
+  const op: ProcedureOp = { kind: "input", name: "client", column: 0 };
+  const view = (doc: string) => new EditorView({ state: EditorState.create({ doc, selection: EditorSelection.cursor(doc.length) }) });
+
+  it("applies the core's edit of the text as it is now, never one of the text it asked about before", async () => {
+    const editor = view(head);
+    const asked: string[] = [];
+    const ran = await runProcedureItem(editor, (text, line, column) => {
+      asked.push(text);
+      const edit = coreEditProcedure(text, line, { ...op, column });
+      // Typed while the first answer was on its way.
+      if (asked.length === 1) editor.dispatch({ changes: { from: editor.state.doc.length, insert: "x" }, selection: EditorSelection.cursor(editor.state.doc.length + 1) });
+      return Promise.resolve(edit);
+    });
+    expect(ran).toBe(true);
+    expect(asked).toEqual([head, `${head}x`]);
+    expect(editor.state.doc.toString()).toBe("---\ntype: procedure\ninputs: [client]\n---\n# P\n- [ ] Call x{{client}}");
+    editor.destroy();
+  });
+
+  it("gives up after three tries when the text never stays still, and writes nothing", async () => {
+    const editor = view(head);
+    let asks = 0;
+    const ran = await runProcedureItem(editor, (text, line, column) => {
+      asks++;
+      const edit = coreEditProcedure(text, line, { ...op, column });
+      editor.dispatch({ changes: { from: editor.state.doc.length, insert: "x" } });
+      return Promise.resolve(edit);
+    });
+    expect(ran).toBe(false);
+    expect(asks).toBe(3);
+    expect(editor.state.doc.toString()).toBe(`${head}xxx`);
+    editor.destroy();
   });
 });

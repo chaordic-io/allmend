@@ -35,6 +35,8 @@ export interface WasmModule {
   parseNote(path: string, text: string): unknown;
   /** vault-wasm's `procedureCheck` (R-3.10.52): needs no vault. */
   procedureCheck(path: string, text: string): unknown;
+  /** vault-wasm's `editProcedure` (R-3.10.53): needs no vault. */
+  editProcedure(text: string, line: number, op: unknown): unknown;
   /** vault-wasm's `editTable` (R-3.1.69): needs no vault. */
   editTable(text: string, tableLine: number, op: unknown): unknown;
   /** vault-wasm's `newTable` (R-3.1.69): needs no vault. */
@@ -175,6 +177,7 @@ async function loadModule(): Promise<WasmModule> {
     },
     parseNote: (path, text) => glue.parseNote(path, text) as unknown,
     procedureCheck: (path, text) => glue.procedureCheck(path, text) as unknown,
+    editProcedure: (text, line, op) => glue.editProcedure(text, line, op) as unknown,
     editTable: (text, tableLine, op) => glue.editTable(text, tableLine, op) as unknown,
     newTable: (columns, rows) => glue.newTable(columns, rows),
     captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
@@ -513,6 +516,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     readNote: (vault, path) => call(() => read(get(vault), (v) => v.readNote(path))),
     parseNote: (path, text) => call(async () => (await wasm()).parseNote(path, text) as never),
     procedureCheck: (path, text) => call(async () => (await wasm()).procedureCheck(path, text) as never),
+    editProcedure: (text, line, op) => call(async () => (await wasm()).editProcedure(text, line, op) as never),
     editTable: (text, tableLine, op) => call(async () => (await wasm()).editTable(text, tableLine, op) as never),
     newTable: (columns, rows) => call(async () => (await wasm()).newTable(columns, rows)),
     backlinks: (vault, path) => call(() => read(get(vault), (v) => v.backlinks(path))),

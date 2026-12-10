@@ -2,21 +2,39 @@
 // The "/" menu (R-3.6.99; docs/proposals/friendlier-linking.md §3.5): where a typed "/" opens it,
 // which items match what follows it, and the one edit of its own (a diagram's fence). Every other
 // item is an existing action (the toolbar's formats, the "Link to…" picker, `[[@`, the date
-// picker), run by the editor. Prose with a "/" types as before: the menu only offers.
-import { EditorSelection, type EditorState, type TransactionSpec } from "@codemirror/state";
+// picker), run by the editor. Prose with a "/" types as before: the menu only offers. In a
+// procedure note it also offers Decision, Section and Input (R-3.10.53), whose text the core writes.
+import { isolateHistory } from "@codemirror/commands";
+import { EditorSelection, Transaction, type EditorState, type TransactionSpec } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import { OffsetMap } from "../../core/spans";
 import { asEditorText } from "./sharedNote";
-import type { ParsedNote, Span } from "../../core/types";
+import type { ParsedNote, ProcedureEdit, Span } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { matchesWords } from "../commands";
 
-export type SlashId = "link" | "taskLink" | "task" | "heading1" | "heading2" | "heading3" | "bullets" | "numbers" | "quote" | "code" | "diagram" | "math" | "table" | "date" | "template";
+export type SlashId = "link" | "taskLink" | "task" | "decision" | "section" | "input" | "heading1" | "heading2" | "heading3" | "bullets" | "numbers" | "quote" | "code" | "diagram" | "math" | "table" | "date" | "template";
 
-/** The items in order, each with its name and its per-locale keywords (R-3.6.99; no locale branches, E4). */
-export const SLASH_ITEMS: readonly { readonly id: SlashId; readonly name: MessageKey; readonly keywords: MessageKey }[] = [
+/** A "/" item: its name and its per-locale keywords; `procedure` for one offered only in a procedure note. */
+export interface SlashItem {
+  readonly id: SlashId;
+  readonly name: MessageKey;
+  readonly keywords: MessageKey;
+  readonly procedure?: true;
+}
+
+/**
+ * The items in order, each with its name and its per-locale keywords (R-3.6.99; no locale
+ * branches, E4). Decision, Section and Input, after Task, are offered only in a procedure note
+ * (R-3.10.53); their names are the cheat sheet's (R-3.6.165).
+ */
+export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "link", name: "slash.link", keywords: "slash.link.keywords" },
   { id: "taskLink", name: "slash.taskLink", keywords: "slash.taskLink.keywords" },
   { id: "task", name: "format.task", keywords: "slash.task.keywords" },
+  { id: "decision", name: "procedure.helpDecision", keywords: "slash.decision.keywords", procedure: true },
+  { id: "section", name: "procedure.helpSection", keywords: "slash.section.keywords", procedure: true },
+  { id: "input", name: "procedure.helpInput", keywords: "slash.input.keywords", procedure: true },
   { id: "heading1", name: "format.heading1", keywords: "slash.heading1.keywords" },
   { id: "heading2", name: "format.heading2", keywords: "slash.heading2.keywords" },
   { id: "heading3", name: "format.heading3", keywords: "slash.heading3.keywords" },
@@ -57,9 +75,67 @@ export function slashBlocked(parsed: ParsedNote, text: string, pos: number): boo
   return parsed.links.some((link) => covers(link.span));
 }
 
-/** The items whose name or keywords hold every word of `filter`, ignoring case and accents, in order. */
-export function slashMatches(filter: string, say: (key: MessageKey) => string, locale: string): readonly (typeof SLASH_ITEMS)[number][] {
-  return SLASH_ITEMS.filter((item) => matchesWords(`${say(item.name)} ${say(item.keywords)}`, filter, locale));
+/**
+ * The items whose name or keywords hold every word of `filter`, ignoring case and accents, in
+ * order; the procedure items only when `procedure` (the note is one by the core's check).
+ */
+export function slashMatches(filter: string, say: (key: MessageKey) => string, locale: string, procedure = false): readonly SlashItem[] {
+  return SLASH_ITEMS.filter((item) => (procedure || item.procedure !== true) && matchesWords(`${say(item.name)} ${say(item.keywords)}`, filter, locale));
+}
+
+/** The cursor's place `unit` (UTF-16, from the line's start) in `line` as UTF-8 bytes: the core's column. */
+export function utf8Column(line: string, unit: number): number {
+  return new OffsetMap(line).toByte(unit);
+}
+
+/**
+ * The core's procedure edit (R-3.10.53) of `text` as one editor change: its byte spans and
+ * selection made the editor's positions, one undo step of its own.
+ */
+export function procedureChange(text: string, edit: ProcedureEdit): TransactionSpec {
+  const map = new OffsetMap(text);
+  const changes = edit.changes.map((c) => ({ ...map.range(c.span), insert: c.insert }));
+  let after = "";
+  let from = 0;
+  for (const c of changes) {
+    after += text.slice(from, c.from) + c.insert;
+    from = c.to;
+  }
+  after += text.slice(from);
+  const out = new OffsetMap(after);
+  return {
+    changes,
+    selection: EditorSelection.single(out.toUnit(edit.selection.start), out.toUnit(edit.selection.end)),
+    annotations: [isolateHistory.of("full"), Transaction.userEvent.of("input.format")],
+    scrollIntoView: true,
+  };
+}
+
+/**
+ * Runs a procedure item (R-3.10.53): asks the core for its edit of the editor's text, the cursor
+ * at `at()` (its line, and its column in UTF-8 bytes), and applies it as one change. Text typed
+ * while the core answered asks again (at most three times); false when it never settled. When
+ * `wanted()` is false once the core answered (the item's field was closed meanwhile), nothing is
+ * written and the answer is null.
+ */
+export async function runProcedureItem(
+  editor: EditorView,
+  ask: (text: string, line: number, column: number) => Promise<ProcedureEdit>,
+  at: () => number = () => editor.state.selection.main.head,
+  wanted: () => boolean = () => true,
+): Promise<boolean | null> {
+  for (let tries = 0; tries < 3; tries++) {
+    const doc = editor.state.doc;
+    const pos = Math.min(at(), doc.length);
+    const line = doc.lineAt(pos);
+    const text = doc.toString();
+    const edit = await ask(text, line.number, utf8Column(line.text, pos - line.from));
+    if (!wanted()) return null;
+    if (editor.state.doc !== doc) continue;
+    editor.dispatch(procedureChange(text, edit));
+    return true;
+  }
+  return false;
 }
 
 /** `block` at the cursor's line, the cursor at `inside` in it: on a blank line in its place, else on a line after it. */

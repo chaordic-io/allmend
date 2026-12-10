@@ -1938,6 +1938,23 @@ pub fn core_procedure_check(
     vault_core::session::procedure_check(&path, text)
 }
 
+/// One of the "/" menu's procedure items (Decision, Section, Input) on a procedure the editor
+/// holds, the cursor on `line`: its replacements and the selection afterwards (R-3.10.53,
+/// R-3.6.99). Needs no vault.
+///
+/// # Errors
+/// Text that is no procedure, a line it does not have, a name that can be no input (with its
+/// refusal), or an edit that would not read back (`invalid`).
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_edit_procedure(
+    text: String,
+    line: u32,
+    op: vault_core::session::api::ProcedureOp,
+) -> Result<vault_core::session::api::ProcedureEdit, ApiError> {
+    vault_core::session::edit_procedure(&text, line, &op)
+}
+
 /// One table op on the table whose first line is `table_line` in text the editor holds: the
 /// replacement it makes and the cell to focus (R-3.1.69, R-3.6.65). Needs no vault.
 ///

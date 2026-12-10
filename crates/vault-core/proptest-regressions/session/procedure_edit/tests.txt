@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e63318e192e1505036cffe4a3920fce485a8d3c78b1f0fde9292f8b08b9059bc # shrinks to head = "---\ntype: procedure\n---\n", name = "ö", crlf = false
+cc fdd094e8577484ec2ad0169d2f134459c644fdfa95c50ef7850a569ed4312b9a # shrinks to text = "---\ntype: procedure\n---\n# P\n  - \n  - [ ] a", pick = Index(0), decide = true
+cc dc9043058938c4063c45e3676fa3ba4e12881c38e6b3bc45c6a7fa5a51bc8700 # shrinks to head = "---\ninputs: []\ntype: procedure\n---\n", name = "ö -", crlf = false
+cc a15453398257c0e9677be3ead7be8dd06aa60fcd7a967d861554dec0728e54b6 # shrinks to text = "---\ntype: procedure\n---\n# P\n  - [ ] a → [[#S]]", pick = Index(0), decide = false
+cc 47548aa5d5201869db278806ffde7c32aad6070a8a8233dddc05525b2b1032f4 # shrinks to text = "---\ntype: procedure\n---\n# P\n\n- [ ] a @due(+2d) {{client}}\n  - [ ] a", pick = Index(4611686018427387904), decide = true
+cc a73dfb273d4da0b567ec5bba6946dda4192b7345566f8a8808bc534fc10809f7 # shrinks to text = "---\ntype: procedure\n---\n# P\n- \nA\n- \n- a", pick = Index(7378697629483820647), decide = true

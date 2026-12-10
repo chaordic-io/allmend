@@ -14,6 +14,7 @@ import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, demoConflict, PROJECT_PATH, websiteNote, withAgents } from "../../test/demoData";
 import { detailOf, keyOf, noteEmbed, okResult, refOf, task, VAULT, vaultSummary } from "../../test/fakeCore";
 import { coreParse } from "../../test/coreParse";
+import { acceptPick, menuLabels, typeAtEnd } from "../../test/editor";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
 import { settle } from "../../test/settle";
@@ -1276,24 +1277,7 @@ describe("R-3.6.97, R-3.6.107: a place's card opens it in a new tab or to the si
 });
 
 describe("R-3.6.99: the \"/\" menu", () => {
-  /** Types `text` at the end of the note on a new line, as typing does (so the menu can open). */
-  const typeAtEnd = (editor: EditorView, text: string, newLine = true) => {
-    for (const ch of `${newLine ? "\n" : ""}${text}`) {
-      act(() => {
-        const end = editor.state.doc.length;
-        editor.dispatch({ changes: { from: end, insert: ch }, selection: EditorSelection.cursor(end + 1), userEvent: "input.type" });
-      });
-    }
-  };
-  /** Picks the selected item, once CodeMirror takes a pick (75 ms after the list shows, its `interactionDelay`). */
-  const accept = async (editor: EditorView) => {
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
-    // Async: what the pick starts (the date picker's load) lands inside act.
-    await act(async () => {
-      expect(acceptCompletion(editor)).toBe(true);
-      await Promise.resolve();
-    });
-  };
+  const accept = acceptPick;
   /** Waits until the editor's text is saved, so no save lands while the test types in a dialog. */
   const saved = async (core: ReturnType<typeof createDemoCore>, editor: EditorView) => {
     await waitFor(
@@ -1303,7 +1287,7 @@ describe("R-3.6.99: the \"/\" menu", () => {
       { timeout: SAVE_DELAY_MS + 2000 },
     );
   };
-  const labels = (root: ShadowRoot) => [...root.querySelectorAll(".cm-completionLabel")].map((l) => l.textContent);
+  const labels = menuLabels;
 
   it("opens on a \"/\" at a line's start with every item, filters as you type, and runs the picked one in place of the \"/\"", async () => {
     const { root, editor } = await openNote();

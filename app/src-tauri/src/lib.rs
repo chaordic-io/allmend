@@ -112,6 +112,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_read_note,
         core::core_parse_note,
         core::core_procedure_check,
+        core::core_edit_procedure,
         core::core_edit_table,
         core::core_new_table,
         core::core_backlinks,

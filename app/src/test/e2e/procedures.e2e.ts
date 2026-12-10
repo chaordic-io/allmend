@@ -4,10 +4,11 @@
 // with an option in the decision dialog, and the chosen branch's steps in the file, the other
 // branch's not, the option not chosen cancelled (R-3.6.121, R-3.1.79); on desktop a run started by an agent through the real CLI
 // shows in the app with its progress (R-3.3.102, R-3.6.120); a procedure note's side panel explains
-// its parts and lists its problems (R-3.6.165). Each journey attaches screenshots for the visual
+// its parts and lists its problems (R-3.6.165); in a procedure note "/" offers Decision, Section and
+// Input, whose text the core writes (R-3.10.53). Each journey attaches screenshots for the visual
 // check.
 import { execFileSync } from "node:child_process";
-import { keep, openNote, shot, showNotes, showTasks } from "./app";
+import { keep, MOD, openNote, openNoteAtEnd, shot, showNotes, showTasks } from "./app";
 import { cliBinary, expect, test } from "./fixtures";
 
 const PROCEDURE = `---
@@ -177,4 +178,58 @@ inputs: [client]
   await app.click({ role: "button", name: "Show procedure help" });
   await app.waitFor(sheet, 15_000);
   await keep(app, testInfo, "procedure help shown again");
+});
+
+test("R-3.10.53, R-3.6.99: in a procedure note \"/\" adds a decision, a section and an input, the note clean after each", async ({ launch }, testInfo) => {
+  // docs/proposals/procedure-guidance.md §3.4, step 6: the three items after Task, each one change
+  // written by the core (`editProcedure`); Input asks for a name at the "/", refusing one it can't be.
+  const { app, vault } = await launch();
+  await vault.write("Hand-over.md", "---\ntype: procedure\ninputs: [client]\n---\n# Hand-over\n\n- [ ] Send {{client}} the welcome email @due(+1d)\n");
+  await openNote(app, "Hand-over");
+  const sheet = { role: "region", name: "Writing a procedure" } as const;
+  await app.waitFor(sheet, 20_000);
+  await app.waitForText("Type / for Decision, Section and Input.", 15_000);
+  await openNoteAtEnd(app, "Hand-over");
+  const editor = { role: "textbox", name: "Text of Hand-over" } as const;
+  // CodeMirror takes a pick 75 ms after its list shows (`interactionDelay`).
+  const pickShown = async (name: string) => {
+    await app.waitFor({ role: "option", name }, 15_000);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await app.press("Enter");
+  };
+
+  // Decision: the question selected, so typing replaces it; its section at the end.
+  await app.type(editor, "/");
+  await app.waitFor({ role: "option", name: "Input" }, 15_000);
+  await keep(app, testInfo, "slash menu in a procedure");
+  await app.type(editor, "dec");
+  await pickShown("Decision");
+  await app.type(editor, "Is a contract needed?");
+  await expect.poll(() => vault.read("Hand-over.md"), { timeout: 10_000 }).toContain("- [ ] Is a contract needed?\n  - [ ] Yes → [[#New section]]\n  - [ ] No\n\n## New section\n- [ ] …\n");
+  expect(await app.exists({ role: "region", name: "Problems" })).toBe(false);
+
+  // Section: `## ` and an empty step, at the end.
+  await app.press(`${MOD}+End`);
+  await app.type(editor, "/sect");
+  await pickShown("Section");
+  await app.type(editor, "Later");
+  await expect.poll(() => vault.read("Hand-over.md"), { timeout: 10_000 }).toContain("\n## Later\n- [ ] ");
+
+  // Input: a name field at the "/"; a template variable is refused with why, a good name goes in.
+  await app.press(`${MOD}+End`);
+  await app.type(editor, "/inp");
+  await pickShown("Input");
+  const field = { role: "textbox", name: "Name of the input" } as const;
+  await app.waitFor(field, 15_000);
+  await app.type(field, "date");
+  await app.press("Enter");
+  await app.waitForText("title, date, time and cursor are reserved. Pick another name.", 15_000);
+  await keep(app, testInfo, "input field refusing a name");
+  await app.press(`${MOD}+a`);
+  await app.type(field, "owner");
+  await app.press("Enter");
+  await expect.poll(() => vault.read("Hand-over.md"), { timeout: 10_000 }).toContain("inputs: [client, owner]\n");
+  expect(await vault.read("Hand-over.md")).toContain("\n## Later\n- [ ] {{owner}}");
+  expect(await app.exists({ role: "region", name: "Problems" })).toBe(false);
+  await keep(app, testInfo, "a procedure written with the slash items");
 });

@@ -165,3 +165,26 @@ The older entries of `.agents/HISTORY.md`, moved here when it passed its budget 
   To try: connect an agent, let it work, watch Agents (band, bars, timeline) and Changes (task
   lines); Settings → Agents → "What agents read"; "Why a sandbox?". macOS/Windows desktop e2e run
   in CI after the owner's push.
+
+## 2026-12-04: rendering performance, colour schemes, history rewrite (steps 12k, 12l, 12f)
+- 12k: timing harness and large-vault perf suite (`make perf`), memoised task rows, reloads by topic,
+  incremental editor decorations, instant ticks with rollback, kept tabs, search as typed; budgets in
+  R-3.6.154 (owner Q1–7 assumed, decision 2026-12-04-step-12k-owner-questions-taken-as-recommended).
+- 12l: six colour schemes as token data (R-3.6.155), refreshed sidebar (R-3.6.156); Meadow default assumed.
+- 12f: main's history rewritten without the removed commercial-notes file; tree unchanged; the owner
+  force-pushes. Agent worktrees removed; backup bundle kept in the git-ignored private folder.
+
+## 2026-12-04: the owner's pre-0.1.0 requests
+- Lake the default colour scheme; sidebar project rows as high as their names, with each project's
+  open tasks; Tab under a task indents two spaces; templates out of the link graph and its stats;
+  recurrence phrases (daily…quarterly, first/last day, "starting" as a repeat's first due date;
+  proposals/recurrence-phrases.md); right-click menus at the pointer (R-3.6.157); Add subtask
+  (R-3.6.158), its field never dropping typed text. Lease tests' hooked lease 1 s (flake root cause).
+- (same day, later) Every repeat gets a first due date from today unless one is given; a list's
+  day wins, a typed time joins it in local time, a time already past on Today moves to the rule's
+  next day (R-3.7.5, R-3.7.8; decision 2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given).
+- (same day, evening) CI fixes after the owner's push: modules that differed only in letter case
+  renamed and `make case-check` added (macOS/Windows builds); rustfmt/clippy installed on CI;
+  `make wasm` runs the WebAssembly build itself (npm used cmd.exe on Windows); the Windows
+  credentials file restricted by SID and read back. A project's open-task count counts top-level
+  work only; New project asks only for a name.

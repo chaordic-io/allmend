@@ -17,30 +17,7 @@ end-to-end and smoke numbers). Example:
 - **<date>, feedback round.** The user's findings, grouped by area, each with its decision.
 -->
 
-- **2026-11-25 to 2026-11-30:** moved to docs/history.md (kickoff through test build 3c).
-
-## 2026-12-04: rendering performance, colour schemes, history rewrite (steps 12k, 12l, 12f)
-- 12k: timing harness and large-vault perf suite (`make perf`), memoised task rows, reloads by topic,
-  incremental editor decorations, instant ticks with rollback, kept tabs, search as typed; budgets in
-  R-3.6.154 (owner Q1–7 assumed, decision 2026-12-04-step-12k-owner-questions-taken-as-recommended).
-- 12l: six colour schemes as token data (R-3.6.155), refreshed sidebar (R-3.6.156); Meadow default assumed.
-- 12f: main's history rewritten without the removed commercial-notes file; tree unchanged; the owner
-  force-pushes. Agent worktrees removed; backup bundle kept in the git-ignored private folder.
-
-## 2026-12-04: the owner's pre-0.1.0 requests
-- Lake the default colour scheme; sidebar project rows as high as their names, with each project's
-  open tasks; Tab under a task indents two spaces; templates out of the link graph and its stats;
-  recurrence phrases (daily…quarterly, first/last day, "starting" as a repeat's first due date;
-  proposals/recurrence-phrases.md); right-click menus at the pointer (R-3.6.157); Add subtask
-  (R-3.6.158), its field never dropping typed text. Lease tests' hooked lease 1 s (flake root cause).
-- (same day, later) Every repeat gets a first due date from today unless one is given; a list's
-  day wins, a typed time joins it in local time, a time already past on Today moves to the rule's
-  next day (R-3.7.5, R-3.7.8; decision 2026-12-04-every-repeat-gets-a-first-due-date-unless-one-is-given).
-- (same day, evening) CI fixes after the owner's push: modules that differed only in letter case
-  renamed and `make case-check` added (macOS/Windows builds); rustfmt/clippy installed on CI;
-  `make wasm` runs the WebAssembly build itself (npm used cmd.exe on Windows); the Windows
-  credentials file restricted by SID and read back. A project's open-task count counts top-level
-  work only; New project asks only for a name.
+- **2026-11-25 to 2026-12-04:** moved to docs/history.md (kickoff through the owner's pre-0.1.0 requests).
 
 ## 2026-12-06/07: task comments and notes, the chosen vault, build-only setup
 
@@ -203,3 +180,17 @@ Verified 15:04.
   2026-12-10-start-procedure-in-the-writing-guide-…).
 - Review loop: 6 found, 6 fixed; among them deploy/bounded.sh, as macOS has no `timeout` for the smoke's test.
 - Next: procedures proposal steps 5–8.
+
+## 2026-12-10: "/" Decision, Section and Input in a procedure (proposal steps 5–6); notes on white
+
+- In a procedure note, "/" offers Decision, Section and Input after Task (R-3.6.99); each is one
+  editor change from one pure core call, `edit_procedure` (R-3.10.53; properties, fuzz target
+  procedure_edit), checked to leave the note a procedure with no new problem. Input asks for a
+  name at the "/" and adds it to `inputs:` (comments and order kept). The cheat sheet ends "Type /
+  for Decision, Section and Input." Where a block goes, a mapping `inputs:` and the refusal
+  message are assumed 2026-12-10. Decision 2026-12-10-the-slash-procedure-items-are-one-pure-….
+- Owner: notes on white in every light colour scheme (a `paper` token; dark unchanged; R-3.6.155;
+  decision 2026-12-10-notes-are-shown-on-white-in-every-light-colour-scheme).
+- Review loop: 10 found, 11 fixed (a dropped `inputs:` comment, an underflow, an unchecked column,
+  the format layer's applier reused, a UTF-8 boundary test); second pass clean, 181/181 pairs current.
+- Next: proposal steps 7 (run preview in the Start dialog) and 8.

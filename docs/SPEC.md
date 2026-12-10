@@ -4440,9 +4440,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   2026-12-04-lake-is-the-default-colour-scheme), and all six are kept (confirmed 2026-12-08). The default is the one line `DEFAULT_SCHEME` in app/src/theme/theme.ts. The pick
   applies at once, is remembered on the device as the theme is (never in a vault), and is kept
   through a change of mode, the system's included. A scheme is data: a light and a dark token set
-  over the same custom properties (the page, surfaces, sidebar, text, muted text, borders, accent,
+  over the same custom properties (the page, a note's paper, surfaces, sidebar, text, muted text, borders, accent,
   focus, the sidebar's hover and current fills and its icons), so a scheme changes no screen and a
-  new one is two token blocks. Every scheme, in both modes, meets WCAG 2.2: text, muted text and the
+  new one is two token blocks. A note is shown on white in every light scheme and on the page's own
+  ground in every dark one: the pane that shows a note, and the main area around a single pane, take
+  the paper (product owner 2026-12-10: "notes in particular, unless using dark mode or a
+  darkmode-type theme, should always have a white background"; decision
+  2026-12-10-notes-are-shown-on-white-in-every-light-colour-scheme). Every scheme, in both modes, meets WCAG 2.2: text, muted text and the
   accent at 4.5:1 on every ground they are drawn on (SC 1.4.3; body text at 7:1 in High contrast),
   the focus ring, the sidebar's icons and the current item's bar at 3:1 (SC 1.4.11; High contrast's
   borders too). The priority (R-3.6.59), overdue, status and agent (R-3.6.82) colours are the same
@@ -4985,7 +4989,21 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   R-3.6.102), Table (the size picker at the "/", R-3.6.66), Date (on a task line the
   date picker sets its due date; elsewhere the picked date is written as `YYYY-MM-DD`). Filtered by
   words, ignoring case and accents, against each item's name and its per-locale keywords from the
-  catalogues.
+  catalogues. In a note that is a procedure by the core's check of the text the editor holds
+  (`procedureCheck`, R-3.10.52, the same check as "Writing a procedure", R-3.6.165) three more come
+  after Task, named as the cheat sheet names those parts (docs/proposals/procedure-guidance.md §3.4,
+  step 6): **Decision**, **Section** and **Input**; in any other note they are not offered. Each is
+  one editor change (one undo step of its own), saved as typing is, its text the core's
+  (`editProcedure`, R-3.10.53), so the app writes no procedure syntax or YAML: Decision writes the
+  question with the options Yes (pointing at a new section) and No and that section at the note's
+  end, the question selected so typing replaces it, the labels the catalogue's; Section writes
+  `## ` with the cursor after it and an empty step; Input opens a small name field at the "/" (as
+  the table size picker opens there, R-3.6.66): Enter or Add puts `{{name}}` at the cursor and the
+  name in `inputs:`, a name the core refuses is marked on the field with why (empty, a `:` or a
+  brace, one of the template variables, an `inputs:` that is no list) and the field stays open;
+  Escape closes it and gives the note the focus. When the core can't put a Decision or Section
+  where the cursor is, the note's polite live region says so and nothing is written
+  (assumed 2026-12-10, not confirmed).
 - **R-3.6.100** "Copy link" and drag to link (friendlier-linking §3.6): "Copy link" in the tree's
   note menu, a note's "…" menu, a task row's menu, the detail panel and the preview card copies plain
   text `[[<link_target>]]` or `[[@id]]` (an id given first, `EnsureId`) and says "Link copied". A
@@ -5393,8 +5411,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   option; a test pins them, and that the examples put together are a procedure the core finds
   nothing wrong with). It ends with "Start procedure…", the same action as the note's "…" (R-3.6.118),
   shown only while the core lists the note as a procedure, so not for a note marked in unsaved
-  text (the owner, 2026-12-10; docs/decisions/2026-12-10-start-procedure-in-the-writing-guide-shows-only-once-the-not.md); the proposal's closing line "Type / for Decision,
-  Section and Input." comes with those "/" items (proposal step 6) and is not shown before them.
+  text (the owner, 2026-12-10; docs/decisions/2026-12-10-start-procedure-in-the-writing-guide-shows-only-once-the-not.md). Before it, the line
+  "Type / for Decision, Section and Input." names the "/" menu's procedure items (R-3.6.99,
+  R-3.10.53) by the names the menu gives them in that language (a test pins it per locale).
   **Open and closed (§Q4 (a)):** open on every procedure until "Hide" (`aria-expanded`,
   `aria-controls` the sheet) is pressed; then closed on every procedure on this device,
   remembered as the app's other per-device choices are, until the "?" button that takes its place
@@ -6532,6 +6551,55 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `core_procedure_check { path, text }` and the WASM `procedureCheck(path, text)`
   (`CoreApi.procedureCheck`); a 2,000-line note's parse and check fit one frame together, and a
   2,000-line procedure's check one of its own (the WASM timing test).
+- **R-3.10.53** The "/" menu's procedure items as text (docs/proposals/procedure-guidance.md §3.4,
+  step 5; decision 2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced):
+  `session::edit_procedure(text, line, op)`, pure and vault-free as `edit_table` is (R-3.1.69),
+  gives what one item writes in a procedure being written, the cursor on `line` (1-based; one past
+  the last line is the empty line after a final line break): `ProcedureEdit { changes, selection }`,
+  each change `{ span, insert }` (byte offsets into `text`, in order, none overlapping), applied
+  together as one editor change, and the selection afterwards (byte offsets into the edited text).
+  The ops (`ProcedureOp`, `{ kind, … }`): `decision { question, yes, no, section }` writes, at the
+  cursor's line, `- [ ] <question>`, `  - [ ] <yes> → [[#<section>]]` and `  - [ ] <no>` at that
+  line's list indentation, and at the note's end (after a blank line) `## <section>` with the step
+  `- [ ] …`; the section's name is `section`, else the first of `section 2`, `section 3`, … that
+  names no section (letter case aside, as links match them); the question is selected. `section`
+  writes `## ` and `- [ ] ` under it, the cursor after `## `. `input { name, column }` (`column`
+  the cursor's place in its line in UTF-8 bytes) puts `{{name}}` there, the cursor after it, and
+  adds the name to `inputs:`: the key made (`inputs: [name]`, before the closing fence) when
+  missing, one name or an empty key made a list, a flow list given `, name` before its `]` (a
+  comment after it kept), a block list one more `- name` item indented as its last, the order and
+  every other field kept, the name written plain when YAML reads it back so and quoted otherwise;
+  a name `inputs:` has already (as R-3.1.76 compares names) changes no frontmatter and `{{…}}` is
+  written as `inputs:` spells it. **Where a block goes** (assumed 2026-12-10, not confirmed): on a
+  blank line, or one holding only a list marker (`- `, `- [ ] `, `1. `) with nothing under it, in
+  its place, at its indentation; on a list item's line or inside it, after the whole item (its
+  subtasks and description included, so they never become a decision's options), at the item's
+  indentation; on any other line after it (after a setext heading's underline, so no heading is
+  split), at no indentation; a Decision just above a deeper list takes that list's indentation, and
+  a Section's step joins a list right after it at its indentation, so neither takes that list's
+  items as its own; a Section in a list goes after the whole list (its top-level items with only
+  blank lines between). A blank line is put after a block when the next line would otherwise read
+  on into it. Lines end in the note's line ending (R-3.1.4). Minimal writes (R-3.1.25): a Decision
+  or Section only inserts lines (or takes a blank or bare line's place) and an Input changes only
+  the cursor's line and the `inputs:` entry. Every edit is applied, parsed again and refused unless
+  the note is still a procedure, the inserted parts read back as asked (a Decision a decision with
+  those two options, the first naming the new section, which has its one step; a Section a `##`
+  heading where the cursor goes; an Input an input of that name) and it has no per-note problem
+  (R-3.1.80) it did not have, so a Decision leaves a lint-clean procedure lint-clean. Errors are
+  `invalid`: text that is no procedure, a line it does not have or one of its frontmatter, a column
+  outside the line or inside a character, an edit that would not read back; an Input's name that
+  can be no input carries field `name` and the refusal `inputName { reason }`, `reason` one of
+  `empty`, `character` (a `:`, `{`, `}` or line break), `variable` (`title`, `date`, `time`,
+  `cursor`, R-3.1.76), `inputs` (the note's `inputs:` is a mapping, so no name can be added;
+  assumed 2026-12-10, not confirmed) and `unwritable`. Property tests pin, for generated
+  procedures and any line, that Decision and Section succeed, keep every line but the one they
+  take the place of and every heading, add no problem, and add one decision and one section; that
+  any edit given, on any text, reads back as a procedure with no new problem; and that Input on
+  every shape of `inputs:` (none, one name, flow and block lists, empty, an item that is no name)
+  keeps the names in order, adds the new one once and changes only those lines; a fuzz target
+  (`crates/vault-core/fuzz/fuzz_targets/procedure_edit.rs`) runs any text, line, op and name. It
+  crosses as the desktop command `core_edit_procedure { text, line, op }` and the WASM
+  `editProcedure(text, line, op)` (`CoreApi.editProcedure`).
 - **R-3.10.45** The people list (docs/proposals/people-and-agents-list.md §3.2, step 2; decisions docs/decisions/2026-12-01-who-a-task-can-be-assigned-to-one-people-list-from-members-j.md and docs/decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md): `people()` gives whom a
   task in the vault can be assigned to, each `{ vault, handle, name, kind, sources, role, former,
   color, open_tasks }`. People: in a local-only vault the collaborators in `.allmend/members.json`

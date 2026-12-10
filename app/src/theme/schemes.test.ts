@@ -9,9 +9,9 @@ import { DEFAULT_SCHEME, SCHEMES } from "./theme";
 
 const MODES = ["light", "dark"] as const;
 /** The tokens a scheme sets: each scheme sets all of them, in both modes. */
-const SCHEME_TOKENS = ["bg", "surface", "sidebar", "text", "muted", "border", "accent", "accent-text", "accent-soft", "focus", "sidebar-hover", "sidebar-current", "nav-icon"];
-/** The grounds text and the accent are drawn on: the page, surfaces, the sidebar and its hovered and current rows, and the accent's soft fill (chips, selections). */
-const GROUNDS = ["bg", "surface", "sidebar", "sidebar-hover", "sidebar-current", "accent-soft"];
+const SCHEME_TOKENS = ["bg", "paper", "surface", "sidebar", "text", "muted", "border", "accent", "accent-text", "accent-soft", "focus", "sidebar-hover", "sidebar-current", "nav-icon"];
+/** The grounds text and the accent are drawn on: the page, a note's paper, surfaces, the sidebar and its hovered and current rows, and the accent's soft fill (chips, selections). */
+const GROUNDS = ["bg", "paper", "surface", "sidebar", "sidebar-hover", "sidebar-current", "accent-soft"];
 /** Apart from the accent at least this far (CIE76 ΔE): read as another colour, not a shade of it. */
 const APART = 25;
 /** Apart from the sidebar's tab track at least this far (CIE76 ΔE): the selected tab's pill is plainly seen. */
@@ -44,6 +44,25 @@ describe("R-3.6.155: the colour schemes", () => {
     const filled = states.map((r) => ({ selector: r.selector, ground: fill(r.body) })).filter((r) => r.ground !== undefined);
     expect(filled.length).toBeGreaterThan(0);
     for (const { selector, ground } of filled) expect(GROUNDS, selector).toContain(ground);
+  });
+
+  // Product owner, 2026-12-10: "notes in particular, unless using dark mode or a darkmode-type
+  // theme, should always have a white background".
+  it("puts a note on white in every light scheme and on the page's own ground in every dark one", () => {
+    for (const scheme of SCHEMES) {
+      expect(token(schemeTokens(scheme, "light"), "paper"), `${scheme} light`).toBe("#ffffff");
+      const dark = schemeTokens(scheme, "dark");
+      expect(token(dark, "paper"), `${scheme} dark`).toBe(token(dark, "bg"));
+    }
+    const rule = rules.find((r) => r.selector.includes(".pane:has(") && r.selector.includes(".note"));
+    expect(rule?.selector).toContain(".main:has(.workspace--single");
+    expect(fill(rule?.body ?? "")).toBe("paper");
+    expect(rule?.body).toMatch(/--bg: var\(--paper\);/);
+  });
+
+  it("prints a note on white in every scheme, dark ones included: the print block resets the paper with the page", () => {
+    const print = rules.find((r) => r.selector === ':root, :root[data-theme="dark"]');
+    for (const ground of ["bg", "paper", "surface"]) expect(print?.body, ground).toMatch(new RegExp(`--${ground}: #ffffff;`));
   });
 
   it("marks a keyboard-focused notes-tree row with the focus ring, not only a fill", () => {

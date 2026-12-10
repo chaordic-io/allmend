@@ -1073,6 +1073,55 @@ describe("the bytes a flush writes", () => {
     });
     expect(thrown(() => wasm.procedureCheck("../a.md", text))).toMatchObject({ code: "invalid" });
   });
+  it("writes the \"/\" menu's procedure items, refusing a name that can be no input (R-3.10.53)", () => {
+    const text = "---\ntype: procedure\n---\n# P\n\n";
+    expect(wasm.editProcedure(text, 5, { kind: "section" })).toEqual({
+      changes: [{ span: { start: 28, end: 28 }, insert: "## \n- [ ] " }],
+      selection: { start: 31, end: 31 },
+    });
+    expect(wasm.editProcedure(text, 5, { kind: "input", name: "client", column: 0 })).toEqual({
+      changes: [
+        { span: { start: 20, end: 20 }, insert: "inputs: [client]\n" },
+        { span: { start: 28, end: 28 }, insert: "{{client}}" },
+      ],
+      selection: { start: 55, end: 55 },
+    });
+    expect(wasm.editProcedure(text, 5, { kind: "decision", question: "Q?", yes: "Yes", no: "No", section: "New section" })).toEqual({
+      changes: [
+        { span: { start: 28, end: 28 }, insert: "- [ ] Q?\n  - [ ] Yes → [[#New section]]\n  - [ ] No" },
+        { span: { start: 29, end: 29 }, insert: "\n## New section\n- [ ] …\n" },
+      ],
+      selection: { start: 34, end: 36 },
+    });
+    expect(thrown(() => wasm.editProcedure(text, 5, { kind: "input", name: "date", column: 0 }))).toMatchObject({
+      code: "invalid",
+      refusal: { kind: "inputName", reason: "variable" },
+    });
+    expect(thrown(() => wasm.editProcedure("# P\n", 1, { kind: "section" }))).toMatchObject({ code: "invalid" });
+    // `column` goes in and spans and the selection come out as UTF-8 bytes (the editor maps them
+    // with OffsetMap), not UTF-16 units: a multibyte prefix makes the two differ.
+    const line = "Prüfung 🙂 ";
+    const bytes = new TextEncoder().encode(line).length;
+    expect(bytes).toBe(14);
+    expect(line.length).toBe(11);
+    const multi = `---\ntype: procedure\n---\n# P\n${line}\n`;
+    expect(wasm.editProcedure(multi, 5, { kind: "input", name: "client", column: bytes })).toEqual({
+      changes: [
+        { span: { start: 20, end: 20 }, insert: "inputs: [client]\n" },
+        { span: { start: 42, end: 42 }, insert: "{{client}}" },
+      ],
+      selection: { start: 69, end: 69 },
+    });
+    // The UTF-16 length lands inside the emoji's bytes: no place in the line.
+    expect(thrown(() => wasm.editProcedure(multi, 5, { kind: "input", name: "client", column: line.length }))).toMatchObject({
+      code: "invalid",
+    });
+    const heading = "---\ntype: procedure\n---\n# Prüfung 🙂\n\n";
+    expect(wasm.editProcedure(heading, 5, { kind: "decision", question: "Q?", yes: "Yes", no: "No", section: "New section" })).toMatchObject({
+      changes: [{ span: { start: 40, end: 40 } }, { span: { start: 41, end: 41 } }],
+      selection: { start: 46, end: 48 },
+    });
+  });
   it("edits a table and writes a new one through the core's table ops (R-3.1.69)", () => {
     const text = "| a | b |\n|---|---|\n| c | d |\n";
     expect(wasm.editTable(text, 1, { kind: "set_cell", row: 1, col: 0, text: "x|y" })).toEqual({

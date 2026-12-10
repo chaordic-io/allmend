@@ -38,3 +38,10 @@ path = "fuzz_targets/table_edit.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "procedure_edit"
+path = "fuzz_targets/procedure_edit.rs"
+test = false
+doc = false
+bench = false

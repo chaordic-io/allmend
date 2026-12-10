@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What the side panel of a procedure note shows first (R-3.6.165; docs/proposals/procedure-guidance.md
 // §3.3, idea 3): its problems from the live text, then "Writing a procedure", a cheat sheet of the
-// parts of a procedure with an example each, ending in "Start procedure…". The sheet is open
+// parts of a procedure with an example each, then "Type / for Decision, Section and Input." and
+// "Start procedure…". The sheet is open
 // until hidden; hidden, it stays closed on every procedure on this device until "?" reopens it.
 // The problems are never hidden. The core checks the text (`procedureCheck`, R-3.10.52), after each
 // parse the editor makes, one check at a time; the app reads no procedure itself (R-3.6.117).
@@ -193,6 +194,8 @@ export function ProcedureHelp({
               <Part name={t("procedure.helpInput")} example={[`inputs: [${input}]`, `{{${input}}}`]} text={t("procedure.helpInputText")} />
               <Part name={t("procedure.helpDate")} example={["@due(+3d)"]} text={t("procedure.helpDateText")} />
             </dl>
+            {/* The "/" menu's procedure items, by the names it gives them (R-3.6.99, R-3.10.53). */}
+            <p className="procedure-help__slash">{t("procedure.helpSlash")}</p>
             {onStart !== null && (
               <button type="button" className="button" onClick={onStart}>
                 {t("procedure.start")}

@@ -397,6 +397,19 @@ pub fn procedure_check(note: &str, text: String) -> Result<JsValue, JsValue> {
     to_js(&vault_core::session::procedure_check(note, text).map_err(|e| err(&e))?)
 }
 
+/// `editProcedure`: one of the "/" menu's procedure items (`{ kind: "decision", question, yes,
+/// no, section }`, `{ kind: "section" }`, `{ kind: "input", name, column }`) on a procedure the
+/// editor holds, the cursor on `line`, as `{ changes: [{ span, insert }], selection }`
+/// (R-3.10.53, R-3.6.99; `vault_core::session::edit_procedure`). Needs no vault.
+///
+/// # Errors
+/// `invalid` as `edit_procedure` refuses, a name that can be no input with its refusal.
+#[wasm_bindgen(js_name = editProcedure)]
+pub fn edit_procedure(text: &str, line: u32, op: JsValue) -> Result<JsValue, JsValue> {
+    let op: vault_core::session::api::ProcedureOp = from_js(op)?;
+    to_js(&vault_core::session::edit_procedure(text, line, &op).map_err(|e| err(&e))?)
+}
+
 /// `editTable`: one table op (`{ kind: "set_cell", row, col, text }`, …) on the table whose first
 /// line is `tableLine` in text the editor holds, as `{ span, insert, caret }` (R-3.1.69, R-3.6.65;
 /// `vault_core::session::edit_table`). Needs no vault.

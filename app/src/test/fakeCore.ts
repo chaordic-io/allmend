@@ -77,7 +77,7 @@ import type {
   Stats,
   Subgraph,
 } from "../core/types";
-import { coreContextText, coreDateOrder, coreEditTable, coreNewTable, coreParse, coreProcedureCheck } from "./coreParse";
+import { coreContextText, coreDateOrder, coreEditProcedure, coreEditTable, coreNewTable, coreParse, coreProcedureCheck } from "./coreParse";
 
 /** What the fake needs of a pack item to name it. */
 export interface ContextNamed {
@@ -930,6 +930,8 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     parseNote: (path, text) => answer("parseNote", () => coreParse(path, text)),
     // The real core's procedure check (./coreParse.ts): the fake reads no procedure itself.
     procedureCheck: (path, text) => answer("procedureCheck", () => coreProcedureCheck(path, text)),
+    // The real core's "/" procedure items (./coreParse.ts): the fake writes no procedure syntax (R-3.10.53).
+    editProcedure: (text, line, op) => answer("editProcedure", () => coreEditProcedure(text, line, op)),
     // The real core's table ops (./coreParse.ts): the fake writes no table syntax (R-3.1.69).
     editTable: (text, tableLine, op) => answer("editTable", () => coreEditTable(text, tableLine, op)),
     newTable: (columns, rows) => answer("newTable", () => coreNewTable(columns, rows)),

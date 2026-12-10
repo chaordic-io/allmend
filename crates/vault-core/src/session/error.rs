@@ -74,6 +74,12 @@ pub enum Refusal {
         /// The input's name, or empty.
         input: String,
     },
+    /// A name the "/" menu's Input field gave cannot be added as an input of the procedure being
+    /// written (R-3.1.77, R-3.10.53): `reason` says why. Nothing was edited.
+    InputName {
+        /// Why.
+        reason: InputNameProblem,
+    },
     /// A file the app would write is read-only (or, on Unix, in a read-only folder, such as the
     /// Nix store), so it was left as it is (R-3.6.76, R-3.6.81): `path` is that file.
     ReadOnly {
@@ -103,6 +109,22 @@ pub enum Refusal {
         /// Its author.
         author: Option<String>,
     },
+}
+
+/// Why a name cannot be added as a procedure's input (R-3.1.77, R-3.10.53).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InputNameProblem {
+    /// Nothing but spaces.
+    Empty,
+    /// It holds a `:`, `{`, `}` or a line break.
+    Character,
+    /// It is a template variable (`title`, `date`, `time`, `cursor`, R-3.1.76), which it would hide.
+    Variable,
+    /// The note's `inputs:` is no list or name (a mapping), so no name can be added to it.
+    Inputs,
+    /// The name could not be written so that it reads back as that input.
+    Unwritable,
 }
 
 /// Why the app's record of connections can't be changed now (R-3.6.77).

@@ -29,6 +29,7 @@ mod overwrites;
 mod pdfs;
 mod people;
 mod preview;
+mod procedure_edit;
 mod procedures;
 mod projects;
 mod reads;
@@ -78,7 +79,7 @@ pub use context::{
     ContextReason, ContextTask, ContextTier,
 };
 pub use embeds::{EMBED_DEPTH, EMBED_LINES, EMBED_NOTES};
-pub use error::{ApiError, Locked, Refusal};
+pub use error::{ApiError, InputNameProblem, Locked, Refusal};
 pub use insights::{
     HEALTH_DEFAULT_LIMIT, HEALTH_MAX_LIMIT, OVERVIEW_MAX_NODES, STATS_DEFAULT_DAYS, STATS_MAX_DAYS,
     UNTOUCHED_DEFAULT_MONTHS,
@@ -88,6 +89,7 @@ pub use pdfs::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use pdfs::{PassEnd, PdfScanner, run_pdf_pass};
+pub use procedure_edit::edit_procedure;
 pub use reorganise::{DeleteItem, ItemKind, item_path};
 pub use search::{DEFAULT_LIMIT as SEARCH_DEFAULT_LIMIT, DEFAULT_LOCALE as SEARCH_DEFAULT_LOCALE};
 

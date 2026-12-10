@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The real core for tests (R-3.6.49, R-3.7.12, R-3.6.85): vault-core's WASM build (`make wasm`,
 // which the app's test targets run first), loaded once into the test process. The fake core
-// answers `parseNote`, `procedureCheck`, `editTable`, `newTable`, `captureDateOrder` and `contextText` with it, so editor tests style, continue lists and press
+// answers `parseNote`, `procedureCheck`, `editProcedure`, `editTable`, `newTable`, `captureDateOrder` and `contextText` with it, so editor tests style, continue lists and press
 // toolbar buttons from the parse the app gets, and date fields read typed dates in the order the
 // capture grammar has, never from a parse or a table the UI or a test makes up (E12).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as wasm from "@vault-wasm/pkg/vault_wasm.js";
 import { toCoreError } from "../core/errors";
-import type { ContextTextCheck, DateOrder, NotePath, ParsedNote, ProcedureCheck, TableEdit, TableOp } from "../core/types";
+import type { ContextTextCheck, DateOrder, NotePath, ParsedNote, ProcedureCheck, ProcedureEdit, ProcedureOp, TableEdit, TableOp } from "../core/types";
 
 let loaded = false;
 
@@ -38,6 +38,11 @@ export function coreParse(path: NotePath | string, text: string): ParsedNote {
 /** The core's check of `text` as the procedure at `path` (R-3.10.52): null for no procedure. */
 export function coreProcedureCheck(path: NotePath | string, text: string): ProcedureCheck | null {
   return coreWasm().procedureCheck(path, text) as ProcedureCheck | null;
+}
+
+/** The core's "/" procedure item on `text`, the cursor on `line` (R-3.10.53); a refusal thrown as the app's `CoreError`. */
+export function coreEditProcedure(text: string, line: number, op: ProcedureOp): ProcedureEdit {
+  return asCore(() => coreWasm().editProcedure(text, line, op) as ProcedureEdit);
 }
 
 /** The order the core's capture grammar for `locale` reads numeric dates in (R-3.7.12). */

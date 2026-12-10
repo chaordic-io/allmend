@@ -717,6 +717,60 @@ pub struct ProcedureProblem {
     pub name: Option<String>,
 }
 
+/// One of the "/" menu's procedure items (R-3.6.99, R-3.10.53): what `edit_procedure` inserts in
+/// a procedure being written. The labels are the app's, from its catalogue; the arrow, the link
+/// and the markers are the format's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProcedureOp {
+    /// A decision at the cursor's line, at its list's indentation: the question with an option
+    /// `yes` pointing at a new section and an option `no` that only records the choice; and at
+    /// the note's end that section (`section`, or the next free name: `section 2`, …) with one
+    /// step, `…`.
+    Decision {
+        /// The question's text (selected afterwards, so typing replaces it).
+        question: String,
+        /// The option that leads to the new section.
+        yes: String,
+        /// The option that only records the choice.
+        no: String,
+        /// The new section's name.
+        section: String,
+    },
+    /// A `## ` heading with the cursor after it and an empty step under it: on the cursor's
+    /// line outside a list (in its place when blank), else after the list the cursor is in.
+    Section,
+    /// `{{name}}` at the cursor and `name` added to `inputs:` (the key made when missing, one
+    /// name made a list, the order kept, a name there already left alone).
+    Input {
+        /// The input's name, as typed (trimmed).
+        name: String,
+        /// The cursor's place in its line, in UTF-8 bytes from the line's start.
+        column: usize,
+    },
+}
+
+/// One replacement in the text an edit was asked of: `span` (byte offsets into that text)
+/// replaced by `insert`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TextChange {
+    /// The bytes replaced (empty for an insertion).
+    pub span: Span,
+    /// Their replacement.
+    pub insert: String,
+}
+
+/// What a "/" procedure item writes (R-3.10.53): its replacements in the text, in order and
+/// apart, applied together as one editor change, and the selection afterwards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProcedureEdit {
+    /// The replacements, in the order of their spans, none overlapping.
+    pub changes: Vec<TextChange>,
+    /// The selection afterwards, as byte offsets into the edited text: `start` the anchor, `end`
+    /// the head (equal for a cursor).
+    pub selection: Span,
+}
+
 /// A note's text, hash and parse.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NoteDocument {

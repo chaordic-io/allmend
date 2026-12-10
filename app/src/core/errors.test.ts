@@ -37,6 +37,12 @@ describe("toCoreError", () => {
     }
     expect(toCoreError({ code: "invalid", refusal: { kind: "invalidInput", input: 3 } }).refusal).toBeUndefined();
     expect(toCoreError({ code: "invalid", refusal: { kind: "invalidInput" } }).refusal).toBeUndefined();
+    // R-3.10.53: a name the Input field gave that can be no input, with each reason; an unknown reason is dropped.
+    for (const reason of ["empty", "character", "variable", "inputs", "unwritable"]) {
+      expect(toCoreError({ code: "invalid", refusal: { kind: "inputName", reason } }).refusal).toEqual({ kind: "inputName", reason });
+    }
+    expect(toCoreError({ code: "invalid", refusal: { kind: "inputName", reason: "long" } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "inputName" } }).refusal).toBeUndefined();
     // R-3.10.46: the collaborators file's refusals carry only their kind; anything else is dropped.
     for (const kind of ["syncedVault", "damagedMembersFile"]) {
       expect(toCoreError({ code: "invalid", refusal: { kind } }).refusal).toEqual({ kind });

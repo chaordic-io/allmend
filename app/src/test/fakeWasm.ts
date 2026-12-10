@@ -124,6 +124,7 @@ export function fakeModule(
   const module: WasmModule = {
     parseNote: (path, text) => ({ path, text }),
     procedureCheck: (path, text) => ({ check: path, text }),
+    editProcedure: (text, line, op) => ({ text, line, op }),
     editTable: (text, tableLine, op) => ({ text, tableLine, op }),
     newTable: (columns, rows) => `${String(columns)}x${String(rows)}`,
     captureDateOrder: (locale) => (locale === "en-US" ? "mdy" : "dmy"),

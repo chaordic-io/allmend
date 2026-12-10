@@ -37,7 +37,8 @@ import { useLoad } from "../useLoad";
 import { TaskQueryView } from "../views/TaskSection";
 import { chipLabel } from "./chips";
 import { formatKeymap, freshModel, freshParse, requestParse, runFormat, runMakeIntoTasks, setParse, whenParsed, type FormatAction, type Parser } from "./editorFormat";
-import { insertDiagram, insertMath, insertTemplate, slashBlocked, slashMatches, slashStarts, type SlashId } from "./slashMenu";
+import { insertDiagram, insertMath, insertTemplate, runProcedureItem, slashBlocked, slashMatches, slashStarts, type SlashId } from "./slashMenu";
+import { ProcedureInputField } from "./ProcedureInputField";
 import { TemplatePicker } from "../notes/templates";
 import { DueDialog } from "../tasks/TaskDialogs";
 import { linkInsertSpec, linkRequest, type LinkRequest } from "./linkPick";
@@ -113,6 +114,13 @@ function placeLinkAt(state: EditorState): LinkRef | null {
   if (known?.kind === "missing" || (known?.kind === "file" && known.file_kind === "other")) return null;
   if (known === undefined && isFileTarget(spec.link.target) && kindOf(spec.link.target.split("#")[0] ?? "") === "other") return null;
   return spec.link;
+}
+
+/** A popover's anchor at the text's position `pos` (the "/" of the menu), else at the text's top. */
+function anchorAtPos(editor: EditorView, pos: number): Anchor {
+  const coords = editor.coordsAtPos(pos);
+  const box = editor.contentDOM.getBoundingClientRect();
+  return coords === null ? { left: box.left, top: box.top, bottom: box.top } : { left: coords.left, top: coords.top, bottom: coords.bottom };
 }
 
 /** The 1-based line at the top of the editor's visible part (R-3.6.101): where the outline's current heading is read. */
@@ -344,6 +352,11 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   useEffect(() => {
     checkProcedureRef.current = procedure.request;
   }, [procedure.request]);
+  /** Whether the note is a procedure by that check: the "/" menu then offers Decision, Section and Input (R-3.10.53). */
+  const isProcedureRef = useRef(false);
+  useEffect(() => {
+    isProcedureRef.current = procedure.check !== null;
+  }, [procedure.check]);
   /** A new vault revision, for the drop that gives a task an id: the handler is made with the editor. */
   const bumpRef = useRef(bump);
   useEffect(() => {
@@ -402,6 +415,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   >(null);
   /** "Insert table"'s size picker (R-3.6.66), at the toolbar's button or the "/". */
   const [sizePicker, setSizePicker] = useState<Anchor | null>(null);
+  /** The "/" menu's Input name field in a procedure note (R-3.10.53), at the "/", and where `{{name}}` goes. */
+  const [inputAsk, setInputAsk] = useState<{ readonly anchor: Anchor; readonly at: Tracked } | null>(null);
   /** A table's row, column or table menu (R-3.6.65), where its "⋯" or its keys opened it. */
   const [tableMenu, setTableMenu] = useState<{ readonly anchor: Anchor; readonly label: string; readonly items: readonly MenuItem[]; readonly onClose: (refocus: boolean) => void } | null>(null);
   /** What the note's polite live region says (a table op's result, R-3.6.65); `id` repeats a same text. */
@@ -526,13 +541,31 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         case "code":
           format({ kind: "codeBlock" });
           return;
-        case "table": {
+        case "table":
           // The size picker, at the "/" (R-3.6.66, R-3.6.99).
-          const coords = editor.coordsAtPos(at);
-          const box = editor.contentDOM.getBoundingClientRect();
-          setSizePicker(coords === null ? { left: box.left, top: box.top, bottom: box.top } : { left: coords.left, top: coords.top, bottom: coords.bottom });
+          setSizePicker(anchorAtPos(editor, at));
+          return;
+        case "decision":
+        case "section": {
+          // The core writes the pattern, the note lint-clean after it (R-3.10.53); one undo step.
+          const say = tRef.current;
+          const op = id === "section" ? ({ kind: "section" } as const) : { kind: "decision" as const, question: say("slash.decisionQuestion"), yes: say("slash.decisionYes"), no: say("slash.decisionNo"), section: say("slash.decisionSection") };
+          runProcedureItem(editor, (text, line) => core.editProcedure(text, line, op)).then(
+            (done) => {
+              if (done === false) setAnnouncement((was) => ({ text: say("slash.procedureFailed"), id: was.id + 1 }));
+            },
+            (raw: unknown) => {
+              // A note the core can't put it in as asked (R-3.10.53) is said, not reported (E9).
+              if (toCoreError(raw).code === "invalid") setAnnouncement((was) => ({ text: say("slash.procedureFailed"), id: was.id + 1 }));
+              else reportErrorRef.current(raw);
+            },
+          );
           return;
         }
+        case "input":
+          // A name field at the "/" (R-3.10.53), as the table size picker opens there.
+          setInputAsk({ anchor: anchorAtPos(editor, at), at: track(at) });
+          return;
         case "diagram":
           editor.dispatch({ ...insertDiagram(editor.state), userEvent: "input.format", scrollIntoView: true });
           return;
@@ -1045,7 +1078,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                     });
                     if (parsed === null || context.aborted) return null;
                     if (slashBlocked(parsed, context.state.doc.toString(), typed.from)) return null;
-                    const items = slashMatches(typed.text.slice(1), (key) => tRef.current(key), chipFormat.current.intl.locale);
+                    const items = slashMatches(typed.text.slice(1), (key) => tRef.current(key), chipFormat.current.intl.locale, isProcedureRef.current);
                     // A filter matching nothing closes the menu: the "/" stays as typed.
                     if (items.length === 0) return null;
                     const task = parsed.tasks.some((t) => t.location.line === line.number);
@@ -1620,6 +1653,49 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             }}
             onClose={(refocus) => {
               setSizePicker(null);
+              if (refocus && view.current !== null) focusEditor(view.current);
+            }}
+          />
+        )}
+        {inputAsk !== null && (
+          <ProcedureInputField
+            anchor={inputAsk.anchor}
+            onAdd={async (name) => {
+              const editor = view.current;
+              if (editor === null) return null;
+              const done = (refocus: boolean) => {
+                tracked.current.delete(inputAsk.at);
+                setInputAsk(null);
+                if (refocus) focusEditor(editor);
+              };
+              // Closed (Escape, a press outside) while the core answered: nothing is written, and
+              // the focus stays where closing left it (R-3.10.53, R-3.6.99).
+              const open = () => tracked.current.has(inputAsk.at);
+              try {
+                const added = await runProcedureItem(editor, (text, line, column) => core.editProcedure(text, line, { kind: "input", name, column }), () => inputAsk.at.pos, open);
+                if (added === null) return null;
+                if (!added) setAnnouncement((was) => ({ text: t("slash.procedureFailed"), id: was.id + 1 }));
+                done(true);
+                return null;
+              } catch (raw: unknown) {
+                const error = toCoreError(raw);
+                // An unexpected failure is reported even when the field was closed meanwhile (E9).
+                if (error.code !== "invalid" && error.refusal?.kind !== "inputName") {
+                  reportErrorRef.current(raw);
+                  if (open()) done(true);
+                  return null;
+                }
+                if (!open()) return null;
+                // A name an input can't be is marked on the field, which stays open (R-3.10.53).
+                if (error.refusal?.kind === "inputName") return error.refusal.reason;
+                setAnnouncement((was) => ({ text: t("slash.procedureFailed"), id: was.id + 1 }));
+                done(true);
+                return null;
+              }
+            }}
+            onClose={(refocus) => {
+              tracked.current.delete(inputAsk.at);
+              setInputAsk(null);
               if (refocus && view.current !== null) focusEditor(view.current);
             }}
           />

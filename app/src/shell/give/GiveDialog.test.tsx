@@ -705,6 +705,7 @@ async function realCore(files: Record<string, string>): Promise<{ core: CoreApi;
     },
     parseNote: (path, text) => glue.parseNote(path, text) as unknown,
     procedureCheck: (path, text) => glue.procedureCheck(path, text) as unknown,
+    editProcedure: (text, line, op) => glue.editProcedure(text, line, op) as unknown,
     editTable: (text, tableLine, op) => glue.editTable(text, tableLine, op) as unknown,
     newTable: (columns, rows) => glue.newTable(columns, rows),
     captureDateOrder: (locale) => glue.captureDateOrder(locale) as unknown,
