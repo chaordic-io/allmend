@@ -534,6 +534,76 @@ fn problems_of(text: &str) -> Vec<(crate::lint::Code, Option<String>)> {
     v
 }
 
+/// Whether a block put for a cursor on `line` of `text` would take an indented line of text as
+/// its last step's: the first non-blank line after the line the block goes after (the cursor's
+/// line, or the last line of the innermost list item or heading holding it) is indented by two
+/// or more spaces, and is no list item. An item's own continuation text is inside the item, so
+/// the block goes after it and never takes it.
+fn takes_indented_text(text: &str, line: u32) -> bool {
+    let note = ParsedNote::parse(crate::format::template::scratch_path(), text);
+    let after = item_at(&note, line).map_or_else(
+        || heading_end(&note, line),
+        |k| note.list_items[k].last_line,
+    );
+    let source = note.source();
+    (after + 1..)
+        .map_while(|n| note.line(n).map(|l| (n, &source[l.start..l.content_end])))
+        .find(|(_, l)| !l.trim().is_empty())
+        .is_some_and(|(n, l)| {
+            let t = l.trim_start();
+            l.len() - t.len() >= 2 && !note.list_items.iter().any(|i| i.line == n)
+        })
+}
+
+#[test]
+fn r_3_10_53_a_block_that_would_take_an_indented_line_is_refused() {
+    // Regression (proptest, 2026-12-11): Section after `# P` put `- [ ] ` and a blank line
+    // before `  a`, which then read as the step's own text, undoing the setext heading `a`
+    // underlined by `- `. Nothing re-indents a line of the note (minimal writes), so the
+    // edit is refused, nothing written (R-3.6.99).
+    for text in [
+        "---\ntype: procedure\n---\n# P\n  a\n- ",
+        "---\ntype: procedure\n---\n# P\n  a",
+    ] {
+        let e = edit_procedure(text, 4, &ProcedureOp::Section).unwrap_err();
+        assert_eq!(e.code, "invalid", "{text:?}");
+    }
+    // Without the indentation the section goes in as always.
+    assert!(
+        edit_procedure(
+            "---\ntype: procedure\n---\n# P\na\n",
+            4,
+            &ProcedureOp::Section
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn r_3_10_53_an_items_own_indented_text_never_refuses_a_block() {
+    // Review (2026-12-11): an item's continuation text is inside the item; a block goes after
+    // the whole item, so the line can never join it and Decision and Section go in on every
+    // line of the body.
+    for text in [
+        "---\ntype: procedure\n---\n# P\n- [ ] a @due(+2d) {{client}}\n  more x\n",
+        "---\ntype: procedure\n---\n# P\n- [ ] a @due(+2d) {{client}}\n  more x",
+        "---\ntype: procedure\n---\n# P\n\n- [ ] a\n  more x\n- [ ] b\n\n## S\n",
+    ] {
+        for line in body_lines(text) {
+            assert!(!takes_indented_text(text, line), "{text:?} line {line}");
+            for op in [decision_op(), ProcedureOp::Section] {
+                let e = edit_procedure(text, line, &op);
+                assert!(e.is_ok(), "{op:?} on {text:?} line {line}: {e:?}");
+            }
+        }
+    }
+    // The oracle the property uses still sees the indented line a block would take.
+    assert!(takes_indented_text(
+        "---\ntype: procedure\n---\n# P\n  a\n- ",
+        4
+    ));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(160))]
 
@@ -553,7 +623,14 @@ proptest! {
         let line = lines[pick.index(lines.len())];
         let op = if decide { decision_op() } else { ProcedureOp::Section };
         let e = edit_procedure(&text, line, &op);
-        prop_assert!(e.is_ok(), "{:?} on {:?} line {}: {:?}", op, text, line, e);
+        // Refused, writing nothing (R-3.6.99), only where an indented line of text would join
+        // the block's last step whatever blank line came between (proptest found
+        // `# P\n  a\n- `, a setext heading the step would have taken).
+        if let Err(err) = &e {
+            prop_assert!(takes_indented_text(&text, line), "{:?} on {:?} line {}: {:?}", op, text, line, e);
+            prop_assert_eq!(err.code, "invalid");
+            return Ok(());
+        }
         let e = e.unwrap();
         let out = apply(&text, &e.changes).unwrap();
         let note = ParsedNote::parse(crate::format::template::scratch_path(), out.as_str());

@@ -41,14 +41,21 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 |---|---|---|---|
 | | **STOP**: then 0.2.0 = Android + iOS/iPadOS + app sync (decision 2026-12-03-release-plan-…) | | |
 
+## Other sessions (owner, 2026-12-11)
+
+- A Mac-based Claude session works on the macOS and, soon, iOS ports. This session leaves their
+  areas to it (macOS/iOS-specific code and config under app/src-tauri, any iOS project files),
+  changes shared files (Makefile, CI, SPEC, units.json) only in small separate edits, and checks
+  `discipline work --list` and `git log` for its branch before touching anything platform-specific.
+
 ## Open for the owner (none blocking; report at check-in)
 
 - Every assumption up to 2026-12-08 confirmed by the owner ("agree to all assumptions"; decision
   2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08). `discipline assumptions` is
   empty; new assumptions are listed here again.
-- Assumption to confirm (2026-12-11, R-3.6.158/R-3.6.167, review question app-ui-tasks#3): in "Add subtask" text in the description box counts as typed (Enter on an empty title keeps the field; a closing parent keeps it with its note). Options: (a) counts, as built (recommended); (b) only the title counts.
-- Assumptions (f)–(i) of procedures step 7 confirmed by the owner 2026-12-10 ("your recommendations."; decision 2026-12-10-the-owner-confirms-the-run-preview-assumptions).
-- Assumptions (a)–(e) of 2026-12-09/10 confirmed by the owner 2026-12-10 ("Agree with recommendations on the open items."; decision 2026-12-10-the-owner-confirms-the-assumptions-of-2026-12-09-and-2026-12). `discipline assumptions` is empty.
+- Assumption to confirm (2026-12-11, R-3.6.166): "Linked from" and a task's "mentioned in" show each excerpt as the link card shows a line (links as their text, no `[[…]]`). Options: (a) as built (recommended); (b) the line as written.
+- Assumption to confirm (2026-12-11, R-3.10.53): a Decision or Section that would make an indented line after it part of its last step (e.g. undo a setext heading) is refused, nothing written; found by the property test. Options: (a) refuse (recommended; nothing re-indents a line); (b) put the block elsewhere (after that paragraph).
+- Answered by the owner 2026-12-11 (app-ui-tasks#3): no task without a title; with only a description the title is marked (decision 2026-12-11-a-task-needs-a-title-saving-with-only-a-description-marks-th).
 - 23 review questions (incl. Q app-shell#7: real agent CLIs in CI) (`discipline review questions`),
   each with its recommendation; not assumptions, nothing built on them.
 - Not tracked elsewhere: touch-row actions; `[[Note\|text]]` in cells; `create_task` fields, typed
@@ -58,7 +65,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 
 ## In progress
 
-- nothing. Committed 2026-12-11 10:45 (one batch): task descriptions (R-3.6.167) + CI fixes (Windows CLI paths, gate installs every toolchain target) + Kiritimati property-test fix + batching rule. Open: assumption app-ui-tasks#3 (above); Linked from excerpts show raw `[[…]]`; the sqlite mcp_http CI failure of 12-08 did not recur, no log. Owner pushes; next CI run confirms cli-windows and portability.
+- nothing
 - Owner 2026-12-09 ideas: (1) new-vault templates choice: built and committed 2026-12-10; (2) vault over SSH: owner "A is a no op… C … rolled into and unified with the sync work" -> docs/proposals/app-sync.md §3.19 + §Q23 (SSH as a second SyncTransport, `allmend sync-serve --stdio`). Owner then: "let's forget about SSH. http/https is probably good enough?" -> SSH section reverted. Owner asks (pending answer): self-signed cert accepted with a warning as an exception (proposal §4.5 TOFU pinning vs §Q4); headless CLI sync (`allmend sync`, built); which file types a vault shows/syncs (config: default all, exclude e.g. .java/.rs, or only images, PDFs, markdown).
 - Next after the perf commit (owner 2026-12-09: "the main thing here is being able to setup: cli to match a sync folder and setup a remote or local sync server for it. Being able to accept self-hosted/signed certs (with a warning). Being able to filter files that are synced/watched/visible to allmend."): proposal docs/proposals/headless-sync.md being written (agent); owner: "This obviously comes not before, but at the same time/considered in the sync server work." -> designed and built together with app sync, after the stop point is lifted; proposal written: docs/proposals/headless-sync.md (companion of app-sync.md; setup via `allmend login` + pick or create a vault, owner's suggestion; §Q1–12, ~31 h in 9 steps, slotted into app-sync §6); written while the perf chain ran, so it is NOT in the perf commit: commit it with the next verified change.
 - Follow-ups (2026-12-08): the lease beat thread syncs every holder's record in turn (lease tests fail under extreme fsync load; product safe: writes refused and retried); index ten_thousand_notes time assert outside `scale_`; web MemoryStorage reopen misses a file written directly (agent note, unconfirmed).

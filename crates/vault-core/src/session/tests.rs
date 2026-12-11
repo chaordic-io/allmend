@@ -573,13 +573,15 @@ fn notes_backlinks_and_search() {
     assert_eq!(s.read_note(&vp("nope.md")).unwrap_err().code, "notFound");
     let back = s.backlinks(&vp("projects/Web/index.md"));
     assert_eq!(back.len(), 1);
+    // The excerpt reads as the preview card's line, links as their text (R-3.6.166; assumed
+    // 2026-12-11, not confirmed): it was the line as written, `[[…]]` and all.
     assert_eq!(
         (
             back[0].line,
             back[0].excerpt.as_str(),
             back[0].title.as_str()
         ),
-        (3, "See [[Website]] and [[@t-cms1]].", "Notes")
+        (3, "See Website and Pick a CMS.", "Notes")
     );
     let all = [SearchKind::Notes, SearchKind::Headings, SearchKind::Tasks];
     let hits: Vec<_> = s

@@ -360,6 +360,8 @@
   "addTask.project": "projet {name}",
   "addTask.projectCreated": "Projet « {name} » créé.",
   "addTask.save": "Ajouter",
+  "addTask.titleMissing": "Donne un titre à la tâche. La description est conservée.",
+  "addTask.titleNeeded": "Donne un titre à la tâche.",
   "addTask.tag": "tag #{tag}",
   "capture.field.newProject": "Nouveau projet",
   "capture.field.project": "Projet",

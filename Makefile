@@ -163,8 +163,12 @@ portability:
 # The product's workspace never links libfuzzer-sys, so its run is told the exception is not
 # encountered there by design; the fuzz run, which does, fails if the exception goes stale (a new
 # libfuzzer-sys is then NCSA without an exception).
+# The crates.io index is fetched first: the yanked-crate check reads it, and a stale local copy
+# passed a lockfile CI refused (serde 1.0.229, yanked; 2026-12-11).
 deny:
+	cargo deny --locked fetch index
 	cargo deny --locked check -A license-exception-not-encountered
+	cargo deny --manifest-path crates/vault-core/fuzz/Cargo.toml --config deny.toml --locked fetch index
 	cargo deny --manifest-path crates/vault-core/fuzz/Cargo.toml --config deny.toml --locked check licenses advisories bans sources
 
 # The starter templates (crates/vault-core/src/vault/starter/<locale>/*.md, R-3.1.88) are per-locale

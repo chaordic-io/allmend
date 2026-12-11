@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
@@ -142,6 +142,27 @@ export function CaptureRowForm({
 }) {
   const t = useT();
   const form = useRef<HTMLFormElement>(null);
+  const missingId = useId();
+  // A task needs a title (product owner, 2026-12-11): saving with a description but no title
+  // marks the title instead, until something is typed in it (R-3.6.167).
+  const [asked, setAsked] = useState(false);
+  const titleEmpty = row.state.text.trim() === "";
+  const described = row.description.trim() !== "";
+  // Typing a title or emptying the description ends the attempt: undoing either marks nothing
+  // until the next save.
+  if (asked && (!titleEmpty || !described)) setAsked(false);
+  // Only while a description is there to keep, as the message says.
+  const missing = asked && titleEmpty && described;
+  const focusTitle = () => form.current?.querySelector<HTMLInputElement>("input")?.focus();
+  const attempt = () => {
+    if (titleEmpty && described) {
+      setAsked(true);
+      focusTitle();
+      return;
+    }
+    setAsked(false);
+    onSubmit();
+  };
   // Saved from the description box (R-3.6.167): the emptied box is drawn anew and focus would be
   // lost; it goes back to the title for the next task, as after Enter there.
   const firstKey = useRef(row.descriptionKey);
@@ -156,12 +177,12 @@ export function CaptureRowForm({
       className={className === undefined ? "add-task" : `add-task ${className}`}
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit();
+        attempt();
       }}
     >
       <div className="capture__row">
         <div className="capture__main">
-          <CaptureInput state={row.state} label={label} placeholder={t("capture.placeholder")} autoFocus
+          <CaptureInput state={row.state} label={label} placeholder={t("capture.placeholder")} autoFocus invalid={missing ? missingId : undefined}
             onKeyDown={(event) => {
               onFieldKey(event);
               // Nothing else acts on what is typed here. The row's buttons let keys through to the
@@ -171,12 +192,17 @@ export function CaptureRowForm({
           />
           {/* Right under the title, so Tab goes from one to the other (R-3.6.167). */}
           {row.vault !== null && (
-            <DescriptionBox key={row.descriptionKey} vault={row.vault.id} initial="" onText={row.setDescription} onSave={onSubmit} onEscape={onCancel} />
+            <DescriptionBox key={row.descriptionKey} vault={row.vault.id} initial="" onText={row.setDescription} onSave={attempt} onEscape={onCancel} />
           )}
         </div>
         <CaptureStatusButton vault={row.vault?.id} value={row.status} onChange={row.setStatus} />
       </div>
       {row.defaults !== null && <DefaultsNote vault={row.vault} defaults={row.defaults} />}
+      {missing && (
+        <p id={missingId} className="dialog__note dialog__note--error" role="alert">
+          {t("addTask.titleMissing")}
+        </p>
+      )}
       {row.error !== null && (
         <p className="dialog__note dialog__note--error" role="alert">
           {t(ERROR_MESSAGES[row.error.code])}
@@ -191,7 +217,7 @@ export function CaptureRowForm({
         <button type="button" className="button" onClick={onCancel}>
           {t("capture.cancel")}
         </button>
-        <button type="submit" className="button button--primary" disabled={!row.ready || note !== undefined}>
+        <button type="submit" className="button button--primary" disabled={row.saving || row.vault === null || (titleEmpty && !described) || note !== undefined}>
           {t("addTask.save")}
         </button>
       </div>
