@@ -218,12 +218,19 @@ jobs:
           path: dist
           pattern: "{desktop-*,cli-*}"
           merge-multiple: true
-      # One sums file for every download; the CLIs' own .sha256 files are folded into it.
+      # Every download in one folder (an artifact keeps its bundle folders: deb/, dmg/, msi/ …;
+      # the first tagged run failed on them, 2026-12-11), two of the same name refused, and one
+      # sums file for all; the CLIs' own .sha256 files are folded into it.
       - name: SHA256SUMS
-        working-directory: dist
         run: |
           set -eu
-          rm -f -- *.sha256
+          mkdir files
+          find dist -type f ! -name '*.sha256' -print | while IFS= read -r f; do
+            name=$(basename "$f")
+            [ ! -e "files/$name" ] || { echo "two downloads named $name" >&2; exit 1; }
+            mv "$f" "files/$name"
+          done
+          cd files
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       # The release notes' links are relative to docs/release-notes/; on the release page they
@@ -238,7 +245,7 @@ jobs:
           base="https://github.com/$REPO/blob/$TAG"
           sed -e "s#](\.\./\.\./#]($base/#g" -e "s#](\.\./#]($base/docs/#g" \
             "docs/release-notes/${TAG#v}.md" > notes.md
-          gh release create "$TAG" dist/* --draft --verify-tag \
+          gh release create "$TAG" files/* --draft --verify-tag \
             --title "Allmend ${TAG#v}" --notes-file notes.md
 
   # The `allmend` CLI as static Linux programs (musl) for containers, such as an agent's sandbox

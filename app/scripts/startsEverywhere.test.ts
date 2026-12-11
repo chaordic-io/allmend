@@ -51,8 +51,11 @@ describe("the desktop app starts on every supported machine", () => {
     expect(release).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(job).toContain('[ "$version" = "$app" ]');
     expect(job).toContain('pattern: "{desktop-*,cli-*}"');
+    // The bundles arrive in their own folders (deb/, dmg/ …): flattened first, a name clash refused.
+    expect(job).toContain("find dist -type f ! -name '*.sha256' -print");
+    expect(job).toContain('echo "two downloads named $name"');
     expect(job).toContain("sha256sum -- * > SHA256SUMS");
-    expect(job).toContain("gh release create \"$TAG\" dist/* --draft --verify-tag");
+    expect(job).toContain("gh release create \"$TAG\" files/* --draft --verify-tag");
     // Every download the release names is one a desktop or CLI job uploads.
     for (const kind of ["deb", "rpm", "appimage", "dmg", "msi"]) expect(release).toContain(`/${kind}/*.`);
   });

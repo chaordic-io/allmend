@@ -24,13 +24,18 @@ added with `mise lock --platform linux-arm64`). Built (uncommitted): the `publis
 after desktop + cli-static, draft release, SHA256SUMS, tag = app version, notes from
 docs/release-notes/<v>.md with absolute links; decision 2026-12-11-a-version-tag-drafts-a-github-
 release-with-every-download), its test in app/scripts/startsEverywhere.test.ts, SPEC R-3.6.138,
-release notes. make check green (2026-12-11), committed on release-publish. Dry run so far: macOS
-dmg job, x86 CLI and server image passed. Next: Windows + Linux jobs of run 48836150444 → merge to
-main, push → dispatch release.yml again (must be all green) → owner tags v0.1.0 → review → publish.
+release notes. make check green, committed 8b04a9f, merged to main and pushed. release.yml run
+48841287947 (by hand on 8b04a9f): every job green (macOS dmg, Windows msi, Linux deb/rpm/AppImage on
+clean images, both static CLIs, server image; publish skipped as it should). Next: check.yml on
+8b04a9f green → owner tags v0.1.0 (git tag v0.1.0 && git push origin v0.1.0) → draft release →
+owner publishes → move this to HISTORY.md, delete this file.
 
 ## In progress
 
-- nothing
+- Tag v0.1.0 again on the publish fix (first tag: builds green, `publish` failed at SHA256SUMS
+  because artifacts keep deb/, dmg/ … folders; fixed: flatten into files/, refuse a name clash;
+  tested on that run's artifacts). Owner: no local gate for this CI-only fix. Watching the release
+  run; then the owner reviews and publishes the draft.
 
 ## Goal of this branch
 
