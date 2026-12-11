@@ -192,3 +192,7 @@ Verified 15:04.
   shows each line as text (R-3.6.166, assumed); a procedure block that would take an indented line
   below it is refused (R-3.10.53, assumed); serde 1.0.230 (1.0.229 yanked, CI gate) and `make deny`
   fetches the index first. Verified 13:29.
+- **2026-12-11 (mac-bundles, merged 0ff48b1):** Mac bundle built and checked on a Mac (`make
+  bundles`/`bundle-smoke`, also in release.yml); no licence prompt on dmg or msi; Intel Macs dropped;
+  sync notice says Allmend works with iCloud Drive and the like; fixed Connect's Undo through a linked
+  folder and macOS EINVAL on a lock record; the gate runs on macOS. Decisions 2026-12-11. Verified 18:25.

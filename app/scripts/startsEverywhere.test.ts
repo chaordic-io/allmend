@@ -37,6 +37,26 @@ describe("the desktop app starts on every supported machine", () => {
     expect(release).toContain('${TARGET:+--target "$TARGET"}');
   });
 
+  // Decision 2026-12-11-a-version-tag-drafts-a-github-release-with-every-download: a `v*` tag
+  // drafts a release with the downloads, only after every bundle passed its checks; nothing else
+  // in the workflow may write, and a run started by hand publishes nothing.
+  it("R-3.6.138: a version tag drafts a release with every download, after every check", () => {
+    const at = release.indexOf("\n  publish:\n");
+    expect(at).toBeGreaterThan(0);
+    const job = release.slice(at, release.indexOf("\n  # ", at + 1));
+    expect(job).toContain("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
+    expect(job).toContain("needs: [desktop, cli-static]");
+    expect(job).toContain("permissions:\n      contents: write");
+    expect(release.match(/contents: write/g)).toHaveLength(1);
+    expect(release).toMatch(/^permissions:\n {2}contents: read$/m);
+    expect(job).toContain('[ "$version" = "$app" ]');
+    expect(job).toContain('pattern: "{desktop-*,cli-*}"');
+    expect(job).toContain("sha256sum -- * > SHA256SUMS");
+    expect(job).toContain("gh release create \"$TAG\" dist/* --draft --verify-tag");
+    // Every download the release names is one a desktop or CLI job uploads.
+    for (const kind of ["deb", "rpm", "appimage", "dmg", "msi"]) expect(release).toContain(`/${kind}/*.`);
+  });
+
   it("R-3.6.137: release.yml fails unless the macOS app's signature verifies", () => {
     // The checks live in scripts/bundle-smoke-macos.sh, which release.yml's macOS step runs as
     // `make bundle-smoke` on the app it built (R-3.6.138, as revised 2026-12-11).

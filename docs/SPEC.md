@@ -4327,7 +4327,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   a valid ad-hoc signature on the app and everything in it, arm64 in every program, and the app
   copied out of the dmg, mounted with no answer to give (a licence agreement would cancel the
   mount), started with a fresh home on an empty folder: still running after the wait and the
-  folder a vault is a pass. release.yml runs the same check on the app it builds.
+  folder a vault is a pass. release.yml runs the same check on the app it builds. A version tag
+  (`vX.Y.Z`) then drafts a GitHub Release once every bundle and static CLI was built and passed
+  its checks: the dmg, msi, deb, rpm, AppImage and the static CLIs, with `SHA256SUMS` over them
+  all, titled "Allmend X.Y.Z", its text `docs/release-notes/X.Y.Z.md` (links made absolute at the
+  tag); the run fails unless the tag is the app's version and those notes exist. The product owner
+  publishes the draft; a run started by hand publishes nothing; the server image is not attached
+  (no registry decided) (decision 2026-12-11-a-version-tag-drafts-a-github-release-with-every-download).
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
   window itself (`tauri.conf.json` marks it `create: false`), and if the window or its web view
   can't be created it shows a native message box (GTK, AppKit or the Windows message box), as

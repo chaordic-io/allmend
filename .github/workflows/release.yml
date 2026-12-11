@@ -4,7 +4,8 @@ name: release
 # CLI as static Linux programs, and the allmend-server container image.
 # The macOS app is signed ad-hoc and Windows is unsigned for now (R-3.6.137; docs/proposals/
 # starts-everywhere.md §Q-a; no Developer ID, notarization or Windows signing yet); everything is
-# kept as workflow artifacts; nothing is published. Each desktop bundle must start on a clean
+# kept as workflow artifacts, and a version tag also drafts a GitHub Release with the downloads
+# (the `publish` job; the product owner publishes it). Each desktop bundle must start on a clean
 # machine before it is kept (R-3.6.138): the Linux ones in containers (`make bundle-smoke`), the
 # dmg and msi on the runner that built them. The image is built and smoke-tested but not pushed: no registry has been
 # decided yet.
@@ -183,6 +184,62 @@ jobs:
             ${{ matrix.out }}/msi/*.msi
           if-no-files-found: error
           retention-days: 30
+
+  # A version tag (`vX.Y.Z`) makes a draft GitHub Release with every download attached, once every
+  # bundle and CLI above was built and passed its checks: the dmg (macOS, Apple silicon), the msi
+  # (Windows), the deb, rpm and AppImage (Linux), the static CLIs, and SHA256SUMS over them all.
+  # The product owner publishes the draft (decision 2026-12-11-a-version-tag-makes-a-draft-github-
+  # release-with-every-download). A run started by hand builds and checks the same, and publishes
+  # nothing. The server image is not attached: no registry is decided. Only this job may write.
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop, cli-static]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tag names the version the bundles carry (tauri.conf.json; `make licence-check` keeps
+      # the crates and packages at the same one), and that version has its release notes.
+      - name: The tag is the app's version, with its release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          app=$(jq -r .version app/src-tauri/tauri.conf.json)
+          [ "$version" = "$app" ] || { echo "tag $TAG, but the app is version $app" >&2; exit 1; }
+          test -s "docs/release-notes/$version.md" || { echo "no docs/release-notes/$version.md" >&2; exit 1; }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: "{desktop-*,cli-*}"
+          merge-multiple: true
+      # One sums file for every download; the CLIs' own .sha256 files are folded into it.
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          set -eu
+          rm -f -- *.sha256
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      # The release notes' links are relative to docs/release-notes/; on the release page they
+      # point at the files as tagged.
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          base="https://github.com/$REPO/blob/$TAG"
+          sed -e "s#](\.\./\.\./#]($base/#g" -e "s#](\.\./#]($base/docs/#g" \
+            "docs/release-notes/${TAG#v}.md" > notes.md
+          gh release create "$TAG" dist/* --draft --verify-tag \
+            --title "Allmend ${TAG#v}" --notes-file notes.md
 
   # The `allmend` CLI as static Linux programs (musl) for containers, such as an agent's sandbox
   # (docs/proposals/agents-in-the-app.md §3.4; R-3.6.74), each with its SHA-256 sum. Built
