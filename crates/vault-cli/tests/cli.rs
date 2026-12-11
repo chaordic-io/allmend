@@ -888,7 +888,10 @@ fn r_3_3_61_a_planted_vault_login_is_deleted_never_stored() {
     .unwrap();
     // Part by part, as the CLI names it: with the system's separator throughout (on Windows,
     // `join(".allmend/local/credentials")` keeps the `/`s, and the note never matched).
-    let old = dir.join(".allmend").join("local").join("credentials");
+    let old = as_cwd(dir)
+        .join(".allmend")
+        .join("local")
+        .join("credentials");
     let plant = || {
         std::fs::write(
             &old,
@@ -969,6 +972,21 @@ fn sync_without_keyring(dir: &Path, config: &Path) -> Run {
     r
 }
 
+/// Folder `dir` as the CLI run inside it names it: the working directory the system reports. On
+/// macOS that resolves the temporary folder's `/var` → `/private/var` link, so a path the test
+/// builds from `dir` would differ from the one the CLI prints (found on the first macOS gate run,
+/// 2026-12-11). On Windows the path stays as given (`canonicalize` would add `\\?\`).
+fn as_cwd(dir: &Path) -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        dir.canonicalize().unwrap()
+    }
+    #[cfg(not(unix))]
+    {
+        dir.to_path_buf()
+    }
+}
+
 /// A vault whose remote is the unreachable `http://127.0.0.1:9`, with a temporary folder for
 /// `XDG_CONFIG_HOME`. Only the Unix tests below use it (a read-only folder, a symbolic link), so
 /// it is built only there: on Windows it was dead code, a warning in the CLI's CI job.
@@ -991,7 +1009,7 @@ fn vault_with_unreachable_remote() -> (tempfile::TempDir, tempfile::TempDir) {
 fn r_3_3_61_an_old_vault_login_that_cannot_be_deleted_is_not_called_removed() {
     use std::os::unix::fs::PermissionsExt;
     let (tmp, config) = vault_with_unreachable_remote();
-    let local = tmp.path().join(".allmend/local");
+    let local = as_cwd(tmp.path()).join(".allmend/local");
     let old = local.join("credentials");
     std::fs::write(
         &old,
@@ -1033,7 +1051,7 @@ fn r_3_3_61_an_old_vault_login_that_cannot_be_deleted_is_not_called_removed() {
 #[test]
 fn r_3_3_61_a_link_at_the_old_vault_login_is_removed_never_followed() {
     let (tmp, config) = vault_with_unreachable_remote();
-    let old = tmp.path().join(".allmend/local/credentials");
+    let old = as_cwd(tmp.path()).join(".allmend/local/credentials");
     let user_file = config.path().join("allmend/credentials");
     std::fs::create_dir_all(user_file.parent().unwrap()).unwrap();
     let mine = serde_json::json!({ "http://127.0.0.1:9": { "token": "mine", "device_id": "d", "device_name": "n" } })

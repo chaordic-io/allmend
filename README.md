@@ -204,8 +204,9 @@ make check            # the full gate: fmt, clippy, coverage floors, cargo-deny,
 make test             # the Rust tests without coverage
 make app-e2e-desktop  # end-to-end journeys against the desktop app
 make app-e2e-web      # end-to-end journeys against the web build (Chromium, WebKit)
-make bundles          # Linux desktop bundles (deb, rpm, AppImage), unsigned
-make bundle-smoke     # install and start them on clean Ubuntu, Debian, Fedora and Arch images
+make bundles          # desktop bundles: deb, rpm, AppImage on Linux (unsigned); app, dmg on macOS (ad-hoc signed)
+make bundle-smoke     # Linux: install and start them on clean Ubuntu, Debian, Fedora and Arch images;
+                      # macOS: check the signature and architectures, start the app from the dmg
 make image smoke      # the server's container image and its self-hosting smoke test
 ```
 

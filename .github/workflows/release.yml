@@ -34,11 +34,12 @@ jobs:
             bundles: deb,rpm,appimage
             target: ""
             out: target/release/bundle
-          # One universal app for Apple silicon and Intel Macs.
+          # Apple silicon only (product owner 2026-12-11: Intel Macs are no longer supported), built
+          # for that target whatever the runner's architecture.
           - os: macos-15
             bundles: app,dmg
-            target: universal-apple-darwin
-            out: target/universal-apple-darwin/release/bundle
+            target: aarch64-apple-darwin
+            out: target/aarch64-apple-darwin/release/bundle
           - os: windows-2025
             bundles: msi
             target: ""
@@ -65,10 +66,9 @@ jobs:
       # missing prerequisite fails the job instead of being fetched (E6).
       - name: The WebAssembly target
         run: rustup target add wasm32-unknown-unknown
-      # Both architectures of the universal app (and of the CLI it carries, app/scripts/sidecar.ts).
-      - name: The macOS targets (universal build)
+      - name: The macOS target (Apple silicon)
         if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        run: rustup target add aarch64-apple-darwin
       # The app imports the core's WebAssembly modules (crates/vault-wasm/pkg, crates/pdf-wasm/pkg),
       # which are built, not committed.
       - name: Build the WebAssembly modules
@@ -86,82 +86,37 @@ jobs:
           TARGET: ${{ matrix.target }}
         shell: bash
         run: npx tauri build --bundles ${{ matrix.bundles }} ${TARGET:+--target "$TARGET"} --config src-tauri/tauri.bundle.json
-      # R-3.6.145: the notices are in the bundles people get (the msi's after its install, below).
-      - name: The third-party notices are in the bundles (Linux, macOS)
-        if: runner.os != 'Windows'
+      # R-3.6.145: the notices are in the bundles people get (the msi's after its install, below;
+      # the Mac app's in its smoke).
+      - name: The third-party notices are in the bundles (Linux)
+        if: runner.os == 'Linux'
         env:
           OUT: ${{ matrix.out }}
         shell: bash
         run: |
           set -eu
-          if [ "$RUNNER_OS" = Linux ]; then
-            dpkg-deb -c "$OUT"/deb/*.deb | grep -q '/THIRD-PARTY-NOTICES\.txt$'
-            dir=$(mktemp -d)
-            (cd "$dir" && "$OLDPWD"/"$OUT"/appimage/*.AppImage --appimage-extract >/dev/null)
-            find "$dir/squashfs-root" -name THIRD-PARTY-NOTICES.txt | grep -q .
-          else
-            app=$(ls -d "$OUT"/macos/*.app)
-            test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
-          fi
+          dpkg-deb -c "$OUT"/deb/*.deb | grep -q '/THIRD-PARTY-NOTICES\.txt$'
+          dir=$(mktemp -d)
+          (cd "$dir" && "$OLDPWD"/"$OUT"/appimage/*.AppImage --appimage-extract >/dev/null)
+          find "$dir/squashfs-root" -name THIRD-PARTY-NOTICES.txt | grep -q .
       # Linux (R-3.6.138): each bundle installed on clean Ubuntu 22.04, 24.04, Debian 12, Fedora
       # and Arch images and started on an empty folder (scripts/bundle-smoke.sh). Built on the
       # oldest supported Ubuntu, every image is expected to pass.
       - name: Starts on a clean machine (Linux distributions)
         if: runner.os == 'Linux'
         run: make bundle-smoke
-      # macOS: the app and everything in it carries a valid signature (ad-hoc), and both
-      # architectures. Ad-hoc is what lets Privacy & Security offer "Open Anyway" instead of
-      # calling the download damaged; Gatekeeper's assessment (`spctl`) passes only with a
-      # Developer ID and notarization, which come later (proposal build step 6).
-      - name: Check the signature and the architectures (macOS)
-        if: runner.os == 'macOS'
-        env:
-          OUT: ${{ matrix.out }}
-        run: |
-          set -eu
-          app=$(ls -d "$OUT"/macos/*.app)
-          codesign --verify --deep --strict --verbose=2 "$app"
-          codesign --display --verbose=2 "$app" 2>&1 | tee /dev/stderr | grep -q "Signature=adhoc"
-          for program in "$app"/Contents/MacOS/*; do
-            archs=$(lipo -archs "$program")
-            echo "$program: $archs"
-            case " $archs " in *" x86_64 "*) ;; *) echo "$program lacks x86_64" >&2; exit 1 ;; esac
-            case " $archs " in *" arm64 "*) ;; *) echo "$program lacks arm64" >&2; exit 1 ;; esac
-          done
-      # macOS (R-3.6.138): the dmg as people get it, the app copied out of it, started on an empty
-      # folder with a fresh home (the app's config folder is under it): still running after the
-      # wait and the folder a vault is a pass, the same check as on Linux.
+      # macOS (R-3.6.138, R-3.6.145; scripts/bundle-smoke-macos.sh, the same check `make
+      # bundle-smoke` runs on a Mac): the notices in the app; the app and everything in it signed
+      # ad-hoc, which lets Privacy & Security offer "Open Anyway" instead of calling the download
+      # damaged (Gatekeeper's `spctl` passes only with a Developer ID and notarization, proposal
+      # build step 6); every program built for Apple silicon; and the app copied out of the dmg,
+      # started with a fresh home on an empty folder: still running after the wait and the folder
+      # a vault is a pass.
       - name: Starts on a clean machine (macOS, from the dmg)
         if: runner.os == 'macOS'
         env:
-          OUT: ${{ matrix.out }}
-        run: |
-          set -eu
-          dmg=$(ls "$OUT"/dmg/*.dmg)
-          mnt=$(mktemp -d)
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
-          apps=$(mktemp -d)
-          cp -R "$mnt"/*.app "$apps"/
-          hdiutil detach "$mnt"
-          app=$(ls -d "$apps"/*.app)
-          program="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-          home=$(mktemp -d)
-          vault=$(mktemp -d)
-          HOME="$home" "$program" "$vault" > app.log 2>&1 &
-          pid=$!
-          started=no
-          for _ in $(seq 1 60); do
-            if [ -e "$vault/.allmend" ] && [ -e "$vault/AGENTS.md" ] && [ -e "$vault/Inbox.md" ] && [ -e "$vault/views" ]; then started=yes; break; fi
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 1
-          done
-          sleep 5
-          running=no
-          kill -0 "$pid" 2>/dev/null && running=yes
-          kill "$pid" 2>/dev/null || true
-          echo "folder: $(ls -A "$vault" | tr '\n' ' ')"
-          cat app.log
-          [ "$started" = yes ] && [ "$running" = yes ] || { echo "the app did not start on an empty folder (vault: $started, running: $running)" >&2; exit 1; }
+          BUNDLE_TARGET: ${{ matrix.target }}
+        run: make bundle-smoke
       # Windows (E6): the WebView2 bootstrapper the bundler downloaded and embedded in the msi
       # (tauri.conf.json `embedBootstrapper`), which the msi runs on people's machines, is
       # Microsoft's: its Authenticode signature is valid and Microsoft Corporation signed it. The
@@ -199,6 +154,9 @@ jobs:
           $program = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notin @('allmend.exe', 'uninstall.exe') } | Select-Object -First 1
           # R-3.6.145: the third-party notices are installed with the app.
           if (-not (Test-Path (Join-Path $dir 'THIRD-PARTY-NOTICES.txt'))) { Get-ChildItem $dir; throw "no THIRD-PARTY-NOTICES.txt in $dir" }
+          # The AGPL text is installed with it, the installer asking no licence agreement
+          # (tauri.windows.conf.json; product owner 2026-12-11).
+          if (-not (Select-String -Quiet -Path (Join-Path $dir 'LICENSE') -Pattern 'GNU AFFERO GENERAL PUBLIC LICENSE')) { Get-ChildItem $dir; throw "no LICENSE in $dir" }
           if ($null -eq $program) { Get-ChildItem $dir; throw "no app program in $dir" }
           $vault = Join-Path $env:RUNNER_TEMP 'empty-vault'
           New-Item -ItemType Directory $vault | Out-Null

@@ -10,7 +10,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 import { CoreError } from "../core/errors";
 import type { ContentHash, GitMerge } from "../core/types";
-import de from "../i18n/locales/de-DE.json";
+import fi from "../i18n/locales/fi.json";
 import en from "../i18n/locales/en-US.json";
 import { SYNC_HELP_URL } from "../product";
 import { coreParse } from "../test/coreParse";
@@ -32,7 +32,7 @@ function demo(hash: string) {
 const fill = (message: string, values: Record<string, string | number>) => Object.entries(values).reduce((m, [k, v]) => m.replace(`{${k}}`, String(v)), message);
 // The messages whose verb agrees with a count, formatted as the app formats them.
 const english = intlFor("en-US", en);
-const german = intlFor("de-DE", de);
+const finnish = intlFor("fi", fi);
 
 /** The conflicts page with the demo's Dropbox copy of "Meeting notes", and its card. */
 async function copyCard() {
@@ -274,12 +274,18 @@ describe("R-3.6.141: the sync-tool notice", () => {
     await settle();
   });
 
-  it("tools that can't skip a folder: said, with the safer choice; dismissed for this device", async () => {
+  // Product owner 2026-12-11: the notice must not dissuade people from iCloud Drive and the like
+  // (decision 2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv).
+  it("tools that can't skip a folder: Allmend works with them, notes and tasks unaffected; dismissed for this device", async () => {
     const core = demo("#/inbox");
     core.data.syncNotices = { [VAULT.id]: demoSyncNotice({ tools: ["icloud_drive", "onedrive"], cannot_exclude: ["icloud_drive", "onedrive"] }) };
     renderApp({ core });
     const notice = await region();
-    expect(within(notice).getByText(english.t("syncNotice.cannotExclude", { tools: "iCloud Drive and OneDrive", count: 2 }))).toBeInTheDocument();
+    const text = english.t("syncNotice.cannotExclude", { tools: "iCloud Drive and OneDrive", count: 2 });
+    expect(text).toMatch(/^Allmend works with iCloud Drive and OneDrive\. They also sync /);
+    expect(text).toContain("your notes and tasks are never affected");
+    expect(text).not.toMatch(/safer|copes|can’t/);
+    expect(within(notice).getByText(text)).toBeInTheDocument();
     await dismiss(notice);
     expect(core.data.syncNotices).toEqual({});
     await settle();
@@ -335,17 +341,19 @@ describe("R-3.6.141: the sync-tool notice", () => {
     await settle();
   });
 
-  it("the verb agrees with two tools where the language's does (de-DE)", async () => {
+  // German used to be the case here; its new wording ("wird mit … synchronisiert") agrees with
+  // nothing (decision 2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv).
+  it("the wording agrees with two tools where the language's does (fi)", async () => {
     const core = demo("#/inbox");
     core.data.syncNotices = { [VAULT.id]: demoSyncNotice({ tools: ["icloud_drive", "onedrive"], cannot_exclude: ["icloud_drive", "onedrive"] }) };
-    renderApp({ core, languages: ["de-DE"] });
-    const notice = await screen.findByRole("region", { name: german.t("syncNotice.label", { vault: VAULT.name }) });
-    const tools = german.list(["iCloud Drive", "OneDrive"]);
-    const title = german.t("syncNotice.title", { vault: VAULT.name, tools, count: 2 });
-    expect(title).toContain("synchronisieren");
+    renderApp({ core, languages: ["fi"] });
+    const notice = await screen.findByRole("region", { name: finnish.t("syncNotice.label", { vault: VAULT.name }) });
+    const tools = finnish.list(["iCloud Drive", "OneDrive"]);
+    const title = finnish.t("syncNotice.title", { vault: VAULT.name, tools, count: 2 });
+    expect(title).toContain("sovelluksilla");
     expect(within(notice).getByRole("heading", { name: title })).toBeInTheDocument();
-    const cannot = german.t("syncNotice.cannotExclude", { tools, count: 2 });
-    expect(cannot).toContain("können");
+    const cannot = finnish.t("syncNotice.cannotExclude", { tools, count: 2 });
+    expect(cannot).toContain("sovellusten");
     expect(within(notice).getByText(cannot)).toBeInTheDocument();
     await settle();
   });

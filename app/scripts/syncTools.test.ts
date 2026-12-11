@@ -65,7 +65,9 @@ describe("the sync-tools help page claims what is built", () => {
       Onedrive: "false",
       GoogleDrive: "false",
     });
-    expect(help).toContain("**iCloud Drive, OneDrive and Google Drive** can't leave one folder out.");
+    // Worded not to dissuade anyone, the fact kept (decision
+    // 2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv).
+    expect(help).toContain("**iCloud Drive, OneDrive and Google Drive** sync that folder too, as they can't leave one folder\n  out.");
   });
 
   it("R-3.1.86: the example copy names are the patterns Allmend recognises", () => {

@@ -46,7 +46,8 @@ describe("the configuration", () => {
 
   it("cargo-about looks at every platform a desktop bundle is built for", () => {
     const targets = aboutTargets(read("../about.toml"));
-    expect(targets).toEqual(expect.arrayContaining(["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"]));
+    // Exactly those: macOS is Apple silicon only (product owner 2026-12-11, R-3.6.137).
+    expect([...targets].sort()).toEqual(["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]);
     expect(() => aboutTargets("accepted = []\n")).toThrow(/targets/);
   });
 
@@ -88,10 +89,30 @@ describe("the configuration", () => {
     // Release builds look for them in the deb, the AppImage, the macOS app and the installed msi.
     const release = read("../.github/workflows/release.yml");
     expect(release).toContain("dpkg-deb -c \"$OUT\"/deb/*.deb | grep -q '/THIRD-PARTY-NOTICES\\.txt$'");
-    expect(release).toContain('test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"');
+    // The macOS app's in scripts/bundle-smoke-macos.sh, which release.yml runs (R-3.6.138).
+    expect(read("../scripts/bundle-smoke-macos.sh")).toContain('test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"');
     expect(release).toContain("if (-not (Test-Path (Join-Path $dir 'THIRD-PARTY-NOTICES.txt')))");
     // The gate generates and checks them.
     expect(read("../Makefile")).toMatch(/^check:.* notices-check /m);
+  });
+
+  it("the macOS dmg and the Windows installer ask no licence agreement; the app carries the LICENSE instead", () => {
+    // Product owner 2026-12-11: "no license prompt necessary", "Windows installer should also not
+    // show license". Tauri shows bundle.licenseFile as the dmg's licence agreement and the msi's
+    // licence page; each OS's config (merged over tauri.conf.json there) removes it and installs
+    // the AGPL text with the app, where the notices point to it.
+    for (const os of ["macos", "windows"]) {
+      const conf = JSON.parse(read(`src-tauri/tauri.${os}.conf.json`)) as { bundle: { licenseFile: string | null; resources: Record<string, string> } };
+      expect(conf.bundle.licenseFile).toBeNull();
+      expect(conf.bundle.resources).toEqual({ "../../LICENSE": "LICENSE" });
+    }
+    expect(read("src-tauri/tauri.conf.json")).toContain('"licenseFile": "../../LICENSE"');
+    // The Mac smoke checks both on the built bundle.
+    const smoke = read("../scripts/bundle-smoke-macos.sh");
+    expect(smoke).toContain('grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" "$app/Contents/Resources/LICENSE"');
+    expect(smoke).toContain('hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" </dev/null');
+    // And the Windows release checks the installed LICENSE.
+    expect(read("../.github/workflows/release.yml")).toContain("Join-Path $dir 'LICENSE') -Pattern 'GNU AFFERO GENERAL PUBLIC LICENSE'");
   });
 
   it("the README and the release notes claim what is built", () => {

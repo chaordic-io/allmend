@@ -6,9 +6,6 @@
 // TAURI_ENV_TARGET_TRIPLE; the app copies the CLI to a stable per-user folder at its start
 // (`src-tauri/src/cli_copy.rs`).
 //
-// A universal macOS bundle (`--target universal-apple-darwin`, release.yml; R-3.6.137) takes one
-// program for both architectures: the CLI is built for each and joined with `lipo`.
-//
 // Run (from app/): node scripts/sidecar.ts
 
 import { execFileSync } from "node:child_process";
@@ -52,42 +49,12 @@ export function plan(env: Readonly<Record<string, string | undefined>>, host: st
   };
 }
 
-/** The target triple Tauri names a universal macOS build with. */
-export const UNIVERSAL_MAC = "universal-apple-darwin";
-
-/** The architectures a universal macOS program carries. */
-export const UNIVERSAL_PARTS = ["aarch64-apple-darwin", "x86_64-apple-darwin"] as const;
-
-/** A universal macOS CLI: one build per architecture, then `lipo` joins them into `to`. */
-export interface UniversalPlan {
-  readonly parts: readonly Plan[];
-  /** The arguments to `lipo`. */
-  readonly lipo: readonly string[];
-  readonly to: string;
-}
-
-/** The plan for a universal macOS bundle, or `null` when the bundle is for one target. */
-export function universalPlan(env: Readonly<Record<string, string | undefined>>, host: string, app: string): UniversalPlan | null {
-  if (env.TAURI_ENV_TARGET_TRIPLE !== UNIVERSAL_MAC) return null;
-  const parts = UNIVERSAL_PARTS.map((target) => plan({ ...env, TAURI_ENV_TARGET_TRIPLE: target }, host, app));
-  const to = join(app, "src-tauri", "binaries", `allmend-${UNIVERSAL_MAC}`);
-  return { parts, lipo: ["-create", "-output", to, ...parts.map((p) => p.from)], to };
-}
-
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const app = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const host = hostTriple(execFileSync("rustc", ["-vV"], { encoding: "utf8" }));
-  const universal = universalPlan(process.env, host, app);
-  if (universal === null) {
-    const p = plan(process.env, host, app);
-    execFileSync("cargo", p.cargo, { stdio: "inherit", cwd: app });
-    mkdirSync(dirname(p.to), { recursive: true });
-    copyFileSync(p.from, p.to);
-    process.stdout.write(`sidecar: ${p.to}\n`);
-  } else {
-    for (const p of universal.parts) execFileSync("cargo", p.cargo, { stdio: "inherit", cwd: app });
-    mkdirSync(dirname(universal.to), { recursive: true });
-    execFileSync("lipo", universal.lipo, { stdio: "inherit" });
-    process.stdout.write(`sidecar: ${universal.to}\n`);
-  }
+  const p = plan(process.env, host, app);
+  execFileSync("cargo", p.cargo, { stdio: "inherit", cwd: app });
+  mkdirSync(dirname(p.to), { recursive: true });
+  copyFileSync(p.from, p.to);
+  process.stdout.write(`sidecar: ${p.to}\n`);
 }

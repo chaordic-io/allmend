@@ -33,7 +33,7 @@ pub fn notices_path(resource_dir: &Path) -> Result<PathBuf, ApiError> {
 /// Opens the third-party notices in the system's app for text files.
 ///
 /// # Errors
-/// As [`notices_path`]; `io` when the app's resource folder is unknown or the system could not
+/// As [`notices_path`] (`notFound` too when the app has no resource folder); `io` when the system could not
 /// open the file.
 #[tauri::command(async)]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
@@ -41,10 +41,13 @@ pub fn open_third_party_notices<R: Runtime>(
     app: AppHandle<R>,
     opener: State<'_, FileOpener>,
 ) -> Result<(), ApiError> {
-    let dir = app
-        .path()
-        .resource_dir()
-        .map_err(|e| ApiError::io(format!("the app's resource folder is unknown: {e}")))?;
+    // No resource folder (a build that isn't bundled, on macOS: found on the first macOS gate
+    // run, 2026-12-11) carries no notices either: `notFound`, as R-3.6.145 says, not a failure.
+    let Ok(dir) = app.path().resource_dir() else {
+        return Err(ApiError::not_found(
+            "this build carries no third-party notices: they are added when the app is bundled",
+        ));
+    };
     let path = notices_path(&dir)?;
     opener
         .open(&path)

@@ -33,8 +33,8 @@ describe("vault-wasm frame budgets", () => {
   // v8's coverage instruments the glue that carries the parse into JavaScript, so under coverage
   // these timings measure the instrumentation (16.0 ms against about 12 without): they skip
   // themselves there, and `make wasm-js-test` runs them again without coverage.
-  /** Runs `parse` 3 times to warm up, then 15 times: the median must fit one frame (16 ms). */
-  const withinFrame = (parse: () => void) => {
+  /** Runs `parse` 3 times to warm up, then 15 times: the median must fit `budget` (one frame, 16 ms). */
+  const withinFrame = (parse: () => void, budget = 16) => {
     for (let i = 0; i < 3; i += 1) parse();
     const times: number[] = [];
     for (let i = 0; i < 15; i += 1) {
@@ -44,7 +44,7 @@ describe("vault-wasm frame budgets", () => {
     }
     times.sort((a, b) => a - b);
     const median = times[7] ?? Infinity;
-    expect(median, `median ${median.toFixed(2)} ms of ${times.map((t) => t.toFixed(1)).join(", ")}`).toBeLessThan(16);
+    expect(median, `median ${median.toFixed(2)} ms of ${times.map((t) => t.toFixed(1)).join(", ")}`).toBeLessThan(budget);
   };
   it.skipIf(UNDER_COVERAGE)("parses a 2,000-line note within one frame (R-3.6.49)", () => {
     const lines: string[] = [];
@@ -74,7 +74,11 @@ describe("vault-wasm frame budgets", () => {
   });
   // R-3.6.102, R-3.1.73: formulas keep the parse in its frame. A 2,000-line note with 500
   // formulas (every fifth display math) and prose with prices, parsed with its crossing into
-  // JavaScript, stays within R-3.6.49's 16 ms; median of 15 after a warm-up, as above.
+  // JavaScript, stays within R-3.6.49's 16 ms; median of 15 after a warm-up, as above. On macOS
+  // the budget is 18 ms (product owner 2026-12-11: a Mac is slower than the Linux desktop the
+  // budgets were set on; an M1 Max measured 16.1 to 16.5 ms; decision
+  // 2026-12-11-the-formula-parse-budget-is-18-ms-on-macos).
+  const FORMULA_BUDGET_MS = process.platform === "darwin" ? 18 : 16;
   it.skipIf(UNDER_COVERAGE)("parses a 2,000-line note with 500 formulas within one frame (R-3.6.102)", () => {
     const lines: string[] = [];
     for (let i = 0; lines.length < 2000; i += 1) {
@@ -86,6 +90,6 @@ describe("vault-wasm frame budgets", () => {
     withinFrame(() => {
       const parsed = wasm.parseNote("Math.md", text) as { math: unknown[] };
       expect(parsed.math).toHaveLength(500);
-    });
+    }, FORMULA_BUDGET_MS);
   });
 });

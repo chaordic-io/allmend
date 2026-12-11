@@ -61,6 +61,7 @@ setup-test:
 # Docker and the bundles: `make bundle-smoke`.
 bundle-smoke-test:
 	sh scripts/bundle-smoke.test.sh
+	sh scripts/bundle-smoke-macos.test.sh
 
 # Paths, folders and modules that differ only in letter case (macOS, Windows). Its own test runs first.
 case-check:
@@ -153,6 +154,11 @@ fuzz: $(CARGO_FUZZ)
 # The core must compile for every client platform: web (WASM), Android, iOS, macOS and Windows
 # (docs/decisions/2026-11-25-web-desktop-and-mobile-are-equal-clients-web-client-in-phase.md).
 # Type-checks only; linking and running on devices is the desktop and mobile CI's job.
+# `make print-VAR` prints a variable as the recipes get it, for scripts/setup.test.sh (a target
+# rather than `make --eval`, which macOS's /usr/bin/make, GNU make 3.81, doesn't have; 2026-12-11).
+print-%:
+	@echo "$($*)"
+
 portability:
 	for t in $(PORTABLE_TARGETS); do cargo check -p vault-core --locked --target $$t || exit 1; done
 
@@ -275,9 +281,31 @@ smoke: image
 # APPIMAGE_EXTRACT_AND_RUN lets linuxdeploy run without FUSE (containers, CI).
 # The old bundles are removed first: every build has the same file names, so a failed build must
 # not leave an earlier one looking current.
+# The desktop bundles this OS can make: deb, rpm and AppImage on Linux; the app and dmg on macOS
+# (signed ad-hoc, tauri.conf.json; Apple silicon only). BUNDLE_TARGET builds for another target
+# triple, as release.yml does (`BUNDLE_TARGET=aarch64-apple-darwin`); by default the host's.
+#
+# On macOS the bundler runs `xattr -cr` on the app, which only Apple's /usr/bin/xattr understands;
+# a Python environment with the `xattr` package puts its own `xattr` (no -r) earlier on PATH (a
+# mise Python did, 2026-12-11: "failed to run xattr: option -r not recognized"). So the bundler's
+# PATH starts with target/tools/apple, which holds links to Apple's own (scripts/apple-tools.sh).
+# CI=true makes the bundler skip the Finder AppleScript that lays out the dmg window (a terminal
+# without Automation permission for Finder fails it), so the dmg is built as release.yml builds it,
+# where GitHub sets CI; only setup.sh --ensure reads CI otherwise, and it runs before, in `tools`.
+ifeq ($(shell uname -s),Darwin)
+BUNDLE_FORMATS := app,dmg
+BUNDLE_SMOKE := sh scripts/bundle-smoke-macos.sh
+BUNDLE_PATH = CI=true PATH="$$(sh "$(CURDIR)/scripts/apple-tools.sh" "$(CURDIR)/target/tools/apple"):$$PATH"
+else
+BUNDLE_FORMATS := deb,rpm,appimage
+BUNDLE_SMOKE := sh scripts/bundle-smoke.sh
+BUNDLE_PATH =
+endif
+BUNDLE_TARGET ?=
+export BUNDLE_TARGET
 bundles: $(APP_DEPS) wasm
-	rm -rf target/release/bundle
-	cd app && APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles deb,rpm,appimage --config src-tauri/tauri.bundle.json
+	rm -rf target/$(if $(BUNDLE_TARGET),$(BUNDLE_TARGET)/)release/bundle
+	cd app && $(BUNDLE_PATH) APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles $(BUNDLE_FORMATS) $(if $(BUNDLE_TARGET),--target $(BUNDLE_TARGET)) --config src-tauri/tauri.bundle.json
 
 # "Starts on a clean machine" (R-3.6.138): the bundles `make bundles` left in target/release/bundle,
 # each installed on clean distribution images in containers (the deb on Ubuntu 22.04, 24.04 and
@@ -285,8 +313,10 @@ bundles: $(APP_DEPS) wasm
 # on an empty folder (scripts/bundle-smoke.sh). Needs Docker or Podman; tests the bundles as they
 # are, so run `make bundles` first. A run on an image older than the build machine's glibc is
 # reported as not expected; release builds are made on Ubuntu 22.04, where none is.
+# On macOS: the app's notices, ad-hoc signature and architectures, and the app from the dmg started
+# on an empty folder (scripts/bundle-smoke-macos.sh).
 bundle-smoke:
-	sh scripts/bundle-smoke.sh
+	$(BUNDLE_SMOKE)
 
 # The web client's core: vault-core as WASM (crates/vault-wasm) and its JavaScript storage adapters
 # (WASM_JS_DEPS is set near the top, with APP_DEPS).

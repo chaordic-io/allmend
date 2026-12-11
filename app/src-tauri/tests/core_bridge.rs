@@ -1845,13 +1845,16 @@ fn r_3_10_46_register_agent_and_set_aside_cross_the_bridge_as_the_app() -> TestR
 }
 
 /// The fixture vault copied into a second folder next to the first.
+/// A copy of the test vault beside the fixture's, named by its real path, as the app records an
+/// open vault's folder (on macOS a temporary folder's `/var` is `/private/var`, found on the first
+/// macOS gate run, 2026-12-11; elsewhere the same path).
 fn second_vault(f: &Fixture, name: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let root = f.root.with_file_name(name);
     copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/test/e2e/vault"),
         &root,
     )?;
-    Ok(root)
+    Ok(std::fs::canonicalize(root)?)
 }
 
 // R-3.7.15: the capture preview matches `#Name` against the vault the capture is for (the first
@@ -3026,12 +3029,15 @@ fn r_3_6_13_web_links_open_through_the_system_opener() -> TestResult {
 fn r_3_6_145_a_build_without_notices_opens_nothing() -> TestResult {
     let f = Fixture::new()?;
     let opened = f.record_opened();
-    let resources = f.app.path().resource_dir()?;
-    assert!(
-        !resources.join(vault_app::notices::NOTICES_FILE).exists(),
-        "the test's resource folder {} has notices",
-        resources.display()
-    );
+    // On macOS a test binary, outside an app bundle, has no resource folder at all, which is
+    // "carries none" too (the command says `notFound` for it, found 2026-12-11).
+    if let Ok(resources) = f.app.path().resource_dir() {
+        assert!(
+            !resources.join(vault_app::notices::NOTICES_FILE).exists(),
+            "the test's resource folder {} has notices",
+            resources.display()
+        );
+    }
     assert_eq!(
         f.error_code("open_third_party_notices", json!({})),
         Some(json!("notFound"))

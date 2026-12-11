@@ -40,7 +40,7 @@ grep -q "^      - run: rustup target add \$(sed -n 's/^targets \*= \*//p' rust-t
 toolchain_targets=$(sed -n 's/^targets *= *//p' "$here/../rust-toolchain.toml" | tr -d '[]",' | tr -s ' ' '\n' | sed '/^$/d' | sort)
 [ -n "$toolchain_targets" ] || fail "rust-toolchain.toml lists no targets"
 if command -v make >/dev/null 2>&1; then
-  portable=$(make -s -C "$here/.." --eval 'setup-test-portable: ; @echo $(PORTABLE_TARGETS)' setup-test-portable |
+  portable=$(make -s --no-print-directory -C "$here/.." print-PORTABLE_TARGETS |
     tr -s ' ' '\n' | sed '/^$/d' | sort)
   [ "$portable" = "$toolchain_targets" ] ||
     fail "make portability checks '$(echo $portable)', rust-toolchain.toml lists '$(echo $toolchain_targets)'"
@@ -158,7 +158,7 @@ for os in MINGW64_NT-10.0 MSYS_NT-10.0 CYGWIN_NT-10.0; do
 done
 # The Makefile likewise: mise's paths first on PATH, except on Windows (OS=Windows_NT).
 if command -v make >/dev/null 2>&1; then
-  mk_path() { PATH="$dir/win:$PATH" make -s -C "$here/.." --eval 'setup-test-path: ; @echo "$$PATH"' "$@" setup-test-path; }
+  mk_path() { PATH="$dir/win:$PATH" make -s --no-print-directory -C "$here/.." "$@" print-PATH; }
   rm "$dir/win/uname"
   case "$(mk_path)" in "$dir/mbin:$dir/win:"*) ;; *) fail "make does not put mise's tools first on PATH: $(mk_path)" ;; esac
   [ "$(mk_path OS=Windows_NT)" = "$dir/win:$PATH" ] || fail "make changes PATH on Windows: $(mk_path OS=Windows_NT)"

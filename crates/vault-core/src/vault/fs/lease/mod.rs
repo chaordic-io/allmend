@@ -539,7 +539,7 @@ fn take_made(
         });
     let file = match created {
         Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) if folder_gone(&e) => return Ok(None),
         Err(e) => {
             let _ = fs::remove_file(&path); // a partial record of ours, if any
             remove_empty(dir);
@@ -562,6 +562,19 @@ fn take_made(
     let _ = fs::remove_file(&path); // ours: the other writer decides for itself
     remove_empty(dir);
     alone.map(|_| None)
+}
+
+/// Whether creating a record failed because its lock folder was removed meanwhile (another
+/// writer released or broke it): `NotFound`, and on macOS also `EINVAL`, which APFS gives for a
+/// file created in a folder being removed (found on the first macOS gate run, 2026-12-11: a
+/// waiter failed with "Invalid argument" instead of trying again). The record's name is this
+/// writer's own hexadecimal token, so `EINVAL` can't be about the name.
+fn folder_gone(e: &io::Error) -> bool {
+    #[cfg(target_vendor = "apple")]
+    if e.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error()) {
+        return true;
+    }
+    e.kind() == ErrorKind::NotFound
 }
 
 fn record_name(token: &str) -> String {

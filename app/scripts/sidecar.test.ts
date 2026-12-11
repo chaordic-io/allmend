@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { hostTriple, plan, UNIVERSAL_MAC, universalPlan } from "./sidecar";
+import { hostTriple, plan } from "./sidecar";
 
 const APP = "/repo/app";
 const LINUX = "x86_64-unknown-linux-gnu";
@@ -30,21 +30,11 @@ describe("the bundled CLI (R-3.6.74)", () => {
     expect(native.cargo).not.toContain("--target");
   });
 
-  it("builds a universal macOS CLI from both architectures, joined by lipo (R-3.6.137)", () => {
-    expect(universalPlan({ TAURI_ENV_TARGET_TRIPLE: "aarch64-apple-darwin" }, "aarch64-apple-darwin", APP)).toBeNull();
-    expect(universalPlan({}, LINUX, APP)).toBeNull();
-    const u = universalPlan({ TAURI_ENV_TARGET_TRIPLE: UNIVERSAL_MAC }, "aarch64-apple-darwin", APP);
-    expect(u).not.toBeNull();
-    if (u === null) return;
-    expect(u.to).toBe(join(APP, "src-tauri", "binaries", "allmend-universal-apple-darwin"));
-    // The host's architecture builds without --target (the workspace's cache), the other with it.
-    expect(u.parts.map((p) => p.from)).toEqual([
-      join("/repo", "target", "release", "allmend"),
-      join("/repo", "target", "x86_64-apple-darwin", "release", "allmend"),
-    ]);
-    expect(u.parts[0]?.cargo).not.toContain("--target");
-    expect(u.parts[1]?.cargo).toEqual(expect.arrayContaining(["--target", "x86_64-apple-darwin", "--release"]));
-    expect(u.lipo).toEqual(["-create", "-output", u.to, ...u.parts.map((p) => p.from)]);
+  it("builds the Apple silicon CLI on an Apple silicon Mac without --target (R-3.6.137)", () => {
+    const mac = plan({ TAURI_ENV_TARGET_TRIPLE: "aarch64-apple-darwin" }, "aarch64-apple-darwin", APP);
+    expect(mac.cargo).not.toContain("--target");
+    expect(mac.from).toBe(join("/repo", "target", "release", "allmend"));
+    expect(mac.to).toBe(join(APP, "src-tauri", "binaries", "allmend-aarch64-apple-darwin"));
   });
 
   it("follows a debug bundle with a debug CLI", () => {

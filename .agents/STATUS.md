@@ -64,8 +64,8 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
   agent token) completing a task the app then shows, and reading a decision a person answered in
   the app (product owner, 2026-11-28, on headless agents).
 - Windows and macOS builds come only from CI (release.yml: msi, app/dmg; check.yml builds all three
-  OSes); no run has been seen to pass yet (`gh` not logged in here). macOS is signed ad hoc (one
-  universal app, start-tested in release.yml); Windows is unsigned; Developer ID/notarisation and
+  OSes); no run has been seen to pass yet (`gh` not logged in here). macOS is signed ad hoc (Apple
+  silicon only since 2026-12-11, start-tested in release.yml); Windows is unsigned; Developer ID/notarisation and
   Windows signing wait (owner 2026-12-03, proposals/starts-everywhere.md step 6).
 - Before the first release (open source, AGPL-3.0-or-later): the publishing pass is built
   (docs/proposals/publishing-pass.md: history scan, LICENSE/NOTICE/SPDX lines with `make

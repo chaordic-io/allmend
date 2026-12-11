@@ -14,17 +14,18 @@ later.
 
 ## Which tool to choose
 
-Each vault has a folder `.allmend/local/` that belongs to one computer only: its write lock, its
-change history and its search index. The safest tools are the ones that can be told to leave that
-folder alone:
+Allmend works with each of these tools. Each vault has a folder `.allmend/local/` that belongs to
+one computer only: its write lock, its change history and its search index. Some tools can be told
+to leave that folder alone, which also keeps each computer's change history whole:
 
-- **git** and **Syncthing** are the safest for two computers. Allmend tells git to leave the
-  folder alone by itself; for Syncthing you add one line, which Allmend shows you.
+- **git** and **Syncthing** can leave the folder alone. Allmend tells git to by itself; for
+  Syncthing you add one line, which Allmend shows you.
 - **Dropbox** can leave the folder alone too. Allmend sets this up by itself for a new vault; for a
   vault that is already in Dropbox it asks you first (see [Dropbox](#dropbox)).
-- **iCloud Drive, OneDrive and Google Drive** can't leave one folder out. Allmend copes with that,
-  but each computer's change history can end up in the tool's own conflict copies. For two
-  computers we recommend Syncthing or git.
+- **iCloud Drive, OneDrive and Google Drive** sync that folder too, as they can't leave one folder
+  out. Allmend recognises another computer's files there and handles them, and your notes and
+  tasks are never affected; with two computers, History may show only one computer's changes. If
+  the full change history on every computer matters to you, Syncthing or git keeps it.
 
 ## What Allmend does with any tool
 
@@ -140,7 +141,8 @@ To do it by hand, quit Allmend on that computer first and run, in the vault's fo
 
 ## iCloud Drive, OneDrive and Google Drive
 
-These tools have no way to leave one folder out. Allmend still works:
+Allmend works with these tools. They sync the whole vault folder, `.allmend/local/` included, and
+Allmend handles that:
 
 - it notices another computer's state in `.allmend/local/` and tells you once;
 - it clears a write lock that came from another computer: at once on Linux, and on macOS and
@@ -149,9 +151,10 @@ These tools have no way to leave one folder out. Allmend still works:
 - it never moves or deletes the folder, so the other computer is not disturbed;
 - it checks its search index against your notes, as it always does.
 
-But each computer's change history is written to the same files, so the tool makes its own
-conflict copies of them, and Allmend's history then shows one computer's changes only. Your notes
-are not affected. For two computers we recommend Syncthing or git.
+Your notes and tasks are never affected. The one thing to know: each computer's change history is
+written to the same files, so with two computers the tool makes its own conflict copies of them,
+and History may then show only one computer's changes. If you want the full change history on
+every computer, Syncthing or git keeps it.
 
 **Avoid:** keeping the vault "online-only" (iCloud's Optimise Mac Storage, OneDrive's Files
 On-Demand): mark the vault folder to stay on this computer ("Keep Downloaded", "Always keep on

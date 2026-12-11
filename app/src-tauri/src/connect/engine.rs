@@ -782,16 +782,34 @@ pub fn resolve_link(path: &Path) -> std::io::Result<PathBuf> {
             Ok(_) | Err(_) if seen.is_empty() => return Ok(at),
             // The end of a chain, named without `..` (only the OS may resolve those, since a
             // folder can be a link too), so the record and the backup name the real place.
-            Ok(_) | Err(_) => {
-                return Ok(
-                    match (at.parent().map(std::fs::canonicalize), at.file_name()) {
-                        (Some(Ok(dir)), Some(name)) => dir.join(name),
-                        _ => at,
-                    },
-                );
-            }
+            Ok(_) | Err(_) => return Ok(real_place(&at)),
         }
     }
+}
+
+/// `at` with its deepest folder that exists resolved by the OS and the rest, still to be made,
+/// joined on as named. So the end of a link to a file in folders not made yet is named the same
+/// before and after Connect makes them: resolving only an existing parent named it one way at
+/// Connect and another at Undo when a folder above was a link (macOS's `/var` →
+/// `/private/var`, a linked dotfiles folder), and Undo took its own file for a change
+/// (found on the first macOS gate run, 2026-12-11).
+fn real_place(at: &Path) -> PathBuf {
+    let Some(name) = at.file_name() else {
+        return at.to_path_buf();
+    };
+    let mut missing = vec![name.to_os_string()];
+    let mut dir = at.parent();
+    while let Some(d) = dir {
+        if let Ok(real) = std::fs::canonicalize(d) {
+            return missing.iter().rev().fold(real, |p, n| p.join(n));
+        }
+        match d.file_name() {
+            Some(n) => missing.push(n.to_os_string()),
+            None => break,
+        }
+        dir = d.parent();
+    }
+    at.to_path_buf()
 }
 
 /// Whether the file `resolved` (from [`resolve_link`]) may be replaced: it isn't read-only and,

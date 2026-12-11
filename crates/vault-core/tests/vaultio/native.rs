@@ -31,6 +31,19 @@ fn temp_files(root: &Path) -> Vec<String> {
     out
 }
 
+/// Whether a file or folder whose name is not UTF-8 was made: `false` when the file system refuses
+/// such names (EILSEQ, "Illegal byte sequence": APFS on macOS, found on the first macOS gate run,
+/// 2026-12-11), where a vault can never hold one, so that case has nothing to test. Any other
+/// failure fails the test.
+#[cfg(unix)]
+fn made_non_utf8(made: std::io::Result<()>) -> bool {
+    match made {
+        Ok(()) => true,
+        Err(e) if e.raw_os_error() == Some(rustix::io::Errno::ILSEQ.raw_os_error()) => false,
+        Err(e) => panic!("{e}"),
+    }
+}
+
 #[test]
 fn r_3_3_1_listing_reports_unusable_names() {
     // R-3.3.1
@@ -42,12 +55,16 @@ fn r_3_3_1_listing_reports_unusable_names() {
     fs::write(root.join("trailing."), "x").unwrap();
     fs::write(root.join("cafe\u{301}.md"), "x").unwrap(); // NFD on disk
     #[cfg(unix)]
-    {
+    let raw = {
         use std::os::unix::ffi::OsStrExt;
-        fs::write(root.join(std::ffi::OsStr::from_bytes(b"bad\xff.md")), "x").unwrap();
+        let made = made_non_utf8(fs::write(
+            root.join(std::ffi::OsStr::from_bytes(b"bad\xff.md")),
+            "x",
+        ));
         std::os::unix::fs::symlink(root.join("ok/fine.md"), root.join("link.md")).unwrap();
         std::os::unix::fs::symlink(root.join("ok"), root.join("linked-dir")).unwrap();
-    }
+        made
+    };
     let listing = NativeFs::new(root).list().unwrap();
     assert_eq!(listing.files, vec![p("ok/fine.md")]);
     let mut skipped: Vec<(String, String)> = listing
@@ -70,8 +87,11 @@ fn r_3_3_1_listing_reports_unusable_names() {
         ("what?.md".to_owned(), "portable".to_owned()),
     ];
     #[cfg(unix)]
+    if raw {
+        expected.push(("bad\u{fffd}.md".to_owned(), "utf8".to_owned()));
+    }
+    #[cfg(unix)]
     expected.extend([
-        ("bad\u{fffd}.md".to_owned(), "utf8".to_owned()),
         ("link.md".to_owned(), "symlink".to_owned()),
         ("linked-dir".to_owned(), "symlink".to_owned()),
     ]);
@@ -490,7 +510,12 @@ fn r_3_3_1_a_folder_the_vault_cannot_name_is_never_listed_as_empty() {
         fs::create_dir_all(root.join(path)).unwrap();
     }
     let bad = std::ffi::OsStr::from_bytes(b"raw\xff");
-    fs::create_dir_all(root.join("utf8").join(bad).join("inner")).unwrap();
+    if !made_non_utf8(fs::create_dir_all(
+        root.join("utf8").join(bad).join("inner"),
+    )) {
+        // `utf8` itself was made before the refusal: without its odd child it would be empty.
+        fs::remove_dir(root.join("utf8")).unwrap();
+    }
     let store = NativeFs::new(root);
     let names = |listed: Vec<vault_core::paths::VaultPath>| -> Vec<String> {
         listed.iter().map(ToString::to_string).collect()

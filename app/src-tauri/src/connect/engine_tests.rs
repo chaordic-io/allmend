@@ -1598,6 +1598,42 @@ fn r_3_6_77_a_dangling_link_gets_its_target_made_and_undo_removes_only_that() {
     assert!(!target.exists());
 }
 
+// Regression (found on the first macOS gate run, 2026-12-11): a link to a file in folders not
+// made yet, under a folder that is itself a link (a dotfiles folder linked from elsewhere; on
+// macOS every temporary folder, `/var` → `/private/var`). Connect named the file through the
+// link and Undo through the real folder, so Undo took Connect's own file for a change and left it.
+#[cfg(unix)]
+#[test]
+fn r_3_6_77_a_dangling_link_through_a_linked_folder_is_undone() {
+    let home = Home::new();
+    let env = home.linux();
+    let vault = home.vault("V");
+    let real = home.path().join("disk/dotfiles");
+    std::fs::create_dir_all(&real).unwrap();
+    let linked = home.path().join("dotfiles");
+    symlink(&real, &linked);
+    let link = home.path().join(".cursor/mcp.json");
+    let target = linked.join("cursor/new/mcp.json");
+    symlink(&target, &link);
+    // Named the same before the folders exist and after: by the real folder.
+    let before = resolve_link(&link).unwrap();
+    assert_eq!(
+        before,
+        std::fs::canonicalize(&real)
+            .unwrap()
+            .join("cursor/new/mcp.json")
+    );
+    let mut records = Records::default();
+    let req = request("cursor", &vault, "cursor");
+    let record = connected(connect_now(&env, &mut records, &req, &vault));
+    assert!(record.created && target.is_file());
+    assert_eq!(resolve_link(&link).unwrap(), before);
+    assert_eq!(state(&record), (State::Connected, true));
+    assert_eq!(undo(&mut records, &record.id).unwrap(), Undone::Restored);
+    assert!(is_link(&link), "the link is left as it was");
+    assert!(!target.exists());
+}
+
 /// Cursor's plan for `vault`, which must be Copy setup: its reason, and what was logged.
 #[cfg(unix)]
 fn cursor_copy_reason(env: &Env, vault: &VaultRef) -> (Option<&'static str>, String) {

@@ -1319,9 +1319,17 @@ mod tests {
         if rustix::process::geteuid().is_root() {
             return; // root may write there
         }
+        // Root's folder on a writable volume: on macOS `/` is the read-only system volume, which
+        // refuses with EROFS before ownership is asked (found on the first macOS gate run,
+        // 2026-12-11); /private/var is root's, on the data volume.
+        let roots = if cfg!(target_vendor = "apple") {
+            "/private/var"
+        } else {
+            "/"
+        };
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join(".allmend")).unwrap();
-        std::os::unix::fs::symlink("/", dir.path().join(LOCAL_DIR)).unwrap();
+        std::os::unix::fs::symlink(roots, dir.path().join(LOCAL_DIR)).unwrap();
         let err = NativeFs::new(dir.path())
             .with_lock(&mut || Ok(()))
             .unwrap_err();

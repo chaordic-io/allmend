@@ -27,17 +27,26 @@ describe("the desktop app starts on every supported machine", () => {
     expect(config.bundle.windows?.webviewInstallMode).toEqual({ type: "embedBootstrapper" });
   });
 
-  it("R-3.6.137: releases build Linux on Ubuntu 22.04 and one universal macOS app", () => {
+  it("R-3.6.137: releases build Linux on Ubuntu 22.04 and macOS for Apple silicon only", () => {
     expect(release).toMatch(/- os: ubuntu-22\.04\n\s+bundles: deb,rpm,appimage/);
     expect(release).not.toMatch(/- os: ubuntu-24\.04\n\s+bundles: deb/);
-    expect(release).toContain("target: universal-apple-darwin");
-    expect(release).toContain("rustup target add aarch64-apple-darwin x86_64-apple-darwin");
+    // Product owner 2026-12-11: Intel Macs are no longer supported.
+    expect(release).toMatch(/- os: macos-15\n\s+bundles: app,dmg\n\s+target: aarch64-apple-darwin\n/);
+    expect(release).not.toMatch(/universal-apple-darwin|x86_64-apple-darwin/);
+    expect(release).toContain("rustup target add aarch64-apple-darwin\n");
     expect(release).toContain('${TARGET:+--target "$TARGET"}');
   });
 
   it("R-3.6.137: release.yml fails unless the macOS app's signature verifies", () => {
-    expect(release).toContain('codesign --verify --deep --strict --verbose=2 "$app"');
-    expect(release).toContain('grep -q "Signature=adhoc"');
+    // The checks live in scripts/bundle-smoke-macos.sh, which release.yml's macOS step runs as
+    // `make bundle-smoke` on the app it built (R-3.6.138, as revised 2026-12-11).
+    const macSmoke = read("scripts/bundle-smoke-macos.sh");
+    expect(macSmoke).toContain('codesign --verify --deep --strict --verbose=2 "$app"');
+    expect(macSmoke).toContain('grep -q "Signature=adhoc"');
+    expect(macSmoke).toContain("\nwant=arm64\n");
+    const step = release.slice(release.indexOf("Starts on a clean machine (macOS, from the dmg"));
+    expect(step.slice(0, step.indexOf("- name:"))).toMatch(/if: runner\.os == 'macOS'\n\s+env:\n\s+BUNDLE_TARGET: \$\{\{ matrix\.target \}\}\n\s+run: make bundle-smoke\n/);
+    expect(read("Makefile")).toMatch(/^ifeq \(\$\(shell uname -s\),Darwin\)\nBUNDLE_FORMATS := app,dmg\nBUNDLE_SMOKE := sh scripts\/bundle-smoke-macos\.sh\n/m);
   });
 
   it("E6: release.yml fails unless the embedded WebView2 bootstrapper is signed by Microsoft, before the msi is installed or kept", () => {

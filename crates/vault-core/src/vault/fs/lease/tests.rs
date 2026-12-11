@@ -451,6 +451,19 @@ fn r_3_3_7_empty_or_unreadable_folders_are_broken_after_the_lease() {
     }
 }
 
+/// A record that can't be made because the lock folder went meanwhile means "try again", not a
+/// failure: `NotFound` everywhere, and APFS's `EINVAL` on macOS (regression, found on the first
+/// macOS gate run, 2026-12-11: one of eight breakers failed with "Invalid argument").
+#[test]
+fn r_3_3_7_a_folder_removed_under_a_new_record_is_tried_again() {
+    use std::io::{Error, ErrorKind};
+    assert!(folder_gone(&Error::from(ErrorKind::NotFound)));
+    let einval = Error::from_raw_os_error(22);
+    assert_eq!(folder_gone(&einval), cfg!(target_vendor = "apple"));
+    assert!(!folder_gone(&Error::from(ErrorKind::PermissionDenied)));
+    assert!(!folder_gone(&Error::from(ErrorKind::StorageFull)));
+}
+
 /// Several waiters find the same stale folder and break it at once: it is broken once, and
 /// they then hold the lock one at a time.
 #[test]

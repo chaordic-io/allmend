@@ -4290,17 +4290,21 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   unless the embedded bootstrapper's Authenticode signature is valid and Microsoft Corporation's,
   E6), the deb and rpm
   declare WebKitGTK and GTK as dependencies, and the AppImage carries WebKitGTK and leaves to the
-  desktop only what every desktop has (GTK 3, the graphics stack, sound). macOS gets one universal
-  app (Apple silicon and Intel), signed ad hoc (`signingIdentity: "-"`), so macOS offers "Open
-  Anyway" in Privacy & Security instead of calling the download damaged; release.yml fails unless
-  `codesign --verify --deep --strict` passes on it and every program in it carries both
-  architectures. Developer ID signing with notarization, and signing the Windows installer, wait
+  desktop only what every desktop has (GTK 3, the graphics stack, sound). macOS gets an app for
+  Apple silicon only (`aarch64-apple-darwin`; Intel Macs are not supported, product owner
+  2026-12-11), signed ad hoc (`signingIdentity: "-"`), so macOS offers "Open Anyway" in Privacy &
+  Security instead of calling the download damaged; release.yml fails unless `codesign --verify
+  --deep --strict` passes on it and every program in it is arm64. Neither the dmg nor the msi asks
+  for a licence agreement (product owner 2026-12-11: "no license prompt necessary"): on macOS and
+  Windows `bundle.licenseFile` is removed (`tauri.macos.conf.json`, `tauri.windows.conf.json`) and
+  the LICENSE is installed with the app instead (the Mac app's Resources, the Windows install
+  folder); the deb, rpm and AppImage keep `licenseFile`, which asks nothing. Developer ID signing with notarization, and signing the Windows installer, wait
   for the owner's accounts (§Q-a; build step 6): the Windows installer and the Linux packages are
   unsigned. Linux releases are built on Ubuntu 22.04, the oldest supported system with Debian 12
   (§Q3 (a)), since a build runs only where glibc is at least the build machine's; Arch and other
   distributions use the AppImage (an AUR package later, §Q4 (a)). Supported: Linux x86_64, macOS on
-  Apple silicon and Intel, Windows 10 and 11 on x86_64 *(confirmed 2026-12-08;
-  proposal Assumption 1)*.
+  Apple silicon, Windows 10 and 11 on x86_64 *(confirmed 2026-12-08; proposal Assumption 1;
+  Intel Macs dropped by the product owner 2026-12-11)*.
 - **R-3.6.138** Every desktop bundle starts on a clean machine before it is kept (proposal §3.4):
   `make bundle-smoke` (scripts/bundle-smoke.sh) installs the deb with `apt-get install ./….deb` on
   clean Ubuntu 22.04, Ubuntu 24.04 and Debian 12 images, the rpm with `dnf install ./….rpm` on
@@ -4312,9 +4316,17 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   AppImage runs first get what a desktop has (GTK 3, Mesa, ALSA), which a container image lacks. A
   run on an image whose glibc is older than the build machine's is reported as not expected, never
   hidden; any expected run that fails fails the smoke. release.yml runs it on the Linux bundles it
-  built on Ubuntu 22.04 (every image expected), and on the macOS and Windows runners installs the
-  dmg (copied out of the mounted image) or the msi (`msiexec /qn`) and starts the app the same way
-  (unverified until CI runs them, 2026-12-03).
+  built on Ubuntu 22.04 (every image expected), and on the Windows runner installs the msi
+  (`msiexec /qn`), checks the LICENSE and the notices are installed, and starts the app the same
+  way (unverified until CI runs it, 2026-12-03). On a
+  Mac, `make bundles` builds the app and dmg as release.yml does (Apple's own `xattr` first on the
+  bundler's PATH, the dmg without the Finder window layout; for the host, or
+  `BUNDLE_TARGET=aarch64-apple-darwin` as release.yml) and `make bundle-smoke`
+  (scripts/bundle-smoke-macos.sh) checks them: the third-party notices and the LICENSE in the app,
+  a valid ad-hoc signature on the app and everything in it, arm64 in every program, and the app
+  copied out of the dmg, mounted with no answer to give (a licence agreement would cancel the
+  mount), started with a fresh home on an empty folder: still running after the wait and the
+  folder a vault is a pass. release.yml runs the same check on the app it builds.
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
   window itself (`tauri.conf.json` marks it `create: false`), and if the window or its web view
   can't be created it shows a native message box (GTK, AppKit or the Windows message box), as
@@ -4346,9 +4358,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the `.stignore` line with Copy, "on each computer"; Dropbox with an existing folder, a button
   that sets the ignore attribute after saying that Dropbox then removes the folder from its server
   and the other computers, where Allmend starts a new one; iCloud Drive, OneDrive and Google
-  Drive, that they can't skip a folder, that Allmend notices it and copes, and that Syncthing or
-  git are the safer choice for two computers (§Q1 (a), product owner 2026-12-03; decision
-  2026-12-03-bring-your-own-sync-s-assumed-answers-q1-to-q3-are-confirmed); git's one-time fix
+  Drive, that Allmend works with them, that they also sync a small folder of Allmend's own files
+  for each computer, which Allmend recognises and handles so notes and tasks are never affected,
+  and that with two computers History may show only one computer's changes (worded not to
+  dissuade anyone from these tools, product owner 2026-12-11, replacing "Syncthing or git are the
+  safer choice" of §Q1 (a); decision
+  2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv); the title says the
+  vault "syncs with" the tool, or with "another app" (calm, as the other computer's files are
+  expected with a sync tool); git's one-time fix
   when git already tracks `.allmend/local` (R-3.6.153); and a link to the help page (R-3.6.144).
 - **R-3.6.153** When git already tracks files under the vault's `.allmend/local/` (R-3.3.122),
   the sync-tool notice of R-3.6.141 shows once per device (dismissed as R-3.6.141 says; a
@@ -5060,7 +5077,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   be drawn: <reason>" as its tooltip: never a blank or a crash. A formula is drawn when it comes into
   view and again only when its source changes; a note with 500 formulas stays within R-3.6.49's
   frame (pinned by tests: its parse, its specs and decorations, and KaTeX drawing 500 formulas in
-  under 100 ms). The "/" menu's "Math" writes `$$`, an empty line with the cursor on it, and `$$`
+  under 100 ms); on macOS its parse's budget is 18 ms, as a Mac is slower than the Linux desktop
+  the budgets were set on (product owner 2026-12-11). The "/" menu's "Math" writes `$$`, an empty line with the cursor on it, and `$$`
   (R-3.6.99). Print draws formulas as on screen, waiting for them as for diagrams (R-3.6.52). Task
   lists, titles, the preview card and search snippets show a formula's source as text.
 - **R-3.6.103** Today's note (docs/proposals/notes-round.md §3.2, step 3): "Today's note" opens the

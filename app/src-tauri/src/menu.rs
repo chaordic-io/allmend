@@ -600,7 +600,7 @@ impl MenuLabels {
 /// recent vaults as they are now (R-3.6.149); elsewhere nothing happens. A menu the system
 /// refuses keeps the one before, after one warning.
 pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
-    if MenuKind::for_os(std::env::consts::OS) != MenuKind::Tabs {
+    if !has_own_menu(app) {
         return;
     }
     let handle = app.clone();
@@ -617,6 +617,14 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
     if let Err(error) = scheduled {
         tracing::warn!("the menu could not be built again: {error}");
     }
+}
+
+/// Whether the app has its own menu: [`install`] put one there ([`MenuKind::Tabs`], macOS). Only
+/// then is it built again; an app built without it (the bridge tests' fixture) has none to
+/// rebuild, so a test thread never builds a menu, which macOS allows only on the main thread
+/// (found on the first macOS gate run, 2026-12-11).
+fn has_own_menu<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.menu().is_some()
 }
 
 /// Puts the app's menu on a builder where the system gets one ([`MenuKind::Tabs`]).
@@ -653,7 +661,7 @@ pub fn set_menu_labels<R: Runtime>(
 ) -> tauri::Result<()> {
     let labels = Labels::from_ui(&labels);
     app.state::<MenuLabels>().set(labels.clone());
-    if MenuKind::for_os(std::env::consts::OS) == MenuKind::Tabs {
+    if has_own_menu(&app) {
         let recent = app.state::<Vaults>().recent();
         app.set_menu(build(&app, &tabs_menu(), &labels, &recent)?)?;
     }

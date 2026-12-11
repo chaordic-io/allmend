@@ -86,3 +86,9 @@ rfd = { version = "0.17.2", default-features = false, features = ["gtk3", "commo
 # The system's preferred languages for that message, read before any webview exists (no
 # dependencies on desktop; MIT OR Apache-2.0).
 sys-locale = "0.3.2"
+
+# The macOS menu's test builds the menu on the main thread, which macOS requires and libtest's
+# test threads are not (tests/menu.rs).
+[[test]]
+name = "menu"
+harness = false

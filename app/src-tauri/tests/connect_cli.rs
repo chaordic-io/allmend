@@ -145,10 +145,13 @@ fn r_3_6_75_claude_code_through_claude_mcp_add_in_the_vault_folder() {
         command.starts_with("claude mcp add --scope local allmend-my-notes -- "),
         "{command}"
     );
-    // Claude Code's local scope: its own file, under the vault folder's project.
+    // Claude Code's local scope: its own file, under the vault folder's project, which Claude
+    // Code names by its real path (on macOS a temporary folder's `/var` is `/private/var`, found
+    // on the first macOS gate run, 2026-12-11). The app itself never reads this key.
     let config = home.json(".claude.json");
+    let project = std::fs::canonicalize(&vault.root).unwrap();
     let entry =
-        &config["projects"][vault.root.display().to_string()]["mcpServers"]["allmend-my-notes"];
+        &config["projects"][project.display().to_string()]["mcpServers"]["allmend-my-notes"];
     assert_eq!(entry["command"], CLI, "{config:#}");
     assert_eq!(entry["args"], args(&vault, "claude", true));
     let listed = home.cli(&claude, &["mcp", "get", "allmend-my-notes"], &vault.root);

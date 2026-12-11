@@ -14,7 +14,7 @@ and a button that opens this page.
 
 ## macOS
 
-Allmend runs on Apple silicon and Intel Macs (one app for both). Its builds are signed "ad hoc",
+Allmend runs on Macs with Apple silicon (M1 and later); Intel Macs are not supported. Its builds are signed "ad hoc",
 not by an Apple developer account and not notarized by Apple yet. So the first time you open it,
 macOS stops it and asks you to allow it once:
 
