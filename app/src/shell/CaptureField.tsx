@@ -346,12 +346,15 @@ export function CaptureInput({
   placeholder,
   onKeyDown,
   autoFocus = false,
+  invalid,
 }: {
   readonly state: CaptureState;
   readonly label: string;
   readonly placeholder: string;
   readonly onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
   readonly autoFocus?: boolean;
+  /** The id of the message saying what is wrong with the text (a title left empty, R-3.6.167): marks the field invalid. */
+  readonly invalid?: string | undefined;
 }) {
   const t = useT();
   const inputId = useId();
@@ -439,6 +442,8 @@ export function CaptureInput({
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={linking ? optionId(activeIndex) : undefined}
+          aria-invalid={invalid === undefined ? undefined : true}
+          aria-describedby={invalid}
           placeholder={placeholder}
           value={text}
           disabled={state.vault === null}

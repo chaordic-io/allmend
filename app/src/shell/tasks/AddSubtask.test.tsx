@@ -124,9 +124,9 @@ describe("R-3.6.158: Add subtask", () => {
     expect(screen.queryByRole("combobox", { name: say("addSubtask.label", { title: "Renew passport" }) })).toBeNull();
   });
 
-  // R-3.6.167 (assumed 2026-12-11, not confirmed; review question app-ui-tasks#3): text in the
-  // description box counts as typed, so Enter on an empty title keeps the field and its text.
-  it("keeps the field when only its description holds text, and Enter on the empty title closes nothing", async () => {
+  // R-3.6.167 (product owner, 2026-12-11, review question app-ui-tasks#3): a subtask needs a
+  // title; with only a description typed, Enter keeps the field and marks the title.
+  it("keeps the field when only its description holds text, and marks the empty title on Enter", async () => {
     const { core, list } = await openInbox();
     const field = await addSubtaskTo(list, "Renew passport");
     const box = screen.getByRole("combobox", { name: en["detail.description"] });
@@ -134,6 +134,8 @@ describe("R-3.6.158: Add subtask", () => {
     await userEvent.click(field);
     await userEvent.keyboard("{Enter}");
     expect(field).toBeInTheDocument();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(en["addTask.titleMissing"]);
     expect(box).toHaveValue("Bring the old one");
     expect(core.captured).toHaveLength(0);
   });

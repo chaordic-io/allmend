@@ -4097,8 +4097,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the field says what they give. Enter saves it through the core's `capture` with `parent` (the
   task's address, `CaptureRequest.parent`) as the task's last subtask, keeps the field open and
   empty for the next one, and the list shows it; Escape, Cancel or Enter on an empty field (its
-  title and its description box, R-3.6.167, both empty; text in either counts as typed below
-  (assumed 2026-12-11, not confirmed)) closes the field, selects the task's row and gives the list the focus back; the list's keys never act
+  title and its description box, R-3.6.167, both empty; text in either counts as typed below;
+  with only a description, Enter marks the title as R-3.6.167 says, decision
+  2026-12-11-a-task-needs-a-title-saving-with-only-a-description-marks-th) closes the field, selects the task's row and gives the list the focus back; the list's keys never act
   on what is typed or pressed there, its buttons included. The field stays with its task while it
   is open (by the task's `@id`, so a line added above it in the note doesn't move it to another
   task; a task without one closes it if another task takes its line), and closes when the task is
@@ -5431,7 +5432,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   from other notes and their tasks, one entry per line (two links on one line are one entry, its
   excerpt the line); the note's own links to itself and to its headings (`[[#Budget]]`,
   `[[Plan#Budget]]` written in Plan) are not listed, as the graph counts them for nothing (02 "The
-  graph"). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
+  graph"). Each entry's excerpt is its line as the link card shows a line (R-3.10.38): links as
+  their text, markers and tokens dropped, so no `[[…]]` (as a task's "mentioned in" shows it too)
+  (assumed 2026-12-11, not confirmed). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
   2026-12-10-a-section-link-whose-heading-is-gone-shows-as-missing-and-li).
 - **R-3.6.167** Task descriptions in lists (docs/proposals/task-description-field.md; decision
   2026-12-11-tasks-get-a-description-field-where-they-are-added-and-edite): every "Add task" row
@@ -5442,7 +5445,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tag, project or assignee read from it), blank lines dropped, nothing written when it is empty.
   Added with a task, it goes with the capture (R-3.10.8); edited in place, the box opens with the
   task's prose (R-3.1.61) and saving writes it (`set_description`, only when it changed) before the
-  title; Escape, or focus leaving both title and box, cancels both. Every task row shows, under
+  title; Escape, or focus leaving both title and box, cancels both. A task needs a title (decision
+  2026-12-11-a-task-needs-a-title-saving-with-only-a-description-marks-th): saving (Add, Enter, Ctrl/Cmd+Enter) with an empty title and a description, or a title
+  edited in place emptied, saves nothing, marks the title invalid with "Give the task a title. The
+  description is kept." under it ("Give the task a title." when there is no description) and the
+  focus in it, and keeps the field and its text; typing a
+  title clears the mark. "Add" is offered once the title or the description holds text. Every task row shows, under
   its title, the first non-blank line of the task's prose as the core gives it
   (`TaskRow.description`: preview parts as the link card's lines, R-3.10.38: links as their text,
   list, heading and style markers dropped, at most 120 characters), in small muted text on one line
@@ -6646,7 +6654,10 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   a Section's step joins a list right after it at its indentation, so neither takes that list's
   items as its own; a Section in a list goes after the whole list (its top-level items with only
   blank lines between). A blank line is put after a block when the next line would otherwise read
-  on into it. Lines end in the note's line ending (R-3.1.4). Minimal writes (R-3.1.25): a Decision
+  on into it. A Decision or Section changes how no other line reads: every heading stays one, and
+  a line after the block that would still join its last step (an indented line of text, which a
+  blank line doesn't stop and which no edit re-indents) refuses it, nothing written (R-3.6.99)
+  (assumed 2026-12-11, not confirmed). Lines end in the note's line ending (R-3.1.4). Minimal writes (R-3.1.25): a Decision
   or Section only inserts lines (or takes a blank or bare line's place) and an Input changes only
   the cursor's line and the `inputs:` entry. Every edit is applied, parsed again and refused unless
   the note is still a procedure, the inserted parts read back as asked (a Decision a decision with

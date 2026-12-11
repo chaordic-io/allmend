@@ -10,3 +10,4 @@ cc dc9043058938c4063c45e3676fa3ba4e12881c38e6b3bc45c6a7fa5a51bc8700 # shrinks to
 cc a15453398257c0e9677be3ead7be8dd06aa60fcd7a967d861554dec0728e54b6 # shrinks to text = "---\ntype: procedure\n---\n# P\n  - [ ] a → [[#S]]", pick = Index(0), decide = false
 cc 47548aa5d5201869db278806ffde7c32aad6070a8a8233dddc05525b2b1032f4 # shrinks to text = "---\ntype: procedure\n---\n# P\n\n- [ ] a @due(+2d) {{client}}\n  - [ ] a", pick = Index(4611686018427387904), decide = true
 cc a73dfb273d4da0b567ec5bba6946dda4192b7345566f8a8808bc534fc10809f7 # shrinks to text = "---\ntype: procedure\n---\n# P\n- \nA\n- \n- a", pick = Index(7378697629483820647), decide = true
+cc 1206a44672040cc63e62fa4881c872232c139ea2d1b940c2e7abadc381505670 # shrinks to text = "---\ntype: procedure\n---\n# P\n  a\n- ", pick = Index(0), decide = false

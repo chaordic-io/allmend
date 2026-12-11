@@ -16,19 +16,18 @@ this file. Budget: 80 lines. -->
 
 ## Continuation point (start here)
 
-Owner 2026-12-11: `make bundles` failed on the Mac. Fixed (uncommitted; decision
-2026-12-11-make-bundles-builds-and-checks-the-macos-app-and-dmg-on-a-ma): app,dmg on Darwin,
-Apple's xattr first (scripts/apple-tools.sh), CI=true skips the Finder dmg layout,
-scripts/bundle-smoke-macos.sh; `make bundles` + `make bundle-smoke` pass here (arm64).
-Then the owner's answers, built: no licence prompt on the dmg or the msi (tauri.{macos,windows}
-.conf.json, LICENSE installed instead; decision 2026-12-11-the-macos-dmg-asks-no-licence-…); Intel
-Macs dropped (release.yml aarch64-apple-darwin, sidecar lipo + about.toml x86_64-apple-darwin
-removed, docs; decision 2026-12-11-intel-macs-are-no-longer-supported-…). Also setup.test.sh: no
-`make --eval` (macOS make 3.81; Makefile `print-%`); vault-cli tests r_3_3_61_* build the
-expected path via `as_cwd` (macOS /var -> /private/var). Owner 2026-12-11: iCloud notice reworded
-(recommended wording, all 12 locales, title + foreign text too, help page, SPEC R-3.6.141;
-decision 2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv). Next: `make check` green → rebuild + smoke
-→ commit on this branch (owner pushes). Windows msi without licence page: confirmed only by CI.
+Committed f35eaca (2026-12-11, owner's name, no trailer; make check green on this Mac at 18:04,
+make bundles + make bundle-smoke pass): the Mac bundle built and checked on a Mac (decision
+2026-12-11-make-bundles-builds-and-checks-the-macos-app-and-dmg-on-a-ma); no licence prompt on the
+dmg or msi, LICENSE installed instead; Intel Macs dropped; the sync notice reworded (12 locales);
+fixed Connect's Undo through a linked folder (connect/engine.rs `real_place`) and macOS EINVAL on a
+lock record (lease `folder_gone`); the gate runs on macOS (tests/tooling; menu rebuilt only where
+installed, tests/menu.rs harness = false; notices notFound without a resource folder; formula parse
+budget 18 ms on macOS); serde 1.0.230. Five decisions dated 2026-12-11.
+Owner: "pull and merge with main, then push": origin/main (5c1f1eb, same serde bump) merged into
+mac-bundles with no conflicts; make check green on the merge (18:25); merged and pushed to main.
+Next: release.yml dry run (workflow_dispatch), then the publish job (draft release on a v* tag).
+Open: the Windows msi without a licence page is confirmed only by a person running it.
 
 ## In progress
 
@@ -40,7 +39,7 @@ decision 2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv
 
 ## State
 
-- **Done on this branch:** macOS bundle build and smoke (see continuation point).
+- **Done on this branch:** see the continuation point (f35eaca).
 - **Uncommitted:** nothing.
 - **Open questions (this branch only):**
 

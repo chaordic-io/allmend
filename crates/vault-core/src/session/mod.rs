@@ -1072,7 +1072,11 @@ impl Session {
                     path: b.source.clone(),
                     title: source.title.clone(),
                     line: u32::try_from(line).unwrap_or(u32::MAX),
-                    excerpt: text[line_start..line_end].trim().to_owned(),
+                    excerpt: self.line_text(
+                        source,
+                        crate::model::Span::new(line_start, line_end),
+                        u32::try_from(line).unwrap_or(u32::MAX),
+                    ),
                     task,
                 })
             })

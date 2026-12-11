@@ -67,10 +67,52 @@ pub fn edit_procedure(text: &str, line: u32, op: &ProcedureOp) -> Result<Procedu
                 _ => false,
             })
     });
-    if !fine {
+    // A Decision or Section adds its own lines and changes how none of the others read: every
+    // heading stays one, with one more, and no line after the block joins its last step (an
+    // indented line would, whatever blank line comes between; nothing re-indents it, so the
+    // edit is refused, R-3.6.99).
+    let adds_block = !matches!(op, ProcedureOp::Input { .. });
+    if !fine || (adds_block && !keeps_the_rest(&note, &after, &edit.changes)) {
         return Err(unwritable(op));
     }
     Ok(edit)
+}
+
+/// Whether `after` (`note` with `changes`, insertions in order) keeps every heading `note` had,
+/// with exactly one more, and every list item that starts in an inserted text ends in it.
+fn keeps_the_rest(note: &ParsedNote, after: &ParsedNote, changes: &[TextChange]) -> bool {
+    let mut left: Vec<(u8, &str)> = after
+        .headings
+        .iter()
+        .map(|h| (h.level, h.text.as_str()))
+        .collect();
+    for h in &note.headings {
+        match left.iter().position(|&k| k == (h.level, h.text.as_str())) {
+            Some(i) => {
+                left.swap_remove(i);
+            }
+            None => return false,
+        }
+    }
+    if left.len() != 1 {
+        return false;
+    }
+    // The inserted texts' bytes in `after`.
+    let mut shift = 0isize;
+    let inserted: Vec<(usize, usize)> = changes
+        .iter()
+        .map(|c| {
+            let start = c.span.start.saturating_add_signed(shift);
+            shift += c.insert.len().cast_signed() - (c.span.end - c.span.start).cast_signed();
+            (start, start + c.insert.len())
+        })
+        .collect();
+    after.list_items.iter().all(|i| {
+        inserted
+            .iter()
+            .find(|&&(a, b)| a <= i.span.start && i.span.start < b)
+            .is_none_or(|&(_, b)| after.line(i.last_line).is_some_and(|l| l.content_end <= b))
+    })
 }
 
 /// The per-note problems (R-3.1.80) as counts by code and name, which an edit moves but must not add.

@@ -1095,6 +1095,9 @@ fn r_3_6_166_linked_from_leaves_out_a_notes_links_to_itself() {
     );
     // One entry per line: two links on line 3 are one entry, line 5 another.
     assert_eq!(back.iter().map(|b| b.line).collect::<Vec<_>>(), [3, 5]);
+    // The excerpt reads as the preview card's line: links as their text, not `[[…]]`.
+    assert_eq!(back[0].excerpt, "From Plan › Budget and Plan.");
+    assert_eq!(back[1].excerpt, "Again Plan.");
     // The index's backlinks (MCP `backlinks`, R-3.2.23) keep every link that resolves here.
     let all = s
         .index()

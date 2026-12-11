@@ -118,6 +118,26 @@ impl Session {
         Vec::new()
     }
 
+    /// The line `number` at `span` of `note` as text, as a preview card shows a line (R-3.10.38):
+    /// links as their text, markers and tokens dropped; for a backlink's excerpt (R-3.6.166). A
+    /// line with nothing to show gives its text as written, trimmed.
+    pub(super) fn line_text(&self, note: &ParsedNote, span: Span, number: u32) -> String {
+        let hidden = hidden_spans(note, span, &mut false);
+        let text: String = self
+            .line_parts(note, span, number, &hidden)
+            .iter()
+            .map(|p| match p {
+                PreviewPart::Text { text } | PreviewPart::Link { text } => text.as_str(),
+                PreviewPart::Embed { name } => name.as_str(),
+            })
+            .collect();
+        if text.is_empty() {
+            note.source()[span.start..span.end].trim().to_owned()
+        } else {
+            text
+        }
+    }
+
     /// The parts of the line `number` at `span` of `note`.
     fn line_parts(
         &self,

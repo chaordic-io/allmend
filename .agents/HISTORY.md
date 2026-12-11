@@ -187,3 +187,8 @@ Verified 15:04.
   CI: the Windows CLI names the vault's local files with `\` throughout, the gate installs every
   rust-toolchain.toml target (portability); Kiritimati's skipped day in the ready property test.
   Small fixes are batched into verified points from now on (owner). Verified 10:39.
+- **2026-12-11 (second batch):** a task needs a title: saving with only a description marks the title
+  and keeps the box (R-3.6.158, R-3.6.167, decision 2026-12-11-a-task-needs-a-title-…); "Linked from"
+  shows each line as text (R-3.6.166, assumed); a procedure block that would take an indented line
+  below it is refused (R-3.10.53, assumed); serde 1.0.230 (1.0.229 yanked, CI gate) and `make deny`
+  fetches the index first. Verified 13:29.

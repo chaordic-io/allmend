@@ -120,6 +120,72 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
     });
   });
 
+  /** "Add task" open with only a description typed. */
+  async function describedOnly() {
+    const { core } = setup();
+    await showInbox(core, CALL);
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    const title = screen.getByRole("combobox", { name: en["addTask.label"] });
+    const box = screen.getByRole("combobox", { name: en["detail.description"] });
+    await userEvent.type(box, "Only details");
+    return { core, title, box };
+  }
+
+  // Product owner, 2026-12-11: "a task/subtask without a title is invalid, so should not be
+  // saved. If we filled in a description, but not a title, should highlight the title field".
+  it("saves nothing without a title: it marks the title, keeps the description, and saves once a title is typed", async () => {
+    const { core, title } = await describedOnly();
+    // Add is offered: pressing it, or Ctrl+Enter in the box, says what is missing.
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(core.captured).toHaveLength(0);
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
+    expect(title).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    expect(core.captured).toHaveLength(0);
+    // A title typed: the mark goes, and Enter saves both.
+    await userEvent.type(title, "Ring the bank");
+    expect(title).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]).toMatchObject({ text: "Ring the bank", description: ["Only details"] });
+  });
+
+  it("the mark follows a save attempt: a title typed then deleted, or the description emptied, marks nothing", async () => {
+    // Regression (review): the mark came back when a typed title was deleted, with no new save,
+    // and stayed, saying the description was kept, after the description was emptied.
+    const { core, title, box } = await describedOnly();
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    await userEvent.type(title, "R");
+    await userEvent.clear(title);
+    expect(title).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
+    // Marked again by the next attempt, then the description emptied.
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    await userEvent.clear(box);
+    expect(title).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
+    // Typing a description again is no new save attempt: the mark stays away.
+    await userEvent.type(box, "again");
+    expect(title).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
+    expect(core.captured).toHaveLength(0);
+  });
+
+  it("offers Add only once something is typed", async () => {
+    const { core } = setup();
+    await showInbox(core, CALL);
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    expect(screen.getByRole("button", { name: en["addTask.save"] })).toBeDisabled();
+    await userEvent.type(screen.getByRole("combobox", { name: en["detail.description"] }), "x");
+    expect(screen.getByRole("button", { name: en["addTask.save"] })).toBeEnabled();
+  });
+
   it("keeps the list's keys out of the box", async () => {
     const { core } = setup();
     await showInbox(core, CALL);
@@ -171,6 +237,76 @@ describe("R-3.6.167: the title edited in place with its description", () => {
       { kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "Second line", "Third"] },
       { kind: "set_title", task: refOf(row), title: "Call Bob" },
     ]);
+  });
+
+  it("keeps the edit and marks the title when it is saved empty", async () => {
+    const { core, title } = await editing();
+    await userEvent.clear(title);
+    await userEvent.keyboard("{Enter}");
+    expect(core.applied).toHaveLength(0);
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    // It has a description: it is kept, and the message says so.
+    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
+    await userEvent.type(title, "R");
+    expect(title).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("Ctrl+Enter in the box with the title emptied saves nothing, marks the title and moves focus to it", async () => {
+    const { core, box, title } = await editing();
+    await userEvent.clear(title);
+    await userEvent.tab();
+    expect(box).toHaveFocus();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(core.applied).toHaveLength(0);
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
+    expect(title).toHaveFocus();
+  });
+
+  it("typing in the Mod+K picker's search leaves the mark on the still-empty title", async () => {
+    // Regression (review): the picker's input events reached the edit through its portal and
+    // cleared the mark while the title was still empty.
+    const { core, title } = await editing();
+    await userEvent.clear(title);
+    await userEvent.keyboard("{Enter}");
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    await userEvent.keyboard("{Control>}k{/Control}");
+    const dialog = await screen.findByRole("dialog", { name: en["link.picker.title"] });
+    await userEvent.type(within(dialog).getAllByRole("combobox")[0] ?? dialog, "x");
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(title).toHaveFocus();
+    });
+    expect(title).toHaveValue("");
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(en["addTask.titleMissing"])).toBeInTheDocument();
+    expect(core.applied).toHaveLength(0);
+  });
+
+  it("says only that a title is needed when there is no description to keep", async () => {
+    const { core, box, title } = await editing();
+    await userEvent.clear(box);
+    await userEvent.clear(title);
+    await userEvent.keyboard("{Enter}");
+    expect(core.applied).toHaveLength(0);
+    expect(title).toHaveAccessibleDescription(en["addTask.titleNeeded"]);
+  });
+
+  it("a later refused save updates the message when the description changed", async () => {
+    // Regression (review): the message was chosen at render from the description's ref, so a
+    // second refused save after the description was emptied or filled kept the old message.
+    const { core, box, title } = await editing();
+    await userEvent.clear(title);
+    await userEvent.keyboard("{Enter}");
+    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
+    await userEvent.clear(box);
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(title).toHaveAccessibleDescription(en["addTask.titleNeeded"]);
+    await userEvent.type(box, "Back again");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
+    expect(core.applied).toHaveLength(0);
   });
 
   it("writes only the title when the description is unchanged", async () => {

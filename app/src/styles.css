@@ -843,6 +843,13 @@ svg {
   background: var(--bg);
 }
 
+/* A title left empty with a description typed (R-3.6.167): marked, with its message below. */
+.capture__input[aria-invalid="true"],
+.task__edit[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+
 .palette {
   padding: 8px;
 }

@@ -27,8 +27,11 @@ export function TitleInput({
   onEnter,
   onEscape,
   onBlur,
+  invalid,
 }: {
   readonly row: TaskRow;
+  /** The id of the message saying the title is missing (R-3.6.167): marks the field invalid. */
+  readonly invalid?: string | undefined;
   readonly onEnter: (title: string) => void;
   readonly onEscape: () => void;
   /** Focus left the field (not for the picker it opened), for `next` (null: nothing in the page). */
@@ -59,6 +62,8 @@ export function TitleInput({
         {...suggest.field}
         className="task__edit"
         aria-label={t("task.editTitle")}
+        aria-invalid={invalid === undefined ? undefined : true}
+        aria-describedby={invalid}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (suggest.onKeyDown(event)) return;

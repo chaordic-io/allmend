@@ -634,7 +634,8 @@ pub struct Backlink {
     pub title: String,
     /// The link's line, 1-based.
     pub line: u32,
-    /// The linking line's text.
+    /// The linking line as a preview card shows a line (R-3.10.38, R-3.6.166): links as their
+    /// text, markers and tokens dropped.
     pub excerpt: String,
     /// The task the link is in, if any.
     pub task: Option<BacklinkTask>,

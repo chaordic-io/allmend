@@ -2,8 +2,9 @@
 // A task's title edited in place with its description below it (R-3.6.14, R-3.6.167): Enter in
 // the title or Ctrl/Cmd+Enter in the description saves both, Escape cancels; focus moving between
 // the two keeps the edit, focus leaving both cancels it, as leaving the title did before.
-import { useCallback, useRef } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
+import { useT } from "../../i18n/useT";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import type { TaskRow } from "../../core/types";
 import { useLoad } from "../useLoad";
@@ -37,6 +38,12 @@ export function InlineTaskEdit({
   const text = useRef("");
   const title = useRef(row.title);
   const done = useRef(false);
+  const t = useT();
+  const missingId = useId();
+  // A task needs a title (product owner, 2026-12-11): saving it empty marks it instead (R-3.6.167).
+  // The message is chosen when a save is refused, not at render: the description is a ref, so a
+  // later refused save after it changed must still update the message.
+  const [missing, setMissing] = useState<null | "addTask.titleMissing" | "addTask.titleNeeded">(null);
   const onText = useCallback((next: string) => {
     text.current = next;
   }, []);
@@ -48,6 +55,12 @@ export function InlineTaskEdit({
   };
   const save = (titleText: string) => {
     if (done.current) return;
+    if (titleText.trim() === "") {
+      // "The description is kept" only when there is one to keep.
+      setMissing(descriptionLines(text.current).length > 0 ? "addTask.titleMissing" : "addTask.titleNeeded");
+      group.current?.querySelector<HTMLInputElement>("input.task__edit")?.focus();
+      return;
+    }
     done.current = true;
     onSave(titleText, changed());
   };
@@ -63,13 +76,24 @@ export function InlineTaskEdit({
   };
 
   return (
-    <div className="task__edit-group" ref={group}>
+    <div
+      className="task__edit-group"
+      ref={group}
+      // A title typed after the mark clears it: only the title's own input, not the link
+      // picker's search, whose events reach here through its portal.
+      onInput={(event) => {
+        const field = event.target;
+        if (missing !== null && field instanceof HTMLInputElement && field.classList.contains("task__edit") && field.value.trim() !== "") setMissing(null);
+      }}
+    >
       <TitleInput
         row={row}
+        invalid={missing !== null ? missingId : undefined}
         onEnter={save}
         onEscape={cancel}
         onBlur={(value, next) => {
           title.current = value;
+          if (value.trim() !== "") setMissing(null);
           left(next);
         }}
       />
@@ -93,6 +117,11 @@ export function InlineTaskEdit({
         }}
       />
       {detail.status === "error" && <CoreErrorMessage error={detail.error} />}
+      {missing !== null && (
+        <p id={missingId} className="dialog__note dialog__note--error" role="alert">
+          {t(missing)}
+        </p>
+      )}
     </div>
   );
 }

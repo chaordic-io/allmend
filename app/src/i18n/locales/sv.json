@@ -360,6 +360,8 @@
   "addTask.project": "projekt {name}",
   "addTask.projectCreated": "Projektet ”{name}” har skapats.",
   "addTask.save": "Lägg till",
+  "addTask.titleMissing": "Ge uppgiften en titel. Beskrivningen finns kvar.",
+  "addTask.titleNeeded": "Ge uppgiften en titel.",
   "addTask.tag": "tagg #{tag}",
   "capture.field.newProject": "Nytt projekt",
   "capture.field.project": "Projekt",
