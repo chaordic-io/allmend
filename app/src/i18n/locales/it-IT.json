@@ -1030,6 +1030,7 @@
   "comments.add": "Nuovo commento",
   "comments.post": "Aggiungi commento",
   "comments.hint": "{mod}+Invio lo salva, Invio va a capo. Scrivi [[ per collegare una nota.",
+  "task.descriptionHint": "{mod}+Invio salva l’attività, Invio va a capo. Scrivi [[ per collegare una nota.",
   "comments.you": "Tu",
   "comments.edit": "Modifica",
   "comments.editLabel": "Modifica il tuo commento del {time}",

@@ -12,7 +12,8 @@ this project.
   <wfaler@chaordic.io>` (`git -c user.name=… -c user.email=… commit`), message without any attribution
   line; never with a red gate; never branches; pushes only when the product owner says so (2026-11-30:
   push `main` at the step-7 handover, before moving the session to another computer). Sub-agents never
-  commit.
+  commit. Small fixes are batched into the next verified point, not committed one by one
+  (product owner, 2026-12-11; .agents/USER.md).
 
 ## Lessons learned in this project
 

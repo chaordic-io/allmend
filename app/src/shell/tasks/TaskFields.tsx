@@ -17,6 +17,7 @@ import { PRIORITIES, priorityOf } from "./priority";
 import { currentPick } from "./statusPicks";
 import { TaskStatusMenu, useStatusLabel } from "./StatusMenu";
 import { TitleInput } from "./TitleInput";
+import { descriptionLines } from "./description";
 import { AssigneePicker } from "../people/AssigneePicker";
 
 type Apply = (row: TaskRow, ops: readonly Op[]) => Promise<unknown>;
@@ -589,8 +590,9 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
             event.stopPropagation();
           }}
           onBlur={() => {
-            const lines = description.split("\n");
-            while (lines.length > 0 && lines.at(-1)?.trim() === "") lines.pop();
+            // Its non-blank lines (R-3.1.20): a blank line between paragraphs was sent as typed,
+            // and the core refused the whole edit.
+            const lines = descriptionLines(description);
             if (lines.join("\n") === detail.description.join("\n")) return;
             void apply(row, [{ kind: "set_description", task: ref, lines }]);
           }}

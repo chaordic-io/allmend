@@ -1030,6 +1030,7 @@
   "comments.add": "Nouveau commentaire",
   "comments.post": "Ajouter le commentaire",
   "comments.hint": "{mod}+Entrée l’enregistre, Entrée passe à la ligne. Tape [[ pour lier une note.",
+  "task.descriptionHint": "{mod}+Entrée enregistre la tâche, Entrée passe à la ligne. Tape [[ pour lier une note.",
   "comments.you": "Toi",
   "comments.edit": "Modifier",
   "comments.editLabel": "Modifier ton commentaire du {time}",

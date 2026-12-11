@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { useAppState, useInVault } from "../AppState";
-import type { CaptureDefaults, NotePath, PlainDate, TaskRef, TaskRow, VaultId, VaultSummary } from "../../core/types";
+import type { CaptureDefaults, NotePath, Op, PlainDate, TaskRef, TaskRow, VaultId, VaultSummary } from "../../core/types";
 import { PdfViewer } from "../attachments/Attachments";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
@@ -497,16 +497,23 @@ export function TaskList({
         setSelected(i);
         setDetail(openedOf(row));
       },
-      rename: (row, title) => {
+      rename: (row, title, description) => {
         setEditing(null);
         list.current?.focus();
-        if (title.trim() === "" || title === row.title) return;
+        const retitle = title.trim() !== "" && title !== row.title;
+        // The description first (R-3.6.167): it leaves the task's line, and so the ref a
+        // retitled task without an `@id` is found by, as it was.
+        const ops: Op[] = [
+          ...(description === null ? [] : [{ kind: "set_description", task: refOf(row), lines: [...description] } as const]),
+          ...(retitle ? [{ kind: "set_title", task: refOf(row), title } as const] : []),
+        ];
+        if (ops.length === 0) return;
         // The opened panel follows the task by its title when it has no `@id`: it moves to
         // the new title with the rename (the core writes it trimmed). Only the panel open
         // at rename time moves: one opened while the write runs keeps its own task.
         const opened = detail !== null && isOpened(detail, row) ? detail : null;
-        void apply(row, [{ kind: "set_title", task: refOf(row), title }]).then((result) => {
-          if (result !== null && opened !== null) setDetail((d) => (d === opened ? { ...opened, title: title.trim() } : d));
+        void apply(row, ops).then((result) => {
+          if (retitle && result !== null && opened !== null) setDetail((d) => (d === opened ? { ...opened, title: title.trim() } : d));
         });
       },
       cancelEdit: () => {

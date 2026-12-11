@@ -451,6 +451,8 @@ export interface TaskRow {
   readonly hold: Hold | null;
   /** Whether an open task waits on it (R-3.2.34): completing it asks for an Outcome (R-3.6.71, R-3.10.31); worked out, never written. */
   readonly blocking: boolean;
+  /** The first line of its prose (R-3.1.61) as a preview card shows a line, for the row's description line (R-3.6.167): links as their text, markers dropped, at most 120 characters (a cut line ends in "…"); empty without prose. */
+  readonly description: readonly PreviewPart[];
 }
 
 /** ops::Hold: who holds a claimed task (R-3.3.79, R-3.10.30). */
@@ -1564,6 +1566,8 @@ export interface CaptureRequest {
    * text and the defaults say.
    */
   readonly parent?: TaskRef | null;
+  /** The new task's description, a line each, written as written under it in the same save (R-3.10.8, R-3.6.167): no token read from it, blank lines dropped. */
+  readonly description?: readonly string[];
 }
 
 /** The order of day, month and year in a numeric date (`27.11.2026` is `dmy`). */

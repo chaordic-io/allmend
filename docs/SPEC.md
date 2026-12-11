@@ -3240,10 +3240,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `TaskRow.recurrence` worded by the catalogue and `Intl`, the next instance's date in its tooltip;
   a rule the core can't read keeps the bare ↻ mark), a chip with an open task's status
   (`TaskRow.status_name`, R-3.6.57), a cancelled task greyed and struck through with a "Cancelled"
-  chip (R-3.6.58), the project's title or "from <note>", an avatar per assignee (an agent, `agent:<name>`, marked as one, R-3.6.68), a parent's progress ("2/3") and a subtask's "in: <parent>" when its parent is not shown (R-3.6.67), a blocked task's "Blocked by …" chip (R-3.6.69), and actions on hover or focus (R-3.6.47)
+  chip (R-3.6.58), the project's title or "from <note>", an avatar per assignee (an agent, `agent:<name>`, marked as one, R-3.6.68), a parent's progress ("2/3") and a subtask's "in: <parent>" when its parent is not shown (R-3.6.67), a blocked task's "Blocked by …" chip (R-3.6.69), and actions on hover or focus (R-3.6.47); under the title, the first line of its description (R-3.6.167)
   (docs/decisions/2026-11-27-dates-outside-the-current-year-show-the-year.md, docs/decisions/2026-11-27-a-recurring-task-s-chip-words-its-rule.md).
 - **R-3.6.14** In a focused task list: `j`/`k` (or the arrow keys) move, `x` completes or reopens, `e`
-  (or a click on the title outside its links, R-3.6.13) edits the title in place (Enter saves, Escape cancels), `t`/`m` set the due date to today/tomorrow,
+  (or a click on the title outside its links, R-3.6.13) edits the title in place, with its description below it (R-3.6.167; Enter saves, Escape cancels), `t`/`m` set the due date to today/tomorrow,
   `d` opens a date picker (or clears the date), `1`, `2` and `3` set the priority to high, medium
   and low and the same key again clears it (R-3.6.59), `s` opens the status menu (R-3.6.57), Enter (or a click on the row's meta line or its Details action) opens the detail panel, `o` opens the source note at the task's line, Mod+Enter opens the first link in its title, `p` moves it to a
   project, Left and Right fold and unfold a parent's subtasks (R-3.6.67). Keys with Ctrl, Cmd or Alt are left to the app's shortcuts. A reschedule (`t`, `m`, the
@@ -3288,7 +3288,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   completion; written as the canonical `@every` value, with the rule in words below) and reminders
   (a date and time each, `@remind`) through `update_task`, and the description (the prose alone: the
   comments, the context list, the Outcome and a run's inputs have their own sections and stay as
-  written; saved when the field is left, trailing empty lines dropped; `set_description`, R-3.1.61). It shows where the task is written (a
+  written; saved when the field is left, empty lines dropped, as a description is its non-blank lines (R-3.1.20); `set_description`, R-3.1.61). It shows where the task is written (a
   link to that line), subtasks (completable), "Blocked by" and "Blocks" (R-3.6.69), backlinks and history, and offers "Open note" and
   "Promote to note", which opens the new note. Undo is the Changes feed's. On phones it covers the
   screen (docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md).
@@ -4096,8 +4096,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   without the project (the subtask goes under its parent) (confirmed 2026-12-08), and
   the field says what they give. Enter saves it through the core's `capture` with `parent` (the
   task's address, `CaptureRequest.parent`) as the task's last subtask, keeps the field open and
-  empty for the next one, and the list shows it; Escape, Cancel or Enter on an empty field closes
-  the field, selects the task's row and gives the list the focus back; the list's keys never act
+  empty for the next one, and the list shows it; Escape, Cancel or Enter on an empty field (its
+  title and its description box, R-3.6.167, both empty; text in either counts as typed below
+  (assumed 2026-12-11, not confirmed)) closes the field, selects the task's row and gives the list the focus back; the list's keys never act
   on what is typed or pressed there, its buttons included. The field stays with its task while it
   is open (by the task's `@id`, so a line added above it in the note doesn't move it to another
   task; a task without one closes it if another task takes its line), and closes when the task is
@@ -5414,6 +5415,21 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `[[Plan#Budget]]` written in Plan) are not listed, as the graph counts them for nothing (02 "The
   graph"). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
   2026-12-10-a-section-link-whose-heading-is-gone-shows-as-missing-and-li).
+- **R-3.6.167** Task descriptions in lists (docs/proposals/task-description-field.md; decision
+  2026-12-11-tasks-get-a-description-field-where-they-are-added-and-edite): every "Add task" row
+  (R-3.6.44), "Add subtask" (R-3.6.158) and the title edited in place (R-3.6.14) show a
+  "Description" box under the title, two lines high and growing to six. In it Enter starts a line,
+  Ctrl/Cmd+Enter saves as Enter in the title does, `[[` suggests notes as the comments box does,
+  and Tab and Shift+Tab move between the title and the box; its text is written as typed (no date,
+  tag, project or assignee read from it), blank lines dropped, nothing written when it is empty.
+  Added with a task, it goes with the capture (R-3.10.8); edited in place, the box opens with the
+  task's prose (R-3.1.61) and saving writes it (`set_description`, only when it changed) before the
+  title; Escape, or focus leaving both title and box, cancels both. Every task row shows, under
+  its title, the first non-blank line of the task's prose as the core gives it
+  (`TaskRow.description`: preview parts as the link card's lines, R-3.10.38: links as their text,
+  list, heading and style markers dropped, at most 120 characters), in small muted text on one line
+  with an ellipsis, its whole in its tooltip; comments, the context list, the Outcome and a run's
+  inputs never show there. In every task list, always.
 - **R-3.6.165** "Writing a procedure" (docs/proposals/procedure-guidance.md §3.3, step 4; §Q4 (a);
   decision 2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-): while the open
   note is a procedure by the core's check of the text the editor holds (`procedureCheck`,
@@ -6009,6 +6025,9 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   text kept against a deletion); otherwise nothing is written (`conflict`).
 - **R-3.10.8** A capture is parsed again on save (with the chips turned back into text ignored) and
   written as a task (title and tokens as in R-3.7.14, so a capture whose text holds tokens saves).
+  Its `description` lines, if any, are written as written under the new task in the same save
+  (`set_description`; blank lines dropped; nothing in them read as a token), their change listed in
+  the result's `changes` with the task's (R-3.6.167).
   It may carry the defaults of the list it was added in (`due`, `project` by key, `tag`,
   `priority`, R-3.6.36): the due date and priority fill a field nothing typed sets, the tag is
   added at the end of the title unless it is there (a typed `#tag` that is the list's tag, which

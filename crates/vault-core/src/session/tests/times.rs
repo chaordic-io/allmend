@@ -22,20 +22,7 @@ fn inbox(s: &Session) -> String {
 }
 
 fn capture(s: &mut Session, text: &str) {
-    s.capture(
-        &CaptureRequest {
-            vault: "v1".into(),
-            text: text.into(),
-            ignored: vec![],
-            locale: "en-GB".into(),
-            date_order: None,
-            defaults: None,
-            project_folder: String::new(),
-            parent: None,
-        },
-        &APP,
-    )
-    .unwrap();
+    s.capture(&capture_request(text, None), &APP).unwrap();
 }
 
 fn rows(s: &Session, query: &str) -> Vec<TaskRow> {

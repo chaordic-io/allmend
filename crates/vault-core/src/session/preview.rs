@@ -17,6 +17,9 @@ pub const PREVIEW_LINES: usize = 5;
 /// The most characters of a note's body a preview card shows.
 pub const PREVIEW_CHARS: usize = 300;
 
+/// The most characters of a task's description line a task row shows (R-3.6.167).
+pub const DESCRIPTION_CHARS: usize = 120;
+
 /// What a line gives: text between the cuts, and for each cut nothing or a part.
 enum Cut<'n> {
     /// Markup to leave out.
@@ -30,7 +33,6 @@ impl Session {
     /// heading left out, lines with nothing to show skipped, at most [`PREVIEW_LINES`] lines
     /// and [`PREVIEW_CHARS`] characters.
     pub(super) fn preview_lines(&self, note: &ParsedNote) -> Vec<Vec<PreviewPart>> {
-        let src = note.source();
         let body_start = note.frontmatter.as_ref().map_or(0, |f| f.span.end);
         let title_line = note
             .headings
@@ -60,34 +62,60 @@ impl Session {
             if skipped {
                 continue;
             }
-            let raw = &src[line.start..line.content_end];
-            // Code spans on the line, from the line's start: a `<!--` inside one is its text.
-            let code: Vec<(usize, usize)> = note
-                .inline_styles
-                .iter()
-                .filter(|st| {
-                    st.kind == InlineKind::Code
-                        && st.span.start >= line.start
-                        && st.span.end <= line.content_end
-                })
-                .map(|st| (st.span.start - line.start, st.span.end - line.start))
-                .collect();
-            let hidden: Vec<Span> = comment_spans(raw, &code, &mut in_comment)
-                .into_iter()
-                .map(|(a, b)| Span::new(line.start + a, line.start + b))
-                .collect();
+            let hidden = hidden_spans(
+                note,
+                Span::new(line.start, line.content_end),
+                &mut in_comment,
+            );
             let parts = self.line_parts(
                 note,
                 Span::new(line.start, line.content_end),
                 number,
                 &hidden,
             );
-            let parts = cut_to(parts, &mut left);
+            let (parts, _) = cut_to(parts, &mut left);
             if !parts.is_empty() {
                 out.push(parts);
             }
         }
         out
+    }
+
+    /// The first line of task `index`'s prose (R-3.1.61) that shows anything, as parts, for its
+    /// row (R-3.6.167): as a preview card's line, at most [`DESCRIPTION_CHARS`] characters, a
+    /// cut line ending in "…"; empty without prose.
+    pub(super) fn description_line(&self, note: &ParsedNote, index: usize) -> Vec<PreviewPart> {
+        // Most tasks have no description: nothing to look for (every list's rows come here).
+        if note
+            .tasks
+            .get(index)
+            .is_none_or(|t| t.description.is_empty())
+        {
+            return Vec::new();
+        }
+        // One comment flag over the prose lines, as a card's lines keep it (R-3.10.38): the
+        // lines a multi-line `<!--` hides stay hidden up to its `-->`.
+        let mut in_comment = false;
+        for d in note.description_prose(index) {
+            let hidden = hidden_spans(note, d.span, &mut in_comment);
+            let parts = self.line_parts(note, d.span, d.line, &hidden);
+            if parts.is_empty() {
+                continue;
+            }
+            let mut left = DESCRIPTION_CHARS;
+            let (mut parts, cut) = cut_to(parts, &mut left);
+            if cut {
+                // At most DESCRIPTION_CHARS with the "…".
+                let mut left = DESCRIPTION_CHARS - 1;
+                parts = cut_to(parts, &mut left).0;
+                if let Some(last) = parts.last_mut() {
+                    let s = shown(last);
+                    *s = format!("{}…", s.trim_end());
+                }
+            }
+            return parts;
+        }
+        Vec::new()
     }
 
     /// The parts of the line `number` at `span` of `note`.
@@ -279,24 +307,46 @@ fn shown(part: &mut PreviewPart) -> &mut String {
     }
 }
 
-/// `parts` cut to the `left` characters still allowed, which it lowers.
-fn cut_to(parts: Vec<PreviewPart>, left: &mut usize) -> Vec<PreviewPart> {
+/// `parts` cut to the `left` characters still allowed, which it lowers, and whether any text
+/// was left out.
+fn cut_to(parts: Vec<PreviewPart>, left: &mut usize) -> (Vec<PreviewPart>, bool) {
     let mut out = Vec::new();
+    let mut cut = false;
     for mut part in parts {
-        if *left == 0 {
-            break;
-        }
         let s = shown(&mut part);
         let n = s.chars().count();
+        if *left == 0 {
+            cut |= n > 0;
+            continue;
+        }
         if n > *left {
             *s = s.chars().take(*left).collect();
             *left = 0;
+            cut = true;
         } else {
             *left -= n;
         }
         out.push(part);
     }
-    out
+    (out, cut)
+}
+
+/// The HTML comments on the line at `span` of `note` (R-3.10.38), `in_comment` carried from the
+/// line before: a `<!--` inside a code span is its text.
+fn hidden_spans(note: &ParsedNote, span: Span, in_comment: &mut bool) -> Vec<Span> {
+    let raw = &note.source()[span.start..span.end];
+    let code: Vec<(usize, usize)> = note
+        .inline_styles
+        .iter()
+        .filter(|st| {
+            st.kind == InlineKind::Code && st.span.start >= span.start && st.span.end <= span.end
+        })
+        .map(|st| (st.span.start - span.start, st.span.end - span.start))
+        .collect();
+    comment_spans(raw, &code, in_comment)
+        .into_iter()
+        .map(|(a, b)| Span::new(span.start + a, span.start + b))
+        .collect()
 }
 
 #[cfg(test)]

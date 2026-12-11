@@ -31,8 +31,8 @@ export function TitleInput({
   readonly row: TaskRow;
   readonly onEnter: (title: string) => void;
   readonly onEscape: () => void;
-  /** Focus left the field (not for the picker it opened). */
-  readonly onBlur: (title: string) => void;
+  /** Focus left the field (not for the picker it opened), for `next` (null: nothing in the page). */
+  readonly onBlur: (title: string, next: Element | null) => void;
 }) {
   const t = useT();
   const keyboard = useKeyboardPlatform();
@@ -77,7 +77,7 @@ export function TitleInput({
           if (event.key === "Escape") onEscape();
         }}
         onBlur={(event) => {
-          if (!picking.current) onBlur(event.currentTarget.value);
+          if (!picking.current) onBlur(event.currentTarget.value, event.relatedTarget);
         }}
       />
       {suggest.listbox}

@@ -310,3 +310,16 @@ fn r_3_1_4_an_edited_prose_line_keeps_its_terminator_and_added_lines_take_the_no
         "- [ ] T\r\n  New.\r\n  More."
     );
 }
+
+#[test]
+fn r_3_10_8_a_new_description_is_checked_without_a_note() {
+    let ok =
+        |l: &[&str]| check_new_description(&l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert!(ok(&["Plain", "- milk", "# Head"]).is_ok());
+    for bad in [&["- [ ] eggs"][..], &["Comments:"], &[""], &["a\nb"]] {
+        assert!(
+            matches!(ok(bad), Err(OpError::InvalidDescription(_))),
+            "{bad:?}"
+        );
+    }
+}

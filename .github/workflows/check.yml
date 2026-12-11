@@ -34,10 +34,12 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
-      # The WebAssembly target the app's build needs, installed here and pinned to the toolchain mise
-      # set up (rust-toolchain.toml): `make tools` never installs anything on CI (CI=true), so a
-      # missing prerequisite fails the job instead of being fetched (E6).
-      - run: rustup target add wasm32-unknown-unknown
+      # Every target in rust-toolchain.toml, installed here and pinned to the toolchain mise set up:
+      # the app's build needs WebAssembly, and `make portability` type-checks the core for each
+      # client platform (it failed on CI for want of the Android target, 2026-12-11). `make tools`
+      # never installs anything on CI (CI=true), so a missing prerequisite fails the job instead of
+      # being fetched (E6). scripts/setup.test.sh checks this line reads rust-toolchain.toml.
+      - run: rustup target add $(sed -n 's/^targets *= *//p' rust-toolchain.toml | tr -d '[]",')
       # The toolchain's components the gate runs (rust-toolchain.toml): mise installs the toolchain
       # without them, so `cargo fmt` was missing once Rust moved to 1.100.1 (2026-12-04).
       - run: rustup component add rustfmt clippy llvm-tools-preview

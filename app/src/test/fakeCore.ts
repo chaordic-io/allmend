@@ -270,6 +270,7 @@ export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
     blocked_by: [],
     hold: null,
     blocking: false,
+    description: [],
     ...extra,
   };
 }

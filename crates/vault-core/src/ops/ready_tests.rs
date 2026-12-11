@@ -312,11 +312,48 @@ proptest! {
         z in 1usize..ZONES.len(),
     ) {
         // In zones with clock changes (São Paulo's at midnight until 2019): the instant is on
-        // the day, and the one before it on the day before.
+        // the day, and the one before it on an earlier day. A day the zone skipped altogether
+        // (Kiritimati's 1994-12-31, when it crossed the date line) is ready from the next day
+        // that exists, and the day before a skipped one is not the day before (regression: the
+        // property asserted `d.yesterday()`, proptest found 1995-01-01 in Kiritimati).
         let zone = zone(ZONES[z]);
         let at = ready_instant(&DateValue::Date(d), &zone).unwrap();
-        prop_assert_eq!(at.to_zoned_datetime(zone.clone()).date(), d);
-        let before = at - SignedDuration::from_nanos(1);
-        prop_assert_eq!(before.to_zoned_datetime(zone).date(), d.yesterday().unwrap());
+        let day = at.to_zoned_datetime(zone.clone()).date();
+        let before = (at - SignedDuration::from_nanos(1)).to_zoned_datetime(zone.clone()).date();
+        prop_assert!(before < d && d <= day, "{before} < {d} <= {day}");
+        // The next day that exists, so `d` itself whenever the zone has it.
+        let exists = |x: Date| {
+            x.at(12, 0, 0, 0)
+                .to_zoned_datetime(zone.clone())
+                .is_ok_and(|zd| zd.date() == x)
+        };
+        if exists(d) {
+            prop_assert_eq!(day, d);
+        }
+        if exists(d) && exists(d.yesterday().unwrap()) {
+            prop_assert_eq!(before, d.yesterday().unwrap());
+        }
     }
+}
+
+#[test]
+fn r_3_3_79_a_day_a_zone_skipped_is_ready_from_the_next_day() {
+    // Pacific/Kiritimati went from UTC-10 to UTC+14 after 1994-12-30: 1994-12-31 never happened
+    // there. A task dated that day is ready from the start of 1995-01-01; one dated 1995-01-01
+    // too, and the instant before it is on 1994-12-30.
+    let kiri = zone("Pacific/Kiritimati");
+    let day = |s: &str| s.parse::<Date>().unwrap();
+    let skipped = ready_instant(&DateValue::Date(day("1994-12-31")), &kiri).unwrap();
+    let next = ready_instant(&DateValue::Date(day("1995-01-01")), &kiri).unwrap();
+    assert_eq!(skipped, next);
+    assert_eq!(
+        next.to_zoned_datetime(kiri.clone()).date(),
+        day("1995-01-01")
+    );
+    assert_eq!(
+        (next - SignedDuration::from_nanos(1))
+            .to_zoned_datetime(kiri)
+            .date(),
+        day("1994-12-30")
+    );
 }

@@ -124,6 +124,36 @@ describe("R-3.6.158: Add subtask", () => {
     expect(screen.queryByRole("combobox", { name: say("addSubtask.label", { title: "Renew passport" }) })).toBeNull();
   });
 
+  // R-3.6.167 (assumed 2026-12-11, not confirmed; review question app-ui-tasks#3): text in the
+  // description box counts as typed, so Enter on an empty title keeps the field and its text.
+  it("keeps the field when only its description holds text, and Enter on the empty title closes nothing", async () => {
+    const { core, list } = await openInbox();
+    const field = await addSubtaskTo(list, "Renew passport");
+    const box = screen.getByRole("combobox", { name: en["detail.description"] });
+    await userEvent.type(box, "Bring the old one");
+    await userEvent.click(field);
+    await userEvent.keyboard("{Enter}");
+    expect(field).toBeInTheDocument();
+    expect(box).toHaveValue("Bring the old one");
+    expect(core.captured).toHaveLength(0);
+  });
+
+  // Review finding app-ui-tasks#1: description-only text must reach `onTyped` too, so closing the
+  // task keeps the field with its note rather than dropping what was written (R-3.6.158).
+  it("keeps the field and its description when only the description holds text and the task closes", async () => {
+    const { core, list } = await openInbox();
+    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.all"] }));
+    const field = await addSubtaskTo(list, "Renew passport");
+    const box = screen.getByRole("combobox", { name: en["detail.description"] });
+    await userEvent.type(box, "Bring the old one");
+    await completePassport(list);
+    expect(field).toBeInTheDocument();
+    expect(field).toHaveValue("");
+    expect(box).toBeInTheDocument();
+    expect(box).toHaveValue("Bring the old one");
+    expect(core.captured).toHaveLength(0);
+  });
+
   it("is offered by right-click too, and the list's keys never act on what is typed", async () => {
     const { core, list } = await openInbox();
     fireEvent.contextMenu(within(list).getByText("Renew passport"), { clientX: 200, clientY: 120 });

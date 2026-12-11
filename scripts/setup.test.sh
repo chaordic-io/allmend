@@ -32,6 +32,20 @@ for wf in check release; do
     done
 done
 
+# The gate's job installs every target rust-toolchain.toml lists, and `make portability` checks
+# exactly those, both read from that file: CI's gate once installed WebAssembly alone, and
+# portability failed for want of the Android target (2026-12-11).
+grep -q "^      - run: rustup target add \$(sed -n 's/^targets \*= \*//p' rust-toolchain.toml | tr -d '\[\]\",')$" \
+  "$here/../.github/workflows/check.yml" || fail "check.yml's gate does not install rust-toolchain.toml's targets"
+toolchain_targets=$(sed -n 's/^targets *= *//p' "$here/../rust-toolchain.toml" | tr -d '[]",' | tr -s ' ' '\n' | sed '/^$/d' | sort)
+[ -n "$toolchain_targets" ] || fail "rust-toolchain.toml lists no targets"
+if command -v make >/dev/null 2>&1; then
+  portable=$(make -s -C "$here/.." --eval 'setup-test-portable: ; @echo $(PORTABLE_TARGETS)' setup-test-portable |
+    tr -s ' ' '\n' | sed '/^$/d' | sort)
+  [ "$portable" = "$toolchain_targets" ] ||
+    fail "make portability checks '$(echo $portable)', rust-toolchain.toml lists '$(echo $toolchain_targets)'"
+fi
+
 # Without mise: --check names it and says to run make setup, and fails.
 mkdir "$dir/bin"
 for t in sh sed tr uname paste grep cat printf dirname head; do

@@ -1030,6 +1030,7 @@
   "comments.add": "Uusi kommentti",
   "comments.post": "Lisää kommentti",
   "comments.hint": "{mod}+Enter tallentaa, Enter aloittaa uuden rivin. Kirjoita [[, niin voit linkittää muistiinpanon.",
+  "task.descriptionHint": "{mod}+Enter tallentaa tehtävän, Enter aloittaa uuden rivin. Kirjoita [[, niin voit linkittää muistiinpanon.",
   "comments.you": "Sinä",
   "comments.edit": "Muokkaa",
   "comments.editLabel": "Muokkaa kommenttiasi ({time})",

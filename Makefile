@@ -32,7 +32,9 @@ COVERAGE_MIN := 90
 # display and are covered by the desktop end-to-end suite, not unit tests. Ratchet: 67% on 2026-11-25.
 COVERAGE_SHELL_MIN := 65
 
-PORTABLE_TARGETS := wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios aarch64-apple-darwin x86_64-pc-windows-msvc
+# `make portability` type-checks vault-core for every client target, read from rust-toolchain.toml
+# (the one list, which CI installs too), so a target added there is checked here without a second copy.
+PORTABLE_TARGETS := $(shell sed -n 's/^targets *= *//p' rust-toolchain.toml | tr -d '[]",')
 
 .PHONY: setup setup-test tools case-check name-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 

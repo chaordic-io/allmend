@@ -740,6 +740,10 @@ impl Session {
             blocked_by: t.blockers(),
             hold: self.hold(t.note_path(), t.position()),
             blocking: t.is_blocking(),
+            description: self
+                .notes
+                .get(t.note_path())
+                .map_or_else(Vec::new, |n| self.description_line(n, t.position())),
         }
     }
 

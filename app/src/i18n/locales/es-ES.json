@@ -1030,6 +1030,7 @@
   "comments.add": "Nuevo comentario",
   "comments.post": "Añadir comentario",
   "comments.hint": "{mod}+Intro lo guarda; Intro empieza una línea nueva. Escribe [[ para enlazar una nota.",
+  "task.descriptionHint": "{mod}+Intro guarda la tarea; Intro empieza una línea nueva. Escribe [[ para enlazar una nota.",
   "comments.you": "Tú",
   "comments.edit": "Editar",
   "comments.editLabel": "Editar tu comentario del {time}",

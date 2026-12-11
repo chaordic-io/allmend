@@ -24,7 +24,7 @@ export interface RowHandlers {
   readonly open: (row: TaskRow, index: number) => void;
   /** Asks for the row's details ahead of opening them (R-3.6.154). */
   readonly prefetch: (row: TaskRow) => void;
-  readonly rename: (row: TaskRow, title: string) => void;
+  readonly rename: (row: TaskRow, title: string, description: readonly string[] | null) => void;
   readonly cancelEdit: () => void;
   readonly openLink: (row: TaskRow, index: number, link: LinkRef) => void;
   readonly edit: (row: TaskRow, index: number) => void;
@@ -216,8 +216,8 @@ export const TaskListRow = memo(function TaskListRow({
         onOpen={() => {
           h().open(row, i);
         }}
-        onRename={(title) => {
-          h().rename(row, title);
+        onRename={(title, description) => {
+          h().rename(row, title, description);
         }}
         onCancelEdit={() => {
           h().cancelEdit();

@@ -17,23 +17,7 @@ end-to-end and smoke numbers). Example:
 - **<date>, feedback round.** The user's findings, grouped by area, each with its decision.
 -->
 
-- **2026-11-25 to 2026-12-07:** moved to docs/history.md (kickoff through task comments and the chosen vault).
-
-## 2026-12-08: every assumption confirmed by the owner
-
-The owner: "agree to all assumptions." The 184 `(assumed …, not confirmed)` markers in docs/SPEC.md,
-docs/spec/ and docs/proposals/ now read `confirmed 2026-12-08`; decisions say `assumed <date>, confirmed
-by the owner 2026-12-08`; the six agent-alone product decisions are `decided-by: together`. Decision
-2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08. Docs only; verified 10:24
-(review loop clean, make check, e2e web 211 and desktop 118, smoke, bundles, bundle-smoke, AppImage).
-
-## 2026-12-08: CI fixes
-
-The owner's CI report: the gate ran out of disk building the coverage target (the workflow now frees
-the runner's unused SDKs and Docker images, about 30 GB, printing `df` before and after); cli-windows
-refused the runner's own credentials file because `icacls /save` writes the computer's Administrator
-as `LA` (the read-back now takes `LA`/`LG` only for this computer's own account; R-3.3.61, decision
-2026-11-27-the-cli-credentials-file-… amended). Verified 11:12; the Windows path is confirmed by CI only.
+- **2026-11-25 to 2026-12-08 (morning):** moved to docs/history.md (kickoff through task comments, the chosen vault, the owner confirming every assumption and the first CI fixes).
 
 ## 2026-12-08: the CLI runs on an 8 MiB thread (cli-windows)
 
@@ -197,3 +181,9 @@ Verified 15:04.
   out its own links to itself and its headings and lists a line once (R-3.6.166; MCP `backlinks`
   unchanged); the owner confirmed the run preview's assumptions (f)–(i). Decisions
   2026-12-10-a-section-link-…, 2026-12-10-the-owner-confirms-the-run-preview-…. Verified 21:28.
+- **2026-12-11 (one batch):** task descriptions where tasks are added and edited in place, and the
+  first line under each row (R-3.6.167, proposal task-description-field, decision 2026-12-11-tasks-
+  get-a-description-field-…; capture `description` R-3.10.8; the panel's box drops blank lines);
+  CI: the Windows CLI names the vault's local files with `\` throughout, the gate installs every
+  rust-toolchain.toml target (portability); Kiritimati's skipped day in the ready property test.
+  Small fixes are batched into verified points from now on (owner). Verified 10:39.

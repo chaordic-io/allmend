@@ -1030,6 +1030,7 @@
   "comments.add": "Neuer Kommentar",
   "comments.post": "Kommentar hinzufügen",
   "comments.hint": "{mod}+Enter speichert, Enter beginnt eine neue Zeile. Mit [[ verlinkst du eine Notiz.",
+  "task.descriptionHint": "{mod}+Enter speichert die Aufgabe, Enter beginnt eine neue Zeile. Mit [[ verlinkst du eine Notiz.",
   "comments.you": "Du",
   "comments.edit": "Bearbeiten",
   "comments.editLabel": "Deinen Kommentar vom {time} bearbeiten",

@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-11 | [Tasks get a description field where they are added and edited, and its first line under each row](decisions/2026-12-11-tasks-get-a-description-field-where-they-are-added-and-edite.md) | product | together (product owner) | ux |  |
 | 2026-12-10 | [The slash procedure items are one pure core call edit_procedure; blocks never adopt a list's items](decisions/2026-12-10-the-slash-procedure-items-are-one-pure-core-call-edit-proced.md) | technical | agent | ux, format |  |
 | 2026-12-10 | [The run preview runs start_procedure without applying it](decisions/2026-12-10-the-run-preview-runs-start-procedure-without-applying-it.md) | technical | agent | ux, format |  |
 | 2026-12-10 | [The owner confirms the run preview's assumptions](decisions/2026-12-10-the-owner-confirms-the-run-preview-assumptions.md) | product | together (product owner) | ux |  |

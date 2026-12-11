@@ -1030,6 +1030,7 @@
   "comments.add": "Nieuwe opmerking",
   "comments.post": "Opmerking toevoegen",
   "comments.hint": "{mod}+Enter slaat hem op, Enter begint een nieuwe regel. Typ [[ om naar een notitie te linken.",
+  "task.descriptionHint": "{mod}+Enter slaat de taak op, Enter begint een nieuwe regel. Typ [[ om naar een notitie te linken.",
   "comments.you": "Jij",
   "comments.edit": "Bewerken",
   "comments.editLabel": "Je opmerking van {time} bewerken",

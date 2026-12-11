@@ -295,6 +295,7 @@ mod tests {
             blocked_by: Vec::new(),
             hold: None,
             blocking: false,
+            description: Vec::new(),
         }
     }
 

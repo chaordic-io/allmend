@@ -61,7 +61,7 @@ pub struct Remote {
 }
 
 fn remote_file(root: &Path) -> PathBuf {
-    root.join(LOCAL_DIR).join("remote.json")
+    local_file(root, "remote.json")
 }
 
 /// The server URL in canonical form: `http(s)://…` without a trailing `/`.
@@ -116,7 +116,17 @@ fn user_credentials_file() -> Option<PathBuf> {
 
 /// Where an earlier version kept the token inside a vault (deleted by [`remove_old_vault_login`]).
 fn old_vault_credentials_file(root: &Path) -> PathBuf {
-    root.join(LOCAL_DIR).join("credentials")
+    local_file(root, "credentials")
+}
+
+/// `name` in the vault's local folder ([`LOCAL_DIR`]), joined part by part so the path is
+/// written with the system's separator: on Windows `root.join(".allmend/local")` printed as
+/// `…\.allmend/local\credentials` in the messages that name it.
+fn local_file(root: &Path, name: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    path.extend(LOCAL_DIR.split('/'));
+    path.push(name);
+    path
 }
 
 fn read_file(path: &Path) -> BTreeMap<String, Credentials> {
@@ -1129,6 +1139,25 @@ mod tests {
             assert!(split_remote(bad).is_err(), "{bad}");
         }
         assert_eq!(server_url("http://h:1/").unwrap(), "http://h:1");
+    }
+
+    /// R-3.3.61: the vault's local files are named with the system's separator.
+    #[test]
+    fn r_3_3_61_the_vault_s_local_files_are_written_with_the_system_s_separator() {
+        // Regression (CI, Windows): `root.join(".allmend/local")` gave
+        // `C:\…\.allmend/local\credentials` in the note naming the removed login.
+        let sep = std::path::MAIN_SEPARATOR;
+        let root = Path::new("vault");
+        for (path, name) in [
+            (old_vault_credentials_file(root), "credentials"),
+            (remote_file(root), "remote.json"),
+        ] {
+            let expected = format!(
+                "vault{sep}{}{sep}{name}",
+                LOCAL_DIR.replace('/', &sep.to_string())
+            );
+            assert_eq!(path.as_os_str(), std::ffi::OsStr::new(&expected));
+        }
     }
 
     /// R-3.3.61: the credentials file is its owner's only, on every OS.

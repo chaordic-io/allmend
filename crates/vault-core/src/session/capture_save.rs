@@ -317,6 +317,20 @@ impl Session {
         actor: &Actor,
     ) -> Result<CaptureResult, ApiError> {
         self.check_vault(&request.vault)?;
+        // Its description, as written, in the same save (R-3.10.8, R-3.6.167): a description is
+        // its non-blank lines (R-3.1.20), so blank ones are dropped, not refused. Lines that
+        // would not read back are refused before anything (the task, a new project) is written.
+        let lines: Vec<String> = request
+            .description
+            .iter()
+            .flat_map(|l| l.split(['\n', '\r']))
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        if !lines.is_empty() {
+            ops::check_new_description(&lines)
+                .map_err(|e| ApiError::from(e).with_field("description"))?;
+        }
         let prepared = self.prepare_capture(request, actor)?;
         let mut result = ApplyResult {
             changes: prepared.changes,
@@ -329,7 +343,17 @@ impl Session {
         )?;
         let task = result
             .task
+            .clone()
             .ok_or_else(|| ApiError::internal("the new task is not indexed"))?;
+        if !lines.is_empty() {
+            let at = self.locate(&task)?;
+            self.run_on(
+                &at,
+                &|s, _| ops::set_description(s, &at, &lines),
+                actor,
+                &mut result,
+            )?;
+        }
         Ok(CaptureResult {
             task,
             created_project: prepared.created_project,

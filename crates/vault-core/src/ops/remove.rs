@@ -139,6 +139,21 @@ pub fn set_description(
     Ok(outcome)
 }
 
+/// Whether `lines` can be a new task's prose (R-3.10.8, R-3.6.167): [`set_description`] on a
+/// task with nothing under it, so a capture can refuse its description before it writes the
+/// task. The lines are written trimmed under the task line, so where the task goes does not
+/// change how they read back.
+///
+/// # Errors
+/// As [`set_description`]: [`OpError::InvalidDescription`].
+pub fn check_new_description(lines: &[String]) -> Result<(), OpError> {
+    let path = crate::paths::VaultPath::new("scratch.md")
+        .map_err(|_| OpError::InvalidDescription(lines.join("\n")))?;
+    let note = ParsedNote::parse(path.clone(), "- [ ] Task\n".to_owned());
+    let set = NoteSet::from_refs([&note], path.clone());
+    set_description(&set, &TaskRef { path, index: 0 }, lines).map(|_| ())
+}
+
 /// Whether `after` (the note with the new prose) reads back as `lines` for task `index`, with
 /// its blocks, their values and every other task's description as in `before`.
 fn reads_back(before: &ParsedNote, after: &ParsedNote, index: usize, lines: &[String]) -> bool {

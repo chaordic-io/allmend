@@ -15,6 +15,10 @@
   my name and email … Just keep going, I will check in once in a while. If decisions are needed that
   are blocking progress, take your recommendation, but keep going. If I am at the keyboard, let me
   know so I can know." (Until 2026-11-29: agents didn't commit; the product owner did.)
+- Verified points are batched (product owner, 2026-12-11: "Lets batch all outstanding changes now
+  please"): small fixes (follow-ups, CI repairs) wait and go into the next verified point with the
+  work in hand, one review loop and one full gate run for all of them; a feature keeps its own.
+  The full sequence takes about 55 minutes plus the review loop, so it runs once per batch, not per fix.
 - Suggested commit messages carry no `Co-Authored-By:` or other attribution line (product owner, 2026-11-28: "I do the committing here. No Co-Authored-By commits!").
 - Runs coding agents sandboxed, always ("I don't want accidental actions outside the scope of what I am working on", 2026-11-29): design agent features so a sandboxed agent with only the vault and the binary is a first-class, recommended setup.
 - "I prefer correctness over swiftness" (2026-11-28): verify each build step on its own (review

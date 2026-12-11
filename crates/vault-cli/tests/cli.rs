@@ -886,7 +886,9 @@ fn r_3_3_61_a_planted_vault_login_is_deleted_never_stored() {
         serde_json::json!({ "server": server, "vault_id": "v" }).to_string(),
     )
     .unwrap();
-    let old = dir.join(".allmend/local/credentials");
+    // Part by part, as the CLI names it: with the system's separator throughout (on Windows,
+    // `join(".allmend/local/credentials")` keeps the `/`s, and the note never matched).
+    let old = dir.join(".allmend").join("local").join("credentials");
     let plant = || {
         std::fs::write(
             &old,

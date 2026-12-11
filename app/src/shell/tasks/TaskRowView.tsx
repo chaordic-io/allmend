@@ -12,7 +12,8 @@ import { PRIORITIES, priorityClass } from "./priority";
 import type { StatusPick } from "./statusPicks";
 import { StatusChip, TaskStatusMenu } from "./StatusMenu";
 import { TitleText } from "./TitleText";
-import { TitleInput } from "./TitleInput";
+import { descriptionText } from "./description";
+import { InlineTaskEdit } from "./InlineTaskEdit";
 import { useOpenTaskNote } from "./titleLinks";
 import { BlockedChip } from "./Blockers";
 import { HoldChip } from "./Hold";
@@ -158,7 +159,8 @@ export function TaskRowView({
   readonly onSelect: () => void;
   /** Starts editing the title in place. */
   readonly onEdit: () => void;
-  readonly onRename: (title: string) => void;
+  /** Saves the title edited in place and, when it changed, the description (R-3.6.167). */
+  readonly onRename: (title: string, description: readonly string[] | null) => void;
   readonly onCancelEdit: () => void;
   /** Opens a link of the title (R-3.6.13). */
   readonly onOpenLink: (link: LinkRef) => void;
@@ -240,7 +242,7 @@ export function TaskRowView({
       </button>
       <div className="task__body">
         {editing ? (
-          <TitleInput row={row} onEnter={onRename} onEscape={onCancelEdit} onBlur={onCancelEdit} />
+          <InlineTaskEdit row={row} onSave={onRename} onCancel={onCancelEdit} />
         ) : (
           // A click on the title edits it, the space after the text included; a click on one of
           // its links opens the link instead (R-3.6.13). The edit button lies under the text,
@@ -252,6 +254,12 @@ export function TaskRowView({
               {cancelled && <span className="visually-hidden">{t("task.cancelledPrefix")} </span>}
               <TitleText title={title} marks={row.title_marks} onLink={onOpenLink} place={row} onOpenNote={openTaskNote} />
             </span>
+          </div>
+        )}
+        {/* The description's first line (R-3.6.167), small and muted; like the meta line, it opens the details. */}
+        {!editing && row.description.length > 0 && (
+          <div className="task__description" title={descriptionText(row.description)} onClick={onOpen}>
+            {descriptionText(row.description)}
           </div>
         )}
         {/* The meta line opens the details, as Enter does: the title edits on click. */}

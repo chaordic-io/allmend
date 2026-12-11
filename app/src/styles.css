@@ -1139,6 +1139,50 @@ svg {
   background: var(--surface);
 }
 
+/* The description's first line under the title (R-3.6.167): small, muted, one line. */
+.task__description {
+  margin-top: 1px;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The title edited in place with its description below it (R-3.6.167). */
+.task__edit-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* The small "Description" box under a title being added or edited (R-3.6.167). */
+.task-description__input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  resize: none;
+}
+
+.task-description__input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.task__edit-group .task-description__input {
+  margin-top: 0;
+}
+
 .task__meta {
   display: flex;
   flex-wrap: wrap;

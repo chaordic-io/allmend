@@ -61,18 +61,7 @@ fn claim_by_claude(s: &mut Session, id: &str) {
 
 /// Each preview line's parts as the text they show, joined.
 fn texts(lines: &[Vec<PreviewPart>]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|parts| {
-            parts
-                .iter()
-                .map(|p| match p {
-                    PreviewPart::Text { text } | PreviewPart::Link { text } => text.as_str(),
-                    PreviewPart::Embed { name } => name.as_str(),
-                })
-                .collect()
-        })
-        .collect()
+    lines.iter().map(|parts| shown_text(parts)).collect()
 }
 
 const PLAN: &str = "# Plan\n\n## Budget\n\n- [ ] Book the venue @id(t-book)\n- [x] Pick a date\n- [ ] Send invites @blocked-by(t-book) @id(t-send)\n";

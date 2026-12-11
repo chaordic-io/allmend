@@ -1030,6 +1030,7 @@
   "comments.add": "Ny kommentar",
   "comments.post": "Legg til kommentar",
   "comments.hint": "{mod}+Enter lagrer, Enter gir en ny linje. Skriv [[ for å lenke til et notat.",
+  "task.descriptionHint": "{mod}+Enter lagrer oppgaven, Enter gir en ny linje. Skriv [[ for å lenke til et notat.",
   "comments.you": "Deg",
   "comments.edit": "Rediger",
   "comments.editLabel": "Rediger kommentaren din fra {time}",

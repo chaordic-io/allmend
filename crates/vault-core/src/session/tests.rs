@@ -981,19 +981,7 @@ fn capture_preview_and_commit() {
         "invalid"
     );
     let done = s
-        .capture(
-            &CaptureRequest {
-                vault: "v1".into(),
-                text: "Call Bob tomorrow p1 >web".into(),
-                ignored: vec![],
-                locale: "en-GB".into(),
-                date_order: None,
-                defaults: None,
-                project_folder: String::new(),
-                parent: None,
-            },
-            &APP,
-        )
+        .capture(&capture_request("Call Bob tomorrow p1 >web", None), &APP)
         .unwrap();
     assert_eq!(done.task.path, vp("projects/Web/index.md"));
     let detail = s.get_task(&done.task).unwrap();
@@ -1004,14 +992,8 @@ fn capture_preview_and_commit() {
     let inbox = s
         .capture(
             &CaptureRequest {
-                vault: "v1".into(),
-                text: "Plain thing".into(),
-                ignored: vec![],
                 locale: "en-US".into(),
-                date_order: None,
-                defaults: None,
-                project_folder: String::new(),
-                parent: None,
+                ..capture_request("Plain thing", None)
             },
             &APP,
         )
@@ -1019,14 +1001,8 @@ fn capture_preview_and_commit() {
     assert_eq!(inbox.task.path, vp("Inbox.md"));
     let missing = s.capture(
         &CaptureRequest {
-            vault: "v1".into(),
-            text: "x >Nowhere".into(),
-            ignored: vec![],
             locale: "en-US".into(),
-            date_order: None,
-            defaults: None,
-            project_folder: String::new(),
-            parent: None,
+            ..capture_request("x >Nowhere", None)
         },
         &APP,
     );
@@ -1034,13 +1010,8 @@ fn capture_preview_and_commit() {
     let wrong = s.capture(
         &CaptureRequest {
             vault: "v2".into(),
-            text: "x".into(),
-            ignored: vec![],
             locale: "en-US".into(),
-            date_order: None,
-            defaults: None,
-            project_folder: String::new(),
-            parent: None,
+            ..capture_request("x", None)
         },
         &APP,
     );
@@ -2630,6 +2601,7 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
                 defaults: None,
                 project_folder: String::new(),
                 parent: None,
+                description: Vec::new(),
             },
             &APP,
         )
@@ -2665,6 +2637,7 @@ mod claims;
 mod comments;
 mod completion;
 mod context;
+mod descriptions;
 mod embeds;
 mod file_ops;
 mod files;
@@ -2696,6 +2669,18 @@ mod times;
 mod versions;
 mod views;
 
+/// What preview parts show, joined: a link as its text, an embed as its name.
+fn shown_text(parts: &[super::api::PreviewPart]) -> String {
+    use super::api::PreviewPart;
+    parts
+        .iter()
+        .map(|p| match p {
+            PreviewPart::Text { text } | PreviewPart::Link { text } => text.as_str(),
+            PreviewPart::Embed { name } => name.as_str(),
+        })
+        .collect()
+}
+
 /// A capture of `text` in vault `v1`, read in en-GB, with `defaults`.
 fn capture_request(text: &str, defaults: Option<TaskDefaults>) -> CaptureRequest {
     CaptureRequest {
@@ -2707,6 +2692,7 @@ fn capture_request(text: &str, defaults: Option<TaskDefaults>) -> CaptureRequest
         defaults,
         project_folder: String::new(),
         parent: None,
+        description: Vec::new(),
     }
 }
 

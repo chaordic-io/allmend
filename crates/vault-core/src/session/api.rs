@@ -218,6 +218,11 @@ pub struct TaskRow {
     /// completing it then asks for an Outcome (R-3.6.71, R-3.10.31). Worked out, never written.
     #[serde(default)]
     pub blocking: bool,
+    /// The first line of its prose (R-3.1.61) as a preview card shows a line, for the row's
+    /// description line (R-3.6.167): links as their text, markers dropped, at most 120
+    /// characters (a cut line ends in "…"); empty without prose.
+    #[serde(default)]
+    pub description: Vec<PreviewPart>,
 }
 
 /// A task's `@every` rule as data (R-3.10.21): the canonical text, what it repeats on, and the
@@ -1863,6 +1868,10 @@ pub struct CaptureRequest {
     /// project is not used. Absent or null: where the text and the defaults say.
     #[serde(default)]
     pub parent: Option<TaskAddress>,
+    /// The new task's description, one entry per line, written as written under it in the same
+    /// save (R-3.10.8, R-3.6.167): nothing in it is read as a token; blank lines are dropped.
+    #[serde(default)]
+    pub description: Vec<String>,
 }
 
 /// A saved capture.

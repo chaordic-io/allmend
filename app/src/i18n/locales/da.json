@@ -1030,6 +1030,7 @@
   "comments.add": "Ny kommentar",
   "comments.post": "Tilføj kommentar",
   "comments.hint": "{mod}+Enter gemmer, Enter giver en ny linje. Skriv [[ for at linke til en note.",
+  "task.descriptionHint": "{mod}+Enter gemmer opgaven, Enter giver en ny linje. Skriv [[ for at linke til en note.",
   "comments.you": "Dig",
   "comments.edit": "Rediger",
   "comments.editLabel": "Rediger din kommentar fra {time}",

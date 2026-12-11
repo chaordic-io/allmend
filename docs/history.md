@@ -215,3 +215,19 @@ The older entries of `.agents/HISTORY.md`, moved here when it passed its budget 
   handlers before startup and a second signal stops it at once (R-3.8.16); the flaky process test's
   root cause (port handed over, lazy handlers) fixed. Verified 20:59: review loops clean; check;
   e2e web 211, desktop 118; smoke; bundles; bundle-smoke; AppImage 124.
+
+## 2026-12-08: every assumption confirmed by the owner
+
+The owner: "agree to all assumptions." The 184 `(assumed …, not confirmed)` markers in docs/SPEC.md,
+docs/spec/ and docs/proposals/ now read `confirmed 2026-12-08`; decisions say `assumed <date>, confirmed
+by the owner 2026-12-08`; the six agent-alone product decisions are `decided-by: together`. Decision
+2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08. Docs only; verified 10:24
+(review loop clean, make check, e2e web 211 and desktop 118, smoke, bundles, bundle-smoke, AppImage).
+
+## 2026-12-08: CI fixes
+
+The owner's CI report: the gate ran out of disk building the coverage target (the workflow now frees
+the runner's unused SDKs and Docker images, about 30 GB, printing `df` before and after); cli-windows
+refused the runner's own credentials file because `icacls /save` writes the computer's Administrator
+as `LA` (the read-back now takes `LA`/`LG` only for this computer's own account; R-3.3.61, decision
+2026-11-27-the-cli-credentials-file-… amended). Verified 11:12; the Windows path is confirmed by CI only.

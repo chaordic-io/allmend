@@ -141,6 +141,7 @@ fn r_3_6_158_the_capture_request_is_the_app_s_shape() {
         defaults: None,
         project_folder: String::new(),
         parent: Some(at("Plan.md", 2)),
+        description: Vec::new(),
     };
     assert_eq!(
         json_fields(&request),

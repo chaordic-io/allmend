@@ -48,7 +48,9 @@ export function AddSubtaskRow({
 }) {
   const t = useT();
   const row = useCaptureRow(vault, defaults, { placement: false });
-  const typed = row.state.text.trim() !== "";
+  // Text in the description box counts as typed too (R-3.6.158, R-3.6.167; assumed 2026-12-11,
+  // not confirmed): Enter on an empty title, or the parent closing, never drops it.
+  const typed = row.state.text.trim() !== "" || row.description.trim() !== "";
   const told = useRef<boolean | null>(null);
   useEffect(() => {
     if (told.current === typed) return;
@@ -70,7 +72,7 @@ export function AddSubtaskRow({
       onFieldKey={(event) => {
         // Escape, or Enter with nothing typed (the form, its Add button disabled, would not be
         // sent), closes it.
-        const empty = event.key === "Enter" && !event.nativeEvent.isComposing && row.state.text.trim() === "";
+        const empty = event.key === "Enter" && !event.nativeEvent.isComposing && !typed;
         if (event.key === "Escape" || empty) {
           event.preventDefault();
           onClose();

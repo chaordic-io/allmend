@@ -1030,6 +1030,7 @@
   "comments.add": "Ny kommentar",
   "comments.post": "Lägg till kommentar",
   "comments.hint": "{mod}+Enter sparar, Enter ger en ny rad. Skriv [[ för att länka en anteckning.",
+  "task.descriptionHint": "{mod}+Enter sparar uppgiften, Enter ger en ny rad. Skriv [[ för att länka en anteckning.",
   "comments.you": "Du",
   "comments.edit": "Redigera",
   "comments.editLabel": "Redigera din kommentar från {time}",

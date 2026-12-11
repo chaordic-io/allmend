@@ -173,6 +173,8 @@ describe("R-3.6.13: links in a task row's title open on a click", () => {
     fireEvent.click(present(only.querySelector(".task__title")));
     expect(editField()).toHaveValue(ONLY_LINK);
     expect(window.location.hash).toBe("#/inbox");
+    // The edit reads the task's description for its box (R-3.6.167): let that load finish.
+    await settle();
   });
 
   it("keeps a link that isn't a web address (mailto:) a chip that is no link, which edits on a click", async () => {

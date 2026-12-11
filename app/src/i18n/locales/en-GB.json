@@ -1030,6 +1030,7 @@
   "comments.add": "Add a comment",
   "comments.post": "Add comment",
   "comments.hint": "{mod}+Enter saves it; Enter starts a new line. Type [[ to link a note.",
+  "task.descriptionHint": "{mod}+Enter saves the task; Enter starts a new line. Type [[ to link a note.",
   "comments.you": "You",
   "comments.edit": "Edit",
   "comments.editLabel": "Edit your comment from {time}",
