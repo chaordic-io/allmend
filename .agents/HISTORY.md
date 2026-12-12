@@ -174,3 +174,12 @@ end-to-end and smoke numbers). Example:
   only reports; enforced in `make check` here; guards: only check.yml sets it, no bare time bound
   in tests (`Not a budget` marks wide-margin guards). Decision 2026-12-12-ci-reports-the-
   typescript-timing-tests-times-too. Review 2 found 2 fixed; gate green.
+- **2026-12-12 (0.1.2, task descriptions on request):** owner: the description box was "hideous"
+  and unclear to leave; follow Todoist's pattern. Adding shows the title alone with "Description"
+  and "Attach file…"; editing a title in place is the title alone (a typed description was lost
+  there on a click away); the opened task reads the description as text with its files, edited
+  with Edit/Save/Cancel (leaving saves); rows show a paperclip count (core `TaskRow.attachments`).
+  Proposal task-description-ux.md; decision 2026-12-12-a-task-s-description-is-added-on-request-
+  and-edited-in-the-o (supersedes the 12-11 box). Assumed: general#a2 (unlinked files toast).
+  Version 0.1.2, release notes. Review 9 found, 8 fixed (WebKit Cancel saved), 1 assumed; gate,
+  e2e web 229 / desktop 128, bundles, AppImage 0.1.2 green 22:27.

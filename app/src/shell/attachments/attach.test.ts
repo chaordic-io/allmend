@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { NotePath, VaultId } from "../../core/types";
 import { createFakeCore } from "../../test/fakeCore";
-import { addEach, addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf, requestAttach } from "./attach";
+import { addEach, addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf, refusalText, requestAttach } from "./attach";
 import { MAX_ATTACHMENT_BYTES } from "./files";
 
 const vault = "v-personal" as VaultId;
@@ -68,6 +68,31 @@ describe("R-3.6.38: adding files", () => {
     // Whatever the name, a refusal with field `bytes` is too large and one without a field never a note.
     fc.assert(
       fc.property(fc.string(), (name) => refusalOf(invalid("bytes"), name) === "tooLarge" && refusalOf(invalid(), name) === "failed"),
+    );
+  });
+
+  it("says each refusal with its own message and values (R-3.6.38)", () => {
+    const invalid = (field?: string) => new CoreError("invalid", "refused", field);
+    const said: { key: string; values: Record<string, string> }[] = [];
+    const t = (key: string, values: Record<string, string>) => {
+      said.push({ key, values });
+      return key;
+    };
+    expect(refusalText(t, "big.bin", invalid("bytes"), "25 MB", "Too large")).toBe("attach.tooLarge");
+    expect(refusalText(t, "Plan.md", invalid("file_name"), "25 MB", "Invalid")).toBe("attach.isNote");
+    expect(refusalText(t, "a.txt", new CoreError("io", "disk"), "25 MB", "The disk failed")).toBe("attach.failed");
+    expect(said).toEqual([
+      { key: "attach.tooLarge", values: { name: "big.bin", limit: "25 MB" } },
+      { key: "attach.isNote", values: { name: "Plan.md" } },
+      { key: "attach.failed", values: { name: "a.txt", reason: "The disk failed" } },
+    ]);
+    // Whatever the name and error, the message is the one for refusalOf's answer.
+    const errors = fc.oneof(
+      fc.constantFrom("bytes", "file_name", undefined).map((field) => invalid(field)),
+      fc.constantFrom("io", "conflict", "notFound").map((code) => new CoreError(code as "io", "x")),
+    );
+    fc.assert(
+      fc.property(fc.string(), errors, (name, error) => refusalText((key) => key, name, error, "1 MB", "why") === `attach.${refusalOf(error, name)}`),
     );
   });
 

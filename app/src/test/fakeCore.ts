@@ -271,6 +271,7 @@ export function task(title: string, extra: Partial<TaskRow> = {}): TaskRow {
     hold: null,
     blocking: false,
     description: [],
+    attachments: 0,
     ...extra,
   };
 }

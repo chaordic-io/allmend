@@ -17,7 +17,6 @@ import { PRIORITIES, priorityOf } from "./priority";
 import { currentPick } from "./statusPicks";
 import { TaskStatusMenu, useStatusLabel } from "./StatusMenu";
 import { TitleInput } from "./TitleInput";
-import { descriptionLines } from "./description";
 import { AssigneePicker } from "../people/AssigneePicker";
 
 type Apply = (row: TaskRow, ops: readonly Op[]) => Promise<unknown>;
@@ -394,14 +393,13 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
   const intl = useIntl();
   const row = detail.task;
   const ref = refOf(row);
-  const ids = { due: useId(), time: useId(), start: useId(), priority: useId(), assign: useId(), remind: useId(), description: useId() };
+  const ids = { due: useId(), time: useId(), start: useId(), priority: useId(), assign: useId(), remind: useId() };
   const [time, setTime] = useSynced(row.due_time ?? "");
   const [reminderDate, setReminderDate] = useState<PlainDate | null>(null);
   // Set while the reminder's date field holds text that isn't a date: Add is off then.
   const [reminderInvalid, setReminderInvalid] = useState(false);
   const [reminderTime, setReminderTime] = useState("");
   const weekStart = useWeekStart(row.vault);
-  const [description, setDescription] = useSynced(detail.description.join("\n"));
   const [triage, setTriage] = useState(false);
   const chooseStatus = useChooseStatus();
   const statusWord = useStatusLabel();
@@ -573,31 +571,6 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
           </ListField>
         </dd>
       </dl>
-      <section className="detail__section">
-        <h3>
-          <label htmlFor={ids.description}>{t("detail.description")}</label>
-        </h3>
-        <textarea
-          id={ids.description}
-          className="detail__description-edit"
-          rows={3}
-          placeholder={t("detail.descriptionPlaceholder")}
-          value={description}
-          onChange={(event) => {
-            setDescription(event.target.value);
-          }}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-          }}
-          onBlur={() => {
-            // Its non-blank lines (R-3.1.20): a blank line between paragraphs was sent as typed,
-            // and the core refused the whole edit.
-            const lines = descriptionLines(description);
-            if (lines.join("\n") === detail.description.join("\n")) return;
-            void apply(row, [{ kind: "set_description", task: ref, lines }]);
-          }}
-        />
-      </section>
       {triage && (
         <ProjectDialog
           vault={row.vault}

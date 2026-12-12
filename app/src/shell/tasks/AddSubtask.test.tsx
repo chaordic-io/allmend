@@ -50,6 +50,16 @@ async function completePassport(list: HTMLElement) {
   expect(await screen.findByText(say("addSubtask.closed", { title: "Renew passport" }))).toBeInTheDocument();
 }
 
+/** "Renew passport"'s field opened with only "Bring the old one" typed in its description box. */
+async function describedOnly(list: HTMLElement) {
+  const field = await addSubtaskTo(list, "Renew passport");
+  // The box once asked for (decision 2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o).
+  await userEvent.click(screen.getByRole("button", { name: en["detail.description"] }));
+  const box = screen.getByRole("combobox", { name: en["detail.description"] });
+  await userEvent.type(box, "Bring the old one");
+  return { field, box };
+}
+
 /** "Book a bus" typed in "Renew passport"'s field in the default Open filter; `leave` reloads the inbox without the task. */
 async function typedInOpen() {
   const { core, list } = await openInbox();
@@ -128,9 +138,7 @@ describe("R-3.6.158: Add subtask", () => {
   // title; with only a description typed, Enter keeps the field and marks the title.
   it("keeps the field when only its description holds text, and marks the empty title on Enter", async () => {
     const { core, list } = await openInbox();
-    const field = await addSubtaskTo(list, "Renew passport");
-    const box = screen.getByRole("combobox", { name: en["detail.description"] });
-    await userEvent.type(box, "Bring the old one");
+    const { field, box } = await describedOnly(list);
     await userEvent.click(field);
     await userEvent.keyboard("{Enter}");
     expect(field).toBeInTheDocument();
@@ -145,14 +153,36 @@ describe("R-3.6.158: Add subtask", () => {
   it("keeps the field and its description when only the description holds text and the task closes", async () => {
     const { core, list } = await openInbox();
     await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.all"] }));
-    const field = await addSubtaskTo(list, "Renew passport");
-    const box = screen.getByRole("combobox", { name: en["detail.description"] });
-    await userEvent.type(box, "Bring the old one");
+    const { field, box } = await describedOnly(list);
     await completePassport(list);
     expect(field).toBeInTheDocument();
     expect(field).toHaveValue("");
     expect(box).toBeInTheDocument();
     expect(box).toHaveValue("Bring the old one");
+    expect(core.captured).toHaveLength(0);
+  });
+
+  // Review finding app-ui-tasks#5: picked files count as typed text does (R-3.6.39, R-3.6.158):
+  // Enter on the empty title keeps the field, and the task closing keeps it with its note.
+  it("keeps the field when only a file is picked, on Enter in the empty title", async () => {
+    const { core, list } = await openInbox();
+    const field = await addSubtaskTo(list, "Renew passport");
+    await userEvent.upload(screen.getByTestId("task-attach-input"), [new File(["%PDF"], "form.pdf", { type: "application/pdf" })]);
+    await userEvent.click(field);
+    await userEvent.keyboard("{Enter}");
+    expect(field).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: en["detail.attachments"] })).toHaveTextContent("form.pdf");
+    expect(core.captured).toHaveLength(0);
+  });
+
+  it("keeps the field and its picked file when only a file is picked and the task closes", async () => {
+    const { core, list } = await openInbox();
+    await userEvent.click(screen.getByRole("radio", { name: en["tasks.status.all"] }));
+    const field = await addSubtaskTo(list, "Renew passport");
+    await userEvent.upload(screen.getByTestId("task-attach-input"), [new File(["%PDF"], "form.pdf", { type: "application/pdf" })]);
+    await completePassport(list);
+    expect(field).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: en["detail.attachments"] })).toHaveTextContent("form.pdf");
     expect(core.captured).toHaveLength(0);
   });
 

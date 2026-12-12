@@ -784,15 +784,25 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
   });
 
   it("saves the description when the field is left, and only when it changed", async () => {
+    // Opened with "Edit", and saved when left (decision 2026-12-12-a-task-s-description-is-added-
+    // on-request-and-edited-in-the-o: read first, edited on request, never lost).
     const { core, panel } = await panelFor("Pick a CMS #web");
-    const field = within(panel).getByLabelText(en["detail.description"]);
+    const edit = () => {
+      fireEvent.click(within(panel).getByRole("button", { name: en["detail.editDescription"] }));
+      return within(panel).getByRole("combobox", { name: en["detail.description"] });
+    };
+    let field = edit();
     expect(field).toHaveValue("Compare three options; agents may add notes here.");
     const before = core.applied.length;
-    fireEvent.blur(field);
+    await act(async () => {
+      fireEvent.blur(field, { relatedTarget: document.body });
+      await Promise.resolve();
+    });
     expect(core.applied).toHaveLength(before);
+    field = edit();
     fireEvent.change(field, { target: { value: "Compare three options.\nAsk the agency.\n\n" } });
     await act(async () => {
-      fireEvent.blur(field);
+      fireEvent.blur(field, { relatedTarget: document.body });
       await Promise.resolve();
     });
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_description", lines: ["Compare three options.", "Ask the agency."] });

@@ -104,6 +104,23 @@ export function refusalOf(error: CoreError, name: string): Refusal {
   return trimmed.startsWith(".") && !/\.md$/i.test(trimmed) ? "failed" : "isNote";
 }
 
+/**
+ * What to say for the file `name` the core refused with `error` (R-3.6.38): too large (with the
+ * `limit` as said), a note's name, or the reason in words (`reason`, from the error's code).
+ */
+export function refusalText(
+  t: (key: "attach.tooLarge" | "attach.isNote" | "attach.failed", values: Record<string, string>) => string,
+  name: string,
+  error: CoreError,
+  limit: string,
+  reason: string,
+): string {
+  const refusal = refusalOf(error, name);
+  if (refusal === "tooLarge") return t("attach.tooLarge", { name, limit });
+  if (refusal === "isNote") return t("attach.isNote", { name });
+  return t("attach.failed", { name, reason });
+}
+
 /** Where added files' links go in the note's text, and where the cursor goes after them. */
 export interface LinkInsertion {
   readonly from: number;

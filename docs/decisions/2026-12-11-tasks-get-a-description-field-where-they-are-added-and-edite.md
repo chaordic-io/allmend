@@ -7,7 +7,7 @@ people: [product owner]      # who decided (names or roles); empty when an agent
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.167, R-3.10.8, R-3.6.17]   # the docs/SPEC.md section(s)
 tests: [crates/vault-core/src/session/tests/lists.rs, app/src/shell/tasks/TaskDescription.test.tsx]
-superseded-by:               # set later: the file of the decision that replaced it
+superseded-by: docs/decisions/2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o.md  # its box where tasks are added and edited in place; the row line stands
 ---
 
 ## Trigger

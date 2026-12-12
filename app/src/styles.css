@@ -1165,29 +1165,199 @@ svg {
   gap: 4px;
 }
 
-/* The small "Description" box under a title being added or edited (R-3.6.167). */
+/* The "Description" box (R-3.6.167): under a title being added once asked for, and in the opened
+   task while its description is edited. Quiet, as the description reads under a row: no frame
+   until it has focus, then a light one. */
 .task-description__input {
   display: block;
   width: 100%;
   margin-top: 4px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface);
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 0.875rem;
-  line-height: 1.4;
+  line-height: 1.45;
   resize: none;
 }
 
-.task-description__input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
+.task-description__input::placeholder {
+  color: var(--muted);
 }
 
-.task__edit-group .task-description__input {
-  margin-top: 0;
+.task-description__input:focus-visible {
+  border-color: var(--border);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* "Description" and "Attach file" under a task being added: quiet until pointed at (R-3.6.167). */
+.add-task__extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.add-task__extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.add-task__extra:hover {
+  background: var(--sidebar-hover);
+  color: var(--text);
+}
+
+.add-task__extra:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* What the keyboard does in the description, beside the buttons. */
+.add-task__hint {
+  margin-right: auto;
+  align-self: center;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+/* A task's files: the paperclip, the picked files' chips, the row's count (R-3.6.39). */
+.task-files__icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.task-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-files__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  background: var(--border);
+  font-size: 0.8125rem;
+}
+
+.task-files__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-files__remove {
+  padding: 0 4px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.task-files__remove:hover {
+  color: var(--text);
+}
+
+.task-files__attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chip--files {
+  background: none;
+  padding: 0 2px;
+  color: var(--muted);
+}
+
+/* The opened task's description (R-3.6.167): read first, edited on a click or "Edit". */
+.detail__description-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.detail__description-actions {
+  display: flex;
+  gap: 12px;
+  font-size: 0.8125rem;
+}
+
+.detail__description-text {
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.detail__description-text:hover {
+  background: var(--sidebar-hover);
+}
+
+.detail__description-add {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: text;
+}
+
+.detail__description-add:hover {
+  background: var(--sidebar-hover);
+}
+
+.detail__description-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.detail__description-files {
+  margin: 12px 0 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.detail__description-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .task__meta {
@@ -5268,7 +5438,6 @@ svg {
 
 .fields--edit input,
 .fields--edit select,
-.detail__description-edit,
 .blocker-search__input,
 .assignee-picker__input {
   max-width: 100%;
@@ -5276,11 +5445,6 @@ svg {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
-}
-
-.detail__description-edit {
-  width: 100%;
-  resize: vertical;
 }
 
 .field-row {

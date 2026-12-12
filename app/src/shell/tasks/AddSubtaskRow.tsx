@@ -48,9 +48,9 @@ export function AddSubtaskRow({
 }) {
   const t = useT();
   const row = useCaptureRow(vault, defaults, { placement: false });
-  // Text in the description box counts as typed too (R-3.6.158, R-3.6.167; assumed 2026-12-11,
-  // not confirmed): Enter on an empty title, or the parent closing, never drops it.
-  const typed = row.state.text.trim() !== "" || row.description.trim() !== "";
+  // Text in the description box, and files picked, count as typed too (R-3.6.158, R-3.6.167,
+  // R-3.6.39): Enter on an empty title, or the parent closing, never drops them.
+  const typed = row.state.text.trim() !== "" || row.description.trim() !== "" || row.files.length > 0;
   const told = useRef<boolean | null>(null);
   useEffect(() => {
     if (told.current === typed) return;

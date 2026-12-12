@@ -53,7 +53,7 @@ The screenshots show a made-up demo vault.
 
 ## What's in the first release
 
-Version 0.1.1, which adds updates from inside the app; the [0.1.1 release notes](docs/release-notes/0.1.1.md) say what changed, and the [0.1.0 ones](docs/release-notes/0.1.0.md) list what's in it and what isn't.
+Version 0.1.2; the release notes of [0.1.2](docs/release-notes/0.1.2.md) and [0.1.1](docs/release-notes/0.1.1.md) say what changed, and [0.1.0's](docs/release-notes/0.1.0.md) list what's in it and what isn't.
 
 - **Desktop app** for Linux (AppImage, deb, rpm). Windows (msi) and macOS (dmg) builds come from CI.
   The macOS app is signed ad hoc (not notarized) and the others are not signed yet, so macOS and

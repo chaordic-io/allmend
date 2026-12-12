@@ -17,7 +17,7 @@ import { toCoreError, type CoreError } from "../../core/errors";
 import type { ApplyResult, Heading, LinkRef, NoteDocument, NotePath, Op, PlainDate, StatsBlock, Task, TaskId, TaskRef, VaultId, VaultSummary } from "../../core/types";
 import type { PlatformApi } from "../../platform/api";
 import { PlatformProvider, usePlatform } from "../../platform/PlatformProvider";
-import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalOf } from "../attachments/attach";
+import { addFiles, linkInsertion, onAttachRequest, prepareFiles, refusalText } from "../attachments/attach";
 import { OffsetMap } from "../../core/spans";
 import { AttachmentEmbed, PdfViewer, type RemoteLoads } from "../attachments/Attachments";
 import { useOpenLinkIn, useOpenNote, useOpenResolvedLink } from "../openLink";
@@ -825,17 +825,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           );
         }
         const first = failed[0];
-        if (first !== undefined) {
-          const refusal = refusalOf(first.error, first.name);
-          toast({
-            text:
-              refusal === "tooLarge"
-                ? t("attach.tooLarge", { name: first.name, limit })
-                : refusal === "isNote"
-                  ? t("attach.isNote", { name: first.name })
-                  : t("attach.failed", { name: first.name, reason: t(ERROR_MESSAGES[first.error.code]) }),
-          });
-        }
+        if (first !== undefined) toast({ text: refusalText(t, first.name, first.error, limit, t(ERROR_MESSAGES[first.error.code])) });
       });
     };
   });

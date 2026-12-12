@@ -4,7 +4,7 @@ import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { CoreError } from "../../core/errors";
 import type { NotePath, TaskDetail, TaskRef, TaskRow } from "../../core/types";
-import { AttachmentList, PdfViewer } from "../attachments/Attachments";
+import { PdfViewer } from "../attachments/Attachments";
 import { useT } from "../../i18n/useT";
 import { formatHash } from "../../routing/routes";
 import { useInVault, useScopedRevision } from "../AppState";
@@ -13,6 +13,7 @@ import { CoreErrorMessage } from "../CoreErrorMessage";
 
 import { formatInstant, GLYPHS } from "../format";
 import { useLoad, type Load } from "../useLoad";
+import { TaskDescriptionSection } from "./TaskDescriptionSection";
 import { TaskFields, TitleField } from "./TaskFields";
 import { TitleText } from "./TitleText";
 import { TitleLinkStates, useTitleLinkStates } from "./titleChips";
@@ -137,6 +138,15 @@ export function TaskDetailPanel({
             </TitleField>
           </TitleLinkStates>
           <TaskFields detail={detail.value} apply={apply} />
+          {/* The description, read first, with the task's files under it (R-3.6.167, R-3.6.39). */}
+          <TaskDescriptionSection
+            detail={detail.value}
+            apply={apply}
+            onLink={(link) => {
+              openTitleLink(detail.value.task, link);
+            }}
+            onOpenPdf={setViewing}
+          />
           <dl className="fields">
             <dt>{t("detail.location")}</dt>
             <dd>
@@ -182,12 +192,6 @@ export function TaskDetailPanel({
               openTitleLink(detail.value.task, link);
             }}
           />
-          {detail.value.attachments.length > 0 && (
-            <section className="detail__section">
-              <h3>{t("detail.attachments")}</h3>
-              <AttachmentList vault={detail.value.task.vault} paths={detail.value.attachments} onOpenPdf={setViewing} />
-            </section>
-          )}
           {viewing !== null && (
             <PdfViewer
               vault={detail.value.task.vault}

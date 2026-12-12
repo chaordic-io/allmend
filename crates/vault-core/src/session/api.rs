@@ -223,6 +223,10 @@ pub struct TaskRow {
     /// characters (a cut line ends in "…"); empty without prose.
     #[serde(default)]
     pub description: Vec<PreviewPart>,
+    /// How many files that are not notes its line and its subtree link to, each once (R-3.6.39,
+    /// R-3.10.12): the attachments its detail lists, counted for the row's paperclip.
+    #[serde(default)]
+    pub attachments: u32,
 }
 
 /// A task's `@every` rule as data (R-3.10.21): the canonical text, what it repeats on, and the

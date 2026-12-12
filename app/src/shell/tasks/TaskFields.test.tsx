@@ -2,6 +2,8 @@
 // R-3.1.61, R-3.6.17 (docs/decisions/2026-12-08-the-task-details-description-box-holds-only-the-prose.md):
 // the task details' description box shows and saves the task's prose alone. Its comments, context
 // list and Outcome have their own sections; editing or clearing the box keeps them as written.
+// The box opens with "Edit" since decision 2026-12-12-a-task-s-description-is-added-on-request-
+// and-edited-in-the-o (read first, edited on request; leaving it saves).
 // The detail and the write are the real core's (vault-core's WASM build), so this pins what the
 // person sees and what reaches the file, not a made-up detail.
 import { act, fireEvent, within } from "@testing-library/react";
@@ -42,13 +44,14 @@ async function boxFor(vault: RealVault) {
   core.data.details[keyOf(refOf(detail.task))] = detail;
   const list = await showInbox(core, TITLE);
   const panel = await openDetails(list, TITLE);
-  return { core, field: within(panel).getByLabelText(en["detail.description"]) };
+  fireEvent.click(within(panel).getByRole("button", { name: en["detail.editDescription"] }));
+  return { core, panel, field: within(panel).getByRole("combobox", { name: en["detail.description"] }) };
 }
 
 /** Leaves the box, then applies what the app sent to the real vault: the note's text after it. */
 async function leave(field: HTMLElement, core: { applied: { ops: readonly Op[] }[] }, vault: RealVault): Promise<string> {
   await act(async () => {
-    fireEvent.blur(field);
+    fireEvent.blur(field, { relatedTarget: document.body });
     await Promise.resolve();
   });
   const ops = present(core.applied.at(-1)).ops;
@@ -60,8 +63,9 @@ async function leave(field: HTMLElement, core: { applied: { ops: readonly Op[] }
 describe("R-3.6.17: the task details' description box", () => {
   it("shows the prose alone, not the comments, context or Outcome", async () => {
     const vault = await realVault();
-    const { field } = await boxFor(vault);
+    const { panel, field } = await boxFor(vault);
     expect(field).toHaveValue("Compare three venues.\nAsk the agency.");
+    expect(present(panel.querySelector(".detail__description")).textContent).not.toMatch(/Sanity|three vendors|Budget/u);
   });
 
   it("saves an edited word and keeps the comments, context and Outcome as written", async () => {

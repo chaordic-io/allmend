@@ -296,6 +296,7 @@ mod tests {
             hold: None,
             blocking: false,
             description: Vec::new(),
+            attachments: 0,
         }
     }
 

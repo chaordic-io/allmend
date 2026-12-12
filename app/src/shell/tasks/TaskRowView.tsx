@@ -13,6 +13,7 @@ import type { StatusPick } from "./statusPicks";
 import { StatusChip, TaskStatusMenu } from "./StatusMenu";
 import { TitleText } from "./TitleText";
 import { descriptionText } from "./description";
+import { PaperclipIcon } from "./TaskFileControls";
 import { InlineTaskEdit } from "./InlineTaskEdit";
 import { useOpenTaskNote } from "./titleLinks";
 import { BlockedChip } from "./Blockers";
@@ -160,7 +161,7 @@ export function TaskRowView({
   /** Starts editing the title in place. */
   readonly onEdit: () => void;
   /** Saves the title edited in place and, when it changed, the description (R-3.6.167). */
-  readonly onRename: (title: string, description: readonly string[] | null) => void;
+  readonly onRename: (title: string) => void;
   readonly onCancelEdit: () => void;
   /** Opens a link of the title (R-3.6.13). */
   readonly onOpenLink: (link: LinkRef) => void;
@@ -256,8 +257,9 @@ export function TaskRowView({
             </span>
           </div>
         )}
-        {/* The description's first line (R-3.6.167), small and muted; like the meta line, it opens the details. */}
-        {!editing && row.description.length > 0 && (
+        {/* The description's first line (R-3.6.167), small and muted, also while the title is edited;
+            like the meta line, it opens the details. */}
+        {row.description.length > 0 && (
           <div className="task__description" title={descriptionText(row.description)} onClick={onOpen}>
             {descriptionText(row.description)}
           </div>
@@ -271,6 +273,14 @@ export function TaskRowView({
           <BlockedChip row={row} />
           <HoldChip row={row} />
           <ClosedChip row={row} today={today} />
+          {/* Its files (R-3.6.39): a paperclip and how many, said in words to assistive technology. */}
+          {row.attachments > 0 && (
+            <span className="chip chip--files" title={t("task.attachments", { count: row.attachments })}>
+              <PaperclipIcon />
+              <span aria-hidden="true">{row.attachments}</span>
+              <span className="visually-hidden">{t("task.attachments", { count: row.attachments })}</span>
+            </span>
+          )}
           {row.priority !== null && <span className="visually-hidden">{t("task.priority", { p: row.priority })}</span>}
           {breadcrumb !== null && <span className="task__parent">{t("task.inParent", { title: breadcrumb })}</span>}
           <span className="task__place">{row.project === null ? t("task.from", { note: row.note_title }) : row.project.title}</span>

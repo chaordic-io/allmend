@@ -377,6 +377,20 @@ impl Session {
         })
     }
 
+    /// How many attachments task `index` of `note` has, as its detail lists them
+    /// ([`Session::files_linked_in`] over its span), for its row (R-3.6.39). Most tasks link
+    /// nothing: those are answered without resolving anything.
+    pub(crate) fn attachment_count(&self, note: &ParsedNote, index: usize) -> u32 {
+        let Some(task) = note.tasks.get(index) else {
+            return 0;
+        };
+        let span = task.location.span;
+        if !note.links.iter().any(|l| span.contains(l.span)) {
+            return 0;
+        }
+        u32::try_from(self.files_linked_in(note, span).len()).unwrap_or(u32::MAX)
+    }
+
     /// The files linked from the bytes `span` of the note `note`, resolved, in order of
     /// appearance, each once (R-3.10.12).
     pub(crate) fn files_linked_in(
@@ -679,9 +693,8 @@ mod tests {
         assert_eq!(s.list_attachments(None).unwrap().len(), 3);
     }
 
-    #[test]
-    fn r_3_10_12_a_task_lists_the_files_in_its_line_and_subtree() {
-        // R-3.10.12 (proposal attachments §Q6(a)): no new syntax; in order, each once.
+    /// A session whose vault holds `attachments/a.png`, `b.pdf` and `c.txt`, and no note.
+    fn session_with_abc() -> Session {
         let (mut s, fs) = session(&[]);
         for f in [
             "attachments/a.png",
@@ -691,14 +704,26 @@ mod tests {
             fs.write_atomic(&vp(f), f.as_bytes()).unwrap();
         }
         s.reload().unwrap();
-        let text = "- [ ] Pay ![[attachments/b.pdf]]\n  see ![[attachments/a.png]] [[attachments/b.pdf]] [[Other]]\n  - [ ] Sub [x](attachments/a.png)\n- [ ] Next ![[attachments/c.txt]]\n";
-        write(&mut s, "T.md", text);
-        let task = |line| TaskAddress {
+        s
+    }
+
+    /// The task on `line` of `T.md` in vault `v1`.
+    fn t_md_task(line: u32) -> TaskAddress {
+        TaskAddress {
             vault: "v1".into(),
             path: vp("T.md"),
             line,
             id: None,
-        };
+        }
+    }
+
+    #[test]
+    fn r_3_10_12_a_task_lists_the_files_in_its_line_and_subtree() {
+        // R-3.10.12 (proposal attachments §Q6(a)): no new syntax; in order, each once.
+        let mut s = session_with_abc();
+        let text = "- [ ] Pay ![[attachments/b.pdf]]\n  see ![[attachments/a.png]] [[attachments/b.pdf]] [[Other]]\n  - [ ] Sub [x](attachments/a.png)\n- [ ] Next ![[attachments/c.txt]]\n";
+        write(&mut s, "T.md", text);
+        let task = t_md_task;
         assert_eq!(
             s.get_task(&task(1)).unwrap().attachments,
             vec![vp("attachments/b.pdf"), vp("attachments/a.png")]
@@ -717,6 +742,50 @@ mod tests {
             listed,
             serde_json::json!({ "path": "attachments/a.png", "size": 17, "linkedFrom": ["T.md"] })
         );
+    }
+
+    #[test]
+    fn r_3_6_39_a_row_counts_the_attachments_its_detail_lists() {
+        // R-3.6.39 (decision 2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-
+        // the-o): the row's paperclip counts what the opened task lists, each file once.
+        let mut s = session_with_abc();
+        let text = "- [ ] Pay ![[attachments/b.pdf]]\n  see ![[attachments/a.png]] [[attachments/b.pdf]] [[Other]]\n  - [ ] Sub [x](attachments/a.png)\n- [ ] Next ![[attachments/c.txt]]\n- [ ] Plain [[Other]]\n- [ ] Nothing\n";
+        write(&mut s, "T.md", text);
+        let task = t_md_task;
+        let counts: Vec<(u32, usize)> = [1, 3, 4, 5, 6]
+            .into_iter()
+            .map(|line| {
+                let detail = s.get_task(&task(line)).unwrap();
+                (detail.task.attachments, detail.attachments.len())
+            })
+            .collect();
+        assert_eq!(counts, vec![(2, 2), (1, 1), (1, 1), (0, 0), (0, 0)]);
+        let json = serde_json::to_value(s.get_task(&task(4)).unwrap().task).unwrap();
+        assert_eq!(json["attachments"], serde_json::json!(1));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        // Whatever a task links to, its row's count is the number of files its detail lists.
+        #[test]
+        fn a_row_s_attachment_count_is_its_detail_s(links in proptest::collection::vec(proptest::collection::vec(0usize..5, 0..4), 1..5)) {
+            let mut s = session_with_abc();
+            let targets = ["![[attachments/a.png]]", "[[attachments/b.pdf]]", "[[Other]]", "![[attachments/missing.png]]", "[b](attachments/b.pdf)"];
+            let mut text = String::new();
+            for (i, picks) in links.iter().enumerate() {
+                let shown: Vec<&str> = picks.iter().map(|&p| targets[p]).collect();
+                text.push_str("- [ ] Task ");
+                text.push_str(&i.to_string());
+                text.push(' ');
+                text.push_str(&shown.join(" "));
+                text.push('\n');
+            }
+            write(&mut s, "T.md", &text);
+            for line in 1..=u32::try_from(links.len()).unwrap() {
+                let detail = s.get_task(&t_md_task(line)).unwrap();
+                prop_assert_eq!(detail.task.attachments as usize, detail.attachments.len());
+            }
+        }
     }
 
     #[test]

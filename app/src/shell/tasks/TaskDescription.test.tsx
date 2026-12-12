@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// R-3.6.167 (docs/proposals/task-description-field.md): a "Description" box where tasks are added
-// and edited in place, the description's first line under each row, and R-3.6.17's box dropping
-// blank lines (a description is its non-blank lines, R-3.1.20).
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+// R-3.6.167, R-3.6.39 (docs/proposals/task-description-ux.md): a task's description is added on
+// request ("Description" under the title of a task being added), read in the opened task and
+// edited there with Save and Cancel; the title edited in place is the title alone; files are
+// attached where the task is added and in the opened task; the description's first line shows
+// under each row, and a paperclip counts the files. The expectations of the always-shown box and
+// of the description edited in place changed with decision
+// 2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o (product owner:
+// "the description shouldn't be immediately editable, just shown (together with attachments)").
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { CoreProvider } from "../../core/CoreProvider";
-import { CoreError } from "../../core/errors";
-import type { Op, TaskRow } from "../../core/types";
-import { I18nProvider } from "../../i18n/I18nProvider";
+import type { NotePath, Op, TaskRow } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
-import { detailOf, keyOf, refOf, task, VAULT, type FakeCore } from "../../test/fakeCore";
-import { appStateOf, openDetails, rowOf, showInbox } from "../../test/render";
+import { CoreError } from "../../core/errors";
+import { detailOf, keyOf, refOf, task, type FakeCore } from "../../test/fakeCore";
+import { openDetails, rowOf, showInbox } from "../../test/render";
 import { settle } from "../../test/settle";
-import { AppStateProvider } from "../AppState";
-import { ToastProvider } from "../Toast";
+import { ERROR_MESSAGES } from "../errors";
 import { descriptionLines, descriptionText } from "./description";
 import { descriptionRows } from "./DescriptionBox";
-import { InlineTaskEdit } from "./InlineTaskEdit";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const lastOps = (core: FakeCore): readonly Op[] => core.applied.at(-1)?.ops ?? [];
@@ -80,41 +83,61 @@ describe("R-3.6.167: the first line under each row", () => {
   });
 });
 
-describe("R-3.6.167: \"Add task\" takes a description", () => {
-  it("Tab goes from the title to the box; Enter in the title saves both, blank lines dropped", async () => {
+/** Opens "Add task" and its description box with "Description"; the box has focus. */
+async function addWithDescription(core: FakeCore) {
+  await showInbox(core, CALL);
+  await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+  const title = screen.getByRole("combobox", { name: en["addTask.label"] });
+  // Not there until asked for.
+  expect(screen.queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: en["detail.description"] }));
+  const box = screen.getByRole("combobox", { name: en["detail.description"] });
+  expect(box).toHaveFocus();
+  // The button that opened it is gone; the keys are said beside Add.
+  expect(screen.queryByRole("button", { name: en["detail.description"] })).toBeNull();
+  expect(screen.getByText(say("task.addHint", { mod: "Ctrl" }))).toBeInTheDocument();
+  return { title, box };
+}
+
+describe("R-3.6.167: \"Add task\" takes a description on request", () => {
+  it("shows only the title until \"Description\" is pressed, and no keys hint", async () => {
     const { core } = setup();
     await showInbox(core, CALL);
     await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
-    const title = screen.getByRole("combobox", { name: en["addTask.label"] });
-    await userEvent.type(title, "Book flights");
-    await userEvent.tab();
-    const box = screen.getByRole("combobox", { name: en["detail.description"] });
-    expect(box).toHaveFocus();
+    expect(screen.queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    expect(screen.queryByText(say("task.addHint", { mod: "Ctrl" }))).toBeNull();
+    expect(screen.getByRole("button", { name: en["detail.description"] })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en["attach.button"] })).toBeInTheDocument();
+  });
+
+  it("Enter in the title saves both, blank lines dropped; Tab goes between them", async () => {
+    const { core } = setup();
+    const { title, box } = await addWithDescription(core);
     // Enter starts a line in the box: nothing is saved.
     await userEvent.type(box, "Window seat{Enter}{Enter}Not on Friday");
     expect(core.captured).toHaveLength(0);
-    await userEvent.click(title);
-    await userEvent.keyboard("{Enter}");
+    await userEvent.tab({ shift: true });
+    expect(title).toHaveFocus();
+    await userEvent.type(title, "Book flights{Enter}");
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
     expect(core.captured[0]).toMatchObject({ text: "Book flights", description: ["Window seat", "Not on Friday"] });
-    // Emptied for the next task, the box too.
-    expect(screen.getByRole("combobox", { name: en["detail.description"] })).toHaveValue("");
+    // Emptied for the next task: the box goes again until asked for.
+    expect(screen.queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
   });
 
   it("Ctrl+Enter in the box saves; an empty box sends no description", async () => {
     const { core } = setup();
-    await showInbox(core, CALL);
-    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
-    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Water plants");
+    const { title } = await addWithDescription(core);
+    await userEvent.type(title, "Water plants");
     await userEvent.click(screen.getByRole("combobox", { name: en["detail.description"] }));
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
     expect(core.captured[0]).not.toHaveProperty("description");
-    // Focus is back in the title for the next task, as after Enter there (the box is drawn anew).
+    // Focus is back in the title for the next task, as after Enter there.
     await waitFor(() => {
       expect(screen.getByRole("combobox", { name: en["addTask.label"] })).toHaveFocus();
     });
@@ -123,10 +146,7 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
   /** "Add task" open with only a description typed. */
   async function describedOnly() {
     const { core } = setup();
-    await showInbox(core, CALL);
-    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
-    const title = screen.getByRole("combobox", { name: en["addTask.label"] });
-    const box = screen.getByRole("combobox", { name: en["detail.description"] });
+    const { title, box } = await addWithDescription(core);
     await userEvent.type(box, "Only details");
     return { core, title, box };
   }
@@ -135,7 +155,6 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
   // saved. If we filled in a description, but not a title, should highlight the title field".
   it("saves nothing without a title: it marks the title, keeps the description, and saves once a title is typed", async () => {
     const { core, title } = await describedOnly();
-    // Add is offered: pressing it, or Ctrl+Enter in the box, says what is missing.
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     expect(core.captured).toHaveLength(0);
     expect(title).toHaveAttribute("aria-invalid", "true");
@@ -143,7 +162,6 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
     expect(title).toHaveFocus();
     await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
     expect(core.captured).toHaveLength(0);
-    // A title typed: the mark goes, and Enter saves both.
     await userEvent.type(title, "Ring the bank");
     expect(title).not.toHaveAttribute("aria-invalid");
     expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
@@ -164,13 +182,11 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
     await userEvent.clear(title);
     expect(title).not.toHaveAttribute("aria-invalid");
     expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
-    // Marked again by the next attempt, then the description emptied.
     await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
     expect(title).toHaveAttribute("aria-invalid", "true");
     await userEvent.clear(box);
     expect(title).not.toHaveAttribute("aria-invalid");
     expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
-    // Typing a description again is no new save attempt: the mark stays away.
     await userEvent.type(box, "again");
     expect(title).not.toHaveAttribute("aria-invalid");
     expect(screen.queryByText(en["addTask.titleMissing"])).toBeNull();
@@ -179,8 +195,7 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
 
   it("offers Add only once something is typed", async () => {
     const { core } = setup();
-    await showInbox(core, CALL);
-    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await addWithDescription(core);
     expect(screen.getByRole("button", { name: en["addTask.save"] })).toBeDisabled();
     await userEvent.type(screen.getByRole("combobox", { name: en["detail.description"] }), "x");
     expect(screen.getByRole("button", { name: en["addTask.save"] })).toBeEnabled();
@@ -188,12 +203,11 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
 
   it("keeps the list's keys out of the box", async () => {
     const { core } = setup();
-    await showInbox(core, CALL);
-    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
-    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Plan");
-    await userEvent.type(screen.getByRole("combobox", { name: en["detail.description"] }), "x then j k");
+    const { title, box } = await addWithDescription(core);
+    await userEvent.type(title, "Plan");
+    await userEvent.type(box, "x then j k");
     expect(core.applied).toHaveLength(0);
-    expect(screen.getByRole("combobox", { name: en["detail.description"] })).toHaveValue("x then j k");
+    expect(box).toHaveValue("x then j k");
   });
 
   it("\"Add subtask\" sends the description with the parent", async () => {
@@ -202,7 +216,7 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
     await userEvent.click(within(rowOf(list, CALL)).getByRole("button", { name: say("task.action.more", { title: CALL }) }));
     await userEvent.click(screen.getByRole("menuitem", { name: en["task.addSubtask"] }));
     await userEvent.type(await screen.findByRole("combobox", { name: say("addSubtask.label", { title: CALL }) }), "Find the number");
-    await userEvent.tab();
+    await userEvent.click(screen.getByRole("button", { name: en["detail.description"] }));
     const box = screen.getByRole("combobox", { name: en["detail.description"] });
     expect(box).toHaveFocus();
     await userEvent.type(box, "Old phone book");
@@ -214,29 +228,104 @@ describe("R-3.6.167: \"Add task\" takes a description", () => {
   });
 });
 
-describe("R-3.6.167: the title edited in place with its description", () => {
+const pdf = (name = "plan.pdf") => new File([new Uint8Array([37, 80, 68, 70])], name, { type: "application/pdf" });
+
+describe("R-3.6.39: \"Attach file\" where a task is added", () => {
+  it("lists the picked files, each removable, and adds them with the task, linked after its description", async () => {
+    const { core } = setup();
+    const { title, box } = await addWithDescription(core);
+    await userEvent.upload(screen.getByTestId("task-attach-input"), [pdf(), pdf("old.pdf")]);
+    const chips = screen.getByRole("list", { name: en["detail.attachments"] });
+    expect(within(chips).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["plan.pdf", "old.pdf"]);
+    await userEvent.click(screen.getByRole("button", { name: say("task.removeFile", { name: "old.pdf" }) }));
+    expect(within(chips).getAllByRole("listitem")).toHaveLength(1);
+    await userEvent.type(box, "Read first");
+    await userEvent.type(title, "Review the plan{Enter}");
+    await waitFor(() => {
+      expect(core.applied).toHaveLength(1);
+    });
+    expect(core.captured[0]).toMatchObject({ text: "Review the plan", description: ["Read first"] });
+    // Into the attachments folder, as the new task's note's files, and linked on a line of its own.
+    expect(core.attached).toEqual([{ vault: core.captured[0]?.vault, note: "Inbox.md", fileName: "plan.pdf", size: 4 }]);
+    expect(lastOps(core)).toEqual([
+      { kind: "set_description", task: { vault: core.captured[0]?.vault, path: "Inbox.md", line: 1, id: "t-new" }, lines: ["Read first", "![[attachments/plan.pdf]]"] },
+    ]);
+    // Emptied for the next task.
+    expect(screen.queryByRole("list", { name: en["detail.attachments"] })).toBeNull();
+  });
+
+  it("says why a file was refused, and still adds the task", async () => {
+    const { core } = setup();
+    await showInbox(core, CALL);
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await userEvent.upload(screen.getByTestId("task-attach-input"), [new File(["# x"], "notes.md", { type: "text/markdown" })]);
+    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Keep going{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(await screen.findByText(say("attach.isNote", { name: "notes.md" }))).toBeInTheDocument();
+    expect(core.applied).toHaveLength(0);
+  });
+});
+
+describe("R-3.6.39: files whose links could not be written are named", () => {
+  // Review finding app-ui-tasks#3: the task was added and the row emptied, so a failed linking
+  // write is said in a toast naming the files (as the note editor does, E13), not as an error on
+  // the row, which reads as if the task was not added.
+  /** "Add task" open with plan.pdf picked. */
+  async function addingWithFile(): Promise<FakeCore> {
+    const { core } = setup();
+    await showInbox(core, CALL);
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await userEvent.upload(screen.getByTestId("task-attach-input"), [pdf()]);
+    return core;
+  }
+
+  it("says which files are left unlinked when the write after the capture fails, and shows no row error", async () => {
+    const core = await addingWithFile();
+    core.failNext("applyOps", new CoreError("io"));
+    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Review the plan{Enter}");
+    expect(await screen.findByText("plan.pdf is in the vault now, but its link couldn’t be added to “Review the plan”.")).toBeInTheDocument();
+    expect(core.captured).toHaveLength(1);
+    expect(core.attached).toHaveLength(1);
+    expect(screen.queryByText(en[ERROR_MESSAGES.io])).toBeNull();
+  });
+
+  it("shows the error on the row, and adds no file, when the capture itself fails", async () => {
+    const core = await addingWithFile();
+    core.failNext("capture", new CoreError("io"));
+    const title = screen.getByRole("combobox", { name: en["addTask.label"] });
+    await userEvent.type(title, "Review the plan{Enter}");
+    expect(await screen.findByText(en[ERROR_MESSAGES.io])).toBeInTheDocument();
+    expect(core.attached).toHaveLength(0);
+    expect(title).toHaveValue("Review the plan");
+    expect(screen.getByRole("list", { name: en["detail.attachments"] })).toHaveTextContent("plan.pdf");
+  });
+});
+
+describe("R-3.6.14: the title edited in place is the title alone", () => {
   async function editing() {
     const { core, row } = setup();
     const list = await showInbox(core, CALL);
     await userEvent.click(within(rowOf(list, CALL)).getByRole("button", { name: say("task.editTitleOf", { title: CALL }) }));
-    const box = await screen.findByRole("combobox", { name: en["detail.description"] });
-    await waitFor(() => {
-      expect(box).toHaveValue("Ask about the budget\nSecond line");
-    });
-    return { core, row, list, box, title: screen.getByRole("combobox", { name: en["task.editTitle"] }) };
+    const title = screen.getByRole("combobox", { name: en["task.editTitle"] });
+    return { core, row, list, title };
   }
 
-  it("opens with the task's prose; Enter writes the description, then the title", async () => {
-    const { core, row, box, title } = await editing();
-    await userEvent.type(box, "{Enter}Third");
-    // Focus moving from the box to the title keeps the edit.
-    await userEvent.click(title);
+  it("shows no description box, and the description stays under it as text", async () => {
+    const { list } = await editing();
+    expect(screen.queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    // The row's title is the field now; its description line is still there under it.
+    const field = screen.getByRole("combobox", { name: en["task.editTitle"] });
+    expect(present(field.closest(".task__body")).querySelector(".task__description")).toHaveTextContent("Ask about the budget");
+    expect(list).toContainElement(field);
+  });
+
+  it("Enter writes the title alone", async () => {
+    const { core, row, title } = await editing();
     await userEvent.clear(title);
-    await userEvent.type(title, "Call Bob{Enter}");
-    expect(lastOps(core)).toEqual([
-      { kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "Second line", "Third"] },
-      { kind: "set_title", task: refOf(row), title: "Call Bob" },
-    ]);
+    await userEvent.type(title, "Ring Bob{Enter}");
+    expect(lastOps(core)).toEqual([{ kind: "set_title", task: refOf(row), title: "Ring Bob" }]);
   });
 
   it("keeps the edit and marks the title when it is saved empty", async () => {
@@ -245,22 +334,9 @@ describe("R-3.6.167: the title edited in place with its description", () => {
     await userEvent.keyboard("{Enter}");
     expect(core.applied).toHaveLength(0);
     expect(title).toHaveAttribute("aria-invalid", "true");
-    // It has a description: it is kept, and the message says so.
-    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
+    expect(title).toHaveAccessibleDescription(en["addTask.titleNeeded"]);
     await userEvent.type(title, "R");
     expect(title).not.toHaveAttribute("aria-invalid");
-  });
-
-  it("Ctrl+Enter in the box with the title emptied saves nothing, marks the title and moves focus to it", async () => {
-    const { core, box, title } = await editing();
-    await userEvent.clear(title);
-    await userEvent.tab();
-    expect(box).toHaveFocus();
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    expect(core.applied).toHaveLength(0);
-    expect(title).toHaveAttribute("aria-invalid", "true");
-    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
-    expect(title).toHaveFocus();
   });
 
   it("typing in the Mod+K picker's search leaves the mark on the still-empty title", async () => {
@@ -280,125 +356,16 @@ describe("R-3.6.167: the title edited in place with its description", () => {
     });
     expect(title).toHaveValue("");
     expect(title).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText(en["addTask.titleMissing"])).toBeInTheDocument();
     expect(core.applied).toHaveLength(0);
   });
 
-  it("says only that a title is needed when there is no description to keep", async () => {
-    const { core, box, title } = await editing();
-    await userEvent.clear(box);
-    await userEvent.clear(title);
-    await userEvent.keyboard("{Enter}");
-    expect(core.applied).toHaveLength(0);
-    expect(title).toHaveAccessibleDescription(en["addTask.titleNeeded"]);
-  });
-
-  it("a later refused save updates the message when the description changed", async () => {
-    // Regression (review): the message was chosen at render from the description's ref, so a
-    // second refused save after the description was emptied or filled kept the old message.
-    const { core, box, title } = await editing();
-    await userEvent.clear(title);
-    await userEvent.keyboard("{Enter}");
-    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
-    await userEvent.clear(box);
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    expect(title).toHaveAccessibleDescription(en["addTask.titleNeeded"]);
-    await userEvent.type(box, "Back again");
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    expect(title).toHaveAccessibleDescription(en["addTask.titleMissing"]);
-    expect(core.applied).toHaveLength(0);
-  });
-
-  it("writes only the title when the description is unchanged", async () => {
-    const { core, row, title } = await editing();
-    await userEvent.clear(title);
-    await userEvent.type(title, "Ring Bob{Enter}");
-    expect(lastOps(core)).toEqual([{ kind: "set_title", task: refOf(row), title: "Ring Bob" }]);
-  });
-
-  it("Ctrl+Enter in the box writes only the description when the title is unchanged", async () => {
-    const { core, row, box } = await editing();
-    await userEvent.clear(box);
-    await userEvent.type(box, "New only");
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    expect(lastOps(core)).toEqual([{ kind: "set_description", task: refOf(row), lines: ["New only"] }]);
-  });
-
-  it("Escape in the box cancels both", async () => {
-    const { core, box } = await editing();
-    await userEvent.type(box, " more");
+  it("Escape, or focus leaving, cancels", async () => {
+    const { core, title } = await editing();
+    await userEvent.type(title, " more");
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("combobox", { name: en["task.editTitle"] })).toBeNull();
-    expect(core.applied).toHaveLength(0);
-  });
-
-  it("Tab and Shift+Tab move between the title and the box and keep the edit", async () => {
-    const { core, box, title } = await editing();
-    await userEvent.click(title);
-    await userEvent.tab();
-    expect(box).toHaveFocus();
-    await userEvent.tab({ shift: true });
-    expect(title).toHaveFocus();
-    expect(screen.getByRole("combobox", { name: en["task.editTitle"] })).toBeInTheDocument();
-    expect(core.applied).toHaveLength(0);
-  });
-
-  it("keeps the prose it opened with when the task's row moves during the edit", async () => {
-    const { core, row } = setup();
-    const saved: { title: string; description: readonly string[] | null }[] = [];
-    const edit = (r: TaskRow) => (
-      <CoreProvider core={core}>
-        <I18nProvider languages={["en-US"]}>
-          <AppStateProvider value={appStateOf(VAULT)}>
-            <ToastProvider>
-              <InlineTaskEdit row={r} onSave={(title, description) => saved.push({ title, description })} onCancel={() => undefined} />
-            </ToastProvider>
-          </AppStateProvider>
-        </I18nProvider>
-      </CoreProvider>
-    );
-    const view = render(edit(row));
-    await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: en["detail.description"] })).toHaveValue("Ask about the budget\nSecond line");
-    });
-    // Someone adds a line above the task and changes its description elsewhere; the row moves.
-    const moved = { ...row, line: row.line + 1 };
-    core.data.details[keyOf(refOf(moved))] = detailOf(moved, { description: ["Changed elsewhere"] });
-    view.rerender(edit(moved));
-    await settle();
-    const after = screen.getByRole("combobox", { name: en["detail.description"] });
-    expect(after).toHaveValue("Ask about the budget\nSecond line");
-    expect(after).toBeEnabled();
-    expect(screen.queryByRole("alert")).toBeNull();
-    const title = screen.getByRole("combobox", { name: en["task.editTitle"] });
-    await userEvent.clear(title);
-    await userEvent.type(title, "Ring Bob{Enter}");
-    // Only the title: the prose it opened with is not written over the other change.
-    expect(saved).toEqual([{ title: "Ring Bob", description: null }]);
-  });
-
-  it("says why when the prose can't be read, and Tab to the box keeps the title's edit", async () => {
-    const { core } = setup();
-    const list = await showInbox(core, CALL);
-    core.failNext("getTask", new CoreError("notFound"));
-    await userEvent.click(within(rowOf(list, CALL)).getByRole("button", { name: say("task.editTitleOf", { title: CALL }) }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(en["error.notFound"]);
-    const title = screen.getByRole("combobox", { name: en["task.editTitle"] });
-    await userEvent.clear(title);
-    await userEvent.type(title, "Ring Bob");
-    await userEvent.tab();
-    const box = screen.getByRole("combobox", { name: en["detail.description"] });
-    expect(box).toHaveFocus();
-    expect(box).toHaveAttribute("readonly");
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    // The title is saved; nothing is written for the prose it never read.
-    expect(lastOps(core).map((op) => op.kind)).toEqual(["set_title"]);
-  });
-
-  it("focus leaving both cancels", async () => {
-    const { core, box } = await editing();
-    await userEvent.type(box, " more");
-    fireEvent.blur(box, { relatedTarget: document.body });
+    const again = await editing();
+    fireEvent.blur(again.title, { relatedTarget: document.body });
     await settle();
     expect(screen.queryByRole("combobox", { name: en["task.editTitle"] })).toBeNull();
     expect(core.applied).toHaveLength(0);
@@ -410,17 +377,238 @@ function present<T>(value: T | null | undefined): T {
   return value;
 }
 
-describe("R-3.6.17: the detail panel's description drops blank lines", () => {
-  it("sends a paragraph break as two lines, not a blank line the core would refuse", async () => {
-    const { core, row } = setup(["Ask about the budget"]);
+/** Holds the core's addAttachment calls until the returned function is called. */
+function holdAttachments(core: FakeCore): () => void {
+  const add = core.addAttachment.bind(core);
+  const release: (() => void)[] = [];
+  const held = new Promise<void>((resolve) => release.push(resolve));
+  core.addAttachment = (...args) => held.then(() => add(...args));
+  return () => {
+    release.forEach((r) => {
+      r();
+    });
+  };
+}
+
+describe("R-3.6.167: the opened task's description is read first, edited on request", () => {
+  async function opened(prose: readonly string[] = ["Ask about the budget", "Second line"]) {
+    const { core, row } = setup(prose);
     const list = await showInbox(core, CALL);
     const panel = await openDetails(list, CALL);
-    const box = within(panel).getByLabelText(en["detail.description"]);
+    return { core, row, panel };
+  }
+  const editButton = (panel: HTMLElement) => within(panel).getByRole("button", { name: en["detail.editDescription"] });
+
+  it("shows the text, not a box; Edit opens the box with it", async () => {
+    const { panel } = await opened();
+    expect(within(panel).queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    expect(present(panel.querySelector(".detail__description-text"))).toHaveTextContent("Ask about the budget Second line", { normalizeWhitespace: true });
+    await userEvent.click(editButton(panel));
+    const box = within(panel).getByRole("combobox", { name: en["detail.description"] });
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Ask about the budget\nSecond line");
+  });
+
+  it("a click on the text edits it too", async () => {
+    const { panel } = await opened();
+    await userEvent.click(present(panel.querySelector<HTMLElement>(".detail__description-text")));
+    expect(within(panel).getByRole("combobox", { name: en["detail.description"] })).toHaveFocus();
+  });
+
+  it("without a description it offers \"Add details\", which opens the box", async () => {
+    const { panel } = await opened([]);
+    expect(within(panel).queryByRole("button", { name: en["detail.editDescription"] })).toBeNull();
+    await userEvent.click(within(panel).getByRole("button", { name: en["detail.descriptionPlaceholder"] }));
+    expect(within(panel).getByRole("combobox", { name: en["detail.description"] })).toHaveFocus();
+  });
+
+  it("Save writes the lines, a paragraph break as two lines, and closes the box", async () => {
+    const { core, row, panel } = await opened(["Ask about the budget"]);
+    await userEvent.click(editButton(panel));
+    const box = within(panel).getByRole("combobox", { name: en["detail.description"] });
     await userEvent.clear(box);
     await userEvent.type(box, "First{Enter}{Enter}Second");
-    fireEvent.blur(box);
+    await userEvent.click(within(panel).getByRole("button", { name: en["detail.saveDescription"] }));
     await waitFor(() => {
       expect(lastOps(core)).toEqual([{ kind: "set_description", task: refOf(row), lines: ["First", "Second"] }]);
     });
+    await waitFor(() => {
+      expect(within(panel).queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    });
+  });
+
+  it("Ctrl+Enter saves; unchanged text writes nothing", async () => {
+    const { core, row, panel } = await opened();
+    await userEvent.click(editButton(panel));
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    expect(core.applied).toHaveLength(0);
+    expect(within(panel).queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    await userEvent.click(editButton(panel));
+    await userEvent.type(within(panel).getByRole("combobox", { name: en["detail.description"] }), " too");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => {
+      expect(lastOps(core)).toEqual([{ kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "Second line too"] }]);
+    });
+  });
+
+  it("Escape and Cancel write nothing", async () => {
+    const { core, panel } = await opened();
+    await userEvent.click(editButton(panel));
+    await userEvent.type(within(panel).getByRole("combobox", { name: en["detail.description"] }), " lost");
+    await userEvent.keyboard("{Escape}");
+    expect(within(panel).queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    await userEvent.click(editButton(panel));
+    await userEvent.type(within(panel).getByRole("combobox", { name: en["detail.description"] }), " lost");
+    await userEvent.click(within(panel).getByRole("button", { name: en["capture.cancel"] }));
+    expect(core.applied).toHaveLength(0);
+  });
+
+  it("focus leaving the section saves what was typed (never lose an edit)", async () => {
+    const { core, row, panel } = await opened();
+    await userEvent.click(editButton(panel));
+    const box = within(panel).getByRole("combobox", { name: en["detail.description"] });
+    await userEvent.type(box, " kept");
+    fireEvent.blur(box, { relatedTarget: document.body });
+    await waitFor(() => {
+      expect(lastOps(core)).toEqual([{ kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "Second line kept"] }]);
+    });
+  });
+
+  it("keeps the box and its text when the write fails", async () => {
+    const { core, panel } = await opened();
+    await userEvent.click(editButton(panel));
+    const box = within(panel).getByRole("combobox", { name: en["detail.description"] });
+    await userEvent.type(box, " kept");
+    core.failNext("applyOps", new CoreError("io"));
+    await userEvent.click(within(panel).getByRole("button", { name: en["detail.saveDescription"] }));
+    await settle();
+    expect(within(panel).getByRole("combobox", { name: en["detail.description"] })).toHaveValue("Ask about the budget\nSecond line kept");
+  });
+
+  it("\"Attach file\" adds the files and links them after the description; the files are listed under it", async () => {
+    const { core, row, panel } = await opened(["Ask about the budget"]);
+    await userEvent.upload(within(panel).getByTestId("task-attach-input"), [pdf()]);
+    await waitFor(() => {
+      expect(lastOps(core)).toEqual([{ kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "![[attachments/plan.pdf]]"] }]);
+    });
+    expect(core.attached).toEqual([{ vault: row.vault, note: row.path, fileName: "plan.pdf", size: 4 }]);
+  });
+
+  // Review finding app-ui-tasks#1: in WebKit a pressed button takes no focus, so the box's blur
+  // came before Cancel's click with nothing focused next, and saved. A press in the section but
+  // on the box keeps focus in the box (R-3.6.167: Cancel discards).
+  it("a press on Cancel, the hint or the heading keeps focus in the box, so Cancel writes nothing", async () => {
+    const { core, panel } = await opened();
+    await userEvent.click(editButton(panel));
+    const box = within(panel).getByRole("combobox", { name: en["detail.description"] });
+    await userEvent.type(box, " lost");
+    const cancel = within(panel).getByRole("button", { name: en["capture.cancel"] });
+    expect(fireEvent.mouseDown(cancel)).toBe(false);
+    expect(fireEvent.mouseDown(within(panel).getByRole("button", { name: en["detail.saveDescription"] }))).toBe(false);
+    expect(fireEvent.mouseDown(present(panel.querySelector(".detail__description-buttons .add-task__hint")))).toBe(false);
+    expect(fireEvent.mouseDown(within(panel).getByRole("heading", { name: en["detail.description"] }))).toBe(false);
+    // The box itself is pressed as any text field is (the caret, a selection).
+    expect(fireEvent.mouseDown(box)).toBe(true);
+    fireEvent.click(cancel);
+    expect(within(panel).queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    await settle();
+    expect(core.applied).toHaveLength(0);
+  });
+
+  // Review finding app-ui-tasks#2: the links go after the description as it reads once the files
+  // are in, and the text cannot be edited meanwhile, so neither write undoes the other.
+  it("\"Attach file\" keeps a description changed while the files are added, and offers no edit meanwhile", async () => {
+    const { core, row, panel } = await opened(["Ask about the budget"]);
+    const release = holdAttachments(core);
+    await userEvent.upload(within(panel).getByTestId("task-attach-input"), [pdf()]);
+    await waitFor(() => {
+      expect(editButton(panel)).toBeDisabled();
+    });
+    await userEvent.click(present(panel.querySelector<HTMLElement>(".detail__description-text")));
+    expect(within(panel).queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
+    // Another device, or an agent, changes the description meanwhile.
+    core.data.details[keyOf(refOf(row))] = detailOf(row, { description: ["Ask about the budget", "Bring the receipts"] });
+    release();
+    await waitFor(() => {
+      expect(lastOps(core)).toEqual([
+        { kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "Bring the receipts", "![[attachments/plan.pdf]]"] },
+      ]);
+    });
+    await waitFor(() => {
+      expect(editButton(panel)).toBeEnabled();
+    });
+  });
+
+  it("\"Add details\" is not offered while files are added", async () => {
+    const { core, panel } = await opened([]);
+    const release = holdAttachments(core);
+    await userEvent.upload(within(panel).getByTestId("task-attach-input"), [pdf()]);
+    await waitFor(() => {
+      expect(within(panel).getByRole("button", { name: en["detail.descriptionPlaceholder"] })).toBeDisabled();
+    });
+    release();
+    await waitFor(() => {
+      expect(within(panel).getByRole("button", { name: en["detail.descriptionPlaceholder"] })).toBeEnabled();
+    });
+  });
+
+  // Review finding app-ui-tasks#3, in the opened task: the files are in, their link is not.
+  it("says which files are left unlinked when the linking write fails", async () => {
+    const { core, panel } = await opened(["Ask about the budget"]);
+    core.failNext("applyOps", new CoreError("io"));
+    await userEvent.upload(within(panel).getByTestId("task-attach-input"), [pdf()]);
+    expect(await screen.findByText(`plan.pdf is in the vault now, but its link couldn’t be added to “${CALL}”.`)).toBeInTheDocument();
+    expect(core.attached).toHaveLength(1);
+  });
+
+  it("lists the task's attachments in its description's section", async () => {
+    const { core, row } = setup(["See the plan"]);
+    core.data.details[keyOf(refOf(row))] = detailOf(row, { description: ["See the plan"], attachments: ["attachments/plan.pdf" as NotePath] });
+    const list = await showInbox(core, CALL);
+    const panel = await openDetails(list, CALL);
+    const section = present(panel.querySelector<HTMLElement>(".detail__description"));
+    expect(within(section).getByText("plan.pdf")).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.39: a row's paperclip counts its files", () => {
+  it("shows the count with words for assistive technology, and nothing without files", async () => {
+    const core = createDemoCore({ conflicts: false });
+    core.data.tasks["inbox"] = [task("With files", { attachments: 2 }), task("Without")];
+    const list = await showInbox(core, "With files");
+    const chip = present(rowOf(list, "With files").querySelector(".chip--files"));
+    expect(chip).toHaveTextContent("2");
+    expect(within(chip as HTMLElement).getByText("2 attachments")).toBeInTheDocument();
+    expect(rowOf(list, "Without").querySelector(".chip--files")).toBeNull();
+  });
+});
+
+// Claims match the code: the 0.1.2 release notes name the controls as the app labels them.
+describe("R-3.6.167, R-3.6.39: the 0.1.2 release notes name what the app shows", () => {
+  it("names Description, Attach file, Edit, Save and Cancel as labelled", () => {
+    const notes = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "release-notes", "0.1.2.md"), "utf8");
+    for (const key of ["detail.description", "attach.button", "detail.editDescription", "detail.saveDescription", "capture.cancel", "update.install", "update.checkNow"] as const) {
+      expect(notes, key).toContain(`**${en[key]}**`);
+    }
+  });
+});
+
+describe("R-3.6.39: picked files wait for a title", () => {
+  // Found by the review (rejected as unspecified, built on the owner's "a task without a title is
+  // invalid … should highlight the title field"): Enter with files only did nothing and said nothing.
+  it("Enter with files and no title marks the title and keeps the files", async () => {
+    const { core } = setup();
+    await showInbox(core, CALL);
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await userEvent.upload(screen.getByTestId("task-attach-input"), [pdf()]);
+    const title = screen.getByRole("combobox", { name: en["addTask.label"] });
+    await userEvent.click(title);
+    await userEvent.keyboard("{Enter}");
+    expect(core.captured).toHaveLength(0);
+    expect(title).toHaveAttribute("aria-invalid", "true");
+    expect(title).toHaveAccessibleDescription(en["addTask.titleNeeded"]);
+    expect(within(screen.getByRole("list", { name: en["detail.attachments"] })).getAllByRole("listitem")).toHaveLength(1);
+    await userEvent.type(title, "Read it");
+    expect(title).not.toHaveAttribute("aria-invalid");
   });
 });

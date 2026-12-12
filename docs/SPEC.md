@@ -3243,7 +3243,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   chip (R-3.6.58), the project's title or "from <note>", an avatar per assignee (an agent, `agent:<name>`, marked as one, R-3.6.68), a parent's progress ("2/3") and a subtask's "in: <parent>" when its parent is not shown (R-3.6.67), a blocked task's "Blocked by …" chip (R-3.6.69), and actions on hover or focus (R-3.6.47); under the title, the first line of its description (R-3.6.167)
   (docs/decisions/2026-11-27-dates-outside-the-current-year-show-the-year.md, docs/decisions/2026-11-27-a-recurring-task-s-chip-words-its-rule.md).
 - **R-3.6.14** In a focused task list: `j`/`k` (or the arrow keys) move, `x` completes or reopens, `e`
-  (or a click on the title outside its links, R-3.6.13) edits the title in place, with its description below it (R-3.6.167; Enter saves, Escape cancels), `t`/`m` set the due date to today/tomorrow,
+  (or a click on the title outside its links, R-3.6.13) edits the title in place, the title alone (R-3.6.167; Enter saves, Escape cancels), `t`/`m` set the due date to today/tomorrow,
   `d` opens a date picker (or clears the date), `1`, `2` and `3` set the priority to high, medium
   and low and the same key again clears it (R-3.6.59), `s` opens the status menu (R-3.6.57), Enter (or a click on the row's meta line or its Details action) opens the detail panel, `o` opens the source note at the task's line, Mod+Enter opens the first link in its title, `p` moves it to a
   project, Left and Right fold and unfold a parent's subtasks (R-3.6.67). Keys with Ctrl, Cmd or Alt are left to the app's shortcuts. A reschedule (`t`, `m`, the
@@ -3288,7 +3288,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   completion; written as the canonical `@every` value, with the rule in words below) and reminders
   (a date and time each, `@remind`) through `update_task`, and the description (the prose alone: the
   comments, the context list, the Outcome and a run's inputs have their own sections and stay as
-  written; saved when the field is left, empty lines dropped, as a description is its non-blank lines (R-3.1.20); `set_description`, R-3.1.61). It shows where the task is written (a
+  written; read as text and edited on request, saved with Save, Ctrl/Cmd+Enter or when the section is left, empty lines dropped, as a description is its non-blank lines (R-3.1.20); `set_description`, R-3.1.61; R-3.6.167). It shows where the task is written (a
   link to that line), subtasks (completable), "Blocked by" and "Blocks" (R-3.6.69), backlinks and history, and offers "Open note" and
   "Promote to note", which opens the new note. Undo is the Changes feed's. On phones it covers the
   screen (docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md).
@@ -3527,7 +3527,17 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md).
 - **R-3.6.39** The task detail panel lists the task's attachments (`TaskDetail.attachments`: the
   files linked from the task's line and its subtree, R-3.10.12) by name, with the path beside it,
-  under "Attachments", only when there are any. A PDF opens in the viewer (R-3.6.37); any other file,
+  under "Attachments" in its description's section (R-3.6.167), only when there are any. "Attach
+  file" (where a task is added, and in the opened task's description section) picks files with
+  the system's picker; they are copied into the vault's attachments folder as a note's are
+  (R-3.6.38: the size limit, a note's name refused, each refusal said in a toast) and their links
+  (from the core) written on lines of their own after the task's description (`set_description`),
+  so agents and other apps see them in the markdown. Where a task is added, the picked files show
+  as chips under the title, each with a button that takes it off, and are added once the task is
+  saved, in its note's attachments; picked files count as typed text does (R-3.6.158). A row
+  whose task has attachments shows a paperclip with their number in its meta line, "N
+  attachments" for assistive technology (`TaskRow.attachments`, counted by the core as the detail
+  lists them; decision 2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o). A PDF opens in the viewer (R-3.6.37); any other file,
   images included, opens as a file card does (docs/decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with-pdf-j.md).
 - **R-3.6.40** Attachments are untrusted content. An SVG is shown only through `<img>` from a
   `blob:` URL, which runs no script and loads nothing; a file's bytes are never inlined into the page.
@@ -4097,7 +4107,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the field says what they give. Enter saves it through the core's `capture` with `parent` (the
   task's address, `CaptureRequest.parent`) as the task's last subtask, keeps the field open and
   empty for the next one, and the list shows it; Escape, Cancel or Enter on an empty field (its
-  title and its description box, R-3.6.167, both empty; text in either counts as typed below;
+  title and its description box, R-3.6.167, both empty, and no file picked, R-3.6.39; text in
+  either, or a picked file, counts as typed below;
   with only a description, Enter marks the title as R-3.6.167 says, decision
   2026-12-11-a-task-needs-a-title-saving-with-only-a-description-marks-th) closes the field, selects the task's row and gives the list the focus back; the list's keys never act
   on what is typed or pressed there, its buttons included. The field stays with its task while it
@@ -5471,26 +5482,38 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   their text, markers and tokens dropped, so no `[[…]]` (as a task's "mentioned in" shows it too)
   (assumed 2026-12-11, not confirmed). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
   2026-12-10-a-section-link-whose-heading-is-gone-shows-as-missing-and-li).
-- **R-3.6.167** Task descriptions in lists (docs/proposals/task-description-field.md; decision
-  2026-12-11-tasks-get-a-description-field-where-they-are-added-and-edite): every "Add task" row
-  (R-3.6.44), "Add subtask" (R-3.6.158) and the title edited in place (R-3.6.14) show a
-  "Description" box under the title, two lines high and growing to six. In it Enter starts a line,
-  Ctrl/Cmd+Enter saves as Enter in the title does, `[[` suggests notes as the comments box does,
-  and Tab and Shift+Tab move between the title and the box; its text is written as typed (no date,
-  tag, project or assignee read from it), blank lines dropped, nothing written when it is empty.
-  Added with a task, it goes with the capture (R-3.10.8); edited in place, the box opens with the
-  task's prose (R-3.1.61) and saving writes it (`set_description`, only when it changed) before the
-  title; Escape, or focus leaving both title and box, cancels both. A task needs a title (decision
-  2026-12-11-a-task-needs-a-title-saving-with-only-a-description-marks-th): saving (Add, Enter, Ctrl/Cmd+Enter) with an empty title and a description, or a title
-  edited in place emptied, saves nothing, marks the title invalid with "Give the task a title. The
-  description is kept." under it ("Give the task a title." when there is no description) and the
-  focus in it, and keeps the field and its text; typing a
-  title clears the mark. "Add" is offered once the title or the description holds text. Every task row shows, under
-  its title, the first non-blank line of the task's prose as the core gives it
-  (`TaskRow.description`: preview parts as the link card's lines, R-3.10.38: links as their text,
-  list, heading and style markers dropped, at most 120 characters), in small muted text on one line
-  with an ellipsis, its whole in its tooltip; comments, the context list, the Outcome and a run's
-  inputs never show there. In every task list, always.
+- **R-3.6.167** Task descriptions (docs/proposals/task-description-ux.md; decision
+  2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o, which replaced the box
+  of decision 2026-12-11-tasks-get-a-description-field-where-they-are-added-and-edite where tasks
+  are added and edited in place). **Adding:** every "Add task" row (R-3.6.44) and "Add subtask"
+  (R-3.6.158) shows the title alone, with two quiet buttons under it: "Description" and "Attach
+  file" (R-3.6.39). "Description" shows the description box under the title, borderless until it
+  has focus, two lines high and growing to six, with the focus in it, and "Ctrl/Cmd+Enter adds the
+  task" beside Add; the button goes while the box is shown, and the box goes again when the row is
+  emptied for the next task. In the box Enter starts a line, Ctrl/Cmd+Enter saves as Enter in the
+  title does, `[[` suggests notes as the comments box does, and Tab and Shift+Tab move between the
+  title and the box; its text is written as typed (no date, tag, project or assignee read from it),
+  blank lines dropped, nothing written when it is empty, and it goes with the capture (R-3.10.8).
+  A task needs a title (decision
+  2026-12-11-a-task-needs-a-title-saving-with-only-a-description-marks-th): saving (Add, Enter,
+  Ctrl/Cmd+Enter) with an empty title and a description, or a title edited in place emptied, saves
+  nothing, marks the title invalid with "Give the task a title. The description is kept." under it
+  ("Give the task a title." when there is no description) and the focus in it, and keeps the field
+  and its text; with files picked (R-3.6.39) and neither title nor description, it marks the title
+  "Give the task a title." and keeps the files; typing a title clears the mark. "Add" is offered
+  once the title or the description holds text, or a file is picked. **Editing in place** (R-3.6.14) is the title alone; the row keeps its description
+  line. **The opened task** (R-3.6.17) shows the prose (R-3.1.61) as text with its links, which
+  open (from the core's parse of it, as a comment's), under "Description", with the task's
+  attachments under it (R-3.6.39); without prose, "Add details". A click on the text (not on a
+  link), "Edit", or "Add details" opens the box with the prose, Save and Cancel, and
+  "Ctrl/Cmd+Enter saves, Esc cancels" beside them: Ctrl/Cmd+Enter or Save writes it
+  (`set_description`, only when it changed), Escape or Cancel discards, and focus leaving the
+  section saves, so nothing typed is lost; a write that fails keeps the box and its text.
+  **Rows:** every task row shows, under its title, the first non-blank line of the task's prose as
+  the core gives it (`TaskRow.description`: preview parts as the link card's lines, R-3.10.38:
+  links as their text, list, heading and style markers dropped, at most 120 characters), in small
+  muted text on one line with an ellipsis, its whole in its tooltip; comments, the context list,
+  the Outcome and a run's inputs never show there. In every task list, always.
 - **R-3.6.165** "Writing a procedure" (docs/proposals/procedure-guidance.md §3.3, step 4; §Q4 (a);
   decision 2026-12-09-procedures-explain-themselves-an-empty-state-brief-a-worked-): while the open
   note is a procedure by the core's check of the text the editor holds (`procedureCheck`,

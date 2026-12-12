@@ -6,6 +6,7 @@ import { toCoreError, type CoreError } from "../../core/errors";
 import type { CaptureDefaults, CaptureRequest, CaptureResult, VaultSummary } from "../../core/types";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useT } from "../../i18n/useT";
+import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { useAppState, useRevision } from "../AppState";
 import { CaptureInput, useCaptureState, type CaptureState } from "../CaptureField";
 import { ERROR_MESSAGES } from "../errors";
@@ -15,6 +16,8 @@ import { withStatus } from "./statusPicks";
 import { CaptureStatusButton } from "./StatusMenu";
 import { DescriptionBox } from "./DescriptionBox";
 import { descriptionLines } from "./description";
+import { AttachFileButton, FileChips } from "./TaskFileControls";
+import { useAddTaskFiles, useSayNotLinked, withLinks } from "./taskFiles";
 
 /** What a list's defaults give a new task, in words ("due Sat 28 Nov, project Website"). */
 export function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary | null; readonly defaults: CaptureDefaults }) {
@@ -53,6 +56,12 @@ export interface CaptureRow {
   readonly setDescription: (text: string) => void;
   /** Changes when the row is emptied, so the description box starts empty again. */
   readonly descriptionKey: number;
+  /** Whether the description box is shown: only once asked for, with "Description" (R-3.6.167). */
+  readonly describing: boolean;
+  readonly setDescribing: (describing: boolean) => void;
+  /** The files picked with "Attach file", added with the task and linked from its description (R-3.6.39). */
+  readonly files: readonly File[];
+  readonly setFiles: (files: readonly File[]) => void;
   readonly error: CoreError | null;
   readonly saving: boolean;
   /** Whether there is something to save, and nothing being saved. */
@@ -77,6 +86,10 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
   const [status, setStatus] = useState<string | null>(defaults?.status ?? null);
   const [description, setDescriptionText] = useState("");
   const [descriptionKey, setDescriptionKey] = useState(0);
+  const [describing, setDescribing] = useState(false);
+  const [files, setFiles] = useState<readonly File[]>([]);
+  const addTaskFiles = useAddTaskFiles();
+  const sayNotLinked = useSayNotLinked();
   const setDescription = useCallback((text: string) => {
     setDescriptionText(text);
   }, []);
@@ -86,12 +99,16 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
     setStatus(defaults?.status ?? null);
     setDescriptionText("");
     setDescriptionKey((k) => k + 1);
+    setDescribing(false);
+    setFiles([]);
     setError(null);
   };
   const send: CaptureRow["send"] = async (extra, after) => {
     if (vault === null || !ready) return;
     const sent = withStatus(defaults, status);
     const lines = descriptionLines(description);
+    // The task's title as the preview reads it, for a toast after the row is emptied.
+    const title = state.current()?.title ?? state.text.trim();
     setSaving(true);
     try {
       const result = await core.capture({
@@ -106,6 +123,22 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
       });
       reset();
       bump();
+      // The picked files after the task, so they go into its note's attachments; their links on
+      // lines after its description (R-3.6.39). A refused file is said in a toast; the task stays.
+      // Should the linking write fail, the task is saved and the row already emptied: a toast
+      // names the files left unlinked, rather than an error on the row that reads as if the
+      // task was not added.
+      if (files.length > 0) {
+        const { links, added } = await addTaskFiles(vault.id, result.task.path, files);
+        if (links.length > 0) {
+          try {
+            await core.applyOps(vault.id, [{ kind: "set_description", task: result.task, lines: withLinks(lines, links) }]);
+            bump();
+          } catch {
+            sayNotLinked(added, title);
+          }
+        }
+      }
       await after?.(result);
     } catch (raw: unknown) {
       setError(toCoreError(raw));
@@ -113,7 +146,7 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
       setSaving(false);
     }
   };
-  return { vault, defaults, state, status, setStatus, description, setDescription, descriptionKey, error, saving, ready, reset, send };
+  return { vault, defaults, state, status, setStatus, description, setDescription, descriptionKey, describing, setDescribing, files, setFiles, error, saving, ready, reset, send };
 }
 
 /**
@@ -141,6 +174,7 @@ export function CaptureRowForm({
   readonly onFieldKey: (event: KeyboardEvent<HTMLInputElement>) => void;
 }) {
   const t = useT();
+  const keyboard = useKeyboardPlatform();
   const form = useRef<HTMLFormElement>(null);
   const missingId = useId();
   // A task needs a title (product owner, 2026-12-11): saving with a description but no title
@@ -148,14 +182,17 @@ export function CaptureRowForm({
   const [asked, setAsked] = useState(false);
   const titleEmpty = row.state.text.trim() === "";
   const described = row.description.trim() !== "";
-  // Typing a title or emptying the description ends the attempt: undoing either marks nothing
-  // until the next save.
-  if (asked && (!titleEmpty || !described)) setAsked(false);
-  // Only while a description is there to keep, as the message says.
-  const missing = asked && titleEmpty && described;
+  // Picked files wait for a title too (R-3.6.39): saving with files only marks the title,
+  // "Give the task a title." (no description to say is kept).
+  const held = described || row.files.length > 0;
+  // Typing a title, or emptying the description and the files, ends the attempt: undoing either
+  // marks nothing until the next save.
+  if (asked && (!titleEmpty || !held)) setAsked(false);
+  // Only while something is there to keep.
+  const missing = asked && titleEmpty && held;
   const focusTitle = () => form.current?.querySelector<HTMLInputElement>("input")?.focus();
   const attempt = () => {
-    if (titleEmpty && described) {
+    if (titleEmpty && held) {
       setAsked(true);
       focusTitle();
       return;
@@ -190,17 +227,42 @@ export function CaptureRowForm({
               event.stopPropagation();
             }}
           />
-          {/* Right under the title, so Tab goes from one to the other (R-3.6.167). */}
-          {row.vault !== null && (
-            <DescriptionBox key={row.descriptionKey} vault={row.vault.id} initial="" onText={row.setDescription} onSave={attempt} onEscape={onCancel} />
+          {/* Right under the title, so Tab goes from one to the other; shown once asked for (R-3.6.167). */}
+          {row.vault !== null && row.describing && (
+            <DescriptionBox key={row.descriptionKey} vault={row.vault.id} initial="" autoFocus onText={row.setDescription} onSave={attempt} onEscape={onCancel} />
           )}
+          <FileChips
+            files={row.files}
+            onRemove={(file) => {
+              row.setFiles(row.files.filter((f) => f !== file));
+            }}
+          />
+          <div className="add-task__extras">
+            {!row.describing && (
+              <button
+                type="button"
+                className="add-task__extra"
+                onClick={() => {
+                  row.setDescribing(true);
+                }}
+              >
+                {t("detail.description")}
+              </button>
+            )}
+            <AttachFileButton
+              className="add-task__extra"
+              onFiles={(picked) => {
+                row.setFiles([...row.files, ...picked]);
+              }}
+            />
+          </div>
         </div>
         <CaptureStatusButton vault={row.vault?.id} value={row.status} onChange={row.setStatus} />
       </div>
       {row.defaults !== null && <DefaultsNote vault={row.vault} defaults={row.defaults} />}
       {missing && (
         <p id={missingId} className="dialog__note dialog__note--error" role="alert">
-          {t("addTask.titleMissing")}
+          {t(described ? "addTask.titleMissing" : "addTask.titleNeeded")}
         </p>
       )}
       {row.error !== null && (
@@ -214,10 +276,11 @@ export function CaptureRowForm({
         </p>
       )}
       <div className="add-task__actions">
+        {row.describing && <span className="add-task__hint">{t("task.addHint", { mod: keyboard === "mac" ? "⌘" : t("shortcut.mod") })}</span>}
         <button type="button" className="button" onClick={onCancel}>
           {t("capture.cancel")}
         </button>
-        <button type="submit" className="button button--primary" disabled={row.saving || row.vault === null || (titleEmpty && !described) || note !== undefined}>
+        <button type="submit" className="button button--primary" disabled={row.saving || row.vault === null || (titleEmpty && !held) || note !== undefined}>
           {t("addTask.save")}
         </button>
       </div>

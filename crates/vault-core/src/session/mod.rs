@@ -744,6 +744,10 @@ impl Session {
                 .notes
                 .get(t.note_path())
                 .map_or_else(Vec::new, |n| self.description_line(n, t.position())),
+            attachments: self
+                .notes
+                .get(t.note_path())
+                .map_or(0, |n| self.attachment_count(n, t.position())),
         }
     }
 

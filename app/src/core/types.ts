@@ -453,6 +453,8 @@ export interface TaskRow {
   readonly blocking: boolean;
   /** The first line of its prose (R-3.1.61) as a preview card shows a line, for the row's description line (R-3.6.167): links as their text, markers dropped, at most 120 characters (a cut line ends in "…"); empty without prose. */
   readonly description: readonly PreviewPart[];
+  /** How many files that are not notes its line and its subtree link to, each once: the attachments its detail lists, for the row's paperclip (R-3.6.39). */
+  readonly attachments: number;
 }
 
 /** ops::Hold: who holds a claimed task (R-3.3.79, R-3.10.30). */
