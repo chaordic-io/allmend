@@ -75,7 +75,7 @@ mobile through the app stores.
   reaches allmend-server at its container address. It no longer publishes on 0.0.0.0 (review finding
   infra#1). Another podman network's container IPs are not reachable from here, and a port
   published on the gateway address (10.88.0.1:…) never starts.
-- **Checking the AppImage:** `XDG_CONFIG_HOME=$(mktemp -d) APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Allmend_0.1.0_amd64.AppImage $(mktemp -d)`
+- **Checking the AppImage:** `XDG_CONFIG_HOME=$(mktemp -d) APPIMAGE_EXTRACT_AND_RUN=1 timeout 20 xvfb-run -a target/release/bundle/appimage/Allmend_*_amd64.AppImage $(mktemp -d)`
   (a fresh config and a fresh folder each time: the app remembers folders in `mounts.json` and,
   rightly, never re-initialises a remembered one that lost its `.allmend/`, R-3.6.33);
   exit 124 (the timeout) and the vault's files in the folder is a pass. Expected noise: the binfmt

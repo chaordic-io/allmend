@@ -7973,3 +7973,12 @@
 {"at": 1797034483881, "hash": "42a6b2486f019b3e", "lens": "localisation", "unit": "app-ui"}
 {"at": 1797034483881, "hash": "a7094eb01b71bbb4", "lens": "supply-chain", "unit": "dependencies"}
 {"at": 1797034483881, "hash": "a7094eb01b71bbb4", "lens": "security", "unit": "dependencies"}
+{"at": 1797094583079, "hash": "ae4ad6681b3fa843", "lens": "security", "unit": "app-shell"}
+{"at": 1797094583079, "hash": "ae4ad6681b3fa843", "lens": "behaviour", "unit": "app-shell"}
+{"at": 1797094583079, "hash": "ae4ad6681b3fa843", "lens": "tests", "unit": "app-shell"}
+{"at": 1797094583079, "hash": "ae4ad6681b3fa843", "lens": "architecture", "unit": "app-shell"}
+{"at": 1797094583079, "hash": "ae4ad6681b3fa843", "lens": "duplication", "unit": "app-shell"}
+{"at": 1797094583079, "hash": "ae4ad6681b3fa843", "lens": "simplicity", "unit": "app-shell"}
+{"at": 1797094583079, "hash": "ae4ad6681b3fa843", "lens": "contracts", "unit": "app-shell"}
+{"at": 1797094583079, "hash": "1e4b671f1a8b567a", "lens": "supply-chain", "unit": "dependencies"}
+{"at": 1797094583079, "hash": "1e4b671f1a8b567a", "lens": "security", "unit": "dependencies"}

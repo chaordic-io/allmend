@@ -1,6 +1,6 @@
 [package]
 name = "vault-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP tools over vault-core (stdio in phase 1, HTTP via allmend-server in phase 2)"
 edition.workspace = true
 rust-version.workspace = true

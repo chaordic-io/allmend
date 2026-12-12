@@ -1,6 +1,6 @@
 [package]
 name = "vault-app"
-version = "0.1.0"
+version = "0.1.1"
 description = "The desktop shell (Tauri 2) around the React UI; mobile shells follow in phase 3"
 edition.workspace = true
 rust-version.workspace = true

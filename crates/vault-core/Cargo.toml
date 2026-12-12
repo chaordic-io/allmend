@@ -1,6 +1,6 @@
 [package]
 name = "vault-core"
-version = "0.1.0"
+version = "0.1.1"
 description = "The vault format, index, query, merge and sync logic shared by every client and the server"
 edition.workspace = true
 rust-version.workspace = true

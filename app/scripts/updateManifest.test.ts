@@ -135,3 +135,25 @@ describe("R-3.6.168: release.yml and tauri.conf.json make the updates the app ta
     expect(job.indexOf("updateManifest.ts")).toBeLessThan(job.indexOf("gh release create"));
   });
 });
+
+// Claims match the code: the 0.1.1 release notes name the update controls as the app labels them
+// (R-3.6.168), and claim in-place updates for exactly the files the manifest offers.
+describe("R-3.6.168: the release notes describe the updates the app has", () => {
+  const en = JSON.parse(readFileSync(join(root, "app/src/i18n/locales/en-US.json"), "utf8")) as Record<string, string>;
+  const notes = readFileSync(join(root, "docs/release-notes/0.1.1.md"), "utf8");
+
+  it("names the dialog's choices and the setting as the app labels them", () => {
+    for (const key of ["update.install", "update.later", "update.skip", "update.auto", "update.checkNow"]) {
+      const label = en[key];
+      expect(label, key).toBeDefined();
+      expect(notes).toContain(`**${String(label)}**`);
+    }
+    expect(notes).toContain(`Settings → ${String(en["update.heading"])}`);
+  });
+
+  it("claims in-place updates for the AppImage, the macOS app and the msi, and the download page for deb and rpm", () => {
+    expect(UPDATE_FILES.map((f) => f.suffix).sort()).toEqual([".AppImage", ".app.tar.gz", ".msi"]);
+    expect(notes).toContain("The AppImage, the macOS app and the Windows installer update in place");
+    expect(notes).toContain("The deb and rpm were\n  installed by your package manager, so Allmend opens the download page instead.");
+  });
+});

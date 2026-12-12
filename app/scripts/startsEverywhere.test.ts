@@ -10,6 +10,7 @@ const root = resolve(import.meta.dirname, "..", "..");
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
 
 interface TauriConfig {
+  version: string;
   app: { windows: { label: string; create?: boolean }[] };
   bundle: { macOS?: { signingIdentity?: string }; windows?: { webviewInstallMode?: { type: string } } };
 }
@@ -17,7 +18,8 @@ interface TauriConfig {
 const config = JSON.parse(read("app/src-tauri/tauri.conf.json")) as TauriConfig;
 const release = read(".github/workflows/release.yml");
 const help = read("docs/help/if-allmend-doesnt-start.md");
-const notes = read("docs/release-notes/0.1.0.md");
+// The current version's notes: the page people download from (release.yml requires them for the tag).
+const notes = read(`docs/release-notes/${config.version}.md`);
 const readme = read("README.md");
 const smoke = read("scripts/bundle-smoke.sh");
 
@@ -126,6 +128,7 @@ describe("the desktop app starts on every supported machine", () => {
       expect(text).toContain("ad hoc");
       expect(text).toContain("not notarized");
     }
-    expect(notes).toContain("sudo apt install ./Allmend_0.1.0_amd64.deb");
+    expect(notes).toContain(`sudo apt install ./Allmend_${config.version}_amd64.deb`);
+    expect(notes).toContain(`sudo dnf install ./Allmend-${config.version}-1.x86_64.rpm`);
   });
 });

@@ -1,6 +1,6 @@
 [package]
 name = "vault-store"
-version = "0.1.0"
+version = "0.1.1"
 description = "The authoritative vault store on S3-compatible object storage: blobs, the change log with conditional creates, snapshots"
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "pdf-wasm"
-version = "0.1.0"
+version = "0.1.1"
 description = "The PDF extractor of vault-core (R-3.2.48) as its own small WASM module, for the web build's worker"
 edition.workspace = true
 rust-version.workspace = true

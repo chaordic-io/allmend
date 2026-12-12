@@ -1,7 +1,7 @@
 {
   "name": "vault-app",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The React UI shared by the desktop, mobile and web clients.",
   "license": "AGPL-3.0-or-later",
   "author": "Wille Faler",

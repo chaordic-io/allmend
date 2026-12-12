@@ -163,3 +163,8 @@ end-to-end and smoke numbers). Example:
   desktop sync-notice e2e on the Mac commit's wording, Makefile BUNDLE_OS/BUNDLE_OUT. Review loop:
   3 runs, 16 found, 15 fixed, 1 rejected. Container rebuilt: `make setup` and the compose plugin
   reinstalled. Version still 0.1.0 (bump after the owner publishes 0.1.0).
+- **2026-12-12 (0.1.1 prepared):** the owner published 0.1.0 and set up the `release` environment
+  (decision 2026-12-12-the-release-environment-holds-the-update-key-…; steps in
+  docs/update-signing-key.md). Version 0.1.1 everywhere (both Cargo.lock files), release notes
+  docs/release-notes/0.1.1.md with a claim test, CHANGELOG, README. Verified 16:55 (gate, bundles,
+  AppImage 0.1.1 start, review clean). The owner tags v0.1.1.
