@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { GraphNode, NotePath, Subgraph } from "../../core/types";
 import { PlatformProvider } from "../../platform/PlatformProvider";
 import { createFakePlatform } from "../../test/render";
-import { best, UNDER_COVERAGE } from "../../test/timing";
+import { best, UNDER_COVERAGE, withinBudget } from "../../test/timing";
 import { GraphSvg } from "./GraphSvg";
 import { layoutInput } from "./graphModel";
 import { seeded, settledLayout } from "./layout";
@@ -56,7 +56,7 @@ describe("R-3.6.125: the local graph at its bound, timed", () => {
       settledLayout(layoutInput(graph, true, run));
       times.push(performance.now() - started);
     }
-    expect(best(times), times.map((t) => t.toFixed(1)).join(", ")).toBeLessThan(200);
+    withinBudget("settling the layout of 300 nodes (best of 5)", best(times), 200, times.map((t) => t.toFixed(1)).join(", "));
   });
 
   it.skipIf(UNDER_COVERAGE)("draws 300 nodes and their edges within 100 ms", () => {
@@ -72,6 +72,6 @@ describe("R-3.6.125: the local graph at its bound, timed", () => {
         view.unmount();
       });
     }
-    expect(best(times), times.map((t) => t.toFixed(1)).join(", ")).toBeLessThan(100);
+    withinBudget("drawing 300 nodes and their edges (best of 5)", best(times), 100, times.map((t) => t.toFixed(1)).join(", "));
   });
 });

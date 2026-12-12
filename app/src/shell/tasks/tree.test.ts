@@ -175,6 +175,7 @@ describe("R-3.6.67: subtasks nest under their parents in a list", () => {
     const took = performance.now() - start;
     expect(tree).toHaveLength(10_000);
     expect(Math.max(...tree.map((t) => t.level))).toBe(500);
+    // Not a budget: a complexity guard, 500 ms against the seconds quadratic work would take.
     expect(took).toBeLessThan(500);
   });
 });

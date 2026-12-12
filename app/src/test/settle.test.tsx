@@ -67,6 +67,7 @@ describe("settle: until React is quiet, not a fixed number of rounds (R-3.6.154)
     const started = performance.now();
     await settle();
     expect(screen.getByText("done 0")).toBeInTheDocument();
+    // Not a budget: a guard against waiting out a fixed timeout, with a wide margin.
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 

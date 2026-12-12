@@ -265,6 +265,7 @@ describe("directory listing (R-3.2.28)", () => {
     const listed = await storage.list();
     expect(listed).toHaveLength(2000);
     expect(most).toBeGreaterThan(100);
+    // Not a budget: 2,000 reads of 1 ms each run in parallel, not one after another, with a wide margin.
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });

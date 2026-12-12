@@ -2,3 +2,4 @@
 {"agents": 10, "finished": 1797028982700, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-11T22:31:24.987Z", "started": 1797028284987, "units": ["dependencies", "infra"]}
 {"agents": 9, "finished": 1797034483725, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-12T00:12:28.657Z", "started": 1797034348657, "units": ["app-ui-editor", "app-ui", "dependencies"]}
 {"agents": 5, "finished": 1797094582938, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-12T16:55:53.879Z", "started": 1797094553879, "units": ["app-shell", "dependencies"]}
+{"agents": 10, "finished": 1797100842419, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-12T18:36:01.280Z", "started": 1797100561280, "units": ["vault-wasm", "app-ui-editor", "app-ui", "dependencies"]}

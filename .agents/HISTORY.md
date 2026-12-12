@@ -168,3 +168,9 @@ end-to-end and smoke numbers). Example:
   docs/update-signing-key.md). Version 0.1.1 everywhere (both Cargo.lock files), release notes
   docs/release-notes/0.1.1.md with a claim test, CHANGELOG, README. Verified 16:55 (gate, bundles,
   AppImage 0.1.1 start, review clean). The owner tags v0.1.1.
+- **2026-12-12 (CI timing budgets):** CI's gate failed the WASM frame budgets on GitHub's runner
+  (18.8 ms vs 16; ~9 ms here). Owner: "Yes, go ahead": every TypeScript timing budget goes through
+  `withinBudget` (crates/vault-wasm/js/test/budget.ts), which CI's `ALLMEND_SCALE_BUDGETS=report`
+  only reports; enforced in `make check` here; guards: only check.yml sets it, no bare time bound
+  in tests (`Not a budget` marks wide-margin guards). Decision 2026-12-12-ci-reports-the-
+  typescript-timing-tests-times-too. Review 2 found 2 fixed; gate green.

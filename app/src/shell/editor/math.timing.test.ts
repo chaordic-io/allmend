@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import katex from "katex";
-import { describe, expect, it } from "vitest";
-import { best, UNDER_COVERAGE } from "../../test/timing";
+import { describe, it } from "vitest";
+import { best, UNDER_COVERAGE, withinBudget } from "../../test/timing";
 import { drawMath } from "./math";
 
 function draw(tex: string, display: boolean): void {
@@ -24,6 +24,6 @@ describe("R-3.6.102: formulas drawn by KaTeX, timed", () => {
       times.push(performance.now() - started);
     }
     const fastest = best(times);
-    expect(fastest, `best ${fastest.toFixed(1)} ms of ${times.map((t) => t.toFixed(1)).join(", ")}`).toBeLessThan(100);
+    withinBudget("drawing 500 formulas (best of 5)", fastest, 100, times.map((t) => t.toFixed(1)).join(", "));
   });
 });

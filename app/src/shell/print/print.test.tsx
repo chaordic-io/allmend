@@ -216,6 +216,7 @@ describe("R-3.6.52: a note's print layout, from the core's parse", () => {
     const frame = await screen.findByRole("group", { name: en["embed.label"].replace("{title}", "Plan") });
     const started = Date.now();
     await settle(container);
+    // Not a budget: a guard against settle hanging until its limit, with a wide margin.
     expect(Date.now() - started).toBeLessThan(1000);
     expect(frame).toHaveTextContent("Ship it.");
     // The embed of the note being printed, inside it, prints as its link saying why.
@@ -239,6 +240,7 @@ describe("R-3.6.52: a note's print layout, from the core's parse", () => {
     root.append(Object.assign(document.createElement("div"), { className: "x--loading" }));
     const capped = Date.now();
     await settle(root, 150);
+    // Not a budget: the limit of 150 ms holds, with a wide margin.
     expect(Date.now() - capped).toBeLessThan(1000);
   });
 });

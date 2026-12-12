@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-12 | [The release environment holds the update key and admits only version tags](decisions/2026-12-12-the-release-environment-holds-the-update-key-and-admits-only.md) | technical | people (product owner) | release, updates |  |
+| 2026-12-12 | [CI reports the TypeScript timing tests' times too](decisions/2026-12-12-ci-reports-the-typescript-timing-tests-times-too.md) | technical | together (product owner) | quality |  |
 | 2026-12-11 | [The update key is given to one signing job in a tag-only environment](decisions/2026-12-11-the-update-key-is-given-to-one-signing-job-in-a-tag-only-env.md) | technical | agent | release, updates |  |
 | 2026-12-11 | [The sync notice says Allmend works with iCloud Drive, OneDrive and Google Drive](decisions/2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv.md) | product | together (product owner) | sync |  |
 | 2026-12-11 | [The macOS dmg asks no licence agreement; the app carries the LICENSE (and the Windows installer likewise)](decisions/2026-12-11-the-macos-dmg-asks-no-licence-agreement-the-app-carries-the-.md) | product | together (product owner) | desktop |  |

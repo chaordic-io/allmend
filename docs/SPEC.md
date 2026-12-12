@@ -7023,11 +7023,13 @@ the storage adapters and a client wrapper
 The gate (`make check`), the slow suites and the review loop: see CLAUDE.md and /discipline:working.
 
 The time bounds the spec sets for a release build (searches, insights, scorecards, activity; pinned
-by `make scale`) are budgets for the reference machine, the one every verified point runs
+by `make scale`), and the timing tests' frame and drawing budgets (every `*.timing.test.ts`), are budgets for the reference machine, the one every verified point runs
 `make check` on, and fail there when exceeded. CI's gate (`.github/workflows/check.yml`) checks the
 same benchmarks' results but only reports a time over its budget (`ALLMEND_SCALE_BUDGETS=report`,
-`test_support::bench::within`): its shared runners are slower and vary from run to run (decision
-2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc).
+`test_support::bench::within`, and `withinBudget` in crates/vault-wasm/js/test/budget.ts for the
+timing tests): its shared runners are slower and vary from run to run (decisions
+2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc and
+2026-12-12-ci-reports-the-typescript-timing-tests-times-too).
 
 ## 7. Phases
 

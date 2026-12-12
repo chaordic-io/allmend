@@ -293,6 +293,7 @@ describe("the desktop driver and a result it could not read", () => {
     const { app } = await driver(() => unread);
     const started = Date.now();
     await expect(app.waitForText("Inbox", 300)).rejects.toThrow("timed out after 300 ms waiting for text Inbox");
+    // Not a budget: the 300 ms timeout holds, not a much longer default, with a wide margin.
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
