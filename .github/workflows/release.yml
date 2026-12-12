@@ -220,6 +220,7 @@ jobs:
   # the Tauri CLI's signer from the locked node_modules (npm ci runs no install scripts, app/.npmrc),
   # only for a version tag, in the `release` environment, which holds the key and admits `v*` tags
   # only. Without the key the job fails: no release goes out whose updates the app would refuse.
+  # Setting the key up: docs/update-signing-key.md.
   sign:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [desktop]
