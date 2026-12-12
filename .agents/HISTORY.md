@@ -17,52 +17,7 @@ end-to-end and smoke numbers). Example:
 - **<date>, feedback round.** The user's findings, grouped by area, each with its decision.
 -->
 
-- **2026-11-25 to 2026-12-08 (morning):** moved to docs/history.md (kickoff through task comments, the chosen vault, the owner confirming every assumption and the first CI fixes).
-
-## 2026-12-08: the CLI runs on an 8 MiB thread (cli-windows)
-
-With the credentials check fixed, cli-windows showed every `allmend` run of the debug build
-overflowing Windows' 1 MiB main-thread stack (clap's derived parser took 942 KiB in one frame;
-release about 110 KiB). The CLI now runs on its own 8 MiB thread named `main`; regression test
-under `ulimit -s 1024`; the tests' environment is one helper (`pinned`). Decision
-2026-12-08-the-cli-runs-on-a-thread-with-an-8-mib-stack-on-every-os. Verified 13:28.
-
-## 2026-12-08: CI reports the scale budgets; the reference machine enforces them
-
-CI's gate reached `make scale` and failed 6 of 7 benchmarks on time only (GitHub's runner 1.2-2x
-slower). Owner chose: every scale benchmark checks its times through `test_support::bench::within`;
-CI sets `ALLMEND_SCALE_BUDGETS=report` (results still asserted, over-budget times printed, shown
-with `--show-output`); `make check` here enforces them; the naming test refuses bare time asserts.
-SPEC section 6; decision 2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc.
-Verified 15:04.
-
-## 2026-12-08: description box holds the prose; `[[` ranks titles first
-
-- Owner: "recommendations". The task details' description box shows and edits only the prose;
-  `set_description` keeps the Comments/Log/Context lists, the Outcome and a run's Inputs byte for
-  byte (format/prose.rs; R-3.1.61; decision …-description-box-holds-only-the-prose). Fixes a refused
-  edit and comments deleted by clearing the box.
-- `[[` suggestions: titles starting with the typed words first, then titles containing them, then
-  body matches; the note being edited is left out (index/suggest.rs; R-3.2.24, assumed order;
-  decision link-suggestions-put-title-matches-first-…).
-- Load flakes: the PDF one-shot status test gives its file a future time; the lease two-breakers
-  test uses a 2 s lease. Review loop: CRLF prose edits keep their endings, plus two test gaps.
-
-## 2026-12-08: README screenshots
-
-- Owner: "Yes". The README's placeholder became the Today view (light or dark with the reader's
-  theme) and a poster linking to allmend.app; "A look around" shows four more stills of a made-up
-  demo vault. Seven WebP files in docs/images/, 330 KB in all.
-
-## 2026-12-08: Reorganising notes
-
-- Owner: "We should support this, likewise, drag and drop reorg in the notes tree… minimal
-  surface". MCP `move_path` (move or rename a note, file or folder; links rewritten) and
-  `delete_path` (`recursive` for a non-empty folder; `redirect_to` points links at the kept note, the
-  merge), R-3.3.124–126; CLI `note delete --redirect`, `folder move`, `folder delete`. A folder delete
-  that fails part-way undoes itself (tree too); the views and attachments folders are refused.
-  Folders can be dragged in the notes tree (R-3.6.42). Decision 2026-12-08-agents-reorganise-a-vault-…;
-  proposal docs/proposals/reorganising-notes.md. Assumptions marked in the spec.
+- **2026-11-25 to 2026-12-08:** moved to docs/history.md (kickoff through task comments, the chosen vault, the owner confirming every assumption, the first CI fixes, the CLI's 8 MiB thread, CI scale budgets, README screenshots, reorganising notes).
 
 ## 2026-12-09: Assumptions confirmed; desktop driver fixes
 
