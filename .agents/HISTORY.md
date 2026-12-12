@@ -196,3 +196,15 @@ Verified 15:04.
   bundles`/`bundle-smoke`, also in release.yml); no licence prompt on dmg or msi; Intel Macs dropped;
   sync notice says Allmend works with iCloud Drive and the like; fixed Connect's Undo through a linked
   folder and macOS EINVAL on a lock record; the gate runs on macOS. Decisions 2026-12-11. Verified 18:25.
+- **2026-12-12 (auto-update, for 0.1.1):** the desktop app updates itself from GitHub's latest
+  published release after asking (R-3.6.168; proposal auto-update.md; decision 2026-12-11-the-
+  desktop-app-updates-itself-…): Settings → Updates with "Check for updates automatically" (on,
+  per device) and "Check now"; checks 10 s after start and daily; Install and restart / Later /
+  Skip; AppImage, Mac app and msi in place, deb/rpm get the release page; editors saved first;
+  signatures bound to the version (`requireSignedVersion`). release.yml: the key only in a
+  tag-only `sign` job in the `release` environment (decision 2026-12-11-the-update-key-is-given-
+  to-one-…; owner moves the secrets there), latest.json from app/scripts/updateManifest.ts. Also:
+  the outline's current heading after a jump up on WebKit (2 px slack, was failing at HEAD), the
+  desktop sync-notice e2e on the Mac commit's wording, Makefile BUNDLE_OS/BUNDLE_OUT. Review loop:
+  3 runs, 16 found, 15 fixed, 1 rejected. Container rebuilt: `make setup` and the compose plugin
+  reinstalled. Version still 0.1.0 (bump after the owner publishes 0.1.0).

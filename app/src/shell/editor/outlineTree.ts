@@ -49,6 +49,19 @@ export function currentHeading(headings: readonly Heading[], top: number): numbe
   return found;
 }
 
+/**
+ * How far a scroll may stop short of a line and still put it at the view's top (px). A jump puts
+ * the heading's line at the top, but the scroll position is whole pixels and the line's top often
+ * isn't: WebKit leaves it up to a pixel below, where the height at the top is the blank line
+ * before it, and the outline marked the heading above as current (R-3.6.101; found 2026-12-11).
+ */
+export const VIEW_TOP_SLACK_PX = 2;
+
+/** The height in the document, from its top, that the view's top shows: `visible` (the scroller's top on screen) less where the document starts, with {@link VIEW_TOP_SLACK_PX}; never negative. */
+export function viewTopHeight(visible: number, documentTop: number): number {
+  return Math.max(0, visible - documentTop + VIEW_TOP_SLACK_PX);
+}
+
 /** Whether two parses' headings would draw the same outline: the list is kept while they do. */
 export function sameOutline(a: readonly Heading[], b: readonly Heading[]): boolean {
   return a.length === b.length && a.every((h, i) => h.level === b[i]?.level && h.text === b[i].text && h.line === b[i].line);

@@ -35,6 +35,12 @@ tauri = { version = "2.12.7", features = [] }
 # tauri wraps but does not re-export; already in the build through tauri, same version.
 tauri-runtime = "2.12.4"
 tauri-plugin-dialog = "2.8.4"
+# The app updates itself from GitHub's latest published release after asking (R-3.6.168,
+# `update.rs`): Tauri's updater checks `latest.json`, verifies the minisign signature against
+# tauri.conf.json's key and installs the AppImage, macOS app or msi in place (Apache-2.0 OR MIT).
+# Its defaults: rustls (ring, already in the build), the system's proxy, and tar/zip for the
+# macOS `.app.tar.gz`.
+tauri-plugin-updater = "2.14.1"
 # Loads a remote image a note embeds when the user asks for it (R-3.6.36, `remote.rs`): the
 # workspace's reqwest (blocking, rustls), already in the build through vault-core's `http`.
 reqwest.workspace = true

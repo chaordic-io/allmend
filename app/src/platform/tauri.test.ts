@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { Channel } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,8 @@ import { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
 import agentsFixture from "./fixtures/agents.json";
 import fixture from "./fixtures/app-info.json";
-import { AGENT_COMMANDS, CLOSE_TAB_EVENT, createTauriPlatform, OPEN_RECENT_EVENT, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS } from "./tauri";
+import { AGENT_COMMANDS, CLOSE_TAB_EVENT, createTauriPlatform, OPEN_RECENT_EVENT, QUICK_CAPTURE_EVENT, remoteImageBlob, SHELL_COMMANDS, UPDATE_COMMANDS } from "./tauri";
+import type { UpdateProgress } from "./updates";
 import { createWebPlatform } from "./web";
 import { present } from "../test/render";
 
@@ -460,5 +462,76 @@ describe("the connect engine through the shell (R-3.6.75 to R-3.6.81)", () => {
 
   it("is absent on the web, which connects no agent", () => {
     expect(createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("none")) }).agents).toBeUndefined();
+  });
+});
+
+describe("R-3.6.168: the app's updates through the shell", () => {
+  const available = { kind: "available", version: "0.2.0", current: "0.1.0", notes: null, date: null, inPlace: true, page: "https://example.com/r" } as const;
+
+  function updatesOf() {
+    const updates = createTauriPlatform().updates;
+    if (updates === undefined) throw new Error("the desktop has updates");
+    return updates;
+  }
+
+  it("calls each command with the contract's arguments, decodes the check and forwards only real progress", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === UPDATE_COMMANDS.check) return available;
+      if (cmd === UPDATE_COMMANDS.download) {
+        const { progress } = args as { progress: Channel };
+        progress.onmessage({ downloaded: 5, total: 10 });
+        progress.onmessage({ downloaded: "5" });
+        progress.onmessage({ downloaded: 10, total: null });
+      }
+      return null;
+    });
+    const updates = updatesOf();
+    expect(await updates.check()).toEqual(available);
+    const seen: UpdateProgress[] = [];
+    await updates.download("0.2.0", (progress) => seen.push(progress));
+    await updates.install("0.2.0");
+    expect(seen).toEqual([
+      { downloaded: 5, total: 10 },
+      { downloaded: 10, total: null },
+    ]);
+    expect(calls.map((c) => c.cmd)).toEqual([UPDATE_COMMANDS.check, UPDATE_COMMANDS.download, UPDATE_COMMANDS.install]);
+    expect(calls[0]?.args).toEqual({});
+    // The names Tauri matches against update_download(version, progress).
+    const { version, progress, ...rest } = calls[1]?.args as { version?: unknown; progress?: unknown };
+    expect(version).toBe("0.2.0");
+    expect(progress).toBeInstanceOf(Channel);
+    expect(rest).toEqual({});
+    expect(calls[2]?.args).toEqual({ version: "0.2.0" });
+  });
+
+  it.each(["conflict", "invalid", "unavailable", "io"] as const)("rejects a %s refusal with its code, unreported", async (code) => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Tauri rejects invoke with the command's serialized error value, not an Error
+      if (cmd !== SHELL_COMMANDS.reportError) throw { code, message: "stopped" };
+      return null;
+    });
+    const updates = updatesOf();
+    await expect(updates.check()).rejects.toMatchObject({ code });
+    await expect(updates.download("0.2.0", () => undefined)).rejects.toMatchObject({ code });
+    await expect(updates.install("0.2.0")).rejects.toMatchObject({ code });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toEqual([UPDATE_COMMANDS.check, UPDATE_COMMANDS.download, UPDATE_COMMANDS.install]);
+  });
+
+  it("rejects a malformed check as an internal error, and reports it once", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      return cmd === UPDATE_COMMANDS.check ? { kind: "available", version: 2 } : null;
+    });
+    await expect(updatesOf().check()).rejects.toMatchObject({ code: "internal" });
+    await vi.waitFor(() => {
+      expect(calls.map((c) => c.cmd)).toEqual([UPDATE_COMMANDS.check, SHELL_COMMANDS.reportError]);
+    });
+    expect(calls[1]?.args).toMatchObject({ code: "internal", operation: "updateCheck" });
   });
 });

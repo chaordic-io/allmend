@@ -151,14 +151,14 @@ fuzz: $(CARGO_FUZZ)
 	    RUSTUP_TOOLCHAIN=$(FUZZ_NIGHTLY) $(CARGO_FUZZ) fuzz run $$t --fuzz-dir fuzz -- -max_total_time=$(FUZZ_SECONDS) $$flags || exit 1; \
 	  done
 
-# The core must compile for every client platform: web (WASM), Android, iOS, macOS and Windows
-# (docs/decisions/2026-11-25-web-desktop-and-mobile-are-equal-clients-web-client-in-phase.md).
-# Type-checks only; linking and running on devices is the desktop and mobile CI's job.
 # `make print-VAR` prints a variable as the recipes get it, for scripts/setup.test.sh (a target
 # rather than `make --eval`, which macOS's /usr/bin/make, GNU make 3.81, doesn't have; 2026-12-11).
 print-%:
 	@echo "$($*)"
 
+# The core must compile for every client platform: web (WASM), Android, iOS, macOS and Windows
+# (docs/decisions/2026-11-25-web-desktop-and-mobile-are-equal-clients-web-client-in-phase.md).
+# Type-checks only; linking and running on devices is the desktop and mobile CI's job.
 portability:
 	for t in $(PORTABLE_TARGETS); do cargo check -p vault-core --locked --target $$t || exit 1; done
 
@@ -288,6 +288,11 @@ smoke: image
 # The desktop bundles this OS can make: deb, rpm and AppImage on Linux; the app and dmg on macOS
 # (signed ad-hoc, tauri.conf.json; Apple silicon only). BUNDLE_TARGET builds for another target
 # triple, as release.yml does (`BUNDLE_TARGET=aarch64-apple-darwin`); by default the host's.
+# BUNDLE_OS (`uname -s` by default) picks the formats; BUNDLE_OUT is where the bundler leaves them
+# (not BUNDLE_DIR: that is the smoke scripts' own override of where to read bundles from, and a
+# makefile assignment would replace the value set in the environment; scripts/setup.test.sh checks it).
+# release.yml's desktop matrix names the same formats and folder for each OS, kept equal to these
+# by scripts/setup.test.sh (`make print-BUNDLE_FORMATS BUNDLE_OS=...`).
 #
 # On macOS the bundler runs `xattr -cr` on the app, which only Apple's /usr/bin/xattr understands;
 # a Python environment with the `xattr` package puts its own `xattr` (no -r) earlier on PATH (a
@@ -296,20 +301,26 @@ smoke: image
 # CI=true makes the bundler skip the Finder AppleScript that lays out the dmg window (a terminal
 # without Automation permission for Finder fails it), so the dmg is built as release.yml builds it,
 # where GitHub sets CI; only setup.sh --ensure reads CI otherwise, and it runs before, in `tools`.
-ifeq ($(shell uname -s),Darwin)
+# apple-tools.sh runs first, on its own (APPLE_TOOLS): when it fails or prints nothing the build
+# stops, rather than going on with an empty first PATH entry (the current folder) and the wrong
+# xattr. scripts/setup.test.sh checks this.
+BUNDLE_OS ?= $(shell uname -s)
+APPLE_TOOLS ?= sh "$(CURDIR)/scripts/apple-tools.sh" "$(CURDIR)/target/tools/apple"
+ifeq ($(BUNDLE_OS),Darwin)
 BUNDLE_FORMATS := app,dmg
 BUNDLE_SMOKE := sh scripts/bundle-smoke-macos.sh
-BUNDLE_PATH = CI=true PATH="$$(sh "$(CURDIR)/scripts/apple-tools.sh" "$(CURDIR)/target/tools/apple"):$$PATH"
+BUNDLE_ENV = tools=$$($(APPLE_TOOLS)) && test -n "$$tools" || exit 1; export CI=true PATH="$$tools:$$PATH";
 else
 BUNDLE_FORMATS := deb,rpm,appimage
 BUNDLE_SMOKE := sh scripts/bundle-smoke.sh
-BUNDLE_PATH =
+BUNDLE_ENV =
 endif
 BUNDLE_TARGET ?=
 export BUNDLE_TARGET
+BUNDLE_OUT = target/$(if $(BUNDLE_TARGET),$(BUNDLE_TARGET)/)release/bundle
 bundles: $(APP_DEPS) wasm
-	rm -rf target/$(if $(BUNDLE_TARGET),$(BUNDLE_TARGET)/)release/bundle
-	cd app && $(BUNDLE_PATH) APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles $(BUNDLE_FORMATS) $(if $(BUNDLE_TARGET),--target $(BUNDLE_TARGET)) --config src-tauri/tauri.bundle.json
+	rm -rf $(BUNDLE_OUT)
+	$(BUNDLE_ENV) cd app && APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles $(BUNDLE_FORMATS) $(if $(BUNDLE_TARGET),--target $(BUNDLE_TARGET)) --config src-tauri/tauri.bundle.json
 
 # "Starts on a clean machine" (R-3.6.138): the bundles `make bundles` left in target/release/bundle,
 # each installed on clean distribution images in containers (the deb on Ubuntu 22.04, 24.04 and

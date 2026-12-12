@@ -80,7 +80,7 @@ import { Outline } from "./Outline";
 import { useBookmarkItem } from "../notes/bookmarks";
 import { useProcedureItems } from "../notes/procedures";
 import { ProcedureHelp, useProcedureCheck } from "./ProcedureHelp";
-import { currentHeading, onGoToHeadingRequest, sameOutline } from "./outlineTree";
+import { currentHeading, onGoToHeadingRequest, sameOutline, viewTopHeight } from "./outlineTree";
 import { publishContextCommands } from "../contextCommands";
 import type { Command } from "../commands";
 import type { MenuItem } from "../Menu";
@@ -126,7 +126,7 @@ function anchorAtPos(editor: EditorView, pos: number): Anchor {
 /** The 1-based line at the top of the editor's visible part (R-3.6.101): where the outline's current heading is read. */
 function topLine(editor: EditorView): number {
   const visible = Math.max(editor.scrollDOM.getBoundingClientRect().top, 0);
-  const block = editor.lineBlockAtHeight(Math.max(0, visible - editor.documentTop));
+  const block = editor.lineBlockAtHeight(viewTopHeight(visible, editor.documentTop));
   return editor.state.doc.lineAt(Math.min(block.from, editor.state.doc.length)).number;
 }
 

@@ -5,6 +5,7 @@
 import type { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
 import type { AgentsApi } from "./agents";
+import type { UpdatesApi } from "./updates";
 
 /** The shell's answer to `app_info` (app/src-tauri/src/commands.rs). */
 export interface AppInfo {
@@ -71,6 +72,11 @@ export interface PlatformApi {
    * page, which closes the shown tab or, with one tab left, the window. Absent on the web.
    */
   readonly menu?: ShellMenu;
+  /**
+   * The app's own updates (R-3.6.168): checked against GitHub's latest published release,
+   * installed in place after asking. Desktop only; absent on the web.
+   */
+  readonly updates?: UpdatesApi;
   /** Called when the global quick-capture hotkey fires. */
   onQuickCapture(listener: () => void): () => void;
   /**

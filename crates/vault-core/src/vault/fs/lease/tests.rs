@@ -464,6 +464,40 @@ fn r_3_3_7_a_folder_removed_under_a_new_record_is_tried_again() {
     assert!(!folder_gone(&Error::from(ErrorKind::StorageFull)));
 }
 
+/// A record created but not written or synced is taken back out and the error returned, even an
+/// error a failed create would mean "folder gone" by: only the create says the folder went (the
+/// review of 2026-12-11: an `EINVAL` from macOS's `F_FULLFSYNC` left this writer's own record in
+/// the folder, so it waited out its own lease).
+#[test]
+fn r_3_3_7_a_record_that_cant_be_written_is_taken_back_out() {
+    use std::io::{Error, ErrorKind};
+    for error in [
+        || Error::from_raw_os_error(22),
+        || Error::from(ErrorKind::NotFound),
+        || Error::from(ErrorKind::StorageFull),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("lock");
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join(record_name("0a1b"));
+        let result = create_record(&dir, &path, |_| Err(error()));
+        assert_eq!(result.err().map(|e| e.kind()), Some(error().kind()));
+        assert!(!path.exists(), "the partial record stays: {}", error());
+        assert!(!dir.exists(), "the folder it made empty stays");
+    }
+    // A folder removed before the create: tried again, nothing left.
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("gone");
+    let made = create_record(&dir, &dir.join(record_name("0a1b")), |_| Ok(())).unwrap();
+    assert!(made.is_none());
+    // Created and written: the record is there.
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join(record_name("0a1b"));
+    let made = create_record(&dir, &path, |file| file.write_all(b"x")).unwrap();
+    assert!(made.is_some());
+    assert_eq!(fs::read(&path).unwrap(), b"x");
+}
+
 /// Several waiters find the same stale folder and break it at once: it is broken once, and
 /// they then hold the lock one at a time.
 #[test]

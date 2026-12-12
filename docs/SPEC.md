@@ -4334,6 +4334,35 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tag); the run fails unless the tag is the app's version and those notes exist. The product owner
   publishes the draft; a run started by hand publishes nothing; the server image is not attached
   (no registry decided) (decision 2026-12-11-a-version-tag-drafts-a-github-release-with-every-download).
+- **R-3.6.168** The desktop app updates itself (docs/proposals/auto-update.md; decision
+  2026-12-11-the-desktop-app-updates-itself-from-github-releases-after-as). It asks the latest
+  published GitHub Release (never a draft or pre-release) for `latest.json` 10 seconds after start
+  and every 24 hours while it runs, when Settings → Updates' tick box "Check for updates
+  automatically" is on (the default; kept on this device), and whenever "Check now" is pressed. With
+  the tick box off the app makes no update request on its own. The request carries nothing but the
+  request itself (no identifiers, no vault data). A version newer than the running one is offered in
+  a dialog with its version, its release notes as plain text and a link to its release page:
+  "Install and restart", "Later" (asked again at the next check) and "Skip this version" (not
+  offered again automatically; "Check now" still shows it). The AppImage, the macOS app and the
+  Windows msi update in place; the deb and rpm, which their package manager owns, open the release
+  page instead. An update is installed only if its signature verifies against the update key in
+  the app (Tauri's updater, minisign); a refused signature is one error log and nothing changes.
+  "Install and restart" saves every open editor first, as closing the window does (R-3.6.107); if
+  one can't be saved, the update stops and the editor says why. From the first save until the
+  restart the dialog can't be closed and the update doesn't start twice. After the download every
+  open editor is saved again and the update is installed; only once it is in place is every vault
+  stopped (watcher and lease) and the app started again, so a failed install leaves the app and
+  its vaults as they were (on Windows, where the msi's installer replaces the running app and
+  starts it again, the vaults are stopped just before the installer takes over). A check that can't reach GitHub
+  says so in Settings and is not an error. A build that isn't bundled (development, end-to-end
+  tests) offers nothing and says updates come with installed builds; the web build has no updates
+  of its own. release.yml builds the bundles without the update key (the AppImage and msi are
+  the update files, the Mac app's `.app.tar.gz` is made from the built app); a separate `sign` job,
+  for a version tag only, in the `release` environment and the only place the key appears (decision
+  2026-12-11-the-update-key-is-given-to-one-signing-job-in-a-tag-only-env), signs them bound to the
+  version, and the publish job attaches the signatures and `latest.json` (entries `linux-x86_64`,
+  `linux-x86_64-appimage`, `darwin-aarch64`, `darwin-aarch64-app`, `windows-x86_64`,
+  `windows-x86_64-msi`; app/scripts/updateManifest.ts), refusing a release that lacks one.
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
   window itself (`tauri.conf.json` marks it `create: false`), and if the window or its web view
   can't be created it shows a native message box (GTK, AppKit or the Windows message box), as

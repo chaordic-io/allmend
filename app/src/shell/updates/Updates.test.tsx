@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// R-3.6.168: the app's updates. Settings → Updates (the tick box kept on the device, "Check now",
+// what the check found), the automatic check after the start, and the dialog: install after
+// saving every editor, skip, later, the release page for a deb or rpm, and why an update stopped.
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CoreError } from "../../core/errors";
+import en from "../../i18n/locales/en-US.json";
+import { CHECK_EVERY_MS, decodeUpdateCheck, decodeUpdateProgress, FIRST_CHECK_MS, type UpdateCheck, type UpdateProgress, type UpdatesApi } from "../../platform/updates";
+import { createDemoCore } from "../../test/demoData";
+import { createFakePlatform, ready, renderApp, type FakePlatform } from "../../test/render";
+import { registerEditor } from "../editor/openEditor";
+
+const PAGE = "https://github.com/chaordic-io/allmend/releases/tag/v0.1.1";
+
+const AVAILABLE: UpdateCheck = {
+  kind: "available",
+  version: "0.1.1",
+  current: "0.1.0",
+  notes: "## Fixes\n- Faster start",
+  date: "2026-12-12T10:00:00Z",
+  inPlace: true,
+  page: PAGE,
+};
+
+const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? `{${key}}`);
+
+interface FakeUpdates extends UpdatesApi {
+  readonly calls: string[];
+}
+
+function fakeUpdates(answer: () => Promise<UpdateCheck>, overrides: Partial<UpdatesApi> = {}): FakeUpdates {
+  const calls: string[] = [];
+  return {
+    calls,
+    check: () => {
+      calls.push("check");
+      return answer();
+    },
+    download: (version, onProgress) => {
+      calls.push(`download ${version}`);
+      onProgress({ downloaded: 50, total: 100 });
+      return Promise.resolve();
+    },
+    install: (version) => {
+      calls.push(`install ${version}`);
+      // The app restarts: the promise never settles.
+      return new Promise<void>(() => undefined);
+    },
+    ...overrides,
+  };
+}
+
+function platformWith(updates: UpdatesApi): FakePlatform {
+  return { ...createFakePlatform(), updates };
+}
+
+async function openSettings(platform: FakePlatform) {
+  renderApp({ core: createDemoCore({ conflicts: false }), platform });
+  await ready();
+  await userEvent.click(await screen.findByRole("link", { name: en["settings.title"] }));
+  return screen.getByRole("region", { name: en["update.heading"] });
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("R-3.6.168: Settings → Updates", () => {
+  it("has the tick box on by default and keeps it off on this device", async () => {
+    const updates = fakeUpdates(() => Promise.resolve({ kind: "upToDate", version: "0.1.0" }));
+    const section = await openSettings(platformWith(updates));
+    const box = within(section).getByRole("checkbox", { name: en["update.auto"] });
+    expect(box).toBeChecked();
+    expect(within(section).getByText(fill(en["update.autoHint"], { product: "Allmend" }))).toBeInTheDocument();
+    await userEvent.click(box);
+    expect(box).not.toBeChecked();
+    expect(window.localStorage.getItem("allmend.updates.auto")).toBe("off");
+  });
+
+  it("checks now and says the app is up to date", async () => {
+    const updates = fakeUpdates(() => Promise.resolve({ kind: "upToDate", version: "0.1.0" }));
+    const section = await openSettings(platformWith(updates));
+    await userEvent.click(within(section).getByRole("button", { name: en["update.checkNow"] }));
+    expect(await within(section).findByText(fill(en["update.upToDate"], { product: "Allmend", version: "0.1.0" }))).toBeInTheDocument();
+    expect(updates.calls).toEqual(["check"]);
+  });
+
+  it("says a build that isn't installed doesn't update itself", async () => {
+    const section = await openSettings(platformWith(fakeUpdates(() => Promise.resolve({ kind: "notBundled" }))));
+    await userEvent.click(within(section).getByRole("button", { name: en["update.checkNow"] }));
+    expect(await within(section).findByText(fill(en["update.notBundled"], { product: "Allmend" }))).toBeInTheDocument();
+  });
+
+  it("says GitHub couldn't be reached, reporting nothing", async () => {
+    const platform = platformWith(fakeUpdates(() => Promise.reject(new CoreError("unavailable", "offline"))));
+    const section = await openSettings(platform);
+    await userEvent.click(within(section).getByRole("button", { name: en["update.checkNow"] }));
+    expect(await within(section).findByText(en["update.checkFailed"])).toBeInTheDocument();
+    expect(platform.reported).toEqual([]);
+  });
+
+  it("isn't there on the web", async () => {
+    renderApp({ core: createDemoCore({ conflicts: false }), platform: createFakePlatform("web") });
+    await ready();
+    await userEvent.click(await screen.findByRole("link", { name: en["settings.title"] }));
+    expect(screen.queryByRole("region", { name: en["update.heading"] })).toBeNull();
+  });
+});
+
+describe("R-3.6.168: the automatic check", () => {
+  /** The app started with fake timers, its updates answering `answer`. */
+  async function started(answer: () => Promise<UpdateCheck>) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const updates = fakeUpdates(answer);
+    renderApp({ core: createDemoCore({ conflicts: false }), platform: platformWith(updates) });
+    await ready();
+    return updates;
+  }
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it("runs once the start is over, offering a newer version", async () => {
+    const updates = await started(() => Promise.resolve(AVAILABLE));
+    expect(updates.calls).toEqual([]);
+    await advance(FIRST_CHECK_MS);
+    const dialog = await screen.findByRole("dialog", { name: fill(en["update.title"], { product: "Allmend", version: "0.1.1" }) });
+    // The notes as written: plain text, no markdown made into markup.
+    expect(within(dialog).getByLabelText(en["update.notes"])).toHaveTextContent("## Fixes - Faster start");
+    expect(within(dialog).getByText(fill(en["update.current"], { version: "0.1.0" }))).toBeInTheDocument();
+  });
+
+  it("runs again every day while the app runs", async () => {
+    const updates = await started(() => Promise.resolve({ kind: "upToDate", version: "0.1.0" }));
+    await advance(FIRST_CHECK_MS);
+    expect(updates.calls).toEqual(["check"]);
+    await advance(CHECK_EVERY_MS);
+    expect(updates.calls).toEqual(["check", "check"]);
+  });
+
+  it("doesn't run with the tick box off", async () => {
+    window.localStorage.setItem("allmend.updates.auto", "off");
+    const updates = await started(() => Promise.resolve(AVAILABLE));
+    await advance(FIRST_CHECK_MS * 2);
+    expect(updates.calls).toEqual([]);
+  });
+
+  it("doesn't offer a skipped version, which Check now still shows", async () => {
+    window.localStorage.setItem("allmend.updates.skip", "0.1.1");
+    const updates = await started(() => Promise.resolve(AVAILABLE));
+    await advance(FIRST_CHECK_MS);
+    expect(updates.calls).toEqual(["check"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    vi.useRealTimers();
+    await userEvent.click(await screen.findByRole("link", { name: en["settings.title"] }));
+    const section = screen.getByRole("region", { name: en["update.heading"] });
+    await userEvent.click(within(section).getByRole("button", { name: en["update.checkNow"] }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.168: the offer", () => {
+  async function offer(updates: FakeUpdates, platform = platformWith(updates)) {
+    const section = await openSettings(platform);
+    await userEvent.click(within(section).getByRole("button", { name: en["update.checkNow"] }));
+    return screen.findByRole("dialog");
+  }
+
+  /** The offer, with "Install and restart" clicked. */
+  async function installFrom(updates: FakeUpdates) {
+    const dialog = await offer(updates);
+    await userEvent.click(within(dialog).getByRole("button", { name: en["update.install"] }));
+    return dialog;
+  }
+
+  it("installs and restarts: saved, downloaded, saved again, then installed", async () => {
+    const updates = fakeUpdates(() => Promise.resolve(AVAILABLE));
+    // E13: the open editor is saved before the download and again before the restart.
+    const unregister = registerEditor("v", "Plan.md", () => {
+      updates.calls.push("save");
+      return Promise.resolve(null);
+    });
+    try {
+      const dialog = await installFrom(updates);
+      expect(await within(dialog).findByText(en["update.installing"])).toBeInTheDocument();
+      expect(updates.calls).toEqual(["check", "save", "download 0.1.1", "save", "install 0.1.1"]);
+      // While it installs, nothing in the dialog starts something else.
+      expect(within(dialog).getByRole("button", { name: en["update.later"] })).toBeDisabled();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("waits when a note can't be saved after the download, installing nothing", async () => {
+    const updates = fakeUpdates(() => Promise.resolve(AVAILABLE));
+    let flushes = 0;
+    const unregister = registerEditor("v", "Plan.md", () => {
+      flushes += 1;
+      return Promise.resolve(flushes === 1 ? null : new CoreError("io", "disk full"));
+    });
+    try {
+      const dialog = await installFrom(updates);
+      expect(await within(dialog).findByText(en["update.unsaved"])).toBeInTheDocument();
+      expect(updates.calls).toEqual(["check", "download 0.1.1"]);
+      expect(flushes).toBe(2);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("starts the update once, and can't be closed while the first save runs", async () => {
+    const updates = fakeUpdates(() => Promise.resolve(AVAILABLE));
+    // The first save waits until `saved` is called; the one after the download doesn't.
+    let saved: (() => void) | undefined;
+    const unregister = registerEditor("v", "Plan.md", () =>
+      saved === undefined
+        ? new Promise<CoreError | null>((resolve) => {
+            saved = () => {
+              resolve(null);
+            };
+          })
+        : Promise.resolve(null),
+    );
+    try {
+      const dialog = await offer(updates);
+      const install = within(dialog).getByRole("button", { name: en["update.install"] });
+      await userEvent.click(install);
+      // A second click, Later, Skip and Escape do nothing while the save runs.
+      expect(install).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: en["update.later"] })).toBeDisabled();
+      expect(within(dialog).getByRole("button", { name: en["update.skip"] })).toBeDisabled();
+      install.click();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(updates.calls).toEqual(["check"]);
+      await act(async () => {
+        saved?.();
+        await Promise.resolve();
+      });
+      expect(await within(dialog).findByText(en["update.installing"])).toBeInTheDocument();
+      expect(updates.calls).toEqual(["check", "download 0.1.1", "install 0.1.1"]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it.each([
+    [{ downloaded: 50, total: 100 }, fill(en["update.downloadingPercent"], { percent: "50%" })],
+    [{ downloaded: 150, total: 100 }, fill(en["update.downloadingPercent"], { percent: "100%" })],
+    [{ downloaded: 50, total: null }, en["update.downloading"]],
+    [{ downloaded: 50, total: 0 }, en["update.downloading"]],
+  ] as const)("shows the download's progress: %j", async (progress: UpdateProgress, text) => {
+    const updates = fakeUpdates(() => Promise.resolve(AVAILABLE), {
+      download: (_version, onProgress) => {
+        onProgress(progress);
+        return new Promise<void>(() => undefined);
+      },
+    });
+    const dialog = await installFrom(updates);
+    expect(await within(dialog).findByText(text)).toBeInTheDocument();
+  });
+
+  it("waits when a note can't be saved, downloading nothing", async () => {
+    const updates = fakeUpdates(() => Promise.resolve(AVAILABLE));
+    const unregister = registerEditor("v", "Plan.md", () => Promise.resolve(new CoreError("io", "disk full")));
+    try {
+      const dialog = await installFrom(updates);
+      expect(await within(dialog).findByText(en["update.unsaved"])).toBeInTheDocument();
+      expect(updates.calls).toEqual(["check"]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it.each([
+    ["invalid", "update.failedSignature"],
+    ["unavailable", "update.failedDownload"],
+    ["conflict", "update.failedAgain"],
+  ] as const)("says why it stopped: %s", async (code, key) => {
+    const updates = fakeUpdates(() => Promise.resolve(AVAILABLE), { download: () => Promise.reject(new CoreError(code, "stopped")) });
+    const dialog = await installFrom(updates);
+    expect(await within(dialog).findByText(en[key])).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: en["update.later"] })).toBeEnabled();
+  });
+
+  it("says when the install failed", async () => {
+    const updates = fakeUpdates(() => Promise.resolve(AVAILABLE), { install: () => Promise.reject(new CoreError("io", "read-only")) });
+    const dialog = await installFrom(updates);
+    expect(await within(dialog).findByText(en["update.failedInstall"])).toBeInTheDocument();
+  });
+
+  it("skips the version, kept on this device", async () => {
+    const dialog = await offer(fakeUpdates(() => Promise.resolve(AVAILABLE)));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["update.skip"] }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.localStorage.getItem("allmend.updates.skip")).toBe("0.1.1");
+  });
+
+  it("closes on Later and shows again from Settings", async () => {
+    const dialog = await offer(fakeUpdates(() => Promise.resolve(AVAILABLE)));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["update.later"] }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const section = screen.getByRole("region", { name: en["update.heading"] });
+    expect(within(section).getByText(fill(en["update.availableStatus"], { product: "Allmend", version: "0.1.1" }), { exact: false })).toBeInTheDocument();
+    await userEvent.click(within(section).getByRole("button", { name: en["update.show"] }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("offers a deb or rpm the download page instead of installing", async () => {
+    const updates = fakeUpdates(() => Promise.resolve({ ...AVAILABLE, inPlace: false }));
+    const platform = platformWith(updates);
+    const dialog = await offer(updates, platform);
+    expect(within(dialog).queryByRole("button", { name: en["update.install"] })).toBeNull();
+    expect(within(dialog).getByText(fill(en["update.packageHint"], { product: "Allmend" }))).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: en["update.openDownload"] }));
+    expect(platform.openedLinks).toEqual([PAGE]);
+    expect(updates.calls).toEqual(["check"]);
+  });
+});
+
+describe("R-3.6.168: the shell's answers are checked", () => {
+  it("takes each kind the shell sends", () => {
+    expect(decodeUpdateCheck({ kind: "notBundled" })).toEqual({ kind: "notBundled" });
+    expect(decodeUpdateCheck({ kind: "upToDate", version: "0.1.0" })).toEqual({ kind: "upToDate", version: "0.1.0" });
+    expect(decodeUpdateCheck({ ...AVAILABLE, notes: null, date: null })).toEqual({ ...AVAILABLE, notes: null, date: null });
+  });
+
+  it.each([null, "x", { kind: "other" }, { kind: "upToDate" }, { ...AVAILABLE, inPlace: "yes" }, { ...AVAILABLE, notes: 3 }, { ...AVAILABLE, page: null }])("refuses %j", (raw) => {
+    expect(() => decodeUpdateCheck(raw)).toThrow(TypeError);
+  });
+
+  it("drops a progress message that isn't one", () => {
+    expect(decodeUpdateProgress({ downloaded: 5, total: null })).toEqual({ downloaded: 5, total: null });
+    expect(decodeUpdateProgress({ downloaded: 5, total: 10 })).toEqual({ downloaded: 5, total: 10 });
+    expect(decodeUpdateProgress({ downloaded: "5" })).toBeNull();
+    expect(decodeUpdateProgress({ downloaded: 5, total: "10" })).toBeNull();
+  });
+});

@@ -526,25 +526,14 @@ fn take_made(
     };
     let path = dir.join(record_name(token));
     let at = Instant::now();
-    let created = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .and_then(|mut file| {
-            // Synced, so a waiter on another kernel sees the record, not an empty file, within
-            // the lease (a mount that caches writes would keep it back).
-            file.write_all(&record.to_bytes())?;
-            file.sync_data()?;
-            Ok(file)
-        });
-    let file = match created {
-        Ok(file) => file,
-        Err(e) if folder_gone(&e) => return Ok(None),
-        Err(e) => {
-            let _ = fs::remove_file(&path); // a partial record of ours, if any
-            remove_empty(dir);
-            return Err(e);
-        }
+    let Some(file) = create_record(dir, &path, |file| {
+        // Synced, so a waiter on another kernel sees the record, not an empty file, within the
+        // lease (a mount that caches writes would keep it back).
+        file.write_all(&record.to_bytes())?;
+        file.sync_data()
+    })?
+    else {
+        return Ok(None);
     };
     // Names only: whatever else is there, this writer does not hold the lock alone.
     let mine = record_name(token);
@@ -562,6 +551,35 @@ fn take_made(
     let _ = fs::remove_file(&path); // ours: the other writer decides for itself
     remove_empty(dir);
     alone.map(|_| None)
+}
+
+/// Creates the record at `path` in the lock folder `dir` and `fill`s it. `None` when the folder
+/// was removed before the record could be created ([`folder_gone`], asked of the create alone).
+/// A record that was created but couldn't be written or synced is taken back out and its error
+/// returned: an `EINVAL` from a sync (macOS's `F_FULLFSYNC`, refused by some mounts) is no
+/// removed folder, and a record of ours left behind would make this writer wait out its own lease.
+fn create_record(
+    dir: &Path,
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<Option<File>> {
+    let mut record = match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(created) => created,
+        Err(e) if folder_gone(&e) => return Ok(None),
+        Err(e) => {
+            remove_empty(dir);
+            return Err(e);
+        }
+    };
+    match fill(&mut record) {
+        Ok(()) => Ok(Some(record)),
+        Err(e) => {
+            drop(record);
+            let _ = fs::remove_file(path); // our partial record
+            remove_empty(dir);
+            Err(e)
+        }
+    }
 }
 
 /// Whether creating a record failed because its lock folder was removed meanwhile (another

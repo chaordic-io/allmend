@@ -15,6 +15,7 @@ pub mod notices;
 pub mod quick_capture;
 pub mod remote;
 pub mod start;
+pub mod update;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -53,6 +54,10 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
 /// Adds the app's plugins and state to a builder.
 fn with_state<R: Runtime>(base: Builder<R>) -> Builder<R> {
     base.plugin(tauri_plugin_dialog::init())
+        // Its commands are not granted to the webview (capabilities): the UI updates through
+        // the shell's own (`update.rs`, R-3.6.168).
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Updates::default())
         .manage(core::Vaults::default())
         .manage(core::ZoneWatch::default())
         .manage(attach::FileOpener::default())
@@ -181,6 +186,9 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         connect::agents_check_start,
         connect::agents_check_status,
         connect::agents_check_cancel,
+        update::update_check,
+        update::update_download,
+        update::update_install,
     ])
 }
 

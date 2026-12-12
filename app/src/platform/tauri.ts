@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toCoreError } from "../core/errors";
 import { reportIfInternal } from "../core/reporting";
@@ -21,6 +21,7 @@ import {
   type AgentsApi,
 } from "./agents";
 import { decodeAppInfo, type PlatformApi } from "./api";
+import { decodeUpdateCheck, decodeUpdateProgress, type UpdatesApi } from "./updates";
 
 /**
  * The shell's answer to `fetch_remote_image` (app/src-tauri/src/remote.rs): the media type, a
@@ -42,6 +43,28 @@ export const QUICK_CAPTURE_EVENT = "shell://quick-capture";
 export const CLOSE_TAB_EVENT = "shell://close-tab";
 /** A vault chosen in the macOS menu's "Open Recent", with its folder (menu.rs `OPEN_RECENT_EVENT`, R-3.6.149). */
 export const OPEN_RECENT_EVENT = "shell://open-recent";
+
+/** The shell's update commands (app/src-tauri/src/update.rs, R-3.6.168). */
+export const UPDATE_COMMANDS = { check: "update_check", download: "update_download", install: "update_install" } as const;
+
+/**
+ * The app's updates through `invoke`. A check that can't reach GitHub, a refused signature or a
+ * failed install is expected and rejects with the shell's error; only `internal` is reported.
+ */
+export function createTauriUpdates(report: PlatformApi["reportError"]): UpdatesApi {
+  return {
+    check: () => invokeShell(report, "updateCheck", UPDATE_COMMANDS.check, {}, decodeUpdateCheck),
+    download: (version, onProgress) => {
+      const progress = new Channel<unknown>();
+      progress.onmessage = (raw) => {
+        const decoded = decodeUpdateProgress(raw);
+        if (decoded !== null) onProgress(decoded);
+      };
+      return invokeShell(report, "updateDownload", UPDATE_COMMANDS.download, { version, progress }, () => undefined);
+    },
+    install: (version) => invokeShell(report, "updateInstall", UPDATE_COMMANDS.install, { version }, () => undefined),
+  };
+}
 
 /** The connect engine's commands (app/src-tauri/src/connect/, R-3.6.75 to R-3.6.81). */
 export const AGENT_COMMANDS = {
@@ -166,6 +189,7 @@ export function createTauriPlatform(): PlatformApi {
     openWebLink: (url) => invokeShell(report, "openWebLink", SHELL_COMMANDS.openWebLink, { url }, () => undefined),
     openThirdPartyNotices: () => invokeShell(report, "openThirdPartyNotices", SHELL_COMMANDS.openThirdPartyNotices, {}, () => undefined),
     agents: createTauriAgents(report),
+    updates: createTauriUpdates(report),
     menu: {
       onCloseTab: (listener) => listenWhileActive(report, CLOSE_TAB_EVENT, listener).stop,
       // The folder comes from the shell's own list; opening it goes through the same check (R-3.6.34).

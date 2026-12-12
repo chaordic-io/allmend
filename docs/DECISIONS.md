@@ -8,9 +8,11 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-11 | [The update key is given to one signing job in a tag-only environment](decisions/2026-12-11-the-update-key-is-given-to-one-signing-job-in-a-tag-only-env.md) | technical | agent | release, updates |  |
 | 2026-12-11 | [The sync notice says Allmend works with iCloud Drive, OneDrive and Google Drive](decisions/2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv.md) | product | together (product owner) | sync |  |
 | 2026-12-11 | [The macOS dmg asks no licence agreement; the app carries the LICENSE (and the Windows installer likewise)](decisions/2026-12-11-the-macos-dmg-asks-no-licence-agreement-the-app-carries-the-.md) | product | together (product owner) | desktop |  |
 | 2026-12-11 | [The formula parse budget is 18 ms on macOS](decisions/2026-12-11-the-formula-parse-budget-is-18-ms-on-macos.md) | product | people (product owner) | editor |  |
+| 2026-12-11 | [The desktop app updates itself from GitHub releases after asking; a Settings tick box turns the check off; 0.1.1](decisions/2026-12-11-the-desktop-app-updates-itself-from-github-releases-after-as.md) | product | together (product owner) | ux, release |  |
 | 2026-12-11 | [Tasks get a description field where they are added and edited, and its first line under each row](decisions/2026-12-11-tasks-get-a-description-field-where-they-are-added-and-edite.md) | product | together (product owner) | ux |  |
 | 2026-12-11 | [make bundles builds and checks the macOS app and dmg on a Mac](decisions/2026-12-11-make-bundles-builds-and-checks-the-macos-app-and-dmg-on-a-ma.md) | technical | together (product owner) | desktop |  |
 | 2026-12-11 | [Intel Macs are no longer supported; macOS releases are Apple silicon only](decisions/2026-12-11-intel-macs-are-no-longer-supported-macos-releases-are-apple-.md) | product | people (product owner) | desktop |  |

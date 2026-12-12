@@ -164,6 +164,48 @@ if command -v make >/dev/null 2>&1; then
   [ "$(mk_path OS=Windows_NT)" = "$dir/win:$PATH" ] || fail "make changes PATH on Windows: $(mk_path OS=Windows_NT)"
 fi
 
+if command -v make >/dev/null 2>&1; then
+  mk_var() { make -s --no-print-directory -C "$here/.." "$@"; }
+  # release.yml's desktop matrix builds each OS's bundles with the formats `make bundles` builds there
+  # and finds them in the folder it leaves them in (BUNDLE_FORMATS, BUNDLE_OUT), so the release
+  # builds what `make bundles` and `make bundle-smoke` checked on a developer's machine. Windows has
+  # no `make bundles`; its folder is checked all the same.
+  rows=$(awk '/^  desktop:/ { on = 1; next } /^  [a-z]/ { on = 0 }
+    on && /- os:/ { os = $NF } on && /bundles:/ { b = $NF } on && /target:/ { t = $NF; gsub(/"/, "", t) }
+    on && /out:/ { print os, b, (t == "" ? "-" : t), $NF }' "$here/../.github/workflows/release.yml")
+  [ "$(echo "$rows" | grep -c .)" -eq 3 ] || fail "release.yml's desktop matrix: expected 3 rows, read '$rows'"
+  echo "$rows" | while read -r os formats target out; do
+    [ "$target" = - ] && target=""
+    case $os in ubuntu-*) uname=Linux ;; macos-*) uname=Darwin ;; windows-*) uname="" ;; *) fail "release.yml: unknown runner $os" ;; esac
+    if [ -n "$uname" ]; then
+      want=$(mk_var print-BUNDLE_FORMATS BUNDLE_OS="$uname")
+      [ "$formats" = "$want" ] || fail "release.yml builds '$formats' on $os, make bundles '$want'"
+    fi
+    want=$(mk_var print-BUNDLE_OUT BUNDLE_TARGET="$target")
+    [ "$out" = "$want" ] || fail "release.yml takes $os's bundles from '$out', make bundles leaves them in '$want'"
+  done || exit 1
+  # The smoke scripts read the bundles from BUNDLE_DIR when it is set; `make bundle-smoke` passes a
+  # BUNDLE_DIR from the environment through unchanged (a makefile variable of that name would
+  # replace it, and an earlier build in the default folder would be smoke-tested instead).
+  for os in Linux Darwin; do
+    got=$(cd "$here/.." && BUNDLE_DIR=/elsewhere/bundles make -s --no-print-directory bundle-smoke BUNDLE_OS="$os" BUNDLE_SMOKE='printenv BUNDLE_DIR')
+    [ "$got" = /elsewhere/bundles ] || fail "make bundle-smoke on $os gave the scripts BUNDLE_DIR '$got', not the one set"
+  done
+  # On a Mac, `make bundles` puts Apple's own tools first on the bundler's PATH (scripts/apple-tools.sh).
+  # When that script fails or prints nothing the build stops, instead of going on with an empty first
+  # PATH entry (the current folder) and a Python `xattr` that has no -r.
+  mkdir "$dir/stub"
+  printf '#!/bin/sh\necho "npx CI=$CI PATH=$PATH"\n' > "$dir/stub/npx"
+  chmod +x "$dir/stub/npx"
+  bundle() { line=$(mk_var -n bundles BUNDLE_OS=Darwin APPLE_TOOLS="$1" | tail -n 1); (cd "$here/.." && PATH="$dir/stub:$PATH" sh -c "$line" 2>&1); }
+  for broken in false echo; do
+    if out=$(bundle "$broken"); then fail "make bundles went on when apple-tools '$broken' failed: $out"; fi
+    case $out in *npx*) fail "make bundles ran the bundler when apple-tools '$broken' failed: $out" ;; esac
+  done
+  out=$(bundle "echo /apple") || fail "make bundles stopped with apple-tools working: $out"
+  case $out in "npx CI=true PATH=/apple:$dir/stub:"*) ;; *) fail "make bundles does not put Apple's tools first: $out" ;; esac
+fi
+
 # The Makefile runs the check before building the WebAssembly modules and before each npm install,
 # so no build starts on a machine that lacks something (the build used to depend on what an
 # earlier `make check` had left behind).

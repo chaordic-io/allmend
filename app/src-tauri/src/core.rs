@@ -516,6 +516,14 @@ impl Vaults {
         self.all()
     }
 
+    /// Stops every open vault (its watcher, PDF reader and lease) and keeps them remembered, so
+    /// the next start opens them again: just before the app restarts into an update (R-3.6.168).
+    pub fn stop_all(&self) {
+        for open in self.all() {
+            open.stop();
+        }
+    }
+
     fn all(&self) -> Vec<Arc<OpenVault>> {
         self.list
             .lock()

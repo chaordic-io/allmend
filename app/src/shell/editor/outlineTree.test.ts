@@ -3,7 +3,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Heading } from "../../core/types";
 import { coreParse } from "../../test/coreParse";
-import { currentHeading, outlineTree, sameOutline, type OutlineItem } from "./outlineTree";
+import { currentHeading, outlineTree, sameOutline, VIEW_TOP_SLACK_PX, viewTopHeight, type OutlineItem } from "./outlineTree";
 
 const headings = (text: string): readonly Heading[] => coreParse("a.md", text).headings;
 
@@ -65,5 +65,37 @@ describe("R-3.6.101: the outline, from the core's headings", () => {
     expect(sameOutline(a, headings("# A\n\n### B\n"))).toBe(false);
     expect(sameOutline(a, headings("# A\n\n\n## B\n"))).toBe(false);
     expect(sameOutline(a, headings("# A\n"))).toBe(false);
+  });
+});
+
+describe("R-3.6.101: the height the view's top shows", () => {
+  // Found 2026-12-11: WebKit stops a jump up to a heading a fraction of a pixel short of it, and
+  // the height at the view's top was the blank line before, so the heading above was current
+  // (notesRound.e2e.ts "the outline lists the note's headings" failed on WebKit).
+  it("counts a line that starts just under the view's top as at the top", () => {
+    const lineTop = 1200;
+    // The document scrolled so the view's top shows height 1199.4: the line starts 0.6 px under it,
+    // where WebKit leaves it. Without the slack the height is 1199.4, short of the line.
+    const documentTop = -1199.4;
+    expect(viewTopHeight(0, documentTop)).toBeGreaterThanOrEqual(lineTop);
+  });
+
+  it("reaches the full slack past the view's top whenever the document starts at or above it", () => {
+    fc.assert(
+      fc.property(fc.double({ min: -1e6, max: 1e6, noNaN: true }), fc.double({ min: -1e6, max: 1e6, noNaN: true }), (visible, documentTop) => {
+        fc.pre(visible - documentTop >= 0);
+        expect(viewTopHeight(visible, documentTop)).toBeGreaterThanOrEqual(visible - documentTop + VIEW_TOP_SLACK_PX - 1e-6);
+      }),
+    );
+  });
+
+  it("never reaches further than the slack, and is never negative", () => {
+    fc.assert(
+      fc.property(fc.double({ min: -1e6, max: 1e6, noNaN: true }), fc.double({ min: -1e6, max: 1e6, noNaN: true }), (visible, documentTop) => {
+        const height = viewTopHeight(visible, documentTop);
+        expect(height).toBeGreaterThanOrEqual(0);
+        expect(height).toBeLessThanOrEqual(Math.max(0, visible - documentTop) + VIEW_TOP_SLACK_PX);
+      }),
+    );
   });
 });

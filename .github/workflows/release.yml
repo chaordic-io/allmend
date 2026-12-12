@@ -28,6 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `bundles` and `out` are what `make bundles` builds and where it leaves them on that OS
+        # (BUNDLE_FORMATS, BUNDLE_OUT); scripts/setup.test.sh keeps them equal.
         include:
           # The oldest supported Linux (§Q3 (a): Ubuntu 22.04 and Debian 12 or newer): an
           # AppImage runs only where glibc is at least the build's (R-3.6.137).
@@ -59,6 +61,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+          cache: false # never a tool cache check.yml's jobs could have written (E6)
       - name: Install the app's dependencies (lockfile, no install scripts)
         working-directory: app
         run: npm ci
@@ -80,6 +83,9 @@ jobs:
       # npm lockfiles; it fails when a shipped crate or package is left out) and carries it as a
       # resource (R-3.6.145).
       # macOS: signed ad-hoc (tauri.conf.json `signingIdentity: "-"`); Windows and Linux unsigned.
+      # No update key here (E6): this step runs npm scripts, vite plugins, the crates' build
+      # scripts and proc macros, none of which may get hold of the key. The updates are signed in
+      # the `sign` job.
       - name: Build the bundles
         working-directory: app
         env:
@@ -87,6 +93,26 @@ jobs:
           TARGET: ${{ matrix.target }}
         shell: bash
         run: npx tauri build --bundles ${{ matrix.bundles }} ${TARGET:+--target "$TARGET"} --config src-tauri/tauri.bundle.json
+      # The app's updates (R-3.6.168): the AppImage and msi update as they are; the Mac app as a
+      # .app.tar.gz with the app at its top, which the updater unpacks in place of the running app
+      # (what the bundler's `createUpdaterArtifacts` makes). Made here, where the app's links and
+      # file modes are intact; the `sign` job signs all three.
+      - name: The Mac app's update file (macOS)
+        if: runner.os == 'macOS'
+        env:
+          OUT: ${{ matrix.out }}
+          COPYFILE_DISABLE: "1"
+        shell: bash
+        run: |
+          set -eu
+          cd "$OUT/macos"
+          made=0
+          for app in *.app; do
+            [ -d "$app" ] || continue
+            tar -czf "$app.tar.gz" "$app"
+            made=$((made + 1))
+          done
+          [ "$made" -eq 1 ] || { echo "expected one .app in $OUT/macos, found $made" >&2; exit 1; }
       # R-3.6.145: the notices are in the bundles people get (the msi's after its install, below;
       # the Mac app's in its smoke).
       - name: The third-party notices are in the bundles (Linux)
@@ -181,7 +207,63 @@ jobs:
             ${{ matrix.out }}/rpm/*.rpm
             ${{ matrix.out }}/appimage/*.AppImage
             ${{ matrix.out }}/dmg/*.dmg
+            ${{ matrix.out }}/macos/*.app.tar.gz
             ${{ matrix.out }}/msi/*.msi
+          if-no-files-found: error
+          retention-days: 30
+
+  # The updates signed with the owner's update key (R-3.6.168; tauri.conf.json holds its public
+  # half), each bound to the app's version (`--app-version`), which the app's
+  # `requireSignedVersion` asks for: an older release's genuine update can't be announced as a
+  # newer version. The only job that gets the key (E6; decision 2026-12-11-the-update-key-is-given-
+  # to-one-signing-job-in-a-tag-only-env): it builds nothing and runs no package's code but
+  # the Tauri CLI's signer from the locked node_modules (npm ci runs no install scripts, app/.npmrc),
+  # only for a version tag, in the `release` environment, which holds the key and admits `v*` tags
+  # only. Without the key the job fails: no release goes out whose updates the app would refuse.
+  sign:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+          install_args: node # the signer needs node only, not the whole toolchain
+          cache: false # never a tool cache check.yml's jobs could have written (E6)
+      - name: Install the app's dependencies (lockfile, no install scripts)
+        working-directory: app
+        run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: "desktop-*"
+          merge-multiple: true
+      - name: Sign the updates for this version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -eu
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          # Found wherever the artifact put them: an artifact of one folder (the Windows msi/)
+          # keeps no folder at all. One of each, or the job fails.
+          for pattern in '*.AppImage' '*.app.tar.gz' '*.msi'; do
+            found=$(find dist -type f -name "$pattern")
+            [ "$(printf '%s\n' "$found" | grep -c .)" -eq 1 ] || { echo "expected one $pattern update in dist, found: $found" >&2; exit 1; }
+            rm -f -- "$found.sig"
+            (cd app && npx tauri signer sign --app-version "$version" "../$found")
+            test -s "$found.sig"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-signatures
+          path: dist/**/*.sig
           if-no-files-found: error
           retention-days: 30
 
@@ -193,9 +275,9 @@ jobs:
   # nothing. The server image is not attached: no registry is decided. Only this job may write.
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, cli-static]
+    needs: [desktop, cli-static, sign]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -216,7 +298,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-          pattern: "{desktop-*,cli-*}"
+          pattern: "{desktop-*,cli-*,update-signatures}"
           merge-multiple: true
       # Every download in one folder (an artifact keeps its bundle folders: deb/, dmg/, msi/ …;
       # the first tagged run failed on them, 2026-12-11), two of the same name refused, and one
@@ -233,6 +315,20 @@ jobs:
           cd files
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
+      # The app's updater asks the latest published release for latest.json (R-3.6.168): every
+      # platform's update, its address at the tag and its signature, bound to the version; the
+      # script fails on a missing one (app/scripts/updateManifest.ts). Node from mise.toml, and
+      # nothing else: this job can write (E6).
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+          install_args: node # the manifest script needs node only, not the whole toolchain
+          cache: false # never a tool cache check.yml's jobs could have written (E6)
+      - name: latest.json
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: node app/scripts/updateManifest.ts files "$TAG" "$REPO" "docs/release-notes/${TAG#v}.md"
       # The release notes' links are relative to docs/release-notes/; on the release page they
       # point at the files as tagged.
       - name: Draft the release
@@ -273,6 +369,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
+          cache: false # never a tool cache check.yml's jobs could have written (E6)
       - name: Build the static CLI
         env:
           TARGET: ${{ matrix.target }}

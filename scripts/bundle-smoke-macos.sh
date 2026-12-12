@@ -3,7 +3,7 @@
 # "Starts on a clean machine" for the macOS bundle (`make bundle-smoke` on a Mac, R-3.6.138;
 # docs/proposals/starts-everywhere.md): the app and dmg `make bundles` left in BUNDLE_DIR (default
 # target/release/bundle, or target/$BUNDLE_TARGET/release/bundle when BUNDLE_TARGET is set, as for
-# the universal release build) are checked the way release.yml keeps them:
+# the release build, aarch64-apple-darwin) are checked the way release.yml keeps them:
 #   - the third-party notices and the LICENSE are in the app (R-3.6.145);
 #   - the app and everything in it carries a valid ad-hoc signature (tauri.conf.json
 #     `signingIdentity: "-"`; Developer ID and notarisation come later, proposal step 6);

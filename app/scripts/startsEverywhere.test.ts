@@ -45,17 +45,24 @@ describe("the desktop app starts on every supported machine", () => {
     expect(at).toBeGreaterThan(0);
     const job = release.slice(at, release.indexOf("\n  # ", at + 1));
     expect(job).toContain("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
-    expect(job).toContain("needs: [desktop, cli-static]");
+    // The update signatures too (decision 2026-12-11-the-update-key-is-given-to-one-signing-job-in-a-tag-only-env).
+    expect(job).toContain("needs: [desktop, cli-static, sign]");
     expect(job).toContain("permissions:\n      contents: write");
     expect(release.match(/contents: write/g)).toHaveLength(1);
     expect(release).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(job).toContain('[ "$version" = "$app" ]');
-    expect(job).toContain('pattern: "{desktop-*,cli-*}"');
+    expect(job).toContain('pattern: "{desktop-*,cli-*,update-signatures}"');
     // The bundles arrive in their own folders (deb/, dmg/ …): flattened first, a name clash refused.
     expect(job).toContain("find dist -type f ! -name '*.sha256' -print");
     expect(job).toContain('echo "two downloads named $name"');
     expect(job).toContain("sha256sum -- * > SHA256SUMS");
     expect(job).toContain("gh release create \"$TAG\" files/* --draft --verify-tag");
+    // E6: the job that can write installs node alone, and no workflow step restores a mise tool
+    // cache that check.yml's jobs (which run third-party build code) could have written.
+    expect(job).toContain("install_args: node");
+    const mise = release.match(/uses: jdx\/mise-action@[^\n]*\n(\s+with:\n(\s{10}[^\n]*\n)+)/g) ?? [];
+    expect(mise.length).toBeGreaterThanOrEqual(4);
+    for (const step of mise) expect(step).toContain("cache: false");
     // Every download the release names is one a desktop or CLI job uploads.
     for (const kind of ["deb", "rpm", "appimage", "dmg", "msi"]) expect(release).toContain(`/${kind}/*.`);
   });
@@ -69,7 +76,10 @@ describe("the desktop app starts on every supported machine", () => {
     expect(macSmoke).toContain("\nwant=arm64\n");
     const step = release.slice(release.indexOf("Starts on a clean machine (macOS, from the dmg"));
     expect(step.slice(0, step.indexOf("- name:"))).toMatch(/if: runner\.os == 'macOS'\n\s+env:\n\s+BUNDLE_TARGET: \$\{\{ matrix\.target \}\}\n\s+run: make bundle-smoke\n/);
-    expect(read("Makefile")).toMatch(/^ifeq \(\$\(shell uname -s\),Darwin\)\nBUNDLE_FORMATS := app,dmg\nBUNDLE_SMOKE := sh scripts\/bundle-smoke-macos\.sh\n/m);
+    // The OS is `BUNDLE_OS` (`uname -s` by default) since the review of 2026-12-11 kept release.yml's
+    // matrix equal to the Makefile through `make print-BUNDLE_FORMATS BUNDLE_OS=...` (scripts/setup.test.sh).
+    expect(read("Makefile")).toMatch(/^BUNDLE_OS \?= \$\(shell uname -s\)\n/m);
+    expect(read("Makefile")).toMatch(/^ifeq \(\$\(BUNDLE_OS\),Darwin\)\nBUNDLE_FORMATS := app,dmg\nBUNDLE_SMOKE := sh scripts\/bundle-smoke-macos\.sh\n/m);
   });
 
   it("E6: release.yml fails unless the embedded WebView2 bootstrapper is signed by Microsoft, before the msi is installed or kept", () => {

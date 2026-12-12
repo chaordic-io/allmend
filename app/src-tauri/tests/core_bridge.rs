@@ -2371,6 +2371,44 @@ fn r_3_1_65_a_new_vault_gets_the_ui_s_statuses() -> TestResult {
     Ok(())
 }
 
+// R-3.6.168: just before the app restarts into an update every open vault is stopped (its
+// watcher no longer reports an outside edit) and stays remembered, so the next start opens it
+// again.
+#[test]
+fn r_3_6_168_stopping_every_vault_for_an_update_keeps_them_remembered() -> TestResult {
+    let f = Fixture::new()?;
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("config/mounts.json");
+    let vaults = f.app.state::<Vaults>();
+    vaults.remember_in(file.clone());
+    let id = f.open()?;
+    let (tx, rx) = mpsc::channel();
+    f.app.listen_any(vault_app::core::CORE_EVENT, move |event| {
+        let _ = tx.send(event.payload().to_owned());
+    });
+    vaults.stop_all();
+    // Whatever the watcher reported before it stopped (opening writes the vault's own files).
+    while rx.try_recv().is_ok() {}
+    let inbox = f.root.join("Inbox.md");
+    std::fs::write(
+        &inbox,
+        format!(
+            "{}- [ ] Written after the stop\n",
+            std::fs::read_to_string(&inbox)?
+        ),
+    )?;
+    // The watcher reports an outside edit within a second (r_3_6_20); a stopped one never does.
+    assert!(
+        rx.recv_timeout(Duration::from_secs(3)).is_err(),
+        "a stopped vault's watcher reported a change"
+    );
+    let listed: Vec<String> = vaults.listed().iter().map(|v| v.id.clone()).collect();
+    assert_eq!(listed, [id]);
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
+    assert_eq!(saved["folders"], json!([f.root]), "{saved}");
+    Ok(())
+}
+
 // R-3.6.33 (docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md): the
 // open folders are remembered on this device and reopened at the next start; a folder that
 // can't be reached then (gone, or no longer a vault) stays remembered as unavailable, never

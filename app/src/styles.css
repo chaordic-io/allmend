@@ -1858,6 +1858,18 @@ svg {
   gap: 8px 16px;
 }
 
+/* The update dialog's release notes (R-3.6.168): plain text as written, scrolled when long. */
+.update-dialog__notes {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .settings__select {
   max-width: 100%;
   padding: 6px 12px;

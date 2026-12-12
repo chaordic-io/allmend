@@ -73,7 +73,8 @@ test("R-3.6.141: another computer's state in the vault shows the notice once, un
   const { app, vault } = await launch({ files: { ".allmend/local/device.json": '{"device":"fedcba9876543210fedcba9876543210"}\n' } });
   const notice = { role: "region", name: /^Sync notice for / } as const;
   await app.waitFor(notice, 15_000);
-  await app.waitFor({ role: "heading", name: /is in a folder synced by another app$/, within: notice });
+  // Worded "syncs with another app" since decision 2026-12-11-the-sync-notice-says-allmend-works-with-icloud-drive-onedriv.
+  await app.waitFor({ role: "heading", name: /syncs with another app$/, within: notice });
   await app.waitForText(/Allmend found another computer’s own files for this vault/);
   // The vault is this computer's now (R-3.3.116): its own device, not the other one.
   const stamp = await vault.read(".allmend/local/device.json");

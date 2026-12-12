@@ -35,6 +35,7 @@ import { AgentsProvider, useAgentsSource } from "./agents/SharedAgents";
 import { ConflictsProvider, useConflictsSource } from "./SharedConflicts";
 import { SyncNotice } from "./SyncNotice";
 import { ToastProvider, useToast } from "./Toast";
+import { UpdatesProvider } from "./updates/Updates";
 import { OutcomeProvider } from "./tasks/Outcome";
 import { useLoad } from "./useLoad";
 import { useVaultState } from "./useVaultState";
@@ -391,6 +392,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
       <LayoutActionsProvider value={layoutActions}>
       <AgentsProvider value={sharedAgents}>
       <ConflictsProvider value={sharedConflicts}>
+      <UpdatesProvider>
         <div className="app">
           <a className="skip-link" href="#main">
             {t("app.skipToContent")}
@@ -559,6 +561,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             />
           )}
         </div>
+      </UpdatesProvider>
       </ConflictsProvider>
       </AgentsProvider>
       </LayoutActionsProvider>

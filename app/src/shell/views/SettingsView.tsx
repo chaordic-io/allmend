@@ -18,6 +18,7 @@ import { HistorySetting } from "./HistorySetting";
 import { SearchSetting } from "./SearchSetting";
 import { PeopleSection } from "../people/PeopleSection";
 import { useAddStarterTemplates } from "../notes/templates";
+import { UpdateSetting } from "../updates/Updates";
 
 /** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
 function folderName(folder: string): string {
@@ -33,7 +34,7 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
   ymd: "dateFormat.ymd",
 };
 
-/** Settings: the mounted vaults (each with "Add starter templates", R-3.6.146), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), and About: the licence, the source and the third-party licences (R-3.6.145). */
+/** Settings: the mounted vaults (each with "Add starter templates", R-3.6.146), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), the app's updates (R-3.6.168), and About: the licence, the source and the third-party licences (R-3.6.145). */
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
@@ -143,6 +144,7 @@ export function SettingsView() {
         <h2 id={serverId}>{t("settings.server")}</h2>
         <p className="detail__empty">{t("settings.serverLater")}</p>
       </section>
+      <UpdateSetting />
       <AboutSection />
     </div>
   );
