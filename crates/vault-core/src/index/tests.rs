@@ -837,14 +837,9 @@ fn cache_round_trips_and_rejects_anything_else() {
 // ---------------------------------------------------------------------------------------------
 // R-3.2.28 performance
 
-/// 10,000 notes and 50,000 tasks: build under 10 s and a query under 50 ms in a release build.
-/// Debug and coverage builds run the same work with bounds 20 times looser, so the gate (which
-/// runs the tests under coverage) still catches an order-of-magnitude regression.
-#[test]
-fn ten_thousand_notes_fifty_thousand_tasks() {
-    // R-3.2.28
-    let slack: u64 = if cfg!(debug_assertions) { 20 } else { 1 };
-    let files: Vec<(VaultPath, String)> = (0..10_000)
+/// R-3.2.28's vault: 10,000 notes and 50,000 tasks, most in project folders, one project archived.
+fn ten_thousand_notes() -> Vec<(VaultPath, String)> {
+    (0..10_000)
         .map(|i| {
             let area = i % 20;
             // Most notes sit in project folders under `projects/`, as R-3.1.36 lays work out,
@@ -882,58 +877,147 @@ fn ten_thousand_notes_fifty_thousand_tasks() {
             }
             (vp(&path), text)
         })
-        .collect();
+        .collect()
+}
+
+/// R-3.2.28's queries: a filtered list, and lists of every open task sorted by keys that need
+/// folding, a project lookup or many ties (a due date's).
+const TEN_THOUSAND_QUERIES: &[&str] = &[
+    "(due:<=2026-12-03 or start:today) is:open #tag1\nsort: p, due\ngroup: project",
+    "is:open\nsort: title",
+    "is:open\nsort: due",
+    "is:open\nsort: project, title\ngroup: project",
+];
+
+/// The index of [`ten_thousand_notes`] and how long building it took.
+fn ten_thousand_index() -> (Index, Duration) {
+    let files = ten_thousand_notes();
     let start = Instant::now();
     let ix = Index::build(config(), files);
     let build = start.elapsed();
     assert_eq!(ix.len(), (10_000, 50_000));
     assert_eq!(ix.projects().len(), 20);
-    assert!(
-        build < Duration::from_secs(10 * slack),
-        "build took {build:?}"
-    );
+    (ix, build)
+}
 
-    let today = rq("(due:<=2026-12-03 or start:today) is:open #tag1\nsort: p, due\ngroup: project");
-    let start = Instant::now();
-    let hits = ix.query(&today, "sam", &UTC);
-    let query = start.elapsed();
-    assert_ne!(hits.len(), 0);
-    assert!(
-        query < Duration::from_millis(50 * slack),
-        "query took {query:?}"
-    );
+/// What R-3.2.28's query `text` finds in the index of [`ten_thousand_notes`]: how many tasks,
+/// and the first one's title.
+fn ten_thousand_query(ix: &Index, text: &str) -> (usize, Option<String>) {
+    let hits = ix.query(&rq(text), "sam", &UTC);
+    if text.starts_with("is:open") {
+        // The archived project's 500 notes hold 2,500 open tasks (R-3.2.31).
+        assert_eq!(hits.len(), 47_500, "{text:?}");
+    } else {
+        assert_ne!(hits.len(), 0, "{text:?}");
+    }
+    (hits.len(), hits.into_iter().next().map(|h| h.title))
+}
 
-    // Unfiltered views sorted by keys that need folding or a project lookup: each row's keys
-    // are computed once, not in every comparison.
+/// R-3.2.28's vault indexed, queried and searched, its counts checked; timed in a release build
+/// by the benchmark below. Its time bounds (20 times the budgets here, under coverage) moved there:
+/// the coverage run shares the machine with the gate's other checks, so a time taken in it
+/// measures them (1.4 s against its 1 s, 2026-12-13; decision
+/// 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone).
+#[test]
+fn ten_thousand_notes_fifty_thousand_tasks() {
+    // R-3.2.28
+    let (ix, _) = ten_thousand_index();
+    for text in TEN_THOUSAND_QUERIES {
+        ten_thousand_query(&ix, text);
+    }
+    assert!(ix.search("topic4", SearchKind::Notes).len() >= 100);
+}
+
+/// R-3.2.28's speed-ups keep a list's answer: the sort is stable on rows in path and line order,
+/// so ties still go by path, then line; and each row's project, looked up once per note for the
+/// tasks without a `@project` of their own or from a parent, is the one the task alone gives,
+/// in notes inside and outside projects, with tokens on the task, on its parent, and none.
+#[test]
+fn r_3_2_28_a_list_keeps_its_ties_and_projects_when_read_fast() {
+    let ix = index(&[
+        ("projects/web/index.md", WEB_INDEX),
+        ("projects/web/Spec.md", WEB_SPEC),
+        ("projects/web/landing/index.md", SUB_INDEX),
+        ("projects/solo/index.md", SOLO),
+        (
+            "projects/web/Mixed.md",
+            "# Mixed\n\n- [ ] A one @due(2026-11-28)\n- [ ] B solo @project(solo) @due(2026-11-28)\n  - [ ] C under solo @due(2026-11-28)\n- [ ] D none @project(nope) @due(2026-11-28)\n- [ ] E web @due(2026-11-28)\n",
+        ),
+        ("Daily.md", DAILY),
+        (
+            "a/Plain.md",
+            "# Plain\n\n- [ ] F loose @due(2026-11-28)\n- [ ] G web @project(web) @due(2026-11-28)\n",
+        ),
+    ]);
     for text in [
+        "is:open",
+        "is:open\nsort: due",
+        "is:open\nsort: p",
         "is:open\nsort: title",
         "is:open\nsort: project, title\ngroup: project",
+        "is:open\nsort: due\ngroup: due",
     ] {
-        let q = rq(text);
-        let start = Instant::now();
-        let hits = ix.query(&q, "sam", &UTC);
-        let took = start.elapsed();
-        // The archived project's 500 notes hold 2,500 open tasks (R-3.2.31).
-        assert_eq!(hits.len(), 47_500);
-        assert!(
-            took < Duration::from_millis(50 * slack),
-            "`{text:?}` took {took:?}"
-        );
-        eprintln!("perf: `{text:?}` {took:?}");
+        let hits = ix.query(&rq(text), "sam", &UTC);
+        assert!(hits.len() > 10, "{text:?}");
+        for h in &hits {
+            let alone = ix.task_project(&h.path, h.task).map(|p| p.note.clone());
+            assert_eq!(h.project, alone, "{text:?}: {} in {}", h.title, h.path);
+        }
+        // Equal keys keep path, then line, order: within each run of tasks the query cannot
+        // tell apart (one group, one due date and priority), path and line only rise.
+        if text == "is:open\nsort: due" || text == "is:open\nsort: due\ngroup: due" {
+            for w in hits.windows(2) {
+                if (w[0].due, &w[0].group) == (w[1].due, &w[1].group) {
+                    assert!(
+                        (&w[0].path, w[0].line) < (&w[1].path, w[1].line),
+                        "{text:?}: {} before {}",
+                        w[0].title,
+                        w[1].title
+                    );
+                }
+            }
+        }
     }
+    let project_of = |title: &str| {
+        let hits = ix.query(&rq("is:open"), "sam", &UTC);
+        hits.into_iter()
+            .find(|h| h.title == title)
+            .and_then(|h| h.project)
+    };
+    assert_eq!(project_of("A one"), Some(vp("projects/web/index.md")));
+    assert_eq!(project_of("B solo"), Some(vp("projects/solo/index.md")));
+    assert_eq!(
+        project_of("C under solo"),
+        Some(vp("projects/solo/index.md"))
+    );
+    assert_eq!(project_of("D none"), None);
+    assert_eq!(project_of("F loose"), None);
+    assert_eq!(project_of("G web"), Some(vp("projects/web/index.md")));
+}
 
-    let start = Instant::now();
-    let found = ix.search("topic4", SearchKind::Notes);
-    let search = start.elapsed();
-    assert!(found.len() >= 100);
-    assert!(
-        search < Duration::from_millis(50 * slack),
-        "search took {search:?}"
-    );
-    eprintln!(
-        "perf: build {build:?}, query {query:?} ({} hits), search {search:?}",
-        hits.len()
-    );
+/// R-3.2.28: 10,000 notes and 50,000 tasks build under 10 s and answer each query and a search
+/// under 50 ms in a release build, alone on the machine (`make scale`). A query or search is timed
+/// warm (a query the fastest of five warm runs), its first run reported (product owner 2026-12-13, "time it warm like search, first run
+/// reported"; decision 2026-12-13-a-query-s-bound-is-checked-on-its-warm-run-as-search-s): a
+/// first run after the build also pays for the allocator's fresh memory.
+#[test]
+#[ignore = "release-build benchmark: `make scale`"]
+fn scale_r_3_2_28_ten_thousand_notes_fifty_thousand_tasks() {
+    let (ix, build) = ten_thousand_index();
+    test_support::bench::within("index build", build, Duration::from_secs(10));
+    // The fastest of five warm runs: the second run still paid for the allocator's growing
+    // (about 55 ms; 41 ms from the third on, 2026-12-13), and interference only adds time
+    // (decision 2026-12-04-timing-claims-take-the-best-run-and-run-alone).
+    let queries =
+        test_support::bench::first_and_best_of("query", TEN_THOUSAND_QUERIES, 5, |text| {
+            ten_thousand_query(&ix, text)
+        });
+    test_support::bench::within("query (warm)", queries.warm, Duration::from_millis(50));
+    let search = test_support::bench::first_and_warm("search", &["topic4"], |text| {
+        ix.search(text, SearchKind::Notes).len()
+    });
+    test_support::bench::within("search (warm)", search.warm, Duration::from_millis(50));
+    eprintln!("perf: build {build:?}, worst query {queries:?}, search {search:?}");
 }
 
 // ---------------------------------------------------------------------------------------------

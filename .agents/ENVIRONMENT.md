@@ -90,6 +90,12 @@ mobile through the app stores.
   never run (2026-11-26: vault-core showed 48% instead of 93%). So `make coverage` runs vault-app
   in `target/coverage-app`; if coverage drops for no reason, compare `llvm-cov report` on one
   test binary with the full report, or `cargo llvm-cov clean --workspace`.
+- The gate runs in two passes (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone):
+  `check-parallel` side by side (`make -j8`, about 7 min here), then `check-timed` alone (`scale`,
+  `app-timing`, `wasm-timing`). Anything that times itself against a budget belongs in the second
+  pass: a TypeScript budget in a `*.timing.test.ts` file, a Rust one in a `scale_` benchmark.
+  `make coverage` runs scripts/coverage.sh (build once, 8 test programs at a time; COVERAGE_JOBS);
+  `make app-e2e-web` runs 6 journeys at a time (E2E_WEB_WORKERS), the frame-timing ones alone after.
 
 - `uv`/`uvx` is not installed globally in the container; it comes from `mise.toml`.
 - MinIO images are no longer published (`docker pull minio/minio` is denied). Use SeaweedFS.

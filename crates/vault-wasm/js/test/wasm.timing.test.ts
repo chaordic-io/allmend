@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The frame budgets of the built WASM package in Node (R-3.6.49, R-3.6.102). Timing tests skip
-// themselves under coverage, and `make wasm-js-test` runs every `*.timing.test.ts` again without
+// themselves under coverage, and `make wasm-timing` runs every `*.timing.test.ts` again without
 // it (decision 2026-11-30-timing-claims-are-measured-without-coverage-instrumentation;
 // app/src/test/timingFiles.test.ts keeps every such test in a file named so). Needs
 // `crates/vault-wasm/pkg/`, as test/wasm.test.ts does.
@@ -34,7 +34,7 @@ describe("vault-wasm frame budgets", () => {
   // runners took 18.8 ms (2026-12-12), so CI's gate only reports a time over it (budget.ts).
   // v8's coverage instruments the glue that carries the parse into JavaScript, so under coverage
   // these timings measure the instrumentation (16.0 ms against about 12 without): they skip
-  // themselves there, and `make wasm-js-test` runs them again without coverage.
+  // themselves there, and `make wasm-timing` runs them again without coverage.
   /** Runs `parse` 3 times to warm up, then 15 times: the median must fit `budget` (one frame, 16 ms). */
   const withinFrame = (what: string, parse: () => void, budget = 16) => {
     for (let i = 0; i < 3; i += 1) parse();

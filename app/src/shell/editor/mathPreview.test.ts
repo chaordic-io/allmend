@@ -4,9 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 import { coreParse } from "../../test/coreParse";
 import { liveEditor } from "../../test/liveEditor";
-import { previewCost } from "../../test/frameCost";
 import { NO_HOOKS } from "../../test/previewHooks";
-import { withinBudget } from "../../test/timing";
 import { printLayout } from "../print/layout";
 import type { LivePreviewHooks } from "./livePreview";
 import { buildSpecs, type DecoSpec } from "./specs";
@@ -115,24 +113,5 @@ describe("R-3.6.102: formulas in the live preview", () => {
     const view = liveEditor(views, text, text.length, hooks);
     expect(drawn).toEqual(["I:x"]);
     expect(view.contentDOM.querySelector(".cm-table td .cm-math")?.textContent).toBe("[x]");
-  });
-
-  // R-3.6.102: a note with many formulas stays within the live preview's budget (R-3.6.49: one
-  // frame, 16 ms): the specs of a note with 500 formulas, and the decorations for a cursor move, are
-  // made well within it (about 1 ms here). The median of 15 runs after a warm-up decides, so one
-  // slow run (a GC pause, a busy CI machine) does not. Checked through withinBudget, so CI only
-  // reports it (decision 2026-12-12-ci-reports-the-typescript-timing-tests-times-too).
-  it("keep a note with 500 formulas within one frame per update", () => {
-    const lines: string[] = [];
-    for (let i = 0; i < 500; i += 1) {
-      lines.push(i % 5 === 0 ? `$$\n\\sum_{k=0}^{${String(i)}} k^2\n$$` : `Line ${String(i)} with $x_{${String(i)}}^2 + y$ and $5 in prose.`);
-    }
-    const text = `# Formulas\n\n${lines.join("\n\n")}\n`;
-    const parsed = coreParse("a.md", text);
-    expect(parsed.math?.length).toBe(500);
-    const view = liveEditor(views, "x", 1);
-    const { specs, build, decorations } = previewCost(view, text, parsed);
-    expect(specs.filter((s) => s.type === "math")).toHaveLength(500);
-    withinBudget("a note with 500 formulas (median of 15)", build + decorations, 16, `specs ${build.toFixed(2)} ms, decorations ${decorations.toFixed(2)} ms`);
   });
 });

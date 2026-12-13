@@ -2,9 +2,10 @@
 //! Which project a task belongs to (R-3.2.21), through `crate::project`'s resolver.
 
 use super::Index;
+use super::record::FileEntry;
 use crate::model::Note;
 use crate::paths::VaultPath;
-use crate::project::{Project, ProjectSource, Projects, is_index};
+use crate::project::{Project, Projects, Walked, is_index};
 
 impl Index {
     /// Recomputes the projects from the `index.md` notes (R-3.1.36). Called when an index note
@@ -34,13 +35,25 @@ impl Index {
     /// that names no project gives none.
     pub(crate) fn task_project(&self, path: &VaultPath, task: usize) -> Option<&Project> {
         let entry = self.files.get(path)?;
-        let membership = self.projects.membership(path, task, |i| {
+        self.task_project_in(entry, task, || self.projects.project_at(path))
+    }
+
+    /// [`Index::task_project`] for task `task` of `entry`, with `location` giving the project
+    /// whose folder holds the note, asked only when the task has no `@project` of its own or
+    /// from a parent: a caller reading many tasks of one note looks that up once (R-3.2.28).
+    pub(crate) fn task_project_in<'s>(
+        &'s self,
+        entry: &'s FileEntry,
+        task: usize,
+        location: impl FnOnce() -> Option<&'s Project>,
+    ) -> Option<&'s Project> {
+        let walked = Projects::walk(task, |i| {
             let t = entry.tasks.get(i)?;
             Some((t.project_token.as_deref(), t.parent))
         })?;
-        match membership.source {
-            ProjectSource::Location => self.projects.project_at(path),
-            _ => self.projects.by_key(&membership.key),
+        match walked {
+            Walked::Key(key, _) => self.projects.by_key(key),
+            Walked::Location => location(),
         }
     }
 

@@ -13,7 +13,7 @@ describe("R-3.6.102: formulas drawn by KaTeX, timed", () => {
   // sum, in under 100 ms (about 40 ms in this test DOM, after a warm-up); the editor draws only
   // the formulas in view, and each again only when its source changes. The best of 5 decides
   // (src/test/timing.ts `best`: a busy machine only ever adds time).
-  // Timed without coverage only (src/test/timing.ts): `make app-test` runs every *.timing.test.ts again so.
+  // Timed without coverage only (src/test/timing.ts): `make app-timing` runs every *.timing.test.ts again so.
   it.skipIf(UNDER_COVERAGE)("draws 500 formulas within 100 ms", () => {
     const formula = (i: number) => (i % 5 === 0 ? `\\sum_{k=0}^{${String(i)}} k^2` : `x_{${String(i)}}^2 + \\frac{a}{b}`);
     for (let i = 0; i < 50; i += 1) draw(formula(i), i % 5 === 0);

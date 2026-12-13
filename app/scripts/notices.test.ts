@@ -92,8 +92,11 @@ describe("the configuration", () => {
     // The macOS app's in scripts/bundle-smoke-macos.sh, which release.yml runs (R-3.6.138).
     expect(read("../scripts/bundle-smoke-macos.sh")).toContain('test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"');
     expect(release).toContain("if (-not (Test-Path (Join-Path $dir 'THIRD-PARTY-NOTICES.txt')))");
-    // The gate generates and checks them.
-    expect(read("../Makefile")).toMatch(/^check:.* notices-check /m);
+    // The gate generates and checks them: in its first pass, side by side with the other untimed
+    // checks (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone).
+    const makefile = read("../Makefile");
+    expect(makefile).toMatch(/^check:\n\t\$\(MAKE\) [^\n]* check-parallel$/m);
+    expect(makefile).toMatch(/^check-parallel:.* notices-check /m);
   });
 
   it("the macOS dmg and the Windows installer ask no licence agreement; the app carries the LICENSE instead", () => {

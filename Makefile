@@ -36,9 +36,23 @@ COVERAGE_SHELL_MIN := 65
 # (the one list, which CI installs too), so a target added there is checked here without a second copy.
 PORTABLE_TARGETS := $(shell sed -n 's/^targets *= *//p' rust-toolchain.toml | tr -d '[]",')
 
-.PHONY: setup setup-test tools case-check name-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
+.PHONY: check-parallel check-timed app-timing wasm-timing setup setup-test tools case-check name-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 
-check: setup-test bundle-smoke-test smoke-test case-check name-check licence-check lint coverage scale portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
+# The gate in two passes (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone):
+# every check that measures no time side by side (`-j`, each step's output kept together), then
+# the ones that time themselves against a budget, one at a time on an otherwise idle machine, so
+# nothing beside them skews what they measure. A failure in the first pass stops the gate.
+CHECK_JOBS ?= 8
+# Cargo runs as many jobs as the machine has cores, as on its own; without this it reads make's
+# job server from MAKEFLAGS, which make keeps from a recipe not marked `+`, and warns on every run.
+export CARGO_MAKEFLAGS :=
+check:
+	$(MAKE) -j$(CHECK_JOBS) --output-sync=target check-parallel
+	$(MAKE) check-timed
+
+check-parallel: setup-test bundle-smoke-test smoke-test case-check name-check licence-check lint coverage portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
+
+check-timed: scale app-timing wasm-timing
 
 # Everything building and testing needs, in one command: the pinned tools (mise), the Rust
 # components and targets, the system libraries (sudo), npm packages, Playwright browsers and
@@ -55,7 +69,10 @@ tools:
 	[ -n "$${ALLMEND_SETUP:-}" ] || sh scripts/setup.sh --ensure
 
 setup-test:
-	sh scripts/setup.test.sh
+	# Its own `make` calls read variables; without the gate's job server (a `-j` run's MAKEFLAGS), which
+	# make keeps from a recipe not marked `+` and they would warn about.
+	MAKEFLAGS= MFLAGS= sh scripts/setup.test.sh
+	sh scripts/coverage.test.sh
 
 # The bundle smoke's own test (its verdicts, vault check and pinned images); the smoke itself needs
 # Docker and the bundles: `make bundle-smoke`.
@@ -95,12 +112,13 @@ clippy:
 test:
 	cargo test --workspace --locked
 
-# Runs the tests under coverage instrumentation and fails below the floor.
+# Runs the tests under coverage instrumentation and fails below the floor: the workspace's test
+# programs side by side (scripts/coverage.sh), then the shell's.
 # The shell's run has its own target dir: cargo-llvm-cov reports on every instrumented binary in
 # its target dir, so a shared one lets stale vault-app binaries (built against an older vault-core)
 # count every vault-core function a second time, never executed.
 coverage:
-	cargo llvm-cov --workspace --exclude vault-app --locked --fail-under-lines $(COVERAGE_MIN)
+	sh scripts/coverage.sh $(COVERAGE_MIN) vault-app
 	CARGO_TARGET_DIR=$(CURDIR)/target/coverage-app cargo llvm-cov -p vault-app --locked --fail-under-lines $(COVERAGE_SHELL_MIN)
 
 # The scale benchmarks a debug or coverage build is too slow for (R-3.2.40: insights at 100,000
@@ -198,6 +216,8 @@ app-lint: $(APP_DEPS) wasm
 # Vitest with the coverage thresholds in app/vite.config.ts; includes the catalogue completeness test.
 app-test: $(APP_DEPS) wasm
 	cd app && npx vitest run --coverage
+
+app-timing: $(APP_DEPS) wasm
 	# The timing claims a coverage run can't measure, again without it: every *.timing.test.ts
 	# (app/src/test/timing.ts; app/src/test/timingFiles.test.ts keeps them named so).
 	# One file at a time (--no-file-parallelism): a timing taken while another file runs measures
@@ -230,6 +250,8 @@ app-build: $(APP_DEPS) wasm
 TAURI_DRIVER_VERSION := 2.1.0
 TAURI_DRIVER := $(CURDIR)/target/tools/bin/tauri-driver
 E2E := cd app/src/test/e2e && npx playwright test --config playwright.config.ts
+# How many web journeys run at once (each a browser context of its own).
+E2E_WEB_WORKERS ?= 6
 XVFB := $(if $(DISPLAY),,xvfb-run -a -s "-screen 0 1440x900x24")
 
 $(TAURI_DRIVER):
@@ -244,7 +266,10 @@ app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER) wasm
 
 app-e2e-web: $(APP_DEPS) wasm
 	cd app && npx playwright install chromium webkit && npm run build
-	E2E_WEB=1 sh -c '$(E2E) --project=web-chromium --project=web-webkit'
+	# Several journeys at once, each in its own browser context; then the ones that time frames
+	# (TIMED in playwright.config.ts), alone, so nothing beside them skews what they measure.
+	E2E_WEB=1 E2E_UNTIMED=1 sh -c '$(E2E) --workers=$(E2E_WEB_WORKERS) --project=web-chromium --project=web-webkit'
+	E2E_WEB=1 E2E_TIMED=1 sh -c '$(E2E) --workers=1 --project=web-chromium --project=web-webkit'
 
 # The rendering budgets (R-3.6.154): every place and interaction timed from its input to the
 # frame after the page settled, in the release builds (the desktop app through tauri-driver, the
@@ -351,6 +376,9 @@ wasm: tools $(WASM_JS_DEPS)
 # Type checks, the adapters' tests with coverage, and the Node test that drives the built .wasm.
 wasm-js-test: wasm
 	cd crates/vault-wasm/js && npx tsc --noEmit && npx vitest run --coverage
-	# The frame budgets a coverage run can't measure, again without it: every *.timing.test.ts
-	# (decision 2026-11-30-timing-claims-…; app/src/test/timingFiles.test.ts keeps them named so).
+
+# The frame budgets a coverage run can't measure, again without it: every *.timing.test.ts
+# (decision 2026-11-30-timing-claims-…; app/src/test/timingFiles.test.ts keeps them named so), in
+# the gate's timed pass.
+wasm-timing: wasm
 	cd crates/vault-wasm/js && npx vitest run .timing.test. --no-file-parallelism

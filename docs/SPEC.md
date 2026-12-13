@@ -1263,7 +1263,9 @@ does no IO; queries are evaluated over it.
   disagree with their own text hash; a rejected cache is never partly used, and the caller rebuilds
   from the files.
 - **R-3.2.28** With 10,000 notes and 50,000 tasks, building the index takes under 10 s and a query
-  or search under 50 ms in a release build (a search timed warm, its first run reported: docs/decisions/2026-12-02-search-benchmarks-check-their-bound-on-the-warm-run-and-repo.md).
+  or search under 50 ms in a release build (a search timed warm, its first run reported: docs/decisions/2026-12-02-search-benchmarks-check-their-bound-on-the-warm-run-and-repo.md;
+  a query likewise, the fastest of five warm runs, a list of every open task among them, product
+  owner 2026-12-13: docs/decisions/2026-12-13-a-query-s-bound-is-checked-on-its-warm-run-as-search-s.md). `make scale` checks it.
 
 - **R-3.2.29** Ranked search (the app's search and quick open, MCP `search`, `allmend search`;
   docs/proposals/search-and-rag.md step 1) is full text over a per-device index in `.allmend/local/search/`: derived, never

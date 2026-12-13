@@ -19,6 +19,7 @@ use super::tree::{FileTree, Progress, RelatedTask};
 use crate::ids::{NoteId, TaskId};
 use crate::model::{DateValue, Priority, TaskStatus};
 use crate::paths::VaultPath;
+use crate::project::Project;
 use crate::query::ast::date_serde;
 use crate::query::{
     Comparison, DateAnchor, DateField, DateSpec, Expr, Group, ParseError, ProjectRef, Query,
@@ -441,12 +442,12 @@ impl TaskView for TaskRef<'_> {
     }
 }
 
-/// A row of [`Index::query_list`]: the task, its group, its project's note, its order keys, and
+/// A row of [`Index::query_list`]: the task, its group, its project, its order keys, and
 /// whether it is a ticked subtask To do adds (R-3.2.41).
 type Row<'a> = (
     TaskRef<'a>,
     Option<GroupKey>,
-    Option<VaultPath>,
+    Option<&'a Project>,
     OrderKeys<'a>,
     bool,
 );
@@ -830,6 +831,10 @@ impl Index {
         let mut project_titles: HashMap<&VaultPath, String> = HashMap::new();
         let need_project = by_project || query.group == Some(Group::Project);
         let hidden = Hidden::new(self, query);
+        // The project whose folder holds the note, looked up once per note: the tasks come note
+        // by note, and every row needs its project (R-3.2.28: a scan of the projects per task
+        // made a list of every open task miss its 50 ms).
+        let mut location: Option<(&VaultPath, Option<&Project>)> = None;
         let mut rows: Vec<Row<'_>> = self
             .tasks()
             .map(|t| t.in_zone(zone))
@@ -847,12 +852,16 @@ impl Index {
                 added.map(|added| (t, added))
             })
             .map(|(t, added)| {
-                let project = if need_project {
-                    self.task_project(&t.entry.path, t.position)
-                } else {
-                    None
-                };
-                let project_title = project.map(|p| {
+                let project = self.task_project_in(t.entry, t.position, || match location {
+                    Some((path, project)) if path == &t.entry.path => project,
+                    _ => {
+                        let project = self.projects.project_at(&t.entry.path);
+                        location = Some((&t.entry.path, project));
+                        project
+                    }
+                });
+                // Folded only for a list that sorts or groups by project.
+                let project_title = project.filter(|_| need_project).map(|p| {
                     project_titles
                         .entry(&p.note)
                         .or_insert_with(|| fold(&p.title))
@@ -905,24 +914,22 @@ impl Index {
                     path: &t.entry.path,
                     project_title,
                 };
-                (t, group, project.map(|p| p.note.clone()), keys, added)
+                (t, group, project, keys, added)
             })
             .collect();
         keep_ticked_under_shown_parents(&mut rows);
-        // The path and position make the order total, so an unstable sort gives the same order.
-        rows.sort_unstable_by(|(a, _, _, ka, _), (b, _, _, kb, _)| {
-            order::compare(&query.sort, ka, kb)
-                .then_with(|| a.entry.path.cmp(&b.entry.path))
-                .then_with(|| a.position.cmp(&b.position))
-        });
-        rows.into_iter()
-            .map(|(t, g, project, _, _)| {
-                if need_project {
-                    t.hit_in(g, project)
-                } else {
-                    t.hit(g)
-                }
-            })
+        // Ties go by path and position: the rows are in that order here (the files by path, each
+        // note's tasks in turn), and a stable sort keeps it, without comparing paths. The rows'
+        // numbers are sorted, not the rows, which are large to move (R-3.2.28: with few distinct
+        // keys, as a due date's, most comparisons tie; comparing the paths and moving the rows
+        // made a list of every open task miss its 50 ms).
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by(|&a, &b| order::compare(&query.sort, &rows[a].3, &rows[b].3));
+        let mut rows: Vec<Option<Row<'_>>> = rows.into_iter().map(Some).collect();
+        order
+            .into_iter()
+            .filter_map(|i| rows.get_mut(i).and_then(Option::take))
+            .map(|(t, g, project, _, _)| t.hit_in(g, project.map(|p| p.note.clone())))
             .collect()
     }
 

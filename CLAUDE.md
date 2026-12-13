@@ -39,6 +39,7 @@ designing, check what was turned down already (`discipline decisions list --area
 
 ## Commands
 - `mise install` once, then `make check`: the full gate. It must pass before you declare any work done.
+  It runs its checks side by side, then the ones that measure time alone (`check-parallel`, `check-timed`).
   It runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo llvm-cov` (line floor in the Makefile),
   `cargo deny check` (licences, RustSec advisories, sources), jscpd, `discipline check` (pinned), and `make name-check` (the earlier product name nowhere outside
   history; allow-list in `scripts/name-check.sh`) and `make licence-check` (the

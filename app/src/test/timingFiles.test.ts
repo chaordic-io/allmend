@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Timing tests skip themselves under coverage, and `make app-test` (for the app) and
-// `make wasm-js-test` (for the WASM bridge, crates/vault-wasm/js/test) run every
-// `*.timing.test.ts` again without it (src/test/timing.ts; decision
+// Timing tests skip themselves under coverage, and `make app-timing` (for the app) and
+// `make wasm-timing` (for the WASM bridge, crates/vault-wasm/js/test) run every
+// `*.timing.test.ts` again without it, in the gate's timed pass, one at a time with nothing else
+// running (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone) (src/test/timing.ts; decision
 // 2026-11-30-timing-claims-are-measured-without-coverage-instrumentation). A test that skips under
 // coverage in a file not named so would never run in the gate, so every file that uses
 // UNDER_COVERAGE must be named so. And every timing test checks its times through withinBudget, which
@@ -47,7 +48,11 @@ function bareTimeBounds(text: string, timing: boolean): number[] {
 function budgetProblems(file: string, text: string): string[] {
   const timing = file.endsWith(".timing.test.ts");
   const bare = bareTimeBounds(text, timing).map((line) => `${file}:${String(line)}: a bare time bound`);
-  return timing && !text.includes("withinBudget(") ? [`${file}: no withinBudget`, ...bare] : bare;
+  // A budget outside a timing file would run under coverage, beside the gate's other steps
+  // (mathPreview.test.ts's 16 ms took 17.98 ms there, 2026-12-13); the helper's own test is the one exception.
+  const astray = !timing && !file.endsWith("budget.test.ts") && text.includes("withinBudget(") ? [`${file}: withinBudget outside a *.timing.test.ts`] : [];
+  if (timing && !text.includes("withinBudget(")) return [`${file}: no withinBudget`, ...bare];
+  return [...astray, ...bare];
 }
 
 describe("timing tests run without coverage", () => {
@@ -85,6 +90,12 @@ describe("timing tests check their times through withinBudget", () => {
     }
   });
 
+  it("flags a budget in a file the coverage run times beside the gate's other steps", () => {
+    const text = 'withinBudget("a note", took, 16);\n';
+    expect(budgetProblems("src/a.test.ts", text)).toEqual(["src/a.test.ts: withinBudget outside a *.timing.test.ts"]);
+    expect(budgetProblems("src/a.timing.test.ts", text)).toEqual([]);
+  });
+
   it("flags a bare time bound outside the timing tests unless it says it is no budget", () => {
     const bare = "const took = performance.now() - start;\nexpect(took).toBeLessThan(500);\n";
     expect(bareTimeBounds(bare, false)).toEqual([2]);
@@ -92,5 +103,40 @@ describe("timing tests check their times through withinBudget", () => {
     expect(bareTimeBounds(`// Not a budget: a complexity guard.\n${bare.split("\n")[1] ?? ""}`, true)).toEqual([2]);
     expect(bareTimeBounds("expect(best(times)).toBeLessThan(16);", true)).toEqual([1]);
     expect(bareTimeBounds("expect(next).toBeLessThan(count);", false)).toEqual([]);
+  });
+});
+
+describe("the gate measures time only in its timed pass", () => {
+  // Decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone: the first pass
+  // runs its steps side by side, so a timing taken there measures the other steps (wasm.timing.test.ts
+  // went over its budget beside the coverage run, 2026-12-13).
+  const makefile = readFileSync(join(src, "..", "..", "Makefile"), "utf8");
+  const prerequisites = (target: string): string[] => ((new RegExp(`^${target}:(.*)$`, "m").exec(makefile))?.[1] ?? "").trim().split(/\s+/);
+  const recipe = (target: string): string => (new RegExp(`^${target}:.*\n((?:\t.*\n|#.*\n)*)`, "m").exec(makefile))?.[1] ?? "";
+
+  it("runs every timing pass and the scale benchmarks in the timed pass, after the side by side one", () => {
+    expect(prerequisites("check-timed")).toEqual(expect.arrayContaining(["scale", "app-timing", "wasm-timing"]));
+    expect(recipe("check")).toMatch(/check-parallel\n.*check-timed/);
+    for (const timed of ["scale", "app-timing", "wasm-timing"]) expect(prerequisites("check-parallel")).not.toContain(timed);
+  });
+
+  it("keeps the timing runs out of the targets the first pass runs", () => {
+    for (const target of prerequisites("check-parallel")) expect(recipe(target), target).not.toMatch(/\.timing\.test\.|--ignored/);
+    expect(recipe("app-timing")).toMatch(/\.timing\.test\. --no-file-parallelism/);
+    expect(recipe("wasm-timing")).toMatch(/\.timing\.test\. --no-file-parallelism/);
+  });
+
+  // The web journeys that time frames (TIMED in playwright.config.ts) run in a pass of their own;
+  // both passes read TIMED, so none drops out of both when one is added to it.
+  it("runs the web journeys that time frames from TIMED alone, after the others, naming none by hand", () => {
+    const config = readFileSync(join(src, "test", "e2e", "playwright.config.ts"), "utf8");
+    const timed = [...((/export const TIMED = \[([^\]]*)\]/.exec(config))?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1] ?? "");
+    expect(timed.length).toBeGreaterThan(0);
+    for (const file of timed) expect(readdirSync(join(src, "test", "e2e")), file).toContain(file);
+    expect(config).toMatch(/E2E_UNTIMED"\] === "1" \? \{ testIgnore: TIMED \}/);
+    expect(config).toMatch(/E2E_TIMED"\] === "1" \? \{ testMatch: TIMED \}/);
+    const web = recipe("app-e2e-web");
+    expect(web).toMatch(/E2E_UNTIMED=1 .*\n.*E2E_TIMED=1 .*--workers=1 /);
+    expect(web).not.toMatch(/\w\.e2e\.ts/);
   });
 });

@@ -505,30 +505,54 @@ impl Projects {
         task: usize,
         step: impl Fn(usize) -> Option<(Option<&'a str>, Option<usize>)>,
     ) -> Option<Membership> {
+        match Self::walk(task, step)? {
+            Walked::Key(key, source) => Some(Membership {
+                key: key.to_owned(),
+                source,
+                resolved: self.by_key(key).is_some(),
+            }),
+            Walked::Location => {
+                let p = self.project_at(path)?;
+                Some(Membership {
+                    key: p.key.as_str().to_owned(),
+                    source: ProjectSource::Location,
+                    resolved: true,
+                })
+            }
+        }
+    }
+
+    /// [`Projects::membership`]'s walk up the task's parents, allocating nothing and leaving the
+    /// location's project to the caller: a `@project` key (its own or a parent's, trimmed), or
+    /// the location. `None` when `step` finds no task. A list's query asks it for every task, and
+    /// looks the location up once per note (R-3.2.28).
+    pub(crate) fn walk<'a>(
+        task: usize,
+        step: impl Fn(usize) -> Option<(Option<&'a str>, Option<usize>)>,
+    ) -> Option<Walked<'a>> {
         let mut source = None;
         let mut current = Some(task);
         while let Some(i) = current {
             let (key, parent) = step(i)?;
             if let Some(key) = key {
-                let key = key.trim().to_owned();
-                let resolved = self.by_key(&key).is_some();
-                let source = source.unwrap_or(ProjectSource::Token);
-                return Some(Membership {
-                    key,
-                    source,
-                    resolved,
-                });
+                return Some(Walked::Key(
+                    key.trim(),
+                    source.unwrap_or(ProjectSource::Token),
+                ));
             }
             source = Some(ProjectSource::Parent);
             current = parent;
         }
-        let p = self.project_at(path)?;
-        Some(Membership {
-            key: p.key.as_str().to_owned(),
-            source: ProjectSource::Location,
-            resolved: true,
-        })
+        Some(Walked::Location)
     }
+}
+
+/// Where a task's project comes from ([`Projects::walk`]).
+pub(crate) enum Walked<'a> {
+    /// A `@project` key, trimmed, from the task itself or a parent task.
+    Key(&'a str, ProjectSource),
+    /// The task's location: the project whose folder holds its note.
+    Location,
 }
 
 #[cfg(test)]
