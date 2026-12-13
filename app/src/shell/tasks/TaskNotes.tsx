@@ -7,7 +7,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
-import type { NotePath, SearchHit, TaskRow } from "../../core/types";
+import type { NotePath, SearchHit, TaskRow, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { arrowStep } from "../commands";
 import { useReportError } from "../CoreErrorMessage";
@@ -58,15 +58,42 @@ export function useTaskNotes(): {
 }
 
 /**
- * "Link a note…" (R-3.6.159): a dialog with one search field over the task's vault's notes (by
- * title, as `[[` suggests them; with nothing typed, its first notes in path order), arrows and
- * Enter or a click to pick, Escape to close. A pick links the note and closes the dialog.
+ * "Link a note…" (R-3.6.159), and the Attach menu's "Note…" (R-3.6.39): a pick links the note to
+ * the task and closes the dialog.
  */
 export function LinkNoteDialog({ row, onClose }: { readonly row: TaskRow; readonly onClose: () => void }) {
   const t = useT();
+  const { linkNote } = useTaskNotes();
+  return (
+    <NotePickerDialog
+      vault={row.vault}
+      title={t("taskNotes.linkTitle", { title: row.title })}
+      onPick={(note) => linkNote(row, note)}
+      onClose={onClose}
+    />
+  );
+}
+
+/**
+ * A dialog with one search field over the vault `vault`'s notes (by title, as `[[` suggests them;
+ * with nothing typed, its first notes in path order), arrows and Enter or a click to pick, Escape
+ * to close. A pick goes to `onPick`; the dialog closes when it says it was taken, and otherwise
+ * keeps the field to try another.
+ */
+export function NotePickerDialog({
+  vault,
+  title,
+  onPick,
+  onClose,
+}: {
+  readonly vault: VaultId;
+  readonly title: string;
+  readonly onPick: (note: { readonly path: NotePath; readonly title: string }) => Promise<boolean>;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
   const intl = useIntl();
   const core = useCore();
-  const { linkNote } = useTaskNotes();
   const titleId = useId();
   const inputId = useId();
   const listId = useId();
@@ -79,9 +106,9 @@ export function LinkNoteDialog({ row, onClose }: { readonly row: TaskRow; readon
   const hits = useLoad<readonly SearchHit[]>(
     () =>
       query === ""
-        ? core.listNotes({ kind: "vault", vault: row.vault }, NOTE_PICKS).then((notes) => notes.map((n) => ({ kind: "notes", vault: n.vault, path: n.path, label: n.title, insert: "" })))
-        : core.suggest({ kind: "vault", vault: row.vault }, query, ["notes"]).then((list) => list.slice(0, NOTE_PICKS)),
-    [core, row.vault, query, intl.locale],
+        ? core.listNotes({ kind: "vault", vault }, NOTE_PICKS).then((notes) => notes.map((n) => ({ kind: "notes", vault: n.vault, path: n.path, label: n.title, insert: "" })))
+        : core.suggest({ kind: "vault", vault }, query, ["notes"]).then((list) => list.slice(0, NOTE_PICKS)),
+    [core, vault, query, intl.locale],
   );
   const shown = hits.status === "ready" ? hits.value : [];
   const selected = Math.min(active, Math.max(shown.length - 1, 0));
@@ -89,7 +116,7 @@ export function LinkNoteDialog({ row, onClose }: { readonly row: TaskRow; readon
   const pick = (hit: SearchHit | undefined) => {
     if (hit === undefined || busy) return;
     setBusy(true);
-    void linkNote(row, { path: hit.path, title: hit.label }).then((done) => {
+    void onPick({ path: hit.path, title: hit.label }).then((done) => {
       setBusy(false);
       if (done) onClose();
       else input.current?.focus();
@@ -98,7 +125,7 @@ export function LinkNoteDialog({ row, onClose }: { readonly row: TaskRow; readon
   return (
     <Dialog labelledBy={titleId} onClose={onClose} className="dialog--link-note" initialFocus=".outcome__input">
       <h2 id={titleId} className="dialog__title">
-        {t("taskNotes.linkTitle", { title: row.title })}
+        {title}
       </h2>
       <label htmlFor={inputId} className="outcome__label">
         {t("taskNotes.search")}

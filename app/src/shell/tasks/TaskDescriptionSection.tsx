@@ -5,31 +5,39 @@
 // the description box with Save and Cancel: Ctrl/Cmd+Enter saves, Escape cancels, and focus leaving
 // the section saves, so nothing typed is lost. A press anywhere in the section but the box keeps
 // focus in the box, so a press on Cancel (or on the hint, or the heading) is not focus leaving: in
-// WebKit a pressed button takes no focus. "Attach file" adds files to the vault and links them on
-// lines of the description, as it reads when they are in; while they are added the text is not
-// edited, so neither write undoes the other. The core writes both (`set_description`); the UI writes no markdown.
+// WebKit a pressed button takes no focus. "Attach" (File…, Note…, New note; decision
+// 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list) attaches to the task's
+// `Context:` list, never to the text, and the attached files and notes show as cards under it.
+// The core writes everything (`set_description`, `attachToTask`, `set_context`); the UI writes no markdown.
 import { useRef, useState, type MouseEvent } from "react";
 import { useCore } from "../../core/CoreProvider";
-import type { LinkRef, NotePath, TaskDetail } from "../../core/types";
+import type { ContextPack, LinkRef, NotePath, TaskDetail } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
-import { AttachmentList } from "../attachments/Attachments";
-import { useLoad } from "../useLoad";
+import { formatHash } from "../../routing/routes";
+import { useAppState, useInVault } from "../AppState";
+import { go } from "../go";
+import { useLoad, type Load } from "../useLoad";
 import { descriptionLines } from "./description";
 import { DescriptionBox } from "./DescriptionBox";
 import { commentMarks } from "./TaskComments";
-import { AttachFileButton } from "./TaskFileControls";
-import { useAddTaskFiles, useSayNotLinked, withLinks } from "./taskFiles";
+import { TaskAttached } from "./TaskAttached";
+import { AttachMenu } from "./TaskFileControls";
+import { useAttachFiles } from "./taskFiles";
+import { LinkNoteDialog, useTaskNotes } from "./TaskNotes";
 import { TitleText } from "./TitleText";
 import { refOf, type ApplyOps } from "./useTaskActions";
 
 export function TaskDescriptionSection({
   detail,
+  pack,
   apply,
   onLink,
   onOpenPdf,
 }: {
   readonly detail: TaskDetail;
+  /** The task's `Context:` list (the pack's attached tier), for its attached cards. */
+  readonly pack: Load<ContextPack>;
   readonly apply: ApplyOps;
   readonly onLink: (link: LinkRef) => void;
   readonly onOpenPdf: (path: NotePath) => void;
@@ -37,8 +45,11 @@ export function TaskDescriptionSection({
   const t = useT();
   const core = useCore();
   const keyboard = useKeyboardPlatform();
-  const addTaskFiles = useAddTaskFiles();
-  const sayNotLinked = useSayNotLinked();
+  const attachFiles = useAttachFiles();
+  const { newNote } = useTaskNotes();
+  const { bump } = useAppState();
+  const inVault = useInVault();
+  const [pickingNote, setPickingNote] = useState(false);
   const row = detail.task;
   const text = detail.description.join("\n");
   const [editing, setEditing] = useState(false);
@@ -54,31 +65,29 @@ export function TaskDescriptionSection({
     draft.current = text;
     setEditing(true);
   };
-  /** Writes the box's text when it changed; the box stays open, its text kept, when the write fails. */
-  const save = async () => {
-    if (busy) return;
+  /**
+   * Writes the box's text when it changed; the box stays open, its text kept, when the write fails.
+   * Answers whether the text is saved (or needed no write).
+   */
+  const save = async (): Promise<boolean> => {
+    if (busy) return false;
     const lines = descriptionLines(draft.current);
     if (lines.join("\n") === text) {
       setEditing(false);
-      return;
+      return true;
     }
     setBusy(true);
     const result = await apply(row, [{ kind: "set_description", task: refOf(row), lines }]);
     setBusy(false);
     if (result !== null) setEditing(false);
+    return result !== null;
   };
+  // The core attaches each file to the list in one write; the text is not touched, so an edit
+  // of it and an attach never undo each other.
   const attach = async (files: readonly File[]) => {
     setBusy(true);
     try {
-      const { links, added } = await addTaskFiles(row.vault, row.path, files);
-      if (links.length === 0) return;
-      // The description as it is now, not as it was when the files were picked: it may have
-      // changed while they were copied (another device, an agent), and that text is kept.
-      const linked = await core.getTask(refOf(row)).then(
-        (now) => apply(row, [{ kind: "set_description", task: refOf(row), lines: withLinks(now.description, links) }], () => true),
-        () => null,
-      );
-      if (linked === null) sayNotLinked(added, row.title);
+      if ((await attachFiles(refOf(row), files)) > 0) bump();
     } finally {
       setBusy(false);
     }
@@ -115,7 +124,19 @@ export function TaskDescriptionSection({
                 {t("detail.editDescription")}
               </button>
             )}
-            <AttachFileButton className="link-button task-files__attach" disabled={busy} onFiles={(files) => void attach(files)} />
+            <AttachMenu
+              className="link-button task-files__attach"
+              disabled={busy}
+              onFiles={(files) => void attach(files)}
+              onNote={() => {
+                setPickingNote(true);
+              }}
+              onNewNote={() =>
+                void newNote(row).then((created) => {
+                  if (created !== null) go(formatHash({ section: "notes", path: created, ...inVault(row.vault) }));
+                })
+              }
+            />
           </div>
         )}
       </div>
@@ -159,11 +180,16 @@ export function TaskDescriptionSection({
           <TitleText title={text} marks={marks} place={row} focusable onLink={onLink} />
         </p>
       )}
-      {detail.attachments.length > 0 && (
-        <>
-          <h4 className="detail__description-files">{t("detail.attachments")}</h4>
-          <AttachmentList vault={row.vault} paths={detail.attachments} onOpenPdf={onOpenPdf} />
-        </>
+      {/* While editing, a press on a card keeps focus in the box (above), so a card that opens
+          something saves what was typed first: a note's card leaves the task. */}
+      <TaskAttached detail={detail} pack={pack} apply={apply} onOpenPdf={onOpenPdf} beforeOpen={editing ? save : null} />
+      {pickingNote && (
+        <LinkNoteDialog
+          row={row}
+          onClose={() => {
+            setPickingNote(false);
+          }}
+        />
       )}
     </section>
   );

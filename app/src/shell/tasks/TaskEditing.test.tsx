@@ -378,8 +378,9 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     // "Copy link" (R-3.6.100) is one more item before Delete, which stays last, and "Add subtask"
     // (R-3.6.158, an open task) one more, first. "Link a note…" and "New note for this task"
     // (R-3.6.159, R-3.6.160, every task) two more, after Give, and "Comment…" (R-3.6.164, every
-    // task) one more after them.
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    // task) one more after them; "Attach file…" (R-3.6.39, every task; decision
+    // 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list) one more, before them.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: en["task.delete"] })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(lastOps(core)[0]).toMatchObject({ kind: "delete_task" });

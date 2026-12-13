@@ -65,6 +65,7 @@ export const CORE_COMMANDS = {
   previewRun: "core_preview_run",
   templateText: "core_template_text",
   addAttachment: "core_add_attachment",
+  attachToTask: "core_attach_to_task",
   addFile: "core_add_file",
   readFile: "core_read_file",
   listAttachments: "core_list_attachments",
@@ -173,6 +174,10 @@ export function createTauriCore(): CoreApi {
     addAttachment: (vault, note, fileName, bytes) =>
       call(c.addAttachment, bytes, {
         headers: { "x-vault": encodeURIComponent(vault), "x-note": encodeURIComponent(note), "x-file-name": encodeURIComponent(fileName) },
+      }),
+    attachToTask: (task, fileName, bytes) =>
+      call(c.attachToTask, bytes, {
+        headers: { "x-task": encodeURIComponent(JSON.stringify(task)), "x-file-name": encodeURIComponent(fileName) },
       }),
     addFile: (vault, folder, fileName, bytes) =>
       call(c.addFile, bytes, {

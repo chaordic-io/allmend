@@ -263,6 +263,21 @@ impl Fixture {
         )
     }
 
+    /// `core_attach_to_task` as `app/src/core/tauri.ts` calls it (R-3.6.39): the bytes as the
+    /// raw body, the task's address as JSON and the file name percent-encoded in headers.
+    fn attach_to_task(
+        &self,
+        task: &Value,
+        file_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<Value, Value> {
+        self.call_bytes(
+            "core_attach_to_task",
+            &[("x-task", &task.to_string()), ("x-file-name", file_name)],
+            bytes,
+        )
+    }
+
     /// `core_add_file` as `app/src/core/tauri.ts` calls it (R-3.10.27).
     fn add_file(
         &self,
@@ -2928,6 +2943,77 @@ fn r_3_10_26_files_in_folders_cross_the_bridge() -> TestResult {
         f.error_code("core_add_file", json!({ "vault": id })),
         Some(json!("invalid"))
     );
+    Ok(())
+}
+
+// R-3.6.39 (app-shell#1): a file attached to a task crosses the bridge as raw bytes with the
+// task's address in a header; it is copied into the attachments folder and its link written into
+// the task's `Context:` list as the app; a JSON body, a missing or malformed address and a line
+// with no task are refused.
+#[test]
+fn r_3_6_39_a_file_is_attached_to_a_task_across_the_bridge() -> TestResult {
+    let f = Fixture::new()?;
+    let id = f.open()?;
+    let note = f.invoke("core_read_note", json!({ "vault": id, "path": "Inbox.md" }))?;
+    f.invoke(
+        "core_apply_ops",
+        json!({ "vault": id, "ops": [{ "kind": "write_note", "vault": id, "path": "Inbox.md",
+            "expected": note["hash"], "text": "# Inbox\n\n- [ ] Pay the rent\n" }] }),
+    )?;
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(1_000).collect();
+    let task = json!({ "vault": id, "path": "Inbox.md", "line": 3, "id": null });
+    let added = f
+        .attach_to_task(&task, "Quittung é.pdf", bytes.clone())
+        .map_err(|e| e.to_string())?;
+    assert_eq!(added["path"], "attachments/Quittung é.pdf", "{added}");
+    assert_eq!(added["link"], "[[attachments/Quittung é.pdf]]");
+    assert_eq!(
+        std::fs::read(f.root.join("attachments/Quittung é.pdf"))?,
+        bytes
+    );
+    let text = std::fs::read_to_string(f.root.join("Inbox.md"))?;
+    assert!(
+        text.starts_with("# Inbox\n\n- [ ] Pay the rent @id("),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(")\n  Context:\n    - [[attachments/Quittung é.pdf]]\n"),
+        "{text}"
+    );
+    let history = f.invoke(
+        "core_history",
+        json!({ "scope": { "kind": "all" }, "filter": { "limit": 1, "path": "Inbox.md" } }),
+    )?;
+    assert_eq!(history[0]["actor"], "app", "{history}");
+    // A JSON body is not the file; the address is required and must be one.
+    assert_eq!(
+        f.error_code("core_attach_to_task", json!({ "task": task })),
+        Some(json!("invalid"))
+    );
+    let no_task = f
+        .call_bytes("core_attach_to_task", &[("x-file-name", "x.pdf")], vec![1])
+        .err()
+        .unwrap_or(Value::Null);
+    assert_eq!(no_task["code"], "invalid", "{no_task}");
+    let not_address = f
+        .call_bytes(
+            "core_attach_to_task",
+            &[("x-task", "Inbox.md:3"), ("x-file-name", "x.pdf")],
+            vec![1],
+        )
+        .err()
+        .unwrap_or(Value::Null);
+    assert_eq!(not_address["code"], "invalid", "{not_address}");
+    let gone = f
+        .attach_to_task(
+            &json!({ "vault": id, "path": "Inbox.md", "line": 1, "id": null }),
+            "x.pdf",
+            vec![1],
+        )
+        .err()
+        .unwrap_or(Value::Null);
+    assert_eq!(gone["code"], "notFound", "{gone}");
+    assert!(!f.root.join("attachments/x.pdf").exists());
     Ok(())
 }
 

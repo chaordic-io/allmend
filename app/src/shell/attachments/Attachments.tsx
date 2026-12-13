@@ -750,29 +750,3 @@ function FileEmbed({
       return <FileCard vault={vault} path={path} revision={revision} />;
   }
 }
-
-/** A task's attachments in its detail panel (R-3.6.39): each opens as its card would. */
-export function AttachmentList({ vault, paths, onOpenPdf }: { readonly vault: VaultId; readonly paths: readonly NotePath[]; readonly onOpenPdf: (path: NotePath) => void }) {
-  const t = useT();
-  const openAttachment = useOpenAttachment(vault);
-  return (
-    <ul className="mini-list">
-      {paths.map((path) => (
-        <li key={path}>
-          <button
-            type="button"
-            className="link-button"
-            aria-label={t("attach.open", { name: fileNameOf(path) })}
-            onClick={() => {
-              if (kindOf(path) === "pdf") onOpenPdf(path);
-              else openAttachment(path);
-            }}
-          >
-            {fileNameOf(path)}
-          </button>
-          <span className="list__detail">{path}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}

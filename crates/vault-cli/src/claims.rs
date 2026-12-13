@@ -56,10 +56,6 @@ fn new_instance(s: &Session) -> String {
     format!("cli-{:016x}", s.vault().id_gen().next_u64())
 }
 
-fn task_id(id: &str) -> Result<TaskId, Failure> {
-    TaskId::parse(id.trim().trim_start_matches('@')).map_err(|e| fail(1, e.to_string()))
-}
-
 /// The service and, when `confirm`, how its claims are confirmed (else locally: a command
 /// that claims nothing needs no server). The vault is opened once, for both.
 fn service(given: Option<&Path>, confirm: bool) -> Result<(VaultService, Confirm), Failure> {
@@ -97,7 +93,7 @@ fn on_task(given: Option<&Path>, args: &ClaimArgs, step: &TaskStep<'_>) -> Resul
     let (service, confirm) = service(given, true)?;
     let mut s = service.session();
     let (actor, claimant) = who(&s, args.as_.as_deref(), args.instance.as_deref())?;
-    let id = task_id(&args.id)?;
+    let id = crate::commands::task_id_arg(&args.id)?;
     Ok(step(&mut s, &id, &claimant, &actor, &confirm)?)
 }
 

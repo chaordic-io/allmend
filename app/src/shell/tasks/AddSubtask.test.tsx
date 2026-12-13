@@ -162,7 +162,8 @@ describe("R-3.6.158: Add subtask", () => {
     expect(core.captured).toHaveLength(0);
   });
 
-  // Review finding app-ui-tasks#5: picked files count as typed text does (R-3.6.39, R-3.6.158):
+  // Review finding app-ui-tasks#5: picked files count as typed text does (R-3.6.39, R-3.6.158);
+  // what is picked is listed as "Attached" (decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list):
   // Enter on the empty title keeps the field, and the task closing keeps it with its note.
   it("keeps the field when only a file is picked, on Enter in the empty title", async () => {
     const { core, list } = await openInbox();
@@ -171,7 +172,7 @@ describe("R-3.6.158: Add subtask", () => {
     await userEvent.click(field);
     await userEvent.keyboard("{Enter}");
     expect(field).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: en["detail.attachments"] })).toHaveTextContent("form.pdf");
+    expect(screen.getByRole("list", { name: en["detail.attached"] })).toHaveTextContent("form.pdf");
     expect(core.captured).toHaveLength(0);
   });
 
@@ -182,7 +183,7 @@ describe("R-3.6.158: Add subtask", () => {
     await userEvent.upload(screen.getByTestId("task-attach-input"), [new File(["%PDF"], "form.pdf", { type: "application/pdf" })]);
     await completePassport(list);
     expect(field).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: en["detail.attachments"] })).toHaveTextContent("form.pdf");
+    expect(screen.getByRole("list", { name: en["detail.attached"] })).toHaveTextContent("form.pdf");
     expect(core.captured).toHaveLength(0);
   });
 

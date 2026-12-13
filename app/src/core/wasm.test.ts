@@ -394,6 +394,12 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     // Adding an attachment is a write: it goes through the client, with the file's bytes as given.
     expect(await core.addAttachment(v, "a.md" as NotePath, "x.png", new Uint8Array([1, 2]))).toEqual({ path: "attachments/x.png", link: "![[attachments/x.png]]", note: "a.md", size: 2 });
     expect(events.at(-1)).toEqual({ kind: "vaultChanged", vault: v, paths: ["a.md"] });
+    // Attaching a file to a task (R-3.6.39) is a write in the task's vault, the address and bytes as given (app-ui-core#2).
+    const at = { vault: v, path: "a.md" as NotePath, line: 1, id: null };
+    events.length = 0;
+    expect(await core.attachToTask(at, "x.pdf", new Uint8Array([1, 2, 3]))).toEqual({ path: "attachments/x.pdf", link: "[[attachments/x.pdf]]" });
+    expect(fake.vaults[0]?.calls).toContain(`attachToTask ${JSON.stringify(at)} x.pdf 3`);
+    expect(events.at(-1)).toMatchObject({ kind: "vaultChanged", vault: v });
     // Adding a file to a folder (R-3.10.26) is a write too, with the bytes as given.
     expect(await core.addFile(v, "Work", "r.pdf", new Uint8Array([1, 2, 3]))).toEqual({ path: "Work/r.pdf", link: "![[Work/r.pdf]]", size: 3 });
     await expect(core.capture({ vault: v, text: "", ignored: [], locale: "en-US" })).rejects.toMatchObject({ code: "invalid", message: "empty" });

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::api::{AddedAttachment, AttachmentInfo, FileInfo, NoteSummary};
+use super::api::{AddedAttachment, AttachedNote, AttachmentInfo, FileInfo, NoteSummary};
 use super::{ApiError, Session};
 use crate::format::ParsedNote;
 use crate::history::Actor;
@@ -256,6 +256,80 @@ impl Session {
         Ok((added, applied))
     }
 
+    /// Adds a file ([`Session::add_attachment`], from the task's note) and attaches it to the
+    /// task: its link, as the core writes one from the task's note ([`Session::link_for`]), goes
+    /// into the task's `Context:` list (`set_context`: made when missing, kept once, the task
+    /// given an `@id`), as `actor`. What the CLI's `allmend attach --task` and MCP's
+    /// `add_attachment` with `task` do (R-3.6.39, R-3.3.49, R-3.3.68; decision
+    /// 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list); the app's is
+    /// [`Session::attach_to_task_at`]. The returned attachment's `link` is the link written. A
+    /// task that isn't there is refused before the file is added.
+    ///
+    /// # Errors
+    /// `not_found` for the task; as [`Session::add_attachment`] and `set_context`.
+    pub fn attach_to_task(
+        &mut self,
+        task: &crate::ops::TaskRef,
+        file_name: &str,
+        bytes: &[u8],
+        actor: &Actor,
+    ) -> Result<(AddedAttachment, super::Applied), ApiError> {
+        let Some(found) = self
+            .notes
+            .get(&task.path)
+            .and_then(|n| n.tasks.get(task.index))
+        else {
+            return Err(ApiError::not_found(format!("no task at `{}`", task.path)));
+        };
+        // A task with an `@id` is found by it on the note as each attempt reads it, so a note
+        // changed between the lookup and the write never gives the link to another task
+        // (vault-mcp#4); one without is where it was found.
+        let id = found.id();
+        let added = self.add_attachment(&task.path, file_name, bytes, actor)?;
+        let link = self.link_for(
+            &task.path,
+            &super::api::LinkTo::File {
+                path: added.path.clone(),
+            },
+            None,
+            false,
+        )?;
+        let add = [link.clone()];
+        let applied = self.run_op(actor, None, &|set, g| {
+            let at = match &id {
+                Some(id) => set
+                    .find_task(id)
+                    .ok_or_else(|| crate::ops::OpError::NoTaskWithId(id.to_string()))?,
+                None => task.clone(),
+            };
+            crate::ops::set_context(set, &at, &add, &[], &[], None, g)
+        })?;
+        Ok((
+            AddedAttachment {
+                path: added.path,
+                link,
+            },
+            applied,
+        ))
+    }
+
+    /// [`Session::attach_to_task`] for the task at `address`, as the app names one: the app's
+    /// "Attach file" (R-3.6.39).
+    ///
+    /// # Errors
+    /// As [`Session::attach_to_task`]; `not_found` when no task is at `address`.
+    pub fn attach_to_task_at(
+        &mut self,
+        address: &super::api::TaskAddress,
+        file_name: &str,
+        bytes: &[u8],
+        actor: &Actor,
+    ) -> Result<AddedAttachment, ApiError> {
+        let at = self.locate(address)?;
+        self.attach_to_task(&at, file_name, bytes, actor)
+            .map(|(added, _)| added)
+    }
+
     /// A file under `folder` whose bytes are exactly `bytes`, the first in path order.
     fn same_bytes_in(
         &self,
@@ -377,9 +451,9 @@ impl Session {
         })
     }
 
-    /// How many attachments task `index` of `note` has, as its detail lists them
-    /// ([`Session::files_linked_in`] over its span), for its row (R-3.6.39). Most tasks link
-    /// nothing: those are answered without resolving anything.
+    /// How many attachments task `index` of `note` has, as its detail lists them (the files
+    /// [`Session::files_linked_in`] its span and the notes [`Session::notes_attached`]), for its
+    /// row (R-3.6.39). Most tasks link nothing: those are answered without resolving anything.
     pub(crate) fn attachment_count(&self, note: &ParsedNote, index: usize) -> u32 {
         let Some(task) = note.tasks.get(index) else {
             return 0;
@@ -388,7 +462,66 @@ impl Session {
         if !note.links.iter().any(|l| span.contains(l.span)) {
             return 0;
         }
-        u32::try_from(self.files_linked_in(note, span).len()).unwrap_or(u32::MAX)
+        let count = self.files_linked_in(note, span).len() + self.notes_attached(note, index).len();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// What task `index` of `note` has attached, as its detail lists it (R-3.6.39): the files
+    /// its line and its subtree link to and the notes its `Context:` list links to; for MCP's
+    /// `get_task` (R-3.3.49).
+    #[must_use]
+    pub fn attached_to(
+        &self,
+        note: &ParsedNote,
+        index: usize,
+    ) -> (Vec<VaultPath>, Vec<AttachedNote>) {
+        let files = note
+            .tasks
+            .get(index)
+            .map_or_else(Vec::new, |t| self.files_linked_in(note, t.location.span));
+        (files, self.notes_attached(note, index))
+    }
+
+    /// The notes attached to task `index` of `note`: those its `Context:` list (R-3.1.72) links
+    /// to, resolved from the note, in written order, each once; hidden notes left out, as a
+    /// context pack leaves them (R-3.6.39).
+    pub(crate) fn notes_attached(&self, note: &ParsedNote, index: usize) -> Vec<AttachedNote> {
+        let Some(list) = note.context(index) else {
+            return Vec::new();
+        };
+        let mut seen = BTreeSet::new();
+        list.items
+            .iter()
+            .filter_map(|item| {
+                let link = item.link.as_ref()?;
+                let target = self.resolve_link(
+                    &note.path,
+                    &crate::index::LinkRef {
+                        kind: link.kind,
+                        syntax: link.syntax,
+                        target: link.target.clone(),
+                    },
+                )?;
+                let LinkTarget::Note(path) = target else {
+                    return None;
+                };
+                let target = self.notes.get(&path)?;
+                // A link to a heading the note has is that heading, which the Context section
+                // lists, not the note attached: the rule the pack's entries follow (app-ui#1).
+                if link
+                    .heading
+                    .as_deref()
+                    .is_some_and(|h| target.has_heading(h))
+                {
+                    return None;
+                }
+                if super::file_ops::is_hidden(&path) || !seen.insert(path.clone()) {
+                    return None;
+                }
+                let title = target.title.clone();
+                Some(AttachedNote { path, title })
+            })
+            .collect()
     }
 
     /// The files linked from the bytes `span` of the note `note`, resolved, in order of
@@ -764,26 +897,179 @@ mod tests {
         assert_eq!(json["attachments"], serde_json::json!(1));
     }
 
+    #[test]
+    fn r_3_6_39_a_task_s_context_notes_are_attached_and_counted() {
+        // R-3.6.39 (decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list):
+        // the notes a task's `Context:` list links are its attached notes, each once, in written
+        // order, counted with its files; a note linked elsewhere in it is not attached, a hidden
+        // one or one that names nothing is left out.
+        let mut s = session_with_abc();
+        write(&mut s, "Plan.md", "# Plan\n");
+        write(&mut s, "Budget.md", "# Budget 2027\n");
+        write(&mut s, ".hidden/Secret.md", "# Secret\n");
+        let text = "- [ ] Pay see [[Plan]]\n  Context:\n    - [[Budget]] the numbers\n    - [[attachments/b.pdf]]\n    - [[Plan]]\n    - [[Budget#Budget 2027]]\n    - [[Missing]]\n    - [[.hidden/Secret]]\n    - just words\n";
+        write(&mut s, "T.md", text);
+        let detail = s.get_task(&t_md_task(1)).unwrap();
+        let notes: Vec<(&str, &str)> = detail
+            .notes
+            .iter()
+            .map(|n| (n.path.as_str(), n.title.as_str()))
+            .collect();
+        assert_eq!(
+            notes,
+            vec![("Budget.md", "Budget 2027"), ("Plan.md", "Plan")]
+        );
+        assert_eq!(detail.attachments, vec![vp("attachments/b.pdf")]);
+        assert_eq!(detail.task.attachments, 3);
+        let json = serde_json::to_value(&detail).unwrap();
+        assert_eq!(
+            json["notes"][0],
+            serde_json::json!({ "path": "Budget.md", "title": "Budget 2027" })
+        );
+    }
+
+    #[test]
+    fn r_3_6_39_a_link_to_a_heading_of_a_note_is_not_an_attached_note() {
+        // Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list
+        // (app-ui#1): a heading of a note stays in the Context section and is no card; a link
+        // naming a heading the note lacks is the note, as the pack reads it.
+        let mut s = session_with_abc();
+        write(&mut s, "Budget.md", "# Budget 2027\n\n## Q3\n");
+        write(&mut s, "Plan.md", "# Plan\n");
+        write(
+            &mut s,
+            "T.md",
+            "- [ ] Pay\n  Context:\n    - [[Budget#Q3]]\n    - [[Plan#Nowhere]]\n",
+        );
+        let detail = s.get_task(&t_md_task(1)).unwrap();
+        let notes: Vec<&str> = detail.notes.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(notes, vec!["Plan.md"]);
+        assert_eq!(detail.task.attachments, 1);
+    }
+
+    #[test]
+    fn r_3_6_39_attach_to_task_copies_the_file_and_lists_it_in_the_context_list() {
+        // R-3.6.39, R-3.3.49, R-3.3.68 (decision
+        // 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list): one call copies
+        // the file into the attachments folder and writes its link, as the core writes one, as a
+        // bullet of the task's `Context:` list; the description is left as it was; attaching
+        // the same bytes again lists the file once.
+        let mut s = session_with_abc();
+        write(
+            &mut s,
+            "T.md",
+            "- [ ] Pay the rent\n  Due at the end of the month.\n- [ ] Next\n",
+        );
+        let added = s
+            .attach_to_task_at(&t_md_task(1), "receipt.pdf", b"%PDF-1", &APP)
+            .unwrap();
+        assert_eq!(added.path, vp("attachments/receipt.pdf"));
+        assert_eq!(added.link, "[[attachments/receipt.pdf]]");
+        let text = s.read_note(&vp("T.md")).unwrap().text;
+        assert!(text.starts_with("- [ ] Pay the rent @id("), "{text}");
+        assert!(text.ends_with("\n  Due at the end of the month.\n  Context:\n    - [[attachments/receipt.pdf]]\n- [ ] Next\n"), "{text}");
+        let detail = s.get_task(&t_md_task(1)).unwrap();
+        assert_eq!(
+            detail.description,
+            vec!["Due at the end of the month.".to_owned()]
+        );
+        assert_eq!(detail.attachments, vec![vp("attachments/receipt.pdf")]);
+        assert_eq!(detail.task.attachments, 1);
+        let again = s
+            .attach_to_task_at(&t_md_task(1), "receipt.pdf", b"%PDF-1", &APP)
+            .unwrap();
+        assert_eq!(again.path, vp("attachments/receipt.pdf"));
+        assert_eq!(s.read_note(&vp("T.md")).unwrap().text, text);
+    }
+
+    #[test]
+    fn r_3_6_39_attach_to_task_refuses_a_missing_task_before_adding_the_file() {
+        // R-3.6.39: nothing is copied for a task that isn't there.
+        let mut s = session_with_abc();
+        write(&mut s, "T.md", "Just text\n");
+        assert!(
+            s.attach_to_task_at(&t_md_task(1), "x.pdf", b"x", &APP)
+                .is_err()
+        );
+        let gone = crate::ops::TaskRef {
+            path: vp("T.md"),
+            index: 3,
+        };
+        assert!(s.attach_to_task(&gone, "x.pdf", b"x", &APP).is_err());
+        assert!(
+            !s.list_attachments(None)
+                .unwrap()
+                .iter()
+                .any(|f| f.path == vp("attachments/x.pdf"))
+        );
+    }
+
+    #[test]
+    fn r_3_3_49_attach_to_task_finds_the_task_by_its_id_on_the_text_it_writes() {
+        // R-3.3.49 (vault-mcp#4): the task is found by its `@id` on the note as each attempt
+        // reads it, so a task added above it by another program between the lookup and the
+        // write does not take the link.
+        let (mut s, fs) = session(&[]);
+        write(
+            &mut s,
+            "T.md",
+            "- [ ] First\n- [ ] Pay the rent @id(t-rent)\n",
+        );
+        let at = crate::ops::TaskRef {
+            path: vp("T.md"),
+            index: 1,
+        };
+        // Another program adds a task at the top; the session has not read it yet.
+        fs.write_atomic(
+            &vp("T.md"),
+            b"- [ ] Zeroth\n- [ ] First\n- [ ] Pay the rent @id(t-rent)\n",
+        )
+        .unwrap();
+        s.attach_to_task(&at, "receipt.pdf", b"%PDF-1", &APP)
+            .unwrap();
+        assert_eq!(
+            s.read_note(&vp("T.md")).unwrap().text,
+            "- [ ] Zeroth\n- [ ] First\n- [ ] Pay the rent @id(t-rent)\n  Context:\n    - [[attachments/receipt.pdf]]\n"
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
-        // Whatever a task links to, its row's count is the number of files its detail lists.
+        // Whatever a task links to, in its text or its `Context:` list, its row's count is the
+        // number of files and notes its detail lists.
         #[test]
-        fn a_row_s_attachment_count_is_its_detail_s(links in proptest::collection::vec(proptest::collection::vec(0usize..5, 0..4), 1..5)) {
+        fn a_row_s_attachment_count_is_its_detail_s(
+            links in proptest::collection::vec(
+                (proptest::collection::vec(0usize..6, 0..4), proptest::collection::vec(0usize..6, 0..4)),
+                1..5,
+            )
+        ) {
             let mut s = session_with_abc();
-            let targets = ["![[attachments/a.png]]", "[[attachments/b.pdf]]", "[[Other]]", "![[attachments/missing.png]]", "[b](attachments/b.pdf)"];
+            write(&mut s, "Plan.md", "# Plan\n");
+            let targets = ["![[attachments/a.png]]", "[[attachments/b.pdf]]", "[[Other]]", "![[attachments/missing.png]]", "[b](attachments/b.pdf)", "[[Plan]]"];
             let mut text = String::new();
-            for (i, picks) in links.iter().enumerate() {
-                let shown: Vec<&str> = picks.iter().map(|&p| targets[p]).collect();
+            for (i, (inline, context)) in links.iter().enumerate() {
+                let shown: Vec<&str> = inline.iter().map(|&p| targets[p]).collect();
                 text.push_str("- [ ] Task ");
                 text.push_str(&i.to_string());
                 text.push(' ');
                 text.push_str(&shown.join(" "));
                 text.push('\n');
+                if !context.is_empty() {
+                    text.push_str("  Context:\n");
+                    for &p in context {
+                        text.push_str("    - ");
+                        text.push_str(targets[p]);
+                        text.push('\n');
+                    }
+                }
             }
             write(&mut s, "T.md", &text);
-            for line in 1..=u32::try_from(links.len()).unwrap() {
-                let detail = s.get_task(&t_md_task(line)).unwrap();
-                prop_assert_eq!(detail.task.attachments as usize, detail.attachments.len());
+            let tasks = s.read_note(&vp("T.md")).unwrap().parsed.tasks.len();
+            prop_assert_eq!(tasks, links.len());
+            for (line, _) in text.lines().enumerate().filter(|(_, l)| l.starts_with("- [ ]")) {
+                let detail = s.get_task(&t_md_task(u32::try_from(line + 1).unwrap())).unwrap();
+                prop_assert_eq!(detail.task.attachments as usize, detail.attachments.len() + detail.notes.len());
             }
         }
     }

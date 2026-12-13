@@ -3,21 +3,23 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
-import type { CaptureDefaults, CaptureRequest, CaptureResult, VaultSummary } from "../../core/types";
+import type { CaptureDefaults, CaptureRequest, CaptureResult, Op, TaskRef, VaultId, VaultSummary } from "../../core/types";
 import { useDateFormat } from "../../i18n/I18nProvider";
-import { useT } from "../../i18n/useT";
+import { useList, useT } from "../../i18n/useT";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { useAppState, useRevision } from "../AppState";
 import { CaptureInput, useCaptureState, type CaptureState } from "../CaptureField";
 import { ERROR_MESSAGES } from "../errors";
 import { formatPlainDate } from "../format";
+import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
 import { withStatus } from "./statusPicks";
 import { CaptureStatusButton } from "./StatusMenu";
 import { DescriptionBox } from "./DescriptionBox";
 import { descriptionLines } from "./description";
-import { AttachFileButton, FileChips } from "./TaskFileControls";
-import { useAddTaskFiles, useSayNotLinked, withLinks } from "./taskFiles";
+import { AttachMenu, PendingChips } from "./TaskFileControls";
+import { anyPicked, NOTHING_PICKED, useAttachFiles, type Picked } from "./taskFiles";
+import { NotePickerDialog } from "./TaskNotes";
 
 /** What a list's defaults give a new task, in words ("due Sat 28 Nov, project Website"). */
 export function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary | null; readonly defaults: CaptureDefaults }) {
@@ -59,9 +61,9 @@ export interface CaptureRow {
   /** Whether the description box is shown: only once asked for, with "Description" (R-3.6.167). */
   readonly describing: boolean;
   readonly setDescribing: (describing: boolean) => void;
-  /** The files picked with "Attach file", added with the task and linked from its description (R-3.6.39). */
-  readonly files: readonly File[];
-  readonly setFiles: (files: readonly File[]) => void;
+  /** What is picked with "Attach" (files, notes, a new note), attached once the task is added (R-3.6.39). */
+  readonly picked: Picked;
+  readonly setPicked: (picked: Picked) => void;
   readonly error: CoreError | null;
   readonly saving: boolean;
   /** Whether there is something to save, and nothing being saved. */
@@ -87,9 +89,11 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
   const [description, setDescriptionText] = useState("");
   const [descriptionKey, setDescriptionKey] = useState(0);
   const [describing, setDescribing] = useState(false);
-  const [files, setFiles] = useState<readonly File[]>([]);
-  const addTaskFiles = useAddTaskFiles();
-  const sayNotLinked = useSayNotLinked();
+  const [picked, setPicked] = useState<Picked>(NOTHING_PICKED);
+  const attachFiles = useAttachFiles();
+  const t = useT();
+  const list = useList();
+  const toast = useToast();
   const setDescription = useCallback((text: string) => {
     setDescriptionText(text);
   }, []);
@@ -100,15 +104,13 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
     setDescriptionText("");
     setDescriptionKey((k) => k + 1);
     setDescribing(false);
-    setFiles([]);
+    setPicked(NOTHING_PICKED);
     setError(null);
   };
   const send: CaptureRow["send"] = async (extra, after) => {
     if (vault === null || !ready) return;
     const sent = withStatus(defaults, status);
     const lines = descriptionLines(description);
-    // The task's title as the preview reads it, for a toast after the row is emptied.
-    const title = state.current()?.title ?? state.text.trim();
     setSaving(true);
     try {
       const result = await core.capture({
@@ -123,21 +125,14 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
       });
       reset();
       bump();
-      // The picked files after the task, so they go into its note's attachments; their links on
-      // lines after its description (R-3.6.39). A refused file is said in a toast; the task stays.
-      // Should the linking write fail, the task is saved and the row already emptied: a toast
-      // names the files left unlinked, rather than an error on the row that reads as if the
-      // task was not added.
-      if (files.length > 0) {
-        const { links, added } = await addTaskFiles(vault.id, result.task.path, files);
-        if (links.length > 0) {
-          try {
-            await core.applyOps(vault.id, [{ kind: "set_description", task: result.task, lines: withLinks(lines, links) }]);
-            bump();
-          } catch {
-            sayNotLinked(added, title);
-          }
-        }
+      // What was picked is attached once the task is there (R-3.6.39): the notes and the new
+      // note in its `Context:` list, then each file, copied and listed by the core. The task is
+      // saved and the row emptied by then, so what can't be attached is said in a toast, never on
+      // the row as if the task were not added; a note that fails stops no file (app-ui-tasks#1).
+      if (anyPicked(picked)) {
+        await attachNotes(vault.id, result.task, picked);
+        if (picked.files.length > 0) await attachFiles(result.task, picked.files);
+        bump();
       }
       await after?.(result);
     } catch (raw: unknown) {
@@ -146,7 +141,21 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
       setSaving(false);
     }
   };
-  return { vault, defaults, state, status, setStatus, description, setDescription, descriptionKey, describing, setDescribing, files, setFiles, error, saving, ready, reset, send };
+  /** Puts the picked notes and the new note into the added task's `Context:` list, saying in a toast what couldn't be. */
+  const attachNotes = async (vaultId: VaultId, task: TaskRef, chosen: Picked) => {
+    try {
+      const links = await Promise.all(chosen.notes.map((n) => core.linkFor(vaultId, task.path, { kind: "note", path: n.path }, null, false)));
+      const ops: Op[] = [
+        ...(links.length === 0 ? [] : [{ kind: "set_context" as const, task, add: links, remove: [] }]),
+        ...(chosen.newNote ? [{ kind: "new_note_for_task" as const, task }] : []),
+      ];
+      if (ops.length > 0) await core.applyOps(vaultId, ops);
+    } catch (raw: unknown) {
+      const names = [...chosen.notes.map((n) => n.title), ...(chosen.newNote ? [t("attach.newNote")] : [])];
+      toast({ text: t("attach.notesFailed", { names: list(names), reason: t(ERROR_MESSAGES[toCoreError(raw).code]) }) });
+    }
+  };
+  return { vault, defaults, state, status, setStatus, description, setDescription, descriptionKey, describing, setDescribing, picked, setPicked, error, saving, ready, reset, send };
 }
 
 /**
@@ -179,12 +188,13 @@ export function CaptureRowForm({
   const missingId = useId();
   // A task needs a title (product owner, 2026-12-11): saving with a description but no title
   // marks the title instead, until something is typed in it (R-3.6.167).
+  const [pickingNote, setPickingNote] = useState(false);
   const [asked, setAsked] = useState(false);
   const titleEmpty = row.state.text.trim() === "";
   const described = row.description.trim() !== "";
   // Picked files wait for a title too (R-3.6.39): saving with files only marks the title,
   // "Give the task a title." (no description to say is kept).
-  const held = described || row.files.length > 0;
+  const held = described || anyPicked(row.picked);
   // Typing a title, or emptying the description and the files, ends the attempt: undoing either
   // marks nothing until the next save.
   if (asked && (!titleEmpty || !held)) setAsked(false);
@@ -231,10 +241,18 @@ export function CaptureRowForm({
           {row.vault !== null && row.describing && (
             <DescriptionBox key={row.descriptionKey} vault={row.vault.id} initial="" autoFocus onText={row.setDescription} onSave={attempt} onEscape={onCancel} />
           )}
-          <FileChips
-            files={row.files}
-            onRemove={(file) => {
-              row.setFiles(row.files.filter((f) => f !== file));
+          <PendingChips
+            files={row.picked.files}
+            notes={row.picked.notes}
+            newNote={row.picked.newNote}
+            onRemoveFile={(file) => {
+              row.setPicked({ ...row.picked, files: row.picked.files.filter((f) => f !== file) });
+            }}
+            onRemoveNote={(note) => {
+              row.setPicked({ ...row.picked, notes: row.picked.notes.filter((n) => n.path !== note.path) });
+            }}
+            onRemoveNewNote={() => {
+              row.setPicked({ ...row.picked, newNote: false });
             }}
           />
           <div className="add-task__extras">
@@ -249,10 +267,17 @@ export function CaptureRowForm({
                 {t("detail.description")}
               </button>
             )}
-            <AttachFileButton
+            <AttachMenu
               className="add-task__extra"
-              onFiles={(picked) => {
-                row.setFiles([...row.files, ...picked]);
+              disabled={row.vault === null}
+              onFiles={(files) => {
+                row.setPicked({ ...row.picked, files: [...row.picked.files, ...files] });
+              }}
+              onNote={() => {
+                setPickingNote(true);
+              }}
+              onNewNote={() => {
+                row.setPicked({ ...row.picked, newNote: true });
               }}
             />
           </div>
@@ -274,6 +299,19 @@ export function CaptureRowForm({
         <p className="dialog__note dialog__note--error" role="alert">
           {note}
         </p>
+      )}
+      {pickingNote && row.vault !== null && (
+        <NotePickerDialog
+          vault={row.vault.id}
+          title={t("attach.noteDialog")}
+          onPick={(note) => {
+            if (!row.picked.notes.some((n) => n.path === note.path)) row.setPicked({ ...row.picked, notes: [...row.picked.notes, note] });
+            return Promise.resolve(true);
+          }}
+          onClose={() => {
+            setPickingNote(false);
+          }}
+        />
       )}
       <div className="add-task__actions">
         {row.describing && <span className="add-task__hint">{t("task.addHint", { mod: keyboard === "mac" ? "⌘" : t("shortcut.mod") })}</span>}

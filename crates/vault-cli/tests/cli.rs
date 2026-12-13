@@ -1237,6 +1237,87 @@ fn r_3_3_60_history_compact_reports_what_the_daily_compaction_would_have_done() 
 }
 
 #[test]
+fn r_3_3_68_attach_with_a_task_attaches_the_file_as_the_app_does() {
+    // R-3.3.68, R-3.6.39 (decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-
+    // context-list): `--task` puts the file's link in the task's `Context:` list, as the app's
+    // "Attach file" and MCP's `add_attachment` with `task` do; `show` lists what is attached,
+    // the notes attached through `--context` too; `--note` with `--task` is refused.
+    let (tmp, outside) = trip_with_tickets();
+    let dir = tmp.path();
+    std::fs::write(dir.join("Plan.md"), "# Plan\n").unwrap();
+    let file = outside.path().join("tickets.pdf");
+    let file = file.to_str().unwrap();
+    let out = ok(dir, &["attach", file, "--task", "t-trip"]);
+    assert_eq!(out, "Attached attachments/tickets.pdf to t-trip\n");
+    assert_eq!(
+        read(dir, "Trip.md"),
+        "- [ ] Book flights @id(t-trip)\n  Context:\n    - [[attachments/tickets.pdf]]\n"
+    );
+    ok(dir, &["edit", "t-trip", "--context", "[[Plan]]"]);
+    let shown = ok(dir, &["show", "t-trip"]);
+    assert!(
+        shown.contains("  attached: attachments/tickets.pdf\n  attached: Plan (Plan.md)\n"),
+        "{shown}"
+    );
+    let v = json(dir, &["show", "t-trip"]);
+    assert_eq!(v["attached_notes"][0]["path"], "Plan.md");
+    assert_eq!(
+        vault(
+            dir,
+            &["attach", file, "--task", "t-trip", "--note", "Inbox.md"]
+        )
+        .code,
+        2
+    );
+    assert_eq!(vault(dir, &["attach", file, "--task", "t-none"]).code, 1);
+    assert_eq!(vault(dir, &["attach", file]).code, 2);
+    // vault-cli#5: `--json` gives `path`, `link` and `task`; the same bytes again keep the
+    // link once; `--heading` goes with `--note` only, as MCP refuses it with `task`.
+    let v = json(dir, &["attach", file, "--task", "t-trip"]);
+    assert_eq!(v["path"], "attachments/tickets.pdf");
+    assert_eq!(v["link"], "[[attachments/tickets.pdf]]");
+    assert_eq!(v["task"], "t-trip");
+    assert_eq!(
+        read(dir, "Trip.md")
+            .matches("[[attachments/tickets.pdf]]")
+            .count(),
+        1
+    );
+    assert_eq!(
+        vault(dir, &["attach", file, "--task", "t-trip", "--heading", "H"]).code,
+        2
+    );
+}
+
+/// A vault with the task `t-trip` in `Trip.md`, and a folder outside it holding `tickets.pdf`.
+fn trip_with_tickets() -> (tempfile::TempDir, tempfile::TempDir) {
+    let tmp = init();
+    std::fs::write(
+        tmp.path().join("Trip.md"),
+        "- [ ] Book flights @id(t-trip)\n",
+    )
+    .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("tickets.pdf"), b"%PDF-1.7").unwrap();
+    (tmp, outside)
+}
+
+#[test]
+fn r_3_3_68_attach_reads_a_task_id_as_mcp_does() {
+    // vault-cli#3: surrounding whitespace and an `@` are dropped, as `show`, `claim` and MCP
+    // read an id; an id that is none says why, not that no task has it.
+    let (tmp, outside) = trip_with_tickets();
+    let dir = tmp.path();
+    let file = outside.path().join("tickets.pdf");
+    let file = file.to_str().unwrap();
+    let out = ok(dir, &["attach", file, "--task", " @t-trip "]);
+    assert_eq!(out, "Attached attachments/tickets.pdf to t-trip\n");
+    let bad = vault(dir, &["attach", file, "--task", "not an id"]);
+    assert_eq!(bad.code, 1);
+    assert!(!bad.err.contains("no task has the id"), "{}", bad.err);
+}
+
+#[test]
 fn r_3_3_68_attach_copies_the_file_and_links_it() {
     // R-3.3.68 (proposal attachments §Q10(a)), R-3.1.59: lint lists unused attachments as
     // information only.

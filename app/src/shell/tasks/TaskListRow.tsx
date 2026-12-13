@@ -45,6 +45,8 @@ export interface RowHandlers {
   readonly linkNote: (row: TaskRow, index: number) => void;
   /** "New note for this task" (R-3.6.160). */
   readonly newNote: (row: TaskRow) => void;
+  /** "Attach file…" (R-3.6.39): the file picker for the row. */
+  readonly attachFile: (row: TaskRow) => void;
   /** "Comment…" (R-3.6.164): the row's details, focused on the add box. */
   readonly comment: (row: TaskRow, index: number) => void;
   readonly completeSubtasks: (row: TaskRow) => void;
@@ -154,6 +156,9 @@ export const TaskListRow = memo(function TaskListRow({
     },
     onNewNote: () => {
       h().newNote(row);
+    },
+    onAttachFile: () => {
+      h().attachFile(row);
     },
     onComment: () => {
       h().comment(row, i);

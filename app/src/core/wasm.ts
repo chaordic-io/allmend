@@ -118,6 +118,7 @@ export interface WebVaultLike {
   previewRun(request: unknown): unknown;
   templateText(template: string, into: string | null): unknown;
   addAttachment(note: string, fileName: string, bytes: Uint8Array): unknown;
+  attachToTask(task: unknown, fileName: string, bytes: Uint8Array): unknown;
   addFile(folder: string, fileName: string, bytes: Uint8Array): unknown;
   readFile(path: string): unknown;
   listAttachments(note: string | null): unknown;
@@ -536,6 +537,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     previewRun: (vault, request) => call(() => read(get(vault), (v) => v.previewRun(request))),
     templateText: (vault, template, into) => call(() => read(get(vault), (v) => v.templateText(template, into))),
     addAttachment: (vault, note, fileName, bytes) => call(() => write(get(vault), (v) => v.addAttachment(note, fileName, bytes))),
+    attachToTask: (task, fileName, bytes) => call(() => write(get(task.vault), (v) => v.attachToTask(task, fileName, bytes))),
     addFile: (vault, folder, fileName, bytes) => call(() => write(get(vault), (v) => v.addFile(folder, fileName, bytes))),
     readFile: (vault, path) => call(() => read<Uint8Array>(get(vault), (v) => v.readFile(path))),
     listAttachments: (vault, note) => call(() => read(get(vault), (v) => v.listAttachments(note ?? null))),

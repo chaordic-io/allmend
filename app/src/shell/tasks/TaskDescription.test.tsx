@@ -107,7 +107,7 @@ describe("R-3.6.167: \"Add task\" takes a description on request", () => {
     expect(screen.queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
     expect(screen.queryByText(say("task.addHint", { mod: "Ctrl" }))).toBeNull();
     expect(screen.getByRole("button", { name: en["detail.description"] })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: en["attach.button"] })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en["attach.menu"] })).toBeInTheDocument();
   });
 
   it("Enter in the title saves both, blank lines dropped; Tab goes between them", async () => {
@@ -230,28 +230,52 @@ describe("R-3.6.167: \"Add task\" takes a description on request", () => {
 
 const pdf = (name = "plan.pdf") => new File([new Uint8Array([37, 80, 68, 70])], name, { type: "application/pdf" });
 
-describe("R-3.6.39: \"Attach file\" where a task is added", () => {
-  it("lists the picked files, each removable, and adds them with the task, linked after its description", async () => {
+// Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list: one Attach menu
+// (File…, Note…, New note); what is picked is attached once the task is added, to its
+// `Context:` list, never to its description.
+describe("R-3.6.39: Attach where a task is added", () => {
+  /** Attach's item `item`, from the add row's menu. */
+  async function attachItem(item: "attach.file" | "attach.note" | "attach.newNote") {
+    await userEvent.click(screen.getByRole("button", { name: en["attach.menu"] }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en[item] }));
+  }
+
+  /** The Inbox's add row opened, a PDF picked in it. */
+  async function addRowWithPdf(): Promise<FakeCore> {
+    const { core } = setup();
+    await showInbox(core, CALL);
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await userEvent.upload(screen.getByTestId("task-attach-input"), [pdf()]);
+    return core;
+  }
+
+  it("lists the picked files and notes, each removable, and attaches them once the task is added", async () => {
     const { core } = setup();
     const { title, box } = await addWithDescription(core);
     await userEvent.upload(screen.getByTestId("task-attach-input"), [pdf(), pdf("old.pdf")]);
-    const chips = screen.getByRole("list", { name: en["detail.attachments"] });
-    expect(within(chips).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["plan.pdf", "old.pdf"]);
+    await attachItem("attach.note");
+    const dialog = await screen.findByRole("dialog", { name: en["attach.noteDialog"] });
+    await userEvent.click(await within(dialog).findByText("Landing page"));
+    await attachItem("attach.newNote");
+    const chips = screen.getByRole("list", { name: en["detail.attached"] });
+    expect(within(chips).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["plan.pdf", "old.pdf", "Landing page", en["attach.newNote"]]);
     await userEvent.click(screen.getByRole("button", { name: say("task.removeFile", { name: "old.pdf" }) }));
-    expect(within(chips).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(chips).getAllByRole("listitem")).toHaveLength(3);
     await userEvent.type(box, "Read first");
     await userEvent.type(title, "Review the plan{Enter}");
     await waitFor(() => {
-      expect(core.applied).toHaveLength(1);
+      expect(core.taskAttached).toHaveLength(1);
     });
+    const added = { vault: core.captured[0]?.vault, path: "Inbox.md", line: 1, id: "t-new" };
+    // The description as typed: nothing is linked in it.
     expect(core.captured[0]).toMatchObject({ text: "Review the plan", description: ["Read first"] });
-    // Into the attachments folder, as the new task's note's files, and linked on a line of its own.
-    expect(core.attached).toEqual([{ vault: core.captured[0]?.vault, note: "Inbox.md", fileName: "plan.pdf", size: 4 }]);
     expect(lastOps(core)).toEqual([
-      { kind: "set_description", task: { vault: core.captured[0]?.vault, path: "Inbox.md", line: 1, id: "t-new" }, lines: ["Read first", "![[attachments/plan.pdf]]"] },
+      { kind: "set_context", task: added, add: ["[[Landing page]]"], remove: [] },
+      { kind: "new_note_for_task", task: added },
     ]);
+    expect(core.taskAttached).toEqual([{ task: added, fileName: "plan.pdf", size: 4 }]);
     // Emptied for the next task.
-    expect(screen.queryByRole("list", { name: en["detail.attachments"] })).toBeNull();
+    expect(screen.queryByRole("list", { name: en["detail.attached"] })).toBeNull();
   });
 
   it("says why a file was refused, and still adds the task", async () => {
@@ -266,40 +290,37 @@ describe("R-3.6.39: \"Attach file\" where a task is added", () => {
     expect(await screen.findByText(say("attach.isNote", { name: "notes.md" }))).toBeInTheDocument();
     expect(core.applied).toHaveLength(0);
   });
-});
 
-describe("R-3.6.39: files whose links could not be written are named", () => {
-  // Review finding app-ui-tasks#3: the task was added and the row emptied, so a failed linking
-  // write is said in a toast naming the files (as the note editor does, E13), not as an error on
-  // the row, which reads as if the task was not added.
-  /** "Add task" open with plan.pdf picked. */
-  async function addingWithFile(): Promise<FakeCore> {
-    const { core } = setup();
-    await showInbox(core, CALL);
-    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
-    await userEvent.upload(screen.getByTestId("task-attach-input"), [pdf()]);
-    return core;
-  }
-
-  it("says which files are left unlinked when the write after the capture fails, and shows no row error", async () => {
-    const core = await addingWithFile();
-    core.failNext("applyOps", new CoreError("io"));
-    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Review the plan{Enter}");
-    expect(await screen.findByText("plan.pdf is in the vault now, but its link couldn’t be added to “Review the plan”.")).toBeInTheDocument();
-    expect(core.captured).toHaveLength(1);
-    expect(core.attached).toHaveLength(1);
-    expect(screen.queryByText(en[ERROR_MESSAGES.io])).toBeNull();
-  });
-
-  it("shows the error on the row, and adds no file, when the capture itself fails", async () => {
-    const core = await addingWithFile();
+  it("shows the error on the row, and attaches nothing, when the capture itself fails", async () => {
+    const core = await addRowWithPdf();
     core.failNext("capture", new CoreError("io"));
     const title = screen.getByRole("combobox", { name: en["addTask.label"] });
     await userEvent.type(title, "Review the plan{Enter}");
     expect(await screen.findByText(en[ERROR_MESSAGES.io])).toBeInTheDocument();
-    expect(core.attached).toHaveLength(0);
+    expect(core.taskAttached).toHaveLength(0);
     expect(title).toHaveValue("Review the plan");
-    expect(screen.getByRole("list", { name: en["detail.attachments"] })).toHaveTextContent("plan.pdf");
+    expect(screen.getByRole("list", { name: en["detail.attached"] })).toHaveTextContent("plan.pdf");
+  });
+
+  it.each(["linkFor", "applyOps"] as const)("says in a toast which notes weren't attached when %s fails after the task is added, and still attaches the files", async (method) => {
+    // Regression (app-ui-tasks#1): a failure after the capture showed on the emptied row as if
+    // the task was not added, and the picked files were dropped.
+    const core = await addRowWithPdf();
+    await attachItem("attach.note");
+    const dialog = await screen.findByRole("dialog", { name: en["attach.noteDialog"] });
+    await userEvent.click(await within(dialog).findByText("Landing page"));
+    await attachItem("attach.newNote");
+    core.failNext(method, new CoreError("io"));
+    const title = screen.getByRole("combobox", { name: en["addTask.label"] });
+    await userEvent.type(title, "Review the plan{Enter}");
+    const names = `Landing page and ${en["attach.newNote"]}`;
+    expect(await screen.findByText(say("attach.notesFailed", { names, reason: en[ERROR_MESSAGES.io] }))).toBeInTheDocument();
+    await waitFor(() => {
+      expect(core.taskAttached.map((a) => a.fileName)).toEqual(["plan.pdf"]);
+    });
+    expect(core.captured).toHaveLength(1);
+    expect(screen.queryByText(en[ERROR_MESSAGES.io])).toBeNull();
+    expect(title).toHaveValue("");
   });
 });
 
@@ -379,10 +400,10 @@ function present<T>(value: T | null | undefined): T {
 
 /** Holds the core's addAttachment calls until the returned function is called. */
 function holdAttachments(core: FakeCore): () => void {
-  const add = core.addAttachment.bind(core);
+  const add = core.attachToTask.bind(core);
   const release: (() => void)[] = [];
   const held = new Promise<void>((resolve) => release.push(resolve));
-  core.addAttachment = (...args) => held.then(() => add(...args));
+  core.attachToTask = (...args) => held.then(() => add(...args));
   return () => {
     release.forEach((r) => {
       r();
@@ -485,13 +506,17 @@ describe("R-3.6.167: the opened task's description is read first, edited on requ
     expect(within(panel).getByRole("combobox", { name: en["detail.description"] })).toHaveValue("Ask about the budget\nSecond line kept");
   });
 
-  it("\"Attach file\" adds the files and links them after the description; the files are listed under it", async () => {
+  // Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list: a file goes
+  // into the task's `Context:` list through the core, in one call; the text is not written.
+  it("Attach, File… attaches the files through the core, writes no text, and shows them as cards", async () => {
     const { core, row, panel } = await opened(["Ask about the budget"]);
     await userEvent.upload(within(panel).getByTestId("task-attach-input"), [pdf()]);
     await waitFor(() => {
-      expect(lastOps(core)).toEqual([{ kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "![[attachments/plan.pdf]]"] }]);
+      expect(core.taskAttached).toEqual([{ task: refOf(row), fileName: "plan.pdf", size: 4 }]);
     });
-    expect(core.attached).toEqual([{ vault: row.vault, note: row.path, fileName: "plan.pdf", size: 4 }]);
+    expect(core.applied).toHaveLength(0);
+    const cards = await within(panel).findByRole("list", { name: en["detail.attached"] });
+    expect(within(cards).getByRole("button", { name: say("attach.open", { name: "plan.pdf" }) })).toBeInTheDocument();
   });
 
   // Review finding app-ui-tasks#1: in WebKit a pressed button takes no focus, so the box's blur
@@ -515,10 +540,9 @@ describe("R-3.6.167: the opened task's description is read first, edited on requ
     expect(core.applied).toHaveLength(0);
   });
 
-  // Review finding app-ui-tasks#2: the links go after the description as it reads once the files
-  // are in, and the text cannot be edited meanwhile, so neither write undoes the other.
-  it("\"Attach file\" keeps a description changed while the files are added, and offers no edit meanwhile", async () => {
-    const { core, row, panel } = await opened(["Ask about the budget"]);
+  // Review finding app-ui-tasks#2: while files are attached the text is not edited.
+  it("offers no edit while files are attached", async () => {
+    const { core, panel } = await opened(["Ask about the budget"]);
     const release = holdAttachments(core);
     await userEvent.upload(within(panel).getByTestId("task-attach-input"), [pdf()]);
     await waitFor(() => {
@@ -526,14 +550,7 @@ describe("R-3.6.167: the opened task's description is read first, edited on requ
     });
     await userEvent.click(present(panel.querySelector<HTMLElement>(".detail__description-text")));
     expect(within(panel).queryByRole("combobox", { name: en["detail.description"] })).toBeNull();
-    // Another device, or an agent, changes the description meanwhile.
-    core.data.details[keyOf(refOf(row))] = detailOf(row, { description: ["Ask about the budget", "Bring the receipts"] });
     release();
-    await waitFor(() => {
-      expect(lastOps(core)).toEqual([
-        { kind: "set_description", task: refOf(row), lines: ["Ask about the budget", "Bring the receipts", "![[attachments/plan.pdf]]"] },
-      ]);
-    });
     await waitFor(() => {
       expect(editButton(panel)).toBeEnabled();
     });
@@ -552,22 +569,31 @@ describe("R-3.6.167: the opened task's description is read first, edited on requ
     });
   });
 
-  // Review finding app-ui-tasks#3, in the opened task: the files are in, their link is not.
-  it("says which files are left unlinked when the linking write fails", async () => {
+  it("says why a file couldn't be attached", async () => {
     const { core, panel } = await opened(["Ask about the budget"]);
-    core.failNext("applyOps", new CoreError("io"));
+    core.failNext("attachToTask", new CoreError("io"));
     await userEvent.upload(within(panel).getByTestId("task-attach-input"), [pdf()]);
-    expect(await screen.findByText(`plan.pdf is in the vault now, but its link couldn’t be added to “${CALL}”.`)).toBeInTheDocument();
-    expect(core.attached).toHaveLength(1);
+    expect(await screen.findByText(say("attach.failed", { name: "plan.pdf", reason: en[ERROR_MESSAGES.io] }))).toBeInTheDocument();
   });
 
-  it("lists the task's attachments in its description's section", async () => {
+  it("lists the task's files, then its notes, as cards in its description's section; an image as a picture", async () => {
     const { core, row } = setup(["See the plan"]);
-    core.data.details[keyOf(refOf(row))] = detailOf(row, { description: ["See the plan"], attachments: ["attachments/plan.pdf" as NotePath] });
+    core.data.files["attachments/site.png"] = new Uint8Array([1]);
+    core.data.details[keyOf(refOf(row))] = detailOf(row, {
+      description: ["See the plan"],
+      attachments: ["attachments/plan.pdf", "attachments/site.png"] as NotePath[],
+      notes: [{ path: "Budget 2027.md" as NotePath, title: "Budget 2027" }],
+    });
     const list = await showInbox(core, CALL);
     const panel = await openDetails(list, CALL);
     const section = present(panel.querySelector<HTMLElement>(".detail__description"));
-    expect(within(section).getByText("plan.pdf")).toBeInTheDocument();
+    const cards = within(section).getByRole("list", { name: en["detail.attached"] });
+    expect(within(cards).getAllByRole("listitem").map((li) => li.querySelector(".attached-card__name")?.textContent)).toEqual(["plan.pdf", "site.png", "Budget 2027"]);
+    expect(within(cards).getByRole("link", { name: new RegExp("Budget 2027") })).toHaveAttribute("href", "#/notes/Budget%202027.md");
+    await waitFor(() => {
+      expect(cards.querySelector("img.attached-card__thumb")).not.toBeNull();
+    });
+    expect(present(cards.querySelector(".attached-card__thumb--type")).textContent).toBe("PDF");
   });
 });
 
@@ -585,9 +611,9 @@ describe("R-3.6.39: a row's paperclip counts its files", () => {
 
 // Claims match the code: the 0.1.2 release notes name the controls as the app labels them.
 describe("R-3.6.167, R-3.6.39: the 0.1.2 release notes name what the app shows", () => {
-  it("names Description, Attach file, Edit, Save and Cancel as labelled", () => {
+  it("names Description, Attach and its items, Edit, Save and Cancel as labelled", () => {
     const notes = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "release-notes", "0.1.2.md"), "utf8");
-    for (const key of ["detail.description", "attach.button", "detail.editDescription", "detail.saveDescription", "capture.cancel", "update.install", "update.checkNow"] as const) {
+    for (const key of ["detail.description", "attach.menu", "attach.file", "attach.note", "attach.newNote", "detail.attached", "attach.button", "detail.editDescription", "detail.saveDescription", "capture.cancel", "update.install", "update.checkNow"] as const) {
       expect(notes, key).toContain(`**${en[key]}**`);
     }
   });
@@ -607,7 +633,7 @@ describe("R-3.6.39: picked files wait for a title", () => {
     expect(core.captured).toHaveLength(0);
     expect(title).toHaveAttribute("aria-invalid", "true");
     expect(title).toHaveAccessibleDescription(en["addTask.titleNeeded"]);
-    expect(within(screen.getByRole("list", { name: en["detail.attachments"] })).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(screen.getByRole("list", { name: en["detail.attached"] })).getAllByRole("listitem")).toHaveLength(1);
     await userEvent.type(title, "Read it");
     expect(title).not.toHaveAttribute("aria-invalid");
   });

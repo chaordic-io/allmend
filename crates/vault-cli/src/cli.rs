@@ -341,16 +341,21 @@ pub enum Command {
         #[arg(long)]
         fix: bool,
     },
-    /// Copy a file into the vault's attachments folder and link it from a note.
+    /// Copy a file into the vault's attachments folder and link it from a note, or attach it
+    /// to a task.
     Attach {
         /// The file to copy in (at most 32 MiB).
         file: PathBuf,
         /// The note (created if missing) to append the link `![[<path>]]` to, with the path the
         /// file got in the vault's attachments folder.
+        #[arg(long, required_unless_present = "task", conflicts_with = "task")]
+        note: Option<String>,
+        /// The task to attach it to, by id: its link goes into the task's `Context:` list, as
+        /// the app's "Attach file" writes it (`allmend show` lists it).
         #[arg(long)]
-        note: String,
+        task: Option<String>,
         /// A heading in the note to put the link under (created if missing).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "task")]
         heading: Option<String>,
     },
     /// List the vault's files that are not notes, with the notes linking to each.
@@ -1115,6 +1120,22 @@ mod tests {
         for long in ["blocked-by", "unblock"] {
             assert!(longs.contains(long), "{long}");
         }
+    }
+
+    #[test]
+    fn r_3_3_68_the_guide_s_attach_row_names_every_option() {
+        // Claims match the code (review findings vault-mcp#1, vault-cli#1): `allmend attach`'s
+        // row names each of its options, `--task` among them (R-3.3.68), so an agent on the
+        // command line attaches to a task as MCP's `add_attachment` does.
+        let (row, longs) = guide_row_and_options("attach");
+        for long in &longs {
+            assert!(row.contains(&format!("--{long} ")), "--{long}: {row}");
+        }
+        for long in ["note", "task", "heading"] {
+            assert!(longs.contains(long), "{long}");
+        }
+        let (show, _) = guide_row_and_options("show");
+        assert!(show.contains("`attached:`"), "{show}");
     }
 
     #[test]

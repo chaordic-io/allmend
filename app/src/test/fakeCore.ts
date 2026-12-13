@@ -298,7 +298,7 @@ export function agentOf(name: string, extra: Partial<AgentSummary> = {}): AgentS
 }
 
 export function detailOf(row: TaskRow, extra: Partial<TaskDetail> = {}): TaskDetail {
-  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], reminders: [], blocks: [], outcome: null, comments: [], answers: [], run: null, options: [], ...extra };
+  return { task: row, description: [], subtasks: [], backlinks: [], history: [], attachments: [], notes: [], reminders: [], blocks: [], outcome: null, comments: [], answers: [], run: null, options: [], ...extra };
 }
 
 export interface FakeCore extends CoreApi {
@@ -330,6 +330,8 @@ export interface FakeCore extends CoreApi {
   readonly unreachable: Set<string>;
   /** Every openVault call's folder and what a vault it creates gets (R-3.1.65), in order. */
   readonly opened: { folder: string; created: NewVault | undefined }[];
+  /** Every attachToTask call, in order (R-3.6.39). */
+  readonly taskAttached: { task: TaskRef; fileName: string; size: number }[];
   /** Every addAttachment call, in order. */
   readonly attached: { vault: VaultId; note: NotePath; fileName: string; size: number }[];
   /** Every getTaskContext call, in order (R-3.10.34). */
@@ -628,6 +630,30 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     return { vault, dry_run: dryRun, until, undone, skipped };
   }
 
+  /** The tasks `capture` added, as `<vault>|<keyOf>`: there for `attachToTask` though no list holds them. */
+  const capturedTasks = new Set<string>();
+
+  /**
+   * Adds a file as the core's `add_attachment` does: a note's name or more than 32 MiB refused;
+   * `attachments/<name>`, ` 2`, ` 3`… before the extension when taken by other bytes, the same
+   * bytes reused.
+   */
+  function storeAttachment(fileName: string, bytes: Uint8Array): NotePath {
+    if (fileName.toLowerCase().endsWith(".md")) throw new CoreError("invalid", "notes are added as notes", "file_name");
+    if (bytes.length > MAX_ATTACHMENT_BYTES) throw new CoreError("invalid", "larger than 32 MiB", "bytes");
+    const dot = fileName.lastIndexOf(".");
+    const [stem, ext] = dot > 0 ? [fileName.slice(0, dot), fileName.slice(dot)] : [fileName, ""];
+    const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+    let path = `attachments/${fileName}`;
+    for (let n = 2; ; n += 1) {
+      const taken = data.files[path];
+      if (taken === undefined || same(taken, bytes)) break;
+      path = `attachments/${stem} ${String(n)}${ext}`;
+    }
+    data.files[path] = bytes.slice();
+    return path as NotePath;
+  }
+
   function answer<T>(method: keyof CoreApi, value: () => T): Promise<T> {
     const failure = failures.get(method);
     if (failure !== undefined) {
@@ -710,6 +736,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     suggested: [],
     pdfCalls: [],
     attached: [],
+    taskAttached: [],
     added: [],
     contextAsked: [],
     syncResolved: [],
@@ -997,19 +1024,25 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
     addAttachment: (vault, note, fileName, bytes) =>
       answer("addAttachment", () => {
         core.attached.push({ vault, note, fileName, size: bytes.length });
-        if (fileName.toLowerCase().endsWith(".md")) throw new CoreError("invalid", "notes are added as notes", "file_name");
-        if (bytes.length > MAX_ATTACHMENT_BYTES) throw new CoreError("invalid", "larger than 32 MiB", "bytes");
-        const dot = fileName.lastIndexOf(".");
-        const [stem, ext] = dot > 0 ? [fileName.slice(0, dot), fileName.slice(dot)] : [fileName, ""];
-        const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
-        let path = `attachments/${fileName}`;
-        for (let n = 2; ; n += 1) {
-          const taken = data.files[path];
-          if (taken === undefined || same(taken, bytes)) break;
-          path = `attachments/${stem} ${String(n)}${ext}`;
+        const path = storeAttachment(fileName, bytes);
+        return { path, link: `![[${path}]]` };
+      }),
+    // As the core: a task that isn't there is `notFound` before anything is written; the file is
+    // added as `addAttachment` adds it, its link (`[[<path>]]`, as the core writes one) in the
+    // task's `Context:` list, so its detail lists it and its rows count it.
+    attachToTask: (task, fileName, bytes) =>
+      answer("attachToTask", () => {
+        core.taskAttached.push({ task, fileName, size: bytes.length });
+        const key = keyOf(task);
+        const isIt = (r: TaskRow) => r.vault === task.vault && keyOf(refOf(r)) === key;
+        const detail = data.details[key];
+        if (detail === undefined && !capturedTasks.has(`${task.vault}|${key}`) && !Object.values(data.tasks).some((rows) => rows.some(isIt))) throw new CoreError("notFound", `no task at ${task.path}`);
+        const path = storeAttachment(fileName, bytes);
+        if (detail?.attachments.includes(path) !== true) {
+          if (detail !== undefined) data.details[key] = { ...detail, attachments: [...detail.attachments, path], task: { ...detail.task, attachments: detail.task.attachments + 1 } };
+          for (const [view, rows] of Object.entries(data.tasks)) data.tasks[view] = rows.map((r) => (isIt(r) ? { ...r, attachments: r.attachments + 1 } : r));
         }
-        data.files[path] = bytes.slice();
-        return { path: path as NotePath, link: `![[${path}]]` };
+        return { path, link: `[[${path}]]` };
       }),
     addFile: (vault, folder, fileName, bytes) =>
       answer("addFile", () => {
@@ -1211,7 +1244,9 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         // Where it went, as the core decides it from what was saved: a `>` target, a `#` project, or a list's project.
         const placed = under || parsed.target !== null || project !== null || (request.defaults?.project ?? null) !== null;
         const path = under ? request.parent.path : ("Inbox.md" as NotePath);
-        return { task: { vault: request.vault, path, line: 1, id: "t-new" as TaskId }, created_project: created, inbox: !placed, changes: ["c-captured"] };
+        const task = { vault: request.vault, path, line: 1, id: "t-new" as TaskId };
+        capturedTasks.add(`${task.vault}|${keyOf(task)}`);
+        return { task, created_project: created, inbox: !placed, changes: ["c-captured"] };
       }),
     history: (_scope, filter) =>
       answer("history", () =>

@@ -933,6 +933,7 @@ impl Session {
             backlinks,
             history,
             attachments: self.files_linked_in(note, task.location.span),
+            notes: self.notes_attached(note, at.index),
             reminders: t.field_values("remind").map(str::to_owned).collect(),
             blocks: t.blocks(),
             outcome: note.outcome(at.index).map(|o| o.text),

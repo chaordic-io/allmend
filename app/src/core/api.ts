@@ -282,6 +282,13 @@ export interface CoreApi {
    */
   addAttachment(vault: VaultId, note: NotePath, fileName: string, bytes: Uint8Array): Promise<AddedAttachment>;
   /**
+   * Copies a file into the attachments folder and attaches it to the task, its link in the
+   * task's `Context:` list (R-3.6.39): `link` is the link written. `notFound` when no task is at
+   * the address (checked before the file is copied); otherwise refused as `addAttachment` refuses
+   * (over 32 MiB `invalid`, field `bytes`; a note's name, `.md`, `invalid`, field `file_name`).
+   */
+  attachToTask(task: TaskRef, fileName: string, bytes: Uint8Array): Promise<AddedAttachment>;
+  /**
    * Writes a file into `folder` ("" the root; made when missing) under its own name made portable
    * (R-3.10.26); a name a file or note in the folder has is refused (`conflict`), never overwritten
    * or numbered. A name ending in `.md` is `invalid` (field `file_name`), and so is a name starting

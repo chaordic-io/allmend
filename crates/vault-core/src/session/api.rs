@@ -223,8 +223,9 @@ pub struct TaskRow {
     /// characters (a cut line ends in "…"); empty without prose.
     #[serde(default)]
     pub description: Vec<PreviewPart>,
-    /// How many files that are not notes its line and its subtree link to, each once (R-3.6.39,
-    /// R-3.10.12): the attachments its detail lists, counted for the row's paperclip.
+    /// How many files and notes are attached to it, as its detail lists them (R-3.6.39): the
+    /// files that are not notes its line and its subtree link to (R-3.10.12) and the notes its
+    /// `Context:` list links to, each once; counted for the row's paperclip.
     #[serde(default)]
     pub attachments: u32,
 }
@@ -490,6 +491,11 @@ pub struct TaskDetail {
     /// The files that are not notes linked from the task's line and its subtree, resolved, in
     /// order of appearance, each once (R-3.10.12).
     pub attachments: Vec<VaultPath>,
+    /// The notes attached to it: those its `Context:` list (R-3.1.72) links to, resolved, in
+    /// written order, each once (R-3.6.39; decision
+    /// 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list).
+    #[serde(default)]
+    pub notes: Vec<AttachedNote>,
     /// Its `@remind` values, as written.
     pub reminders: Vec<String>,
     /// The tasks whose `@blocked-by` resolves to it, in path and line order (R-3.2.34).
@@ -582,6 +588,15 @@ pub struct AnswerNote {
 /// The largest note an answer gives whole (R-3.10.31): 4 KiB (assumed 2026-11-29, not
 /// confirmed), so a decision note comes with the answer and a long one is read on its own.
 pub const ANSWER_NOTE_TEXT_BYTES: usize = 4096;
+
+/// A note attached to a task (`TaskDetail::notes`, R-3.6.39).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachedNote {
+    /// The note.
+    pub path: VaultPath,
+    /// Its title.
+    pub title: String,
+}
 
 /// A file added to the vault (R-3.10.10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

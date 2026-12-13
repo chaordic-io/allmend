@@ -866,6 +866,23 @@ impl WebVault {
         ))
     }
 
+    /// `attachToTask`: copies a file into the attachments folder and attaches it to the task at
+    /// the address `task`, its link in the task's `Context:` list (R-3.6.39), as the app;
+    /// returns `{path, link}`. Writes to memory; call `flush` afterwards.
+    #[wasm_bindgen(js_name = attachToTask)]
+    pub fn attach_to_task(
+        &self,
+        task: JsValue,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<JsValue, JsValue> {
+        let t: TaskAddress = from_js(task)?;
+        write_session!(self, |s| to_js(
+            &s.attach_to_task_at(&t, file_name, bytes, &APP)
+                .map_err(|e| err(&e))?
+        ))
+    }
+
     /// `addFile`: writes a file into a folder (`""`: the root) as the app (R-3.10.26) and returns
     /// `{path, link}`; a taken name is refused, never overwritten. Writes to memory; call
     /// `flush` afterwards.

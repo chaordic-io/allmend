@@ -3,8 +3,10 @@
 // owner, 2026-12-06: "when adding a task, and/or in the context menu: an easy way to
 // attach/create notes that the task links to"): `[[` in the "Add task" field completes a link
 // kept in the title (R-3.6.161); "Link a note…" in a task's right-click menu adds the note to its
-// `Context:` list (R-3.6.159, R-3.1.72); the detail panel shows it as a link and "New note for this
-// task" makes a note titled after the task, linked into the list, and opens it (R-3.6.160).
+// `Context:` list (R-3.6.159, R-3.1.72); the opened task shows it as an attached card, and Attach,
+// New note makes a note titled after the task, linked into the list, and opens it (R-3.6.160;
+// decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list, which moved both
+// from the Context section to the description's Attach menu and cards).
 // Screenshots for the visual check.
 import { keep, rightClickRow } from "./app";
 import { expect, test } from "./fixtures";
@@ -48,14 +50,15 @@ test("R-3.6.159 to R-3.6.161: a task's notes: [[ in Add task, Link a note… and
     .toMatch(/^- \[ \] Renew passport @due\(2027-01-15\) @id\(t-[a-z0-9]+\)\n {2}Context:\n {4}- \[\[Landing page\]\]\n/m);
   expect(await app.exists(dialog)).toBe(false);
 
-  // The detail panel lists it as a link, and "New note for this task" makes the task's note,
+  // The opened task shows it as an attached card, and Attach, New note makes the task's note,
   // links it and opens it.
   await app.hover({ role: "treeitem", name: new RegExp(TASK) });
   await app.click({ role: "button", name: `Details of “${TASK}”` });
-  const context = { role: "region", name: "Context" } as const;
-  await app.waitFor({ role: "link", name: "Landing page", within: context }, 15_000);
-  await keep(app, testInfo, "task context in the detail panel");
-  await app.click({ role: "button", name: "New note for this task", within: context });
+  const attached = { role: "list", name: "Attached" } as const;
+  await app.waitFor({ role: "link", name: /^Landing page/, within: attached }, 15_000);
+  await keep(app, testInfo, "attached note in the opened task");
+  await app.click({ role: "button", name: "Attach" });
+  await app.click({ role: "menuitem", name: "New note" });
   await expect.poll(() => app.hash(), { timeout: 10_000 }).toBe("#/notes/Renew%20passport.md");
   await expect.poll(() => vault.read("Renew passport.md"), { timeout: 10_000 }).toBe("# Renew passport\n");
   await expect

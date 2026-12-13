@@ -7,7 +7,7 @@ people: [product owner]      # who decided (names or roles); empty when an agent
 area: [ux]                   # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.167, R-3.6.39, R-3.6.14] # the docs/SPEC.md section(s)
 tests: [app/src/shell/tasks/TaskDescription.test.tsx, app/src/test/e2e/taskDescriptions.e2e.ts, crates/vault-core/src/session/attach.rs] # the tests that pin it
-superseded-by:               # set later: the file of the decision that replaced it
+superseded-by: docs/decisions/2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list.md  # in part: where an attached file is written (its Context: list, not the description) and how attachments show; the rest stands
 from: docs/proposals/task-description-ux.md # where it came from: docs/proposals/<name>.md, a task <proposal>/<NN>, an assumption <name>#aN; empty otherwise
 ---
 

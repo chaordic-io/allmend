@@ -27,7 +27,7 @@ import { appStateOf, createFakePlatform, present, renderApp } from "../../test/r
 import { AppStateProvider } from "../AppState";
 import { ToastProvider } from "../Toast";
 import { EditContextDialog, GiveDialog } from "./GiveDialog";
-import { TaskContext } from "./TaskContext";
+import { TaskContext, useAttachedTier } from "./TaskContext";
 
 function wrap(core: CoreApi, children: ReactNode, vault: VaultSummary = VAULT) {
   return (
@@ -58,6 +58,17 @@ async function openGive(core: FakeCore, row: TaskRow, onClose: () => void = () =
 }
 
 const NOTE = "Keep the hosting we have; the agency prefers a headless CMS.";
+
+/** The detail panel's Context section: the pack read as the panel reads it, and a mark once it has loaded. */
+function Context({ row }: { readonly row: TaskRow }) {
+  const pack = useAttachedTier(row);
+  return (
+    <>
+      <TaskContext row={row} pack={pack} />
+      {pack.status === "ready" && <span data-testid="pack-loaded" />}
+    </>
+  );
+}
 const context = (dialog: HTMLElement) => within(dialog).getByRole("region", { name: en["give.context"] });
 const item = (dialog: HTMLElement, shown: string) => present(within(context(dialog)).getByText(shown).closest("li"));
 /** Types `text` into the field as written (no key descriptors: `[` and `{` stay themselves), then Enter. */
@@ -534,7 +545,7 @@ describe("R-3.6.85: where Give this to an agent is offered", () => {
     }
     for (const closed of [{ status: "done" as const }, { status: "cancelled" as const }]) {
       const row = { ...present(core.data.tasks["today"]?.[0]), ...closed };
-      const view = render(wrap(core, <TaskContext row={row} />));
+      const view = render(wrap(core, <Context row={row} />));
       const section = await screen.findByRole("region", { name: en["give.context"] });
       expect(within(section).getByRole("button", { name: en["give.editContext"] })).toBeInTheDocument();
       expect(within(section).queryByRole("button", { name: en["give.action"] })).toBeNull();
@@ -610,11 +621,13 @@ describe("R-3.6.85: Edit context and the detail panel's Context", () => {
   });
 
   it("shows the task's attached items under Context, its notes as written, with Edit context and Give this to an agent", async () => {
+    // Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list: a note
+    // attached as a whole is one of the task's attached cards, not repeated here.
     const { core, row } = demo();
-    render(wrap(core, <TaskContext row={row} />));
+    render(wrap(core, <Context row={row} />));
     const section = await screen.findByRole("region", { name: en["give.context"] });
-    expect(await within(section).findByText("Budget 2027")).toBeInTheDocument();
-    expect(within(section).getByText(NOTE)).toBeInTheDocument();
+    expect(await within(section).findByText(NOTE)).toBeInTheDocument();
+    expect(within(section).queryByText("Budget 2027")).toBeNull();
     // Only what is attached: the panel asks for that tier alone.
     expect(within(section).queryByText("Landing page")).toBeNull();
     expect(core.contextAsked.at(-1)?.options).toEqual({ include: ["attached"] });
@@ -627,13 +640,44 @@ describe("R-3.6.85: Edit context and the detail panel's Context", () => {
     expect(await screen.findByRole("dialog", { name: "Give “Pick a CMS #web” to an agent" })).toBeInTheDocument();
   });
 
-  it("says when nothing is attached", async () => {
-    const { core } = demo();
-    const other = present(core.data.tasks["today"]?.[3]);
-    render(wrap(core, <TaskContext row={other} />));
-    expect(await screen.findByText(en["give.noContext"])).toBeInTheDocument();
+  it("shows no list when nothing but notes and files is attached", async () => {
+    // Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list: those are
+    // the attached cards; with nothing else the section offers Edit context alone (app-ui#3).
+    const section = await contextOfFourth(() => [attachedEntry({ title: "Budget 2027" }), attachedEntry({ kind: "file", path: "attachments/plan.pdf" as NotePath, title: "plan.pdf" })]);
+    expect(within(section).getByRole("button", { name: en["give.editContext"] })).toBeInTheDocument();
+    expect(within(section).queryByRole("list")).toBeNull();
+  });
+
+  it("lists a heading of a note and a text, not a whole note or a file", async () => {
+    // Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list: a heading of
+    // a note stays in the section; the whole note and the file are attached cards (app-ui#3).
+    const section = await contextOfFourth((other) => [
+      attachedEntry({ title: "Budget 2027" }),
+      attachedEntry({ title: "Plan", path: "Plan.md" as NotePath, heading: "Q3", line: 4 }),
+      attachedEntry({ kind: "file", path: "attachments/plan.pdf" as NotePath, title: "plan.pdf" }),
+      attachedEntry({ kind: "text", path: other.path, line: other.line + 2, title: "Ask before booking", text: "Ask before booking" }),
+    ]);
+    const items = within(within(section).getByRole("list")).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["Plan", "Ask before booking"]);
   });
 });
+
+/** The Context section of the demo's fourth Today task, its `Context:` list `items`, once the pack has loaded. */
+async function contextOfFourth(items: (row: TaskRow) => ContextEntry[]): Promise<HTMLElement> {
+  const { core } = demo();
+  const other = present(core.data.tasks["today"]?.[3]);
+  core.data.contexts[keyOf(refOf(other))] = { task: { id: other.id, path: other.path, line: other.line, title: other.title }, items: items(other) };
+  render(wrap(core, <Context row={other} />));
+  const section = await screen.findByRole("region", { name: en["give.context"] });
+  await screen.findByTestId("pack-loaded");
+  return section;
+}
+
+/** An item of a task's `Context:` list as the pack gives it: a whole note unless told otherwise. */
+function attachedEntry(extra: Partial<ContextEntry>): ContextEntry {
+  const title = extra.title ?? "Budget 2027";
+  return withName({ kind: "note", path: `${title}.md` as NotePath, line: null, id: null, heading: null, title, reason: { kind: "attached", by: "app" }, tier: "attached", text: "", ...extra });
+}
 
 describe("R-3.3.91, R-3.6.85: the ready prompt in every language", () => {
   const dir = join(import.meta.dirname, "../../i18n/locales");

@@ -88,6 +88,7 @@ describe("the Tauri core adapter", () => {
     await core.previewRun(vault, { procedure: "procedures/Onboarding.md" as NotePath, inputs: { client: "Acme" }, target: null });
     await core.templateText(vault, "templates/Meeting.md" as NotePath, "Plan.md" as NotePath);
     await core.addAttachment(vault, "Inbox.md" as NotePath, "a.png", new Uint8Array([1]));
+    await core.attachToTask({ vault, path: "Inbox.md" as NotePath, line: 1, id: null }, "a.pdf", new Uint8Array([1]));
     await core.addFile(vault, "Work", "a.pdf", new Uint8Array([1]));
     await core.readFile(vault, "attachments/a.png" as NotePath);
     await core.listAttachments(vault);
@@ -255,6 +256,16 @@ describe("the Tauri core adapter", () => {
     expect(await core.addAttachment(vault, "Notes/ä.md" as NotePath, "ä b.png", bytes)).toEqual({ path: "attachments/ä b.png", link: "![[attachments/ä b.png]]" });
     expect(seen).toEqual([{ payload: bytes, headers: { "x-vault": "v-1", "x-note": "Notes%2F%C3%A4.md", "x-file-name": "%C3%A4%20b.png" } }]);
     expect(await core.readFile(vault, "attachments/a.png" as NotePath)).toEqual(new Uint8Array([7, 8]));
+  });
+
+  it("sends a file attached to a task as the raw body, the task's address and the name as encoded headers (R-3.6.39)", async () => {
+    const seen: { payload: unknown; headers: unknown }[] = [];
+    mockIPC((cmd) => (cmd === CORE_COMMANDS.attachToTask ? { path: "attachments/ä.pdf", link: "[[attachments/ä.pdf]]" } : []));
+    recordHeaders(CORE_COMMANDS.attachToTask, seen);
+    const task = { vault, path: "Notes/ä.md" as NotePath, line: 3, id: null };
+    const bytes = new Uint8Array([1, 2]);
+    expect(await createTauriCore().attachToTask(task, "ä.pdf", bytes)).toEqual({ path: "attachments/ä.pdf", link: "[[attachments/ä.pdf]]" });
+    expect(seen).toEqual([{ payload: bytes, headers: { "x-task": encodeURIComponent(JSON.stringify(task)), "x-file-name": "%C3%A4.pdf" } }]);
   });
 
   it("sends a file added to a folder as the raw body, its folder and name as encoded headers (R-3.10.27)", async () => {

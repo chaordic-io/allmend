@@ -548,8 +548,14 @@ pub fn run(args: Args, out: &mut dyn Write) -> Result<u8, Failure> {
         Command::Attach {
             file,
             note,
+            task,
             heading,
-        } => attach(given, &file, &note, heading.as_deref(), json, out),
+        } => match (note, task) {
+            (_, Some(task)) => attach_to_task(given, &file, &task, json, out),
+            (Some(note), None) => attach(given, &file, &note, heading.as_deref(), json, out),
+            // clap requires one of them.
+            (None, None) => Err(fail(2, "give --note or --task")),
+        },
         // The MCP tool's output, so `--json` is `attachments` as R-3.3.49 has it (R-3.3.68).
         Command::Attachments { note } => tool(
             "list_attachments",
@@ -838,10 +844,7 @@ fn with_list(service: &VaultService, mut args: Value, list: &ListChange) -> Resu
     let change = {
         let session = service.session();
         let set = NoteSet::from_refs(session.notes(), session.config().inbox.clone());
-        let at = vault_core::ids::TaskId::parse(id.trim_start_matches('@'))
-            .ok()
-            .and_then(|i| set.find_task(&i))
-            .ok_or_else(|| fail(1, format!("no task has the id `{id}`")))?;
+        let (_, at) = find_task_arg(&set, id)?;
         vault_core::ops::context_change(&set, &at, &list.attach, &list.detach)
     };
     for r in &change.unmatched {
@@ -1098,6 +1101,56 @@ pub(crate) fn read_upload(file: &Path, what: &str) -> Result<(String, Vec<u8>), 
     }
     let bytes = std::fs::read(file).map_err(unreadable)?;
     Ok((name, bytes))
+}
+
+/// A task id as an argument gives it, read as MCP reads one (vault-cli#3): surrounding
+/// whitespace and a leading `@` dropped; one that is no id is exit 1 with why.
+pub(crate) fn task_id_arg(id: &str) -> Result<vault_core::ids::TaskId, Failure> {
+    vault_core::ids::TaskId::parse(id.trim().trim_start_matches('@'))
+        .map_err(|e| fail(1, e.to_string()))
+}
+
+/// The task an id argument names in `set` ([`task_id_arg`]), with its id; none is exit 1.
+fn find_task_arg(
+    set: &NoteSet<'_>,
+    id: &str,
+) -> Result<(vault_core::ids::TaskId, vault_core::ops::TaskRef), Failure> {
+    let id = task_id_arg(id)?;
+    let at = set
+        .find_task(&id)
+        .ok_or_else(|| fail(1, format!("no task has the id `{id}`")))?;
+    Ok((id, at))
+}
+
+/// `allmend attach <file> --task <id>` (R-3.3.68, R-3.6.39): copies the file into the
+/// attachments folder (or finds the same bytes there) and attaches it to the task, its link in
+/// the task's `Context:` list, as the actor `cli`.
+fn attach_to_task(
+    given: Option<&Path>,
+    file: &Path,
+    task: &str,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let (name, bytes) = read_upload(file, "an attachment")?;
+    let service = open(given)?;
+    let mut session = service.session();
+    let (id, at) = {
+        let set = NoteSet::from_refs(session.notes(), session.config().inbox.clone());
+        find_task_arg(&set, task)?
+    };
+    let (added, _) = session
+        .attach_to_task(&at, &name, &bytes, &Actor::Cli)
+        .map_err(ToolError::from)?;
+    let v = json!({ "path": added.path, "link": added.link, "task": id.as_str() });
+    print(out, json, &v, |v| {
+        format!(
+            "Attached {} to {}\n",
+            v["path"].as_str().unwrap_or(""),
+            v["task"].as_str().unwrap_or("")
+        )
+    })?;
+    Ok(0)
 }
 
 /// `allmend attach <file> --note <note>` (R-3.3.68): copies the file into the attachments folder

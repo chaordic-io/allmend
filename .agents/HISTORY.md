@@ -183,3 +183,12 @@ end-to-end and smoke numbers). Example:
   and-edited-in-the-o (supersedes the 12-11 box). Assumed: general#a2 (unlinked files toast).
   Version 0.1.2, release notes. Review 9 found, 8 fixed (WebKit Cancel saved), 1 assumed; gate,
   e2e web 229 / desktop 128, bundles, AppImage 0.1.2 green 22:27.
+- **2026-12-13 (0.1.2, attach unified):** owner: unify "Attach file" with "Link a note"; "yes to
+  all, but should be visible similar to todoist attachments when clicking in"; "consistent across
+  cli and mcp". Files now go into the task's `Context:` list with its notes (core
+  `attach_to_task`, used by the app, `allmend attach --task`, MCP `add_attachment` with `task`);
+  one Attach menu (File…, Note…, New note); the opened task shows "Attached" cards; `get_task` /
+  `show` list attached files and notes; the row count is both. Decision 2026-12-13-a-task-s-files-
+  and-notes-are-attached-in-its-context-list. Review 29 found, 27 fixed, 1 rejected, 2 assumed;
+  gate, e2e web 229 / desktop 128 (after a one-off WebKit renderer crash, unexplained), bundles,
+  AppImage green 11:29.

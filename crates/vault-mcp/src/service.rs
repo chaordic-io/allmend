@@ -78,7 +78,7 @@ pub const TOOLS: [ToolSpec; 38] = [
     },
     ToolSpec {
         name: "get_task",
-        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`. `blocked_by` lists what it waits on (id, state `open`, `done`, `cancelled` or `missing`, title, path, line) with each blocker's answer: its `outcome`, its `ticked` options (done subtasks) and the `notes` those link to (path, title, and the text of a note of at most 4 KiB); `blocks` lists the tasks waiting on it, `blocked` whether an open blocker blocks it, `outcome` its own Outcome, and `context` its `Context:` list's entries as written (null without one), the list `update_task`'s `context` replaces; `comments` its comments, oldest first (`at` local in the vault's timezone, `author`, `text`; a `Log:` entry without a time or author has them null), what `add_comment` adds to. `run` is the procedure run it is in (null outside one): the run's `task`, its `procedure`, `progress` (`done` of `total` steps), the decision it is `waiting` on, decisions whose steps are `pending` (decided by editing the file; `allmend lint --fix` adds them) and whether the procedure `changed` since the run started.",
+        description: "One task by id: fields as written, description, subtasks, project, backlinks, and its note's rev; `local` gives each `Z` or offset time in the vault's `timezone`. `blocked_by` lists what it waits on (id, state `open`, `done`, `cancelled` or `missing`, title, path, line) with each blocker's answer: its `outcome`, its `ticked` options (done subtasks) and the `notes` those link to (path, title, and the text of a note of at most 4 KiB); `blocks` lists the tasks waiting on it, `blocked` whether an open blocker blocks it, `outcome` its own Outcome, and `context` its `Context:` list's entries as written (null without one), the list `update_task`'s `context` replaces; `comments` its comments, oldest first (`at` local in the vault's timezone, `author`, `text`; a `Log:` entry without a time or author has them null), what `add_comment` adds to. `run` is the procedure run it is in (null outside one): the run's `task`, its `procedure`, `progress` (`done` of `total` steps), the decision it is `waiting` on, decisions whose steps are `pending` (decided by editing the file; `allmend lint --fix` adds them) and whether the procedure `changed` since the run started. `attachments` are the files its line and subtree link to (paths) and `attached_notes` the notes its `Context:` list links to (`path`, `title`), what is attached to it as the app's opened task lists it; `add_attachment` with `task` attaches a file, `update_task`'s `context` a note.",
         read_only: true,
         destructive: false,
     },
@@ -204,7 +204,7 @@ pub const TOOLS: [ToolSpec; 38] = [
     },
     ToolSpec {
         name: "add_attachment",
-        description: "Adds a file (base64, at most 5 MiB) to the vault's attachments folder (`attachments` unless the vault's config names another) and appends its link ![[<path>]] to a note, with the `path` it returns. A file with the same bytes already there is reused.",
+        description: "Adds a file (base64, at most 5 MiB) to the vault's attachments folder (`attachments` unless the vault's config names another) and links it, with the `path` it returns: with `note`, appends its link ![[<path>]] to that note; with `task` (an id), attaches it to the task, its link in the task's `Context:` list as the app's \"Attach file\" writes it, so `get_task` lists it under `attachments` (a note is attached to a task by adding it to the `context` list `get_task` gives, through `update_task`). A file with the same bytes already there is reused.",
         read_only: false,
         destructive: false,
     },
@@ -1054,6 +1054,7 @@ fn get_task(s: &Session, a: &args::TaskById) -> Result<Value, ToolError> {
         .ok_or_else(|| not_found("the task is gone"))?;
     // Each resolving blocker's answer, by its id (R-3.3.80, R-3.10.31).
     let answers = s.answers(&t);
+    let (attached_files, attached_notes) = s.attached_to(note, r.index);
     let blocked_by: Vec<Value> = t
         .blockers()
         .iter()
@@ -1104,6 +1105,10 @@ fn get_task(s: &Session, a: &args::TaskById) -> Result<Value, ToolError> {
         "outcome": note.outcome(r.index).map(|o| o.text),
         // Its `Context:` list's entries (R-3.1.72), null without one.
         "context": note.context(r.index).map(|c| c.entries()),
+        // What is attached to it, as the app's opened task lists it (R-3.6.39): the files its
+        // line and subtree link to, and the notes its `Context:` list links to.
+        "attachments": attached_files,
+        "attached_notes": attached_notes,
         // Its comments (R-3.1.89), oldest first: `{at, author, text, line, last_line}`, a work
         // log entry's `at` and `author` null when it names none.
         "comments": note.comments(r.index),
@@ -1689,7 +1694,18 @@ fn add_attachment(
     actor: &Actor,
 ) -> Result<Value, ToolError> {
     use base64::Engine as _;
-    let note = vault_path(&a.note)?;
+    // Where it goes is checked before the bytes are decoded, and the task found before the file
+    // is added (R-3.3.49, R-3.6.39).
+    let to = match (&a.note, &a.task) {
+        (Some(note), None) => Ok(vault_path(note)?),
+        (None, Some(task)) => {
+            if a.heading.is_some() {
+                return Err(invalid("heading goes with note, not with task"));
+            }
+            Err(find_task(&note_set(s), &task_id(task)?)?)
+        }
+        _ => return Err(invalid("give note or task, one of them")),
+    };
     let too_large = || {
         invalid(format!(
             "the file is larger than 5 MiB ({MCP_ATTACHMENT_BYTES} bytes), the most add_attachment takes; put it into the attachments folder directly"
@@ -1706,9 +1722,17 @@ fn add_attachment(
     if bytes.len() > MCP_ATTACHMENT_BYTES {
         return Err(too_large());
     }
-    let (added, applied) =
-        s.attach_to_note(&note, &a.file_name, &bytes, a.heading.as_deref(), actor)?;
-    let mut v = outcome_json(&applied);
+    let (added, mut v) = match to {
+        Ok(note) => {
+            let (added, applied) =
+                s.attach_to_note(&note, &a.file_name, &bytes, a.heading.as_deref(), actor)?;
+            (added, outcome_json(&applied))
+        }
+        Err(task) => {
+            let (added, applied) = s.attach_to_task(&task, &a.file_name, &bytes, actor)?;
+            (added, outcome_json(&applied))
+        }
+    };
     v["path"] = json!(added.path);
     v["link"] = json!(added.link);
     Ok(v)

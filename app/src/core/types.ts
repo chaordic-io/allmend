@@ -453,7 +453,7 @@ export interface TaskRow {
   readonly blocking: boolean;
   /** The first line of its prose (R-3.1.61) as a preview card shows a line, for the row's description line (R-3.6.167): links as their text, markers dropped, at most 120 characters (a cut line ends in "…"); empty without prose. */
   readonly description: readonly PreviewPart[];
-  /** How many files that are not notes its line and its subtree link to, each once: the attachments its detail lists, for the row's paperclip (R-3.6.39). */
+  /** How many files and notes are attached to it, as its detail lists them (`attachments` and `notes`), for the row's paperclip (R-3.6.39). */
   readonly attachments: number;
 }
 
@@ -765,6 +765,12 @@ export interface ContextPack {
   readonly items: readonly ContextEntry[];
 }
 
+/** session::api `AttachedNote`: a note attached to a task (R-3.6.39). */
+export interface AttachedNote {
+  readonly path: NotePath;
+  readonly title: string;
+}
+
 /** session::api `TaskDetail` (06 "Task detail panel"). */
 export interface TaskDetail {
   readonly task: TaskRow;
@@ -776,6 +782,8 @@ export interface TaskDetail {
   readonly history: readonly ChangeEntry[];
   /** The non-note files linked from the task's line and its subtree, in order, each once. */
   readonly attachments: readonly NotePath[];
+  /** The notes attached to it: those its `Context:` list links to, resolved, in order, each once (R-3.6.39). */
+  readonly notes: readonly AttachedNote[];
   /** The task's `@remind` values, in order. */
   readonly reminders: readonly DateValueText[];
   /** The tasks whose `@blocked-by` resolves to this one, in path and line order (R-3.2.34). */

@@ -166,6 +166,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         core::core_sync_status,
         attach::core_add_attachment,
         attach::core_add_file,
+        attach::core_attach_to_task,
         attach::core_read_file,
         attach::core_list_attachments,
         attach::core_file_info,

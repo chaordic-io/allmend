@@ -955,6 +955,25 @@ describe("vault-wasm in Node", () => {
     expect(thrown(() => vault.fileInfo("attachments/none.png"))).toMatchObject({ code: "notFound" });
   });
 
+  it("attaches a file to a task: the bytes copied, its link in the task's Context: list; a missing task refused first (R-3.6.39)", async () => {
+    // vault-wasm#1: the JS task address decodes into the core's, the result is `{path, link}`,
+    // and a refusal leaves no file.
+    const { vault, storage, client } = await fresh();
+    await client.flush();
+    const inbox = vault.readNote("Inbox.md") as { hash: string; text: string };
+    await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Inbox.md", expected: inbox.hash, text: "# Inbox\n\n- [ ] Pay the rent\n" }]));
+    const bytes = new Uint8Array([37, 80, 68, 70, 200]);
+    const added = await client.write((v) => v.attachToTask({ vault: "v1", path: "Inbox.md", line: 3, id: null }, "receipt.pdf", bytes));
+    expect(added.result).toEqual({ path: "attachments/receipt.pdf", link: "[[attachments/receipt.pdf]]" });
+    expect(storage.files.get("attachments/receipt.pdf")?.data).toEqual(bytes);
+    expect(text(storage.files.get("Inbox.md")?.data)).toMatch(/^# Inbox\n\n- \[ \] Pay the rent @id\([^)]+\)\n {2}Context:\n {4}- \[\[attachments\/receipt\.pdf\]\]\n$/u);
+    // A line with no task, and a task in another vault: refused, nothing written.
+    expect(thrown(() => vault.attachToTask({ vault: "v1", path: "Inbox.md", line: 1, id: null }, "none.pdf", bytes))).toMatchObject({ code: "notFound" });
+    expect(thrown(() => vault.attachToTask({ vault: "v2", path: "Inbox.md", line: 3, id: null }, "none.pdf", bytes))).toMatchObject({ code: "notFound" });
+    await client.flush();
+    expect(storage.files.has("attachments/none.pdf")).toBe(false);
+  });
+
   it("adds files to a folder as bytes, refusing a taken name, a note's, a hidden one and a large one (R-3.10.26)", async () => {
     const { vault, storage, client } = await fresh();
     await client.flush();

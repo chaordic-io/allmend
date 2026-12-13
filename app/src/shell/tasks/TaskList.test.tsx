@@ -682,6 +682,8 @@ describe("R-3.6.16: drag to reorder", () => {
 });
 
 describe("R-3.6.17: the task detail panel", () => {
+  // Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list: the list is
+  // "Attached", files and notes as cards.
   it("R-3.6.39: lists the task's attachments; a PDF opens in the viewer", async () => {
     const { core } = await openToday();
     const key = Object.keys(core.data.details).find((k) => core.data.details[k]?.task.title === "Pick a CMS #web");
@@ -690,7 +692,7 @@ describe("R-3.6.17: the task detail panel", () => {
     core.data.files["attachments/cms comparison.pdf"] = new Uint8Array([0x25]);
     await userEvent.click(screen.getByRole("button", { name: details("Pick a CMS #web") }));
     const panel = await screen.findByRole("complementary", { name: "Pick a CMS #web" });
-    expect(within(panel).getByRole("heading", { name: en["detail.attachments"] })).toBeInTheDocument();
+    expect(within(panel).getByRole("heading", { name: en["detail.attached"] })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Open shortlist.csv" })).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole("button", { name: "Open cms comparison.pdf" }));
     expect(await screen.findByRole("dialog", { name: "cms comparison.pdf" })).toBeInTheDocument();
@@ -700,7 +702,7 @@ describe("R-3.6.17: the task detail panel", () => {
     await openToday();
     await userEvent.click(screen.getByRole("button", { name: details("Pick a CMS #web") }));
     const panel = await screen.findByRole("complementary", { name: "Pick a CMS #web" });
-    expect(within(panel).queryByRole("heading", { name: en["detail.attachments"] })).toBeNull();
+    expect(within(panel).queryByRole("heading", { name: en["detail.attached"] })).toBeNull();
   });
 
   it("shows fields, description, subtasks, backlinks and history, and closes", async () => {
@@ -1173,5 +1175,42 @@ describe("R-3.6.154: a task's details asked for ahead", () => {
     }
     await new Promise((resolve) => setTimeout(resolve, REST_MS * 2));
     expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+// Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list (app-ui-tasks#3):
+// the row menu's "Attach file…" picks files for that row and attaches them through the core.
+describe("R-3.6.39: Attach file… in a row's menu", () => {
+  const file = (name: string, type = "application/pdf") => new File([new Uint8Array([37, 80, 68, 70])], name, { type });
+  async function attachFromMenu(title: string, files: readonly File[]) {
+    await userEvent.click(await screen.findByRole("button", { name: say("task.action.more", { title }) }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["attach.button"] }));
+    await userEvent.upload(screen.getByTestId("row-attach-input"), [...files]);
+  }
+  const refOfRow = (row: { vault: VaultId; path: NotePath; line: number; id: string | null }) => ({ vault: row.vault, path: row.path, line: row.line, id: row.id });
+
+  it("attaches the picked files to that row's task, and the next pick to the next row's", async () => {
+    const { core } = await openToday();
+    const first = present(core.data.tasks["today"]?.[0]);
+    const second = present(core.data.tasks["today"]?.[1]);
+    await attachFromMenu(first.title, [file("plan.pdf")]);
+    await waitFor(() => {
+      expect(core.taskAttached).toEqual([{ task: refOfRow(first), fileName: "plan.pdf", size: 4 }]);
+    });
+    await attachFromMenu(second.title, [file("brief.pdf")]);
+    await waitFor(() => {
+      expect(core.taskAttached.map((a) => [a.task, a.fileName])).toEqual([
+        [refOfRow(first), "plan.pdf"],
+        [refOfRow(second), "brief.pdf"],
+      ]);
+    });
+  });
+
+  it("says why a file was refused", async () => {
+    const { core } = await openToday();
+    const first = present(core.data.tasks["today"]?.[0]);
+    await attachFromMenu(first.title, [file("notes.md", "text/markdown")]);
+    expect(await screen.findByText(say("attach.isNote", { name: "notes.md" }))).toBeInTheDocument();
+    expect(core.taskAttached.map((a) => a.fileName)).toEqual(["notes.md"]);
   });
 });

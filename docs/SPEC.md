@@ -1944,11 +1944,19 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   opens (and re-reads) only the vaults it uses: a tool call the one it names or the caller's only
   vault, `list_vaults` none (each vault's settings are read without opening it), resources every
   vault in scope (docs/decisions/2026-11-27-mcp-opens-only-the-vault-a-call-uses.md).
-- **R-3.3.49** `add_attachment` takes `note`, `file_name`, `content_base64` (standard base64, at most
-  5 MiB decoded, checked before decoding; larger is `invalid_input`) and an optional `heading`; it
-  adds the file as R-3.10.10 does (into the attachments folder at the note's folder path, R-3.1.59) and appends its link to the note as a line of its own (R-3.1.57:
-  a missing note or heading is created), as the agent, and returns `path`, `link` and the changes.
-  A note path that is not a note is refused before the file is written. `list_attachments` (a read
+- **R-3.3.49** `add_attachment` takes `note` or `task` (a task's id; one of them, else
+  `invalid_input`), `file_name`, `content_base64` (standard base64, at most
+  5 MiB decoded, checked before decoding; larger is `invalid_input`) and, with `note`, an optional
+  `heading`; it adds the file as R-3.10.10 does (into the attachments folder at the note's folder
+  path, R-3.1.59, the task's note's for `task`) and, with `note`, appends its link to the note as a
+  line of its own (R-3.1.57: a missing note or heading is created); with `task`, attaches it to the
+  task as the app's "Attach" does (R-3.6.39: its link, as the core writes one, in the task's
+  `Context:` list, made when missing, kept once; decision
+  2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list), as the agent, and returns
+  `path`, `link` (the link written) and the changes. A note path that is not a note, or a task id
+  that names no task, is refused before the file is written. `get_task` gives what is attached to
+  the task as the app's opened task lists it: `attachments` (file paths) and `attached_notes`
+  (`{path, title}`); a note is attached by adding it to `context` through `update_task`. `list_attachments` (a read
   tool) takes an optional `note` and returns `attachments`, each `path`, `size` and `linked_from`
   (R-3.10.11); no tool returns a file's bytes (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
 
@@ -2169,7 +2177,11 @@ routes write the same way. Text output is English.
 - **R-3.3.68** `allmend attach <file> --note <note> [--heading <h>]` copies a file of at most 32 MiB
   (larger is exit code 1, before it is read) into the attachments folder, at the note's folder path, as R-3.10.10 does and
   appends its link to the note (created if missing) as `cli`, printing `Attached <path> to
-  <note>`; `--json` gives `path`, `link` and `note`. `allmend attachments [--note <note>]` lists the
+  <note>`; `--json` gives `path`, `link` and `note`. `allmend attach <file> --task <id>` attaches it
+  to the task instead, as MCP's `add_attachment` with `task` does (R-3.3.49, R-3.6.39), printing
+  `Attached <path> to <id>` (`--json`: `path`, `link`, `task`); a task id that names no task is exit
+  code 1 and `--note` with `--task`, or neither, exit code 2. `allmend show` lists what is attached
+  to a task, one `attached:` line each, the files and then the notes (`<title> (<path>)`). `allmend attachments [--note <note>]` lists the
   files that are not notes, one per line with the size and the notes linking to it (`--json`:
   `attachments` as in R-3.3.49). `allmend lint` adds `unused-attachment` for the vault's attachments
   folder (R-3.1.59) (docs/decisions/2026-11-27-attachments-in-the-core-one-configurable-folder-the-file-s-o.md).
@@ -3525,19 +3537,35 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   it say "<names> is/are in the vault now, but “<title>” was closed before its/their links could go
   in" (docs/decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with-pdf-j.md,
   docs/decisions/2026-11-27-review-answers-attachments-named-as-notes-pasting-text-neste.md).
-- **R-3.6.39** The task detail panel lists the task's attachments (`TaskDetail.attachments`: the
-  files linked from the task's line and its subtree, R-3.10.12) by name, with the path beside it,
-  under "Attachments" in its description's section (R-3.6.167), only when there are any. "Attach
-  file" (where a task is added, and in the opened task's description section) picks files with
-  the system's picker; they are copied into the vault's attachments folder as a note's are
-  (R-3.6.38: the size limit, a note's name refused, each refusal said in a toast) and their links
-  (from the core) written on lines of their own after the task's description (`set_description`),
-  so agents and other apps see them in the markdown. Where a task is added, the picked files show
-  as chips under the title, each with a button that takes it off, and are added once the task is
-  saved, in its note's attachments; picked files count as typed text does (R-3.6.158). A row
-  whose task has attachments shows a paperclip with their number in its meta line, "N
+- **R-3.6.39** What is attached to a task (decision
+  2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list): the files its line and
+  its subtree link to (`TaskDetail.attachments`, R-3.10.12) and the notes its `Context:` list
+  (R-3.1.72) links to (`TaskDetail.notes`: resolved, in written order, each once, hidden notes
+  left out; a link to a heading the note has is that heading, listed in the Context section,
+  R-3.6.85, not an attached note). **One "Attach" menu**, a paperclip button, where a task is added (beside
+  "Description", R-3.6.167) and in the opened task's description section, offers **File…** (the
+  system's picker, several files at once), **Note…** (the note picker of R-3.6.159) and **New
+  note** (R-3.6.160). A file is copied into the vault's attachments folder as a note's are
+  (R-3.6.38: the size limit, a note's name refused, each refusal said in a toast, "Couldn't attach
+  <name>. <reason>") and its link, as the core writes one from the task's note, goes into the
+  task's `Context:` list, one call to the core (`attachToTask`) for both; a note goes into the same
+  list (`set_context`), so agents and other apps see both in the markdown, and the description is
+  never written. Where a task is added, what is picked shows as chips under the title (a paperclip
+  for a file, a note icon for a note and for "New note"), each with a button that takes it off, and
+  is attached once the task is saved (what can't be attached then is said in a toast naming it,
+  never on the emptied row as if the task were not added, and a note that fails stops no file);
+  anything picked counts as typed text does (R-3.6.158), and
+  saving with only that marks the title (R-3.6.167). A row's "…" menu (R-3.6.148) offers **Attach
+  file…** too, before "Link a note…". **The opened task** shows them under its description, under
+  "Attached", as cards: the files first (an image as a small picture of itself, any other file its
+  type in a badge, with its name and size), then the notes (a note icon, the title, "Note"); a card
+  opens what it shows, a note at its page; while the description is being edited, the text is
+  saved first, and nothing opens when that save fails. A card whose file or note is in the `Context:` list has
+  a button (shown on hover and focus, always on a touch screen, "Remove <name>") that takes it off the list (`set_context`
+  `remove`, the link from the core), with Undo; a file linked only from the text has none. A row
+  whose task has anything attached shows a paperclip with their number in its meta line, "N
   attachments" for assistive technology (`TaskRow.attachments`, counted by the core as the detail
-  lists them; decision 2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o). A PDF opens in the viewer (R-3.6.37); any other file,
+  lists them, files and notes together). A PDF opens in the viewer (R-3.6.37); any other file,
   images included, opens as a file card does (docs/decisions/2026-11-27-attachments-in-the-app-inline-images-pdf-previews-with-pdf-j.md).
 - **R-3.6.40** Attachments are untrusted content. An SVG is shown only through `<img>` from a
   `blob:` URL, which runs no script and loads nothing; a file's bytes are never inlined into the page.
@@ -4134,7 +4162,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   docs/proposals/task-comments-and-notes.md step 3; confirmed 2026-12-08): a task
   row's "…" menu, and so its right-click menu (R-3.6.148), offers **Link a note…** and **New note
   for this task** (R-3.6.160) on every task, after "Give this to an agent"; the detail panel's
-  Context section (R-3.6.85) offers both beside "Edit context". Link a note… opens a modal dialog
+  opened task's "Attach" menu offers both as "Note…" and "New note" (R-3.6.39; decision
+  2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list, which moved them there
+  from the Context section). Link a note… opens a modal dialog
   ("Link a note to “<title>”") with one search field over the task's vault's notes (the core's
   `suggest` for notes, R-3.2.24, at most 8; with nothing typed, the vault's first notes in path
   order), Down and Up, Enter or a click to pick, Escape to close, and "No matching notes." when
@@ -4142,8 +4172,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   note to the note (`linkFor`, R-3.10.38), so the UI writes no markdown: the note is appended to
   the task's `Context:` list (R-3.1.72) unless the list names it already, the task gets an `@id`
   if it has none (as every `set_context` write does), and a toast says "“<note>” linked to the
-  task." with Undo. The detail panel's Context list shows each note, heading and task in it as a
-  link that opens it (a task at its line), a bullet without a link as its text.
+  task." with Undo. The detail panel's Context section shows what of the list is not an attached card (R-3.6.39):
+  each heading and task in it as a link that opens it (a task at its line), a bullet without a
+  link as its text; with nothing of that kind, no list.
 - **R-3.6.160** "New note for this task" (same request; §Q5 (a); confirmed 2026-12-08): the core's `new_note_for_task` op makes a note titled after the task as "Promote
   to note" titles it (R-3.1.53: tags and link brackets taken out; `Untitled` when nothing is
   left), holding `# <title>` alone, in the folder of the task's project (R-3.1.36: its
@@ -5486,8 +5517,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o, which replaced the box
   of decision 2026-12-11-tasks-get-a-description-field-where-they-are-added-and-edite where tasks
   are added and edited in place). **Adding:** every "Add task" row (R-3.6.44) and "Add subtask"
-  (R-3.6.158) shows the title alone, with two quiet buttons under it: "Description" and "Attach
-  file" (R-3.6.39). "Description" shows the description box under the title, borderless until it
+  (R-3.6.158) shows the title alone, with two quiet buttons under it: "Description" and "Attach" (R-3.6.39). "Description" shows the description box under the title, borderless until it
   has focus, two lines high and growing to six, with the focus in it, and "Ctrl/Cmd+Enter adds the
   task" beside Add; the button goes while the box is shown, and the box goes again when the row is
   emptied for the next task. In the box Enter starts a line, Ctrl/Cmd+Enter saves as Enter in the
@@ -5499,12 +5529,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   Ctrl/Cmd+Enter) with an empty title and a description, or a title edited in place emptied, saves
   nothing, marks the title invalid with "Give the task a title. The description is kept." under it
   ("Give the task a title." when there is no description) and the focus in it, and keeps the field
-  and its text; with files picked (R-3.6.39) and neither title nor description, it marks the title
+  and its text; with anything picked with Attach (R-3.6.39) and neither title nor description, it marks the title
   "Give the task a title." and keeps the files; typing a title clears the mark. "Add" is offered
-  once the title or the description holds text, or a file is picked. **Editing in place** (R-3.6.14) is the title alone; the row keeps its description
+  once the title or the description holds text, or anything is picked. **Editing in place** (R-3.6.14) is the title alone; the row keeps its description
   line. **The opened task** (R-3.6.17) shows the prose (R-3.1.61) as text with its links, which
-  open (from the core's parse of it, as a comment's), under "Description", with the task's
-  attachments under it (R-3.6.39); without prose, "Add details". A click on the text (not on a
+  open (from the core's parse of it, as a comment's), under "Description", with what is attached
+  under it as cards and "Attach" beside "Edit" (R-3.6.39); without prose, "Add details". A click on the text (not on a
   link), "Edit", or "Add details" opens the box with the prose, Save and Cancel, and
   "Ctrl/Cmd+Enter saves, Esc cancels" beside them: Ctrl/Cmd+Enter or Save writes it
   (`set_description`, only when it changed), Escape or Cancel discards, and focus leaving the

@@ -1353,6 +1353,130 @@ svg {
   font-weight: 600;
 }
 
+/* The opened task's attached files and notes (R-3.6.39): cards, a picture or a type badge, the
+   name and a line under it; the button that takes one off shows on hover and focus. */
+.attached-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attached-card {
+  position: relative;
+  min-width: 0;
+}
+
+.attached-card__open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.attached-card__open:hover {
+  background: var(--sidebar-hover);
+}
+
+.attached-card__open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.attached-card__thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.attached-card__thumb--type,
+.attached-card__thumb--note {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.attached-card__thumb--note .task-files__icon {
+  width: 22px;
+  height: 22px;
+}
+
+.attached-card__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attached-card__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attached-card__meta {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.attached-card__remove {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.attached-card:hover .attached-card__remove,
+.attached-card__remove:focus-visible {
+  opacity: 1;
+}
+
+.attached-card__remove:hover {
+  color: var(--text);
+}
+
+/* On touch screens there is no hover: the × is always shown, never an invisible tap target. */
+@media (hover: none) {
+  .attached-card__remove {
+    opacity: 1;
+  }
+}
+
+/* The Attach menu hangs from its button's start, under it. */
+.attach-menu {
+  display: inline-flex;
+}
+
+.attach-menu .row-menu__list {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  top: 100%;
+}
+
 .detail__description-buttons {
   display: flex;
   justify-content: flex-end;

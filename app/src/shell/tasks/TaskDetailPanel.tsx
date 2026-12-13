@@ -24,7 +24,7 @@ import { isOpened, refOf, useTaskActions, type OpenedTask } from "./useTaskActio
 import { canRelease, canTake, holdShown } from "./claims";
 import { HoldChip } from "./Hold";
 import { useDateFormat } from "../../i18n/I18nProvider";
-import { TaskContext } from "../give/TaskContext";
+import { TaskContext, useAttachedTier } from "../give/TaskContext";
 import { TaskComments } from "./TaskComments";
 import { useCopyLink } from "../links/copyLink";
 
@@ -106,6 +106,8 @@ export function TaskDetailPanel({
     setViewing(path);
   });
   const openTaskNote = useOpenTaskNote();
+  // The task's `Context:` list, read once for its Context section and its attached cards.
+  const pack = useAttachedTier(detail.status === "ready" ? detail.value.task : task);
 
   return (
     <aside className="detail" aria-labelledby={titleId}>
@@ -141,6 +143,7 @@ export function TaskDetailPanel({
           {/* The description, read first, with the task's files under it (R-3.6.167, R-3.6.39). */}
           <TaskDescriptionSection
             detail={detail.value}
+            pack={pack}
             apply={apply}
             onLink={(link) => {
               openTitleLink(detail.value.task, link);
@@ -182,7 +185,7 @@ export function TaskDetailPanel({
             </section>
           )}
           <BlockerSections detail={detail.value} apply={apply} onOpenTask={onOpenTask} />
-          <TaskContext row={detail.value.task} />
+          <TaskContext row={detail.value.task} pack={pack} />
           <TaskComments
             row={detail.value.task}
             comments={detail.value.comments}

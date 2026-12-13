@@ -17,6 +17,7 @@ import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DueDialog, ProjectDialog } from "./TaskDialogs";
 import { GiveDialog } from "../give/GiveDialog";
 import { LinkNoteDialog, useTaskNotes } from "./TaskNotes";
+import { useAttachFiles } from "./taskFiles";
 import { matchShortcut } from "../../shortcuts/keymap";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
@@ -190,7 +191,7 @@ export function TaskList({
 }) {
   const inVault = useInVault();
   const core = useCore();
-  const { vaults } = useAppState();
+  const { vaults, bump } = useAppState();
   const t = useT();
   const copyLink = useCopyLink();
   const intl = useIntl();
@@ -293,6 +294,10 @@ export function TaskList({
   const [moreMenu, setMoreMenu] = useState<{ readonly row: string; readonly byKey: boolean; readonly at: Point | null } | null>(null);
   const undoToast = useUndoToast();
   const { newNote } = useTaskNotes();
+  // "Attach file…" (R-3.6.39): one picker for the list, for the row it was asked for.
+  const attachFiles = useAttachFiles();
+  const filePicker = useRef<HTMLInputElement>(null);
+  const attachingTo = useRef<TaskRow | null>(null);
   /** The heading whose own "Add task" row is open, by its item key. */
   const [adding, setAdding] = useState<string | null>(null);
   // The selection follows its row when rows above it fold or move; a row that left the list leaves
@@ -568,6 +573,10 @@ export function TaskList({
         setSelected(i);
         setOverlay({ kind: "linkNote", row });
       },
+      attachFile: (row) => {
+        attachingTo.current = row;
+        filePicker.current?.click();
+      },
       newNote: (row) =>
         void newNote(row).then((created) => {
           if (created !== null) navigate(formatHash({ section: "notes", path: created, ...inVault(row.vault) }));
@@ -825,6 +834,24 @@ export function TaskList({
         )}
         {overlay.kind === "give" && <GiveDialog row={overlay.row} onClose={closeOverlay} />}
         {overlay.kind === "linkNote" && <LinkNoteDialog row={overlay.row} onClose={closeOverlay} />}
+        <input
+          ref={filePicker}
+          type="file"
+          multiple
+          hidden
+          data-testid="row-attach-input"
+          onChange={(event) => {
+            const files = [...(event.currentTarget.files ?? [])];
+            event.currentTarget.value = "";
+            const row = attachingTo.current;
+            attachingTo.current = null;
+            if (row !== null && files.length > 0) {
+              void attachFiles(refOf(row), files).then((n) => {
+                if (n > 0) bump();
+              });
+            }
+          }}
+        />
         {overlay.kind === "triage" && (
           <ProjectDialog
             vault={overlay.row.vault}

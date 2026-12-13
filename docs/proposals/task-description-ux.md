@@ -3,7 +3,7 @@ title: Task descriptions on request, read first, with files
 status: building
 date: 2026-12-12
 area: [ux]
-decisions: [2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o]
+decisions: [2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o, 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list]
 ---
 
 > Points marked *(convention)* are settled here without asking. The questions in §Q are the
@@ -100,4 +100,22 @@ One step: the app, the core's count, the 12 catalogues, the tests; then 0.1.2.
 Product owner, 2026-12-12: "This is what we originally should have done. Please proceed and
 implement it" — Q1–Q4 as recommended.
 
+## Q-b. Attach and "Link a note" (2026-12-13, before the tag)
+
+Product owner: "One question, we should probably unify the attach with \"link note to todo\". Is
+it? if not, how do we streamline it into a nice UX?" Proposed: one Attach menu (File…, Note…, New
+note) everywhere; one "Attached" list; one paperclip count; files in the task's `Context:` list
+with the notes. Questions: (1) files in the `Context:` list? (2) one count? (3) in 0.1.2? All
+recommended yes. Answer: "yes to all, but should be visible similar to todoist attachments when
+clicking in", and "Also don't forget to make it consistent across cli and mcp for agents".
+Recorded in decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list
+(replacing Q3's description lines) and SPEC R-3.6.39, R-3.3.49, R-3.3.68.
+
 ## Built
+
+- 2026-12-12: the description on request, the title-only edit in place, the opened task's
+  read-then-edit description, "Attach file", the row's paperclip (R-3.6.167, R-3.6.39).
+- 2026-12-13: one Attach menu (File…, Note…, New note) where a task is added and in the opened
+  task, files and notes in the `Context:` list (the core's `attach_to_task`, for the app, the CLI's
+  `attach --task` and MCP's `add_attachment` with `task`), the "Attached" cards, `get_task`'s and
+  `show`'s attached files and notes, one count on the row.

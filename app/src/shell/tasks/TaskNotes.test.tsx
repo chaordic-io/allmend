@@ -12,7 +12,8 @@ import type { ApplyResult, NotePath, Op, SearchHit, TaskRow } from "../../core/t
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, withContextPack } from "../../test/demoData";
 import { deferred } from "../../test/deferred";
-import { okResult, refOf, type FakeCore } from "../../test/fakeCore";
+import { keyOf, okResult, refOf, withName, type FakeCore } from "../../test/fakeCore";
+import { cssMedia, cssRule } from "../../test/css";
 import { present, renderApp } from "../../test/render";
 
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
@@ -155,25 +156,34 @@ describe("R-3.6.160: New note for this task in a task's menu", () => {
   });
 });
 
-describe("R-3.6.159, R-3.6.160: the detail panel's Context", () => {
+// Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list: the opened
+// task attaches notes with its description's Attach menu and shows them as cards; its Context
+// section keeps the text for the agent.
+describe("R-3.6.159, R-3.6.160, R-3.6.39: the opened task's attached notes", () => {
   async function openPanel() {
     const opened = await openToday();
+    const key = present(Object.keys(opened.core.data.details).find((k) => opened.core.data.details[k]?.task.title === TITLE));
+    const detail = present(opened.core.data.details[key]);
+    opened.core.data.details[key] = { ...detail, notes: [{ path: "Budget 2027.md" as NotePath, title: "Budget 2027" }], task: { ...detail.task, attachments: 1 } };
     await userEvent.click(screen.getByRole("button", { name: say("task.openDetails", { title: TITLE }) }));
     const panel = await screen.findByRole("complementary", { name: TITLE });
     const section = await within(panel).findByRole("region", { name: en["give.context"] });
-    return { ...opened, section };
+    return { ...opened, panel, section };
   }
 
-  it("shows each linked note as a link that opens it, and the task's text as written", async () => {
-    const { section } = await openPanel();
-    expect(await within(section).findByRole("link", { name: "Budget 2027" })).toHaveAttribute("href", "#/notes/Budget%202027.md");
+  it("shows each attached note as a card that opens it, and the task's text for the agent under Context", async () => {
+    const { panel, section } = await openPanel();
+    const cards = within(panel).getByRole("list", { name: en["detail.attached"] });
+    expect(within(cards).getByRole("link", { name: new RegExp("Budget 2027") })).toHaveAttribute("href", "#/notes/Budget%202027.md");
+    expect(within(section).queryByText("Budget 2027")).toBeNull();
     // A bullet without a link is text, not a link.
-    expect(within(section).getByText("Keep the hosting we have; the agency prefers a headless CMS.").closest("a")).toBeNull();
+    expect((await within(section).findByText("Keep the hosting we have; the agency prefers a headless CMS.")).closest("a")).toBeNull();
   });
 
-  it("links a note from the panel's Link a note…", async () => {
-    const { core, row, section } = await openPanel();
-    await userEvent.click(within(section).getByRole("button", { name: en["taskNotes.link"] }));
+  it("attaches a note with Attach, Note…", async () => {
+    const { core, row, panel } = await openPanel();
+    await userEvent.click(within(panel).getByRole("button", { name: en["attach.menu"] }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["attach.note"] }));
     const dialog = await screen.findByRole("dialog", { name: say("taskNotes.linkTitle", { title: TITLE }) });
     await userEvent.click(await within(dialog).findByText("Landing page"));
     await waitFor(() => {
@@ -184,12 +194,95 @@ describe("R-3.6.159, R-3.6.160: the detail panel's Context", () => {
     });
   });
 
-  it("makes and opens a new note from the panel", async () => {
-    const { core, row, section } = await openPanel();
-    await userEvent.click(within(section).getByRole("button", { name: en["taskNotes.new"] }));
+  it("makes and opens a new note with Attach, New note", async () => {
+    const { core, row, panel } = await openPanel();
+    await userEvent.click(within(panel).getByRole("button", { name: en["attach.menu"] }));
+    await userEvent.click(screen.getByRole("menuitem", { name: en["attach.newNote"] }));
     await madeAndOpened(core, row);
   });
+
+  it("takes an attached note off the task's list, with Undo", async () => {
+    const { core, row, panel } = await openPanel();
+    const cards = within(panel).getByRole("list", { name: en["detail.attached"] });
+    await userEvent.click(await within(cards).findByRole("button", { name: say("task.removeFile", { name: "Budget 2027" }) }));
+    await waitFor(() => {
+      expect(written(core)).toEqual([{ kind: "set_context", task: refOf(row), add: [], remove: ["[[Budget 2027]]"] }]);
+    });
+    expect(await screen.findByText(say("attached.removed", { name: "Budget 2027" }))).toBeInTheDocument();
+  });
+
+  /** The panel with a file in the task's `Context:` list and one linked only from its text. */
+  async function withFiles() {
+    const core = demo();
+    const row = present(core.data.tasks["today"]?.[0]);
+    const pack = present(core.data.contexts[keyOfRow(row)]);
+    core.data.contexts[keyOfRow(row)] = {
+      ...pack,
+      items: [...pack.items, withName({ kind: "file", path: LISTED, line: null, id: null, heading: null, title: "plan.pdf", reason: { kind: "attached", by: "app" }, tier: "attached", text: "" })],
+    };
+    const opened = await openToday(core);
+    const detail = present(core.data.details[keyOfRow(row)]);
+    core.data.details[keyOfRow(row)] = { ...detail, attachments: [LISTED, IN_TEXT], task: { ...detail.task, attachments: 2 } };
+    await userEvent.click(screen.getByRole("button", { name: say("task.openDetails", { title: TITLE }) }));
+    const panel = await screen.findByRole("complementary", { name: TITLE });
+    const cards = within(panel).getByRole("list", { name: en["detail.attached"] });
+    await within(cards).findByRole("button", { name: say("task.removeFile", { name: "plan.pdf" }) });
+    return { ...opened, panel, cards };
+  }
+
+  it("takes a file of the task's list off, with Undo; a file linked only from the text has no ×", async () => {
+    // Decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list (app-ui-tasks#4).
+    const { core, row, cards } = await withFiles();
+    expect(within(cards).getByRole("button", { name: say("attach.open", { name: "notes.txt" }) })).toBeInTheDocument();
+    expect(within(cards).queryByRole("button", { name: say("task.removeFile", { name: "notes.txt" }) })).toBeNull();
+    await userEvent.click(within(cards).getByRole("button", { name: say("task.removeFile", { name: "plan.pdf" }) }));
+    await waitFor(() => {
+      expect(written(core)).toEqual([{ kind: "set_context", task: refOf(row), add: [], remove: ["[[attachments/plan.pdf]]"] }]);
+    });
+    expect(await screen.findByText(say("attached.removed", { name: "plan.pdf" }))).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en["toast.undo"] }));
+    await waitFor(() => {
+      expect(core.undone).toEqual(["c-applied"]);
+    });
+  });
+
+  it("reports a link the core can't write, and takes nothing off", async () => {
+    // app-ui-tasks#4: the link is the core's; without it nothing is written.
+    const { core, cards } = await withFiles();
+    core.failNext("linkFor", new CoreError("io"));
+    await userEvent.click(within(cards).getByRole("button", { name: say("task.removeFile", { name: "plan.pdf" }) }));
+    expect(await screen.findByText(en["error.io"])).toBeInTheDocument();
+    expect(written(core)).toEqual([]);
+  });
+
+  it("saves the description being edited before a note's card leaves the task (never lose an edit)", async () => {
+    // R-3.6.167 (app-ui-tasks#2): a press on a card keeps focus in the box, so the card saves first.
+    const { core, row, panel } = await openPanel();
+    await userEvent.click(within(panel).getByRole("button", { name: en["detail.editDescription"] }));
+    const box = within(panel).getByRole("combobox", { name: en["detail.description"] });
+    await userEvent.clear(box);
+    await userEvent.type(box, "Ask the agency");
+    const cards = within(panel).getByRole("list", { name: en["detail.attached"] });
+    await userEvent.click(within(cards).getByRole("link", { name: new RegExp("Budget 2027") }));
+    await waitFor(() => {
+      expect(written(core)).toEqual([{ kind: "set_description", task: refOf(row), lines: ["Ask the agency"] }]);
+    });
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#/notes/Budget%202027.md");
+    });
+  });
 });
+
+describe("R-3.6.39: an attached card's × on touch screens", () => {
+  it("is always shown where there is no hover, never an invisible tap target (app-ui#2)", () => {
+    expect(cssRule(".attached-card__remove")).toContain("opacity: 0;");
+    expect(cssRule(".attached-card__remove", cssMedia("(hover: none)", ".attached-card__remove"))).toContain("opacity: 1;");
+  });
+});
+
+const LISTED = "attachments/plan.pdf" as NotePath;
+const IN_TEXT = "attachments/notes.txt" as NotePath;
+const keyOfRow = (row: TaskRow) => keyOf(refOf(row));
 
 describe("R-3.6.161: [[ in the Add task field", () => {
   it("offers notes and headings; arrows and Enter complete the link, kept in the title as typed", async () => {

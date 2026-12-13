@@ -981,6 +981,89 @@ async fn r_3_3_49_a_configured_attachments_folder_is_where_files_go() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn r_3_3_49_add_attachment_with_a_task_attaches_the_file_as_the_app_does() {
+    // R-3.3.49, R-3.6.39 (decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-
+    // context-list): with `task`, the file's link goes into the task's `Context:` list, as the
+    // app's "Attach file" writes it, and `get_task` lists it with the notes attached the same
+    // way; `note` and `task` together, or neither, or `heading` with `task`, are refused before
+    // anything is written.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    std::fs::write(dir.join("Plan.md"), "# Plan\n").unwrap();
+    let client = connect(dir, false).await;
+    let v = ok(
+        &client,
+        "add_attachment",
+        json!({"task": "t-1a2b", "file_name": "quote.pdf", "content_base64": "AAE="}),
+    )
+    .await;
+    assert_eq!(v["path"], "attachments/projects/Website relaunch/quote.pdf");
+    let link = v["link"].as_str().unwrap().to_owned();
+    assert_eq!(link, format!("[[{}]]", v["path"].as_str().unwrap()));
+    assert_eq!(v["changes"].as_array().unwrap().len(), 1);
+    assert!(
+        read(dir, "projects/Website relaunch/index.md")
+            .contains(&format!("  Context:\n    - {link}\n"))
+    );
+    // `context` is the whole list (R-3.3.90): the one `get_task` gave, with the note added.
+    let listed = ok(&client, "get_task", json!({"id": "t-1a2b"})).await;
+    let mut context = listed["context"].as_array().unwrap().clone();
+    context.push(json!("[[Plan]]"));
+    ok(
+        &client,
+        "update_task",
+        json!({"id": "t-1a2b", "context": context}),
+    )
+    .await;
+    let task = ok(&client, "get_task", json!({"id": "t-1a2b"})).await;
+    assert_eq!(task["attachments"], json!([v["path"]]));
+    assert_eq!(
+        task["attached_notes"],
+        json!([{"path": "Plan.md", "title": "Plan"}])
+    );
+    // Each refusal with its own code (vault-mcp#5), and no `x.pdf` anywhere under the
+    // attachments folder, the task's note's folder in it included.
+    for (args, code) in [
+        (
+            json!({"task": "t-1a2b", "note": "Inbox.md", "file_name": "x.pdf", "content_base64": "AAE="}),
+            "invalid_input",
+        ),
+        (
+            json!({"file_name": "x.pdf", "content_base64": "AAE="}),
+            "invalid_input",
+        ),
+        (
+            json!({"task": "t-1a2b", "heading": "Files", "file_name": "x.pdf", "content_base64": "AAE="}),
+            "invalid_input",
+        ),
+        (
+            json!({"task": "t-zzzz", "file_name": "x.pdf", "content_base64": "AAE="}),
+            "not_found",
+        ),
+    ] {
+        let e = err(&client, "add_attachment", args).await;
+        assert_eq!(e["code"], code, "{e}");
+    }
+    assert!(!holds_file_named(&dir.join("attachments"), "x.pdf"));
+    client.cancel().await.unwrap();
+}
+
+/// Whether a file named `name` is anywhere under `dir`.
+fn holds_file_named(dir: &std::path::Path, name: &str) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let path = e.path();
+            if path.is_dir() {
+                holds_file_named(&path, name)
+            } else {
+                e.file_name() == name
+            }
+        })
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn r_3_3_49_an_oversized_argument_is_refused_before_decoding() {
     // R-3.3.49: the 5 MiB limit is checked before decoding.
     let tmp = tempfile::tempdir().unwrap();

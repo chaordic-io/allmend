@@ -33,7 +33,7 @@ a `[[link]]` names it.
 | `allmend merge-driver <base> <ours> <theirs> <path>` | git's merge driver for notes, set up by `init --git`: writes the merge into `<ours>`, clashes kept in a conflict callout |
 | `allmend add <words…>` | add a task from natural language: `allmend add "Call Bob tomorrow 3pm #work p1"` |
 | `allmend ls [query]` | list tasks matching a query (default `is:open`) |
-| `allmend show <id>` | show one task |
+| `allmend show <id>` | show one task, with what is attached to it: one `attached:` line per file, then per note |
 | `allmend done <id> [--force]` | complete a task; a recurring one gets its next instance; as an agent, only a task you have claimed (exit 7 with who holds it, `claim it first`) and only once it is ready (from its start date, else its due date; exit 7 before then); `--force` overrides both, for the person running you |
 | `allmend comment <id> <text> [--edit <n>] [--delete <n>] [--as agent:<name>]` | comment on a task: a bullet of its `Comments:` list with the time and you as author; `--edit <n>` and `--delete <n>` change or remove your own comment number n, as `allmend show` numbers them |
 | `allmend edit <id>` | change a task: `--title`, `--due`, `--start`, `--p high\|medium\|low`, `--status <name>`, `--project`, `--set key=value`, `--unset key`, `--blocked-by <id>`, `--unblock <id>`, `--context <link>`, `--uncontext <link>`, `--context-text <text>` (each repeatable; `--context` attaches a note or task to the task's `Context:` list, `--context-text` adds a summary or note to it as text, `--uncontext` takes off a link or a text by its exact text); `--as agent:<name>` (and `--instance <name>`) records the change as that agent |
@@ -47,7 +47,7 @@ a `[[link]]` names it.
 | `allmend index update [--retry]` | read the vault's PDFs now, to the end; `--retry` tries those too large to open again |
 | `allmend daily [--date YYYY-MM-DD]` | print the path of today's daily note (`daily_note` in the config), creating the note when it is missing |
 | `allmend lint [--fix]` | check the vault; `--fix` writes the canonical forms; it lists sync tools' conflict copies (`sync-conflict-copy`) and git's markers (`git-conflict-markers`), which a person resolves in the app, and notes that may be copies (`possible-sync-conflict-copy`), which may be ordinary notes: leave them all; `git-tracks-local-state` (on `.allmend/local`) means the git repository the vault is in tracks this computer's own state: tell the person its one-time fix, `git rm -r --cached .allmend/local` in the vault's folder, then a commit; don't run it yourself |
-| `allmend attach <file> --note <note>` | copy a file into the attachments folder and link it from the note |
+| `allmend attach <file> (--note <note> [--heading <h>] \| --task <id>)` | copy a file into the attachments folder and link it from the note, or, with `--task`, attach it to the task: its link goes into the task's `Context:` list, as the app's "Attach file" and MCP's `add_attachment` with `task` write it; attach a note to a task with `allmend edit <id> --context [[Note]]` |
 | `allmend attachments [--note <note>]` | the files that are not notes, with the notes linking to them |
 | `allmend note new <title> [--template <name>]` | create a note, from a template with `--template` |
 | `allmend templates` | the templates: the notes in the templates folder, by title |

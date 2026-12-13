@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { CaptureDefaults, TaskRef, VaultSummary } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { CaptureRowForm, useCaptureRow } from "./CaptureRowForm";
+import { anyPicked } from "./taskFiles";
 
 /** A list's defaults for a subtask (R-3.6.158): all but the project, since it goes under its parent. */
 export function subtaskDefaults(defaults: CaptureDefaults | null | undefined): CaptureDefaults | null {
@@ -48,9 +49,9 @@ export function AddSubtaskRow({
 }) {
   const t = useT();
   const row = useCaptureRow(vault, defaults, { placement: false });
-  // Text in the description box, and files picked, count as typed too (R-3.6.158, R-3.6.167,
+  // Text in the description box, and anything picked with Attach, count as typed too (R-3.6.158, R-3.6.167,
   // R-3.6.39): Enter on an empty title, or the parent closing, never drops them.
-  const typed = row.state.text.trim() !== "" || row.description.trim() !== "" || row.files.length > 0;
+  const typed = row.state.text.trim() !== "" || row.description.trim() !== "" || anyPicked(row.picked);
   const told = useRef<boolean | null>(null);
   useEffect(() => {
     if (told.current === typed) return;

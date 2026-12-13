@@ -336,13 +336,18 @@ pub struct AppendToNote {
 pub struct AddAttachment {
     /// The note to link the file from, a vault path (created if missing). The link
     /// `![[<path>]]`, with the `path` the file got in the vault's attachments folder
-    /// (`attachments` by default), is appended to it as a line of its own.
-    pub note: String,
+    /// (`attachments` by default), is appended to it as a line of its own. Give `note` or
+    /// `task`, not both.
+    pub note: Option<String>,
+    /// The task to attach the file to, by id: its link goes into the task's `Context:` list
+    /// (made when missing, kept once), as the app's "Attach file" writes it, and `get_task`
+    /// lists it under `attachments`. Give `note` or `task`, not both.
+    pub task: Option<String>,
     /// The file's name, e.g. `receipt.pdf`; made portable, with ` 2`, ` 3`, … added when taken.
     pub file_name: String,
     /// The file's bytes, base64 (RFC 4648, standard alphabet, padded); at most 5 MiB decoded.
     pub content_base64: String,
-    /// A heading in the note to append the link under (created if missing).
+    /// A heading in the note to append the link under (created if missing); with `note` only.
     pub heading: Option<String>,
 }
 

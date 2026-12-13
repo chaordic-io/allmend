@@ -152,6 +152,13 @@ pub fn task(v: &Value) -> String {
     for sub in v["subtasks"].as_array().into_iter().flatten() {
         let _ = writeln!(out, "  {} {}", checkbox(&sub["status"]), s(&sub["title"]));
     }
+    // What is attached (R-3.6.39, R-3.3.68): files, then notes, as the app's opened task lists them.
+    for f in v["attachments"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "  attached: {}", s(f));
+    }
+    for n in v["attached_notes"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "  attached: {} ({})", s(&n["title"]), s(&n["path"]));
+    }
     // What it waits on and what waits on it (R-3.3.78).
     for b in v["blocked_by"].as_array().into_iter().flatten() {
         match b["state"].as_str() {

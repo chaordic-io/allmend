@@ -80,6 +80,8 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     pdfTakeIn: (hash) => record(`pdfTakeIn ${hash}`, undefined),
     setPdfScanning: (scanning) => record(`setPdfScanning ${String(scanning)}`, undefined),
     addAttachment: (note, name, bytes) => record("addAttachment", { path: `attachments/${name}`, link: `![[attachments/${name}]]`, note, size: bytes.length }),
+    // The task, the name and the bytes' length go into the call's name, so a test sees the module got them as given.
+    attachToTask: (task, name, bytes) => record(`attachToTask ${JSON.stringify(task)} ${name} ${String(bytes.length)}`, { path: `attachments/${name}`, link: `[[attachments/${name}]]` }),
     addFile: (folder, name, bytes) => record("addFile", { path: `${folder}/${name}`, link: `![[${folder}/${name}]]`, size: bytes.length }),
     readFile: (path) => record("readFile", new TextEncoder().encode(path)),
     fileInfo: (path) => record("fileInfo", { path, size: 3, linkedFrom: [] }),

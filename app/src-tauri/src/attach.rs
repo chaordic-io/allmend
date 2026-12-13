@@ -12,7 +12,7 @@ use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
 use vault_core::paths::{VaultPath, is_attachment};
 use vault_core::session::ApiError;
-use vault_core::session::api::{AddedAttachment, AttachmentInfo, FileInfo};
+use vault_core::session::api::{AddedAttachment, AttachmentInfo, FileInfo, TaskAddress};
 
 use crate::core::Vaults;
 
@@ -24,6 +24,8 @@ pub const NOTE_HEADER: &str = "x-note";
 pub const FILE_NAME_HEADER: &str = "x-file-name";
 /// The header carrying the folder a file is added to, percent-encoded (`""`: the root).
 pub const FOLDER_HEADER: &str = "x-folder";
+/// The header carrying the task a file is attached to, its address as JSON, percent-encoded.
+pub const TASK_HEADER: &str = "x-task";
 
 /// File types the shell never hands to the system app, because opening them runs them or
 /// launches code (programs, scripts, installers, shortcuts, compiled help, disk images that mount
@@ -235,6 +237,33 @@ pub fn core_add_attachment(
     let file_name = header(&request, FILE_NAME_HEADER)?;
     vaults.get(&vault)?.session().add_attachment(
         &note,
+        &file_name,
+        bytes,
+        &vault_core::history::Actor::App,
+    )
+}
+
+/// Attaches a file to a task as the app (R-3.6.39): copies it into the attachments folder and
+/// writes its link into the task's `Context:` list, as the session's `attach_to_task_at`. The
+/// request body is the file's bytes, raw; the task's address (JSON, with its vault) and the file
+/// name come percent-encoded in the [`TASK_HEADER`] and [`FILE_NAME_HEADER`] headers.
+///
+/// # Errors
+/// As the session's `attach_to_task_at`; `invalid` for a body that is not raw bytes, a missing
+/// header or an address that is not one.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_attach_to_task(
+    vaults: State<'_, Vaults>,
+    request: Request<'_>,
+) -> Result<AddedAttachment, ApiError> {
+    let bytes = raw_body(&request)?;
+    let task: TaskAddress = serde_json::from_str(&header(&request, TASK_HEADER)?).map_err(|e| {
+        ApiError::invalid(format!("the task is not an address: {e}")).with_field(TASK_HEADER)
+    })?;
+    let file_name = header(&request, FILE_NAME_HEADER)?;
+    vaults.get(&task.vault)?.session().attach_to_task_at(
+        &task,
         &file_name,
         bytes,
         &vault_core::history::Actor::App,

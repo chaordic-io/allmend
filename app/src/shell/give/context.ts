@@ -25,6 +25,16 @@ export function contextName(item: ContextItem): string {
   return item.name;
 }
 
+/**
+ * Whether an item of the pack is one of the task's attached cards rather than a line of its Context
+ * section (R-3.6.39; decision 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list):
+ * a file, or a note as a whole, from its `Context:` list; a heading of a note, a task and a text
+ * stay in the section. The core's `TaskDetail.notes` follows the same rule.
+ */
+export function isAttachedCard(item: Pick<ContextEntry, "tier" | "kind" | "heading">): boolean {
+  return item.tier === "attached" && (item.kind === "file" || item.kind === "note") && item.heading === null;
+}
+
 /** The key an item is listed once by in the dialog. */
 export function itemKey(item: ContextItem): string {
   if (item.kind === "text") return `x:${item.path}:${String(item.line ?? 0)}`;

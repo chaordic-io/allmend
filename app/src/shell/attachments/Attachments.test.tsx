@@ -8,11 +8,13 @@ import { CoreProvider } from "../../core/CoreProvider";
 import type { NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { PlatformProvider } from "../../platform/PlatformProvider";
-import { createFakeCore, type FakeCore } from "../../test/fakeCore";
-import { createFakePlatform, present } from "../../test/render";
+import { createFakeCore, detailOf, task, VAULT, type FakeCore } from "../../test/fakeCore";
+import { appStateOf, createFakePlatform, present } from "../../test/render";
+import { AppStateProvider } from "../AppState";
+import { TaskAttached } from "../tasks/TaskAttached";
 import { blobUrls } from "../../test/setup";
 import { ToastProvider } from "../Toast";
-import { AttachmentEmbed, AttachmentList, DOWNLOAD_URL_MS, FileCard, InPrint, PdfCard, PdfPages, PdfViewer, type RemoteLoads } from "./Attachments";
+import { AttachmentEmbed, DOWNLOAD_URL_MS, FileCard, InPrint, PdfCard, PdfPages, PdfViewer, type RemoteLoads } from "./Attachments";
 import type { PdfDocument } from "./pdf";
 
 /** pdf.js needs a worker and a canvas, which jsdom lacks: a stand-in records what is drawn. */
@@ -485,9 +487,20 @@ describe("R-3.6.36: file sizes", () => {
 
 describe("R-3.6.39: a task's attachments", () => {
   it("opens a PDF in the viewer and any other file as its card would", async () => {
+    // The opened task's attached cards (decision
+    // 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list), which replaced the list.
     const { wrap, opened }: { wrap: (c: ReactNode) => ReactNode; opened: string[]; core: FakeCore } = setup("desktop");
     const onOpenPdf = vi.fn();
-    render(wrap(<AttachmentList vault={vault} paths={["attachments/r.pdf", "attachments/cat.png"] as NotePath[]} onOpenPdf={onOpenPdf} />));
+    const row = task("Pay the rent");
+    const detail = detailOf(row, { attachments: ["attachments/r.pdf", "attachments/cat.png"] as NotePath[] });
+    const pack = { status: "ready", value: { task: { id: row.id, path: row.path, line: row.line, title: row.title }, items: [] } } as const;
+    render(
+      wrap(
+        <AppStateProvider value={appStateOf(VAULT)}>
+          <TaskAttached detail={detail} pack={pack} apply={() => Promise.resolve(null)} onOpenPdf={onOpenPdf} beforeOpen={null} />
+        </AppStateProvider>,
+      ),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Open r.pdf" }));
     expect(onOpenPdf).toHaveBeenCalledWith("attachments/r.pdf");
     await userEvent.click(screen.getByRole("button", { name: "Open cat.png" }));
