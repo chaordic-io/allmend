@@ -34,7 +34,7 @@ done
 
 # Every apt-get update on CI first drops the runner image's Microsoft source: it answered 403
 # on 2026-12-13 and failed the desktop job on ubuntu-24.04, though nothing comes from it.
-for wf in check; do
+for wf in check release; do
   f="$here/../.github/workflows/$wf.yml"
   updates=$(grep -c "sudo apt-get update" "$f")
   drops=$(grep -c "sudo rm -f \$(grep -l packages.microsoft.com /etc/apt/sources.list.d/\* 2>/dev/null)" "$f")
