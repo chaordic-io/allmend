@@ -2,7 +2,7 @@
 // R-3.6.168: the app's updates. Settings → Updates (the tick box kept on the device, "Check now",
 // what the check found), the automatic check after the start, and the dialog: install after
 // saving every editor, skip, later, the release page for a deb or rpm, and why an update stopped.
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
@@ -10,7 +10,7 @@ import en from "../../i18n/locales/en-US.json";
 import type { AppInfo } from "../../platform/api";
 import { CHECK_EVERY_MS, decodeUpdateCheck, decodeUpdateProgress, FIRST_CHECK_MS, type UpdateCheck, type UpdateProgress, type UpdatesApi } from "../../platform/updates";
 import { createDemoCore } from "../../test/demoData";
-import { createFakePlatform, ready, renderApp, type FakePlatform } from "../../test/render";
+import { createFakePlatform, present, ready, renderApp, type FakePlatform } from "../../test/render";
 import { registerEditor } from "../editor/openEditor";
 
 const PAGE = "https://github.com/chaordic-io/allmend/releases/tag/v0.1.1";
@@ -191,6 +191,21 @@ describe("R-3.6.168: the automatic check", () => {
     // The notes as written: plain text, no markdown made into markup.
     expect(within(dialog).getByLabelText(en["update.notes"])).toHaveTextContent("## Fixes - Faster start");
     expect(within(dialog).getByText(fill(en["update.current"], { version: "0.1.0" }))).toBeInTheDocument();
+  });
+
+  it("the offer stays until a choice is made: Escape and a click beside it don't close it", async () => {
+    // The owner, 2026-12-13: "It should show until accepted or dismissed." An offer that opened on
+    // its own while the user was working was closed (as Later) by a click meant for the app.
+    await started(() => Promise.resolve(AVAILABLE));
+    await advance(FIRST_CHECK_MS);
+    const name = fill(en["update.title"], { product: "Allmend", version: "0.1.1" });
+    const dialog = await screen.findByRole("dialog", { name });
+    fireEvent.mouseDown(present(dialog.parentElement ?? undefined));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name })).toBe(dialog);
+    await userEvent.click(within(dialog).getByRole("button", { name: en["update.later"] }));
+    expect(screen.queryByRole("dialog", { name })).toBeNull();
+    expect(window.localStorage.getItem("allmend.updates.skip")).toBeNull();
   });
 
   it("runs again every day while the app runs", async () => {

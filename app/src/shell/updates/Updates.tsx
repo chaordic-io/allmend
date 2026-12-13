@@ -250,14 +250,10 @@ export function UpdateDialog({ offer, onClose }: { readonly offer: Available; re
     progress.total === null || progress.total <= 0 ? null : intl.formatNumber(Math.min(progress.downloaded / progress.total, 1), { style: "percent" });
 
   return (
-    <Dialog
-      labelledBy={titleId}
-      onClose={() => {
-        // A running download or install isn't stopped by Escape or the backdrop.
-        if (!busy) onClose();
-      }}
-      className="update-dialog"
-    >
+    // Shown until a choice is made (product owner, 2026-12-13: "It should show until accepted or
+    // dismissed"): only its buttons close it, never Escape or a click beside it, which could
+    // dismiss an offer that opened on its own while the user was working.
+    <Dialog labelledBy={titleId} className="update-dialog">
       <h2 id={titleId} className="dialog__title">
         {t("update.title", { product: PRODUCT_NAME, version: offer.version })}
       </h2>

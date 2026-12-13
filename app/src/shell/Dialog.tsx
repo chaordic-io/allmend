@@ -6,8 +6,9 @@ import { useEffect, useRef, type ReactNode } from "react";
 const FIELDS = "input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)";
 
 /**
- * A modal dialog: labelled, closes on Escape and on the backdrop, keeps focus inside while open
- * and returns it to where it was on close.
+ * A modal dialog: labelled, closes on Escape and on the backdrop (unless it has no `onClose`: then
+ * only its own buttons close it), keeps focus inside while open and returns it to where it was on
+ * close.
  */
 export function Dialog({
   labelledBy,
@@ -19,7 +20,8 @@ export function Dialog({
   readonly labelledBy: string;
   /** What takes focus on open (a selector); the first field or button otherwise. */
   readonly initialFocus?: string;
-  readonly onClose: () => void;
+  /** Escape or a press on the backdrop. Absent: neither closes it (the update offer, R-3.6.168). */
+  readonly onClose?: (() => void) | undefined;
   readonly className?: string;
   readonly children: ReactNode;
 }) {
@@ -42,7 +44,7 @@ export function Dialog({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      onClose?.();
       return;
     }
     if (event.key !== "Tab" || panel.current === null) return;
@@ -63,7 +65,7 @@ export function Dialog({
     <div
       className="dialog-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) onClose?.();
       }}
     >
       <div ref={panel} className={`dialog ${className ?? ""}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} onKeyDown={onKeyDown}>

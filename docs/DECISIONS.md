@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-13 | [The update offer stays until one of its buttons is chosen](decisions/2026-12-13-the-update-offer-stays-until-one-of-its-buttons-is-chosen.md) | product | together (product owner) | ux |  |
 | 2026-12-13 | [Editing a task in a list opens the same box as adding one, filled in](decisions/2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-adding-one-fi.md) | product | together (product owner) | ux |  |
 | 2026-12-13 | [A task's files and notes are attached in its Context list](decisions/2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list.md) | product | together (product owner) | ux |  |
 | 2026-12-12 | [The release environment holds the update key and admits only version tags](decisions/2026-12-12-the-release-environment-holds-the-update-key-and-admits-only.md) | technical | people (product owner) | release, updates |  |

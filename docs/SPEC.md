@@ -4395,7 +4395,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   request itself (no identifiers, no vault data). A version newer than the running one is offered in
   a dialog with its version, its release notes as plain text and a link to its release page:
   "Install and restart", "Later" (asked again at the next check) and "Skip this version" (not
-  offered again automatically; "Check now" still shows it). The AppImage, the macOS app and the
+  offered again automatically; "Check now" still shows it). The dialog stays until one of them is
+  chosen: Escape and a click beside it don't close it, so an offer that opened on its own while the
+  user was working is never dismissed by a click meant for the app (product owner, 2026-12-13: "It
+  should show until accepted or dismissed"; decision
+  2026-12-13-the-update-offer-stays-until-one-of-its-buttons-is-chosen). The AppImage, the macOS app and the
   Windows msi update in place; the deb and rpm, which their package manager owns, open the release
   page instead. An update is installed only if its signature verifies against the update key in
   the app (Tauri's updater, minisign); a refused signature is one error log and nothing changes.

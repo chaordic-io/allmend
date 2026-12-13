@@ -196,3 +196,7 @@ end-to-end and smoke numbers). Example:
   Check now, no log kept). Decision 2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-
   adding-one-fi. Review 5 found, 4 fixed, 2 assumed; the fixer's French lacked no-break spaces
   (caught by the gate). Gate, e2e web 229 / desktop 128, bundles, AppImage green 15:39.
+  Then the update offer closes only by its buttons (Escape and a click beside it did "Later", a
+  likely way 0.1.1's start-up offer was lost; owner: "It should show until accepted or
+  dismissed"); decision 2026-12-13-the-update-offer-stays-until-one-of-its-buttons-is-chosen; tag
+  v0.1.3 moved to it. Gate 16:17–16:33, e2e web 229, desktop 128, bundles, AppImage 16:54.

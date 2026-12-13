@@ -820,7 +820,7 @@ describe("R-3.6.167, R-3.6.39: the 0.1.2 release notes name what the app shows",
 describe("R-3.6.167, R-3.6.168: the 0.1.3 release notes name what the app shows", () => {
   it("names the edit box's controls and the Updates section as labelled", () => {
     const notes = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "release-notes", "0.1.3.md"), "utf8");
-    for (const key of ["detail.description", "attach.menu", "detail.saveDescription", "capture.cancel", "update.install", "update.checkNow"] as const) {
+    for (const key of ["detail.description", "attach.menu", "detail.saveDescription", "capture.cancel", "update.install", "update.later", "update.skip", "update.checkNow"] as const) {
       expect(notes, key).toContain(`**${en[key]}**`);
     }
     expect(notes).toContain(`Settings → ${en["update.heading"]}`);
