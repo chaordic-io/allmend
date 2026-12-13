@@ -17,16 +17,7 @@ end-to-end and smoke numbers). Example:
 - **<date>, feedback round.** The user's findings, grouped by area, each with its decision.
 -->
 
-- **2026-11-25 to 2026-12-08:** moved to docs/history.md (kickoff through task comments, the chosen vault, the owner confirming every assumption, the first CI fixes, the CLI's 8 MiB thread, CI scale budgets, README screenshots, reorganising notes).
-
-## 2026-12-09: Assumptions confirmed; desktop driver fixes
-
-- Owner: "I think your decisions are fine": the 13 markers of 2026-12-08 read "confirmed 2026-12-09".
-- allmend-server MCP test: a folder move and a redirected delete reach the store's manifest and blobs.
-- Desktop e2e driver (app/src/test/e2e/drivers.ts): read-only scripts ask again on WebKitGTK's
-  "Could not parse script result"; a click scrolls the element into view and clicks only when the
-  point at its in-view centre is it (in its own shadow root) or its label. Two one-off failures
-  in the gate chains (procedures, colour scheme) were these.
+- **2026-11-25 to 2026-12-09 (assumptions confirmed, desktop driver fixes):** moved to docs/history.md (kickoff through task comments, the chosen vault, the owner confirming every assumption, the first CI fixes, the CLI's 8 MiB thread, CI scale budgets, README screenshots, reorganising notes).
 
 ## 2026-12-09: Large single vaults and large multi-vault setups
 
@@ -192,3 +183,16 @@ end-to-end and smoke numbers). Example:
   and-notes-are-attached-in-its-context-list. Review 29 found, 27 fixed, 1 rejected, 2 assumed;
   gate, e2e web 229 / desktop 128 (after a one-off WebKit renderer crash, unexplained), bundles,
   AppImage green 11:29.
+- **2026-12-13 (CI fixes, 0.1.2 released):** a SQLite test renamed a column back on another pooled
+  connection whose cached schema predated the rename ("no such column"; reproduced with two plain
+  connections): both renames on one connection. GitHub's runner image had a packages.microsoft.com
+  apt source answering 403: every CI apt step drops it (`scripts/setup.sh --ci-apt-update`).
+- **2026-12-13 (0.1.3):** owner after updating to 0.1.2: "editing a task in the task view looks
+  different from creating one". Editing in a list opens the add box filled in (title, description
+  loaded first, Attach, status, Cancel/Save; focus leaving keeps it; only changed fields written;
+  the row stays rendered in long lists). Settings → Updates shows the version (untagged builds say
+  "development build", general#a6) and "Last checked …"; the owner keeps once a day with no retry
+  (0.1.1 gave no prompt at a start after 0.1.2 was published; cause not found: same code path as
+  Check now, no log kept). Decision 2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-
+  adding-one-fi. Review 5 found, 4 fixed, 2 assumed; the fixer's French lacked no-break spaces
+  (caught by the gate). Gate, e2e web 229 / desktop 128, bundles, AppImage green 15:39.

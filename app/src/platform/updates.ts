@@ -98,3 +98,11 @@ export const skippedVersion = remembered<string | null>(
   (stored) => (stored === null || stored === "" ? null : stored),
   (version) => version ?? "",
 );
+
+/** When a check last got an answer from GitHub (ISO 8601), said under "Check now" (R-3.6.168). */
+export const lastChecked = remembered<string | null>(
+  "allmend.updates.lastChecked",
+  null,
+  (stored) => (stored === null || stored === "" ? null : stored),
+  (at) => at ?? "",
+);

@@ -8,10 +8,13 @@ import { useIntl } from "react-intl";
 import { toCoreError, type CoreError } from "../../core/errors";
 import { useT } from "../../i18n/useT";
 import { usePlatform } from "../../platform/PlatformProvider";
-import { autoCheck, CHECK_EVERY_MS, FIRST_CHECK_MS, skippedVersion, type UpdateCheck, type UpdateProgress } from "../../platform/updates";
+import { autoCheck, CHECK_EVERY_MS, FIRST_CHECK_MS, lastChecked, skippedVersion, type UpdateCheck, type UpdateProgress } from "../../platform/updates";
 import { PRODUCT_NAME } from "../../product";
 import { Dialog } from "../Dialog";
 import { saveOpenEditors } from "../editor/openEditor";
+import { useLoad } from "../useLoad";
+import { formatInstant } from "../format";
+import { useDateFormat } from "../../i18n/I18nProvider";
 
 type Available = Extract<UpdateCheck, { kind: "available" }>;
 
@@ -41,6 +44,8 @@ export function UpdatesProvider({ children }: { readonly children: ReactNode }) 
       updates.check().then(
         (result) => {
           setStatus({ kind: "checked", result });
+          // An answer from GitHub (a build that isn't installed asks nothing): said under "Check now".
+          if (result.kind !== "notBundled") lastChecked.write(new Date().toISOString());
           // A skipped version is offered again only when asked for (R-3.6.168).
           if (result.kind === "available" && (manual || result.version !== skippedVersion.read())) setOffer(result);
         },
@@ -94,8 +99,17 @@ export function UpdatesProvider({ children }: { readonly children: ReactNode }) 
 export function UpdateSetting() {
   const t = useT();
   const updates = useContext(UpdatesContext);
-  const desktop = usePlatform().updates !== undefined;
+  const platform = usePlatform();
+  const desktop = platform.updates !== undefined;
+  // The version running (R-3.6.168): a release's is its tag without the "v". A build that isn't
+  // the tagged release (a local or untagged build) says so, so it is never taken for the release
+  // (assumed 2026-12-13, docs/assumptions/general.md#a6).
+  const info = useLoad(() => platform.appInfo(), [platform]);
+  const running = info.status === "ready" ? info.value : null;
   const [auto, setAuto] = autoCheck.use();
+  const [last] = lastChecked.use();
+  const intl = useIntl();
+  const { preference: dateFormat } = useDateFormat();
   const headingId = useId();
   const hintId = useId();
   // The web build has no updates of its own (R-3.6.168).
@@ -104,6 +118,7 @@ export function UpdateSetting() {
   return (
     <section className="settings__section" aria-labelledby={headingId}>
       <h2 id={headingId}>{t("update.heading")}</h2>
+      {running !== null && <p className="settings__version">{t(running.released ? "update.current" : "update.currentDevelopment", { version: running.appVersion })}</p>}
       <label className="field-check">
         <input
           type="checkbox"
@@ -126,6 +141,7 @@ export function UpdateSetting() {
       <p role="status">
         <StatusLine status={status} onShow={updates.show} />
       </p>
+      {last !== null && <p className="detail__empty">{t("update.lastChecked", { when: formatInstant(intl, last, dateFormat) })}</p>}
     </section>
   );
 }

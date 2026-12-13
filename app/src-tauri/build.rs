@@ -13,6 +13,8 @@ const PREFIX: &str = "startFailure.";
 
 fn main() {
     tauri_build::build();
+    // The tag release.yml builds a release from (commands.rs `is_release`, read with `option_env!`): a build with another tag, or none, is built again.
+    println!("cargo:rerun-if-env-changed=ALLMEND_RELEASE_TAG");
     let locales = Path::new("../src/i18n/locales");
     println!("cargo:rerun-if-changed={}", locales.display());
     let mut files: Vec<_> = std::fs::read_dir(locales)

@@ -29,10 +29,7 @@ jobs:
           df -h /
       - name: Tauri system libraries
         run: |
-          # The runner image's own packages.microsoft.com source answered 403 on 2026-12-13 and
-          # failed `apt-get update`; nothing here comes from it (scripts/setup.test.sh).
-          sudo rm -f $(grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null)
-          sudo apt-get update
+          sh scripts/setup.sh --ci-apt-update # drops the runner's failing sources (scripts/setup.test.sh)
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config xvfb
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
@@ -70,10 +67,7 @@ jobs:
       - name: Tauri system libraries (Linux)
         if: runner.os == 'Linux'
         run: |
-          # The runner image's own packages.microsoft.com source answered 403 on 2026-12-13 and
-          # failed `apt-get update`; nothing here comes from it (scripts/setup.test.sh).
-          sudo rm -f $(grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null)
-          sudo apt-get update
+          sh scripts/setup.sh --ci-apt-update # drops the runner's failing sources (scripts/setup.test.sh)
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:

@@ -1158,11 +1158,9 @@ svg {
   cursor: pointer;
 }
 
-/* The title edited in place with its description below it (R-3.6.167). */
-.task__edit-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* A task edited in place (R-3.6.14, R-3.6.167): the row is the box adding a task shows. */
+.task--editing {
+  padding-block: 6px;
 }
 
 /* The "Description" box (R-3.6.167): under a title being added once asked for, and in the opened

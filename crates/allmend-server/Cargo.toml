@@ -1,6 +1,6 @@
 [package]
 name = "allmend-server"
-version = "0.1.2"
+version = "0.1.3"
 description = "The sync server: accounts, tokens, sync API, notifications, remote MCP"
 edition.workspace = true
 rust-version.workspace = true

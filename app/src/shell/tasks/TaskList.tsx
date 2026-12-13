@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { useAppState, useInVault } from "../AppState";
+import { useReportError } from "../CoreErrorMessage";
 import type { CaptureDefaults, NotePath, Op, PlainDate, TaskRef, TaskRow, VaultId, VaultSummary } from "../../core/types";
 import { PdfViewer } from "../attachments/Attachments";
 import { useT } from "../../i18n/useT";
@@ -17,6 +18,7 @@ import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DueDialog, ProjectDialog } from "./TaskDialogs";
 import { GiveDialog } from "../give/GiveDialog";
 import { LinkNoteDialog, useTaskNotes } from "./TaskNotes";
+import { pickedNoteOps } from "./TaskBox";
 import { useAttachFiles } from "./taskFiles";
 import { matchShortcut } from "../../shortcuts/keymap";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
@@ -192,6 +194,7 @@ export function TaskList({
   const inVault = useInVault();
   const core = useCore();
   const { vaults, bump } = useAppState();
+  const reportError = useReportError();
   const t = useT();
   const copyLink = useCopyLink();
   const intl = useIntl();
@@ -304,6 +307,21 @@ export function TaskList({
   // the selection where it was.
   const [selection, setSelection] = useState<{ readonly key: string | null; readonly index: number }>({ key: null, index: 0 });
   const [editing, setEditing] = useState<TaskRef | null>(null);
+  // Whether the open edit box holds unsaved changes: asking to edit another task then puts the
+  // focus back in the box instead of discarding them (decision
+  // 2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-adding-one-fi; assumed, general#a5).
+  const editDirty = useRef(false);
+  // The box open as of the last commit, for a save that resolves later: it closes only its own box.
+  const editingNow = useRef<TaskRef | null>(null);
+  /** Edits `ref`, unless another task's box holds changes: then that box takes the focus back. */
+  const startEdit = (ref: TaskRef): boolean => {
+    if (editing !== null && !sameRef(editing, ref) && editDirty.current) {
+      list.current?.querySelector<HTMLInputElement>(".task-edit input")?.focus();
+      return false;
+    }
+    setEditing(ref);
+    return true;
+  };
   const [overlay, setOverlay] = useState<Overlay>({ kind: "none" });
   const [detail, setDetail] = useState<OpenedTask | null>(null);
   // "Comment…" (R-3.6.164): the task whose panel's add box takes the focus once it shows.
@@ -337,7 +355,10 @@ export function TaskList({
   const draggedTree = useMemo(() => (dragging === null ? new Set<string>() : subtreeKeys(tree, rowKey(dragging))), [dragging, tree]);
   const draggedItem = draggedIndex < 0 ? undefined : items.rowItem[draggedIndex];
   // The open "Add subtask" field stays rendered too, so what is typed in it is never lost to the window.
-  const pinned = [selectedItem, draggedItem, items.field < 0 ? undefined : items.field].filter((i): i is number => i !== undefined);
+  // The row being edited stays rendered too, so its box and what is typed in it outlive a scroll.
+  const editedIndex = editing === null ? -1 : shown.findIndex((r) => sameRef(editing, refOf(r)));
+  const editedItem = editedIndex < 0 ? undefined : items.rowItem[editedIndex];
+  const pinned = [selectedItem, draggedItem, editedItem, items.field < 0 ? undefined : items.field].filter((i): i is number => i !== undefined);
   const virtual = useVirtualList(list, items.keys, estimate, pinned);
   const activeId = current === undefined ? undefined : `task-${rowKey(current)}`;
   // The selected row stays in the DOM (it is pinned), so a key move can bring it into view. Only
@@ -412,7 +433,7 @@ export function TaskList({
         void toggle(current);
         return;
       case "edit":
-        setEditing(refOf(current));
+        startEdit(refOf(current));
         return;
       case "today":
         void apply(current, [{ kind: "set_due", task: refOf(current), due: today }]);
@@ -483,6 +504,7 @@ export function TaskList({
   // the list's latest state when an event fires.
   const handlers = useRef<RowHandlers | null>(null);
   useLayoutEffect(() => {
+    editingNow.current = editing;
     handlers.current = {
       select: (_row, i) => {
         setSelected(i);
@@ -502,30 +524,57 @@ export function TaskList({
         setSelected(i);
         setDetail(openedOf(row));
       },
-      rename: (row, title) => {
-        setEditing(null);
-        list.current?.focus();
-        // The title alone (R-3.6.14); the description is edited in the opened task (R-3.6.167).
-        if (title.trim() === "" || title === row.title) return;
-        const ops: Op[] = [{ kind: "set_title", task: refOf(row), title }];
-        // The opened panel follows the task by its title when it has no `@id`: it moves to
-        // the new title with the rename (the core writes it trimmed). Only the panel open
-        // at rename time moves: one opened while the write runs keeps its own task.
+      saveEdit: async (row, edit) => {
+        // One batch (R-3.6.167): what changed of the title, the description and the status, then
+        // the picked notes; the picked files after it. A failure keeps the box and its contents.
+        const task = refOf(row);
+        let ops: Op[];
+        try {
+          ops = [
+            ...(edit.title === null ? [] : [{ kind: "set_title" as const, task, title: edit.title }]),
+            ...(edit.description === null ? [] : [{ kind: "set_description" as const, task, lines: edit.description }]),
+            ...(edit.status === null ? [] : [{ kind: "set_status" as const, task, status: edit.status.name }]),
+            ...(await pickedNoteOps(core, row.vault, task, edit.picked)),
+          ];
+        } catch (raw: unknown) {
+          reportError(raw);
+          return false;
+        }
+        // The opened panel follows the task by its title when it has no `@id`: it moves to the
+        // new title with the rename (the core writes it trimmed). Only the panel open at save
+        // time moves: one opened while the write runs keeps its own task.
         const opened = detail !== null && isOpened(detail, row) ? detail : null;
-        void apply(row, ops).then((result) => {
-          if (result !== null && opened !== null) setDetail((d) => (d === opened ? { ...opened, title: title.trim() } : d));
-        });
+        if (ops.length > 0) {
+          const result = await apply(row, ops);
+          if (result === null) return false;
+          const title = edit.title;
+          if (title !== null && opened !== null) setDetail((d) => (d === opened ? { ...opened, title: title.trim() } : d));
+        }
+        // Only this task's box closes: another task's, opened meanwhile, keeps what is typed in it.
+        const still = editingNow.current;
+        if (still !== null && sameRef(still, task)) {
+          editDirty.current = false;
+          editingNow.current = null;
+          setEditing(null);
+          list.current?.focus();
+        }
+        if (edit.picked.files.length > 0 && (await attachFiles(task, edit.picked.files)) > 0) bump();
+        return true;
       },
       cancelEdit: () => {
+        editDirty.current = false;
         setEditing(null);
+        list.current?.focus();
+      },
+      editDirty: (dirty) => {
+        editDirty.current = dirty;
       },
       openLink: (row, i, link) => {
         setSelected(i);
         openLink(row, link);
       },
       edit: (row, i) => {
-        setSelected(i);
-        setEditing(refOf(row));
+        if (startEdit(refOf(row))) setSelected(i);
       },
       moreOpenChange: (row, open, at) => {
         setMoreMenu(open ? { row: rowKey(row), byKey: false, at: at ?? null } : null);

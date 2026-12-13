@@ -27,7 +27,9 @@ export function TitleInput({
   onEnter,
   onEscape,
   onBlur,
+  onText,
   invalid,
+  className = "task__edit",
 }: {
   readonly row: TaskRow;
   /** The id of the message saying the title is missing (R-3.6.167): marks the field invalid. */
@@ -35,7 +37,11 @@ export function TitleInput({
   readonly onEnter: (title: string) => void;
   readonly onEscape: () => void;
   /** Focus left the field (not for the picker it opened), for `next` (null: nothing in the page). */
-  readonly onBlur: (title: string, next: Element | null) => void;
+  readonly onBlur?: ((title: string, next: Element | null) => void) | undefined;
+  /** Each change of the text. */
+  readonly onText?: ((title: string) => void) | undefined;
+  /** The field's class: the opened task's title, or the edit box's (as the box adding a task). */
+  readonly className?: string;
 }) {
   const t = useT();
   const keyboard = useKeyboardPlatform();
@@ -44,6 +50,10 @@ export function TitleInput({
   /** The picker has focus: the field's blur is not the end of the edit. */
   const picking = useRef(false);
   const input = suggest.field.ref;
+  const text = suggest.text;
+  useEffect(() => {
+    onText?.(text);
+  }, [text, onText]);
   // Focus moves into the field the user just asked to edit.
   useEffect(() => {
     input.current?.focus();
@@ -60,7 +70,7 @@ export function TitleInput({
     <span className="title-input">
       <input
         {...suggest.field}
-        className="task__edit"
+        className={className}
         aria-label={t("task.editTitle")}
         aria-invalid={invalid === undefined ? undefined : true}
         aria-describedby={invalid}
@@ -82,7 +92,7 @@ export function TitleInput({
           if (event.key === "Escape") onEscape();
         }}
         onBlur={(event) => {
-          if (!picking.current) onBlur(event.currentTarget.value, event.relatedTarget);
+          if (!picking.current) onBlur?.(event.currentTarget.value, event.relatedTarget);
         }}
       />
       {suggest.listbox}

@@ -10,6 +10,12 @@ import type { UpdatesApi } from "./updates";
 /** The shell's answer to `app_info` (app/src-tauri/src/commands.rs). */
 export interface AppInfo {
   readonly appVersion: string;
+  /**
+   * Whether this build is the release its version names: built by release.yml for the tag
+   * `v<appVersion>`. A local or untagged build is not (Settings → Updates marks it; assumed
+   * 2026-12-13, docs/assumptions/general.md#a6).
+   */
+  readonly released: boolean;
   /** The vault format version vault-core reads and writes. */
   readonly formatVersion: number;
   readonly quickCapture: QuickCaptureShortcut;
@@ -105,11 +111,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Checks the shell's `app_info` reply at the boundary instead of trusting a cast. */
 export function decodeAppInfo(raw: unknown): AppInfo {
   if (!isRecord(raw)) throw new TypeError("app_info: not an object");
-  const { appVersion, formatVersion, quickCapture } = raw;
+  const { appVersion, released, formatVersion, quickCapture } = raw;
   if (typeof appVersion !== "string") throw new TypeError("app_info: appVersion");
+  if (typeof released !== "boolean") throw new TypeError("app_info: released");
   if (typeof formatVersion !== "number" || !Number.isInteger(formatVersion)) throw new TypeError("app_info: formatVersion");
   if (!isRecord(quickCapture)) throw new TypeError("app_info: quickCapture");
   const { accelerator, registered } = quickCapture;
   if (typeof accelerator !== "string" || typeof registered !== "boolean") throw new TypeError("app_info: quickCapture fields");
-  return { appVersion, formatVersion, quickCapture: { accelerator, registered } };
+  return { appVersion, released, formatVersion, quickCapture: { accelerator, registered } };
 }

@@ -14,7 +14,7 @@ import { StatusChip, TaskStatusMenu } from "./StatusMenu";
 import { TitleText } from "./TitleText";
 import { descriptionText } from "./description";
 import { PaperclipIcon } from "./TaskFileControls";
-import { InlineTaskEdit } from "./InlineTaskEdit";
+import { TaskEditBox, type TaskEdit } from "./TaskEditBox";
 import { useOpenTaskNote } from "./titleLinks";
 import { BlockedChip } from "./Blockers";
 import { HoldChip } from "./Hold";
@@ -135,8 +135,9 @@ export function TaskRowView({
   onPrefetch,
   onSelect,
   onEdit,
-  onRename,
+  onSaveEdit,
   onCancelEdit,
+  onEditDirty,
   onOpenLink,
   actions,
   statusOpen,
@@ -162,9 +163,11 @@ export function TaskRowView({
   readonly onSelect: () => void;
   /** Starts editing the title in place. */
   readonly onEdit: () => void;
-  /** Saves the title edited in place and, when it changed, the description (R-3.6.167). */
-  readonly onRename: (title: string) => void;
+  /** Writes what the edit box changed (R-3.6.167); resolves to whether it was written. */
+  readonly onSaveEdit: (edit: TaskEdit) => Promise<boolean>;
   readonly onCancelEdit: () => void;
+  /** Whether the edit box holds anything a cancel would discard. */
+  readonly onEditDirty?: ((dirty: boolean) => void) | undefined;
   /** Opens a link of the title (R-3.6.13). */
   readonly onOpenLink: (link: LinkRef) => void;
   readonly actions: RowActions;
@@ -198,6 +201,17 @@ export function TaskRowView({
   const openTaskNote = useOpenTaskNote();
   // Asked ahead only once the pointer rests on what opens the details (R-3.6.154).
   const prefetch = useRest(onPrefetch);
+  // Edited in place, the row is the box adding a task shows, filled in (R-3.6.14, R-3.6.167);
+  // what is under the row ("Add subtask"'s field) stays under it.
+  if (editing)
+    return (
+      <div className="task task--editing">
+        <div className="task__body">
+          <TaskEditBox row={row} onSave={onSaveEdit} onCancel={onCancelEdit} onDirty={onEditDirty} />
+          {children}
+        </div>
+      </div>
+    );
   return (
     <div
       className={`task${selected ? " task--selected" : ""}${hold === undefined ? "" : ` task--hold-${hold}`}${done ? " task--done" : ""}${cancelled ? " task--cancelled" : ""}`}
@@ -244,23 +258,19 @@ export function TaskRowView({
         </svg>
       </button>
       <div className="task__body">
-        {editing ? (
-          <InlineTaskEdit row={row} onSave={onRename} onCancel={onCancelEdit} />
-        ) : (
-          // A click on the title edits it, the space after the text included; a click on one of
-          // its links opens the link instead (R-3.6.13). The edit button lies under the text,
-          // across the whole title, so no link sits inside a button; its click, and a click on
-          // the text, reach this one handler.
-          <div className="task__title" onClick={onEdit}>
-            <button type="button" tabIndex={-1} className="task__title-edit" aria-label={t("task.editTitleOf", { title })} />
-            <span className="task__title-text">
-              {cancelled && <span className="visually-hidden">{t("task.cancelledPrefix")} </span>}
-              <TitleText title={title} marks={row.title_marks} onLink={onOpenLink} place={row} onOpenNote={openTaskNote} />
-            </span>
-          </div>
-        )}
-        {/* The description's first line (R-3.6.167), small and muted, also while the title is edited;
-            like the meta line, it opens the details. */}
+        {/* A click on the title edits the task, the space after the text included; a click on one
+            of its links opens the link instead (R-3.6.13). The edit button lies under the text,
+            across the whole title, so no link sits inside a button; its click, and a click on the
+            text, reach this one handler. */}
+        <div className="task__title" onClick={onEdit}>
+          <button type="button" tabIndex={-1} className="task__title-edit" aria-label={t("task.editTitleOf", { title })} />
+          <span className="task__title-text">
+            {cancelled && <span className="visually-hidden">{t("task.cancelledPrefix")} </span>}
+            <TitleText title={title} marks={row.title_marks} onLink={onOpenLink} place={row} onOpenNote={openTaskNote} />
+          </span>
+        </div>
+        {/* The description's first line (R-3.6.167), small and muted; like the meta line, it opens
+            the details. */}
         {row.description.length > 0 && (
           <div className="task__description" title={descriptionText(row.description)} onClick={onOpen}>
             {descriptionText(row.description)}

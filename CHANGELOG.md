@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+Editing a task in a list opens the same box as adding one, filled in (title, description,
+Attach, status, Cancel and Save; a click elsewhere keeps it open); Settings → Updates says the
+version running and when it last checked. See [`docs/release-notes/0.1.3.md`](docs/release-notes/0.1.3.md).
+
 ## 0.1.2
 
 A task's description is added on request and read first in the opened task, edited there with

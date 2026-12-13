@@ -41,6 +41,11 @@ fn app_info_crosses_the_bridge_as_the_typescript_side_expects()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut expected: serde_json::Value = serde_json::from_str(FIXTURE)?;
     expected["appVersion"] = env!("CARGO_PKG_VERSION").into();
+    expected["released"] = vault_app::commands::is_release(
+        option_env!("ALLMEND_RELEASE_TAG"),
+        env!("CARGO_PKG_VERSION"),
+    )
+    .into();
     assert_eq!(invoke("app_info", APP_ORIGIN)?, expected);
     Ok(())
 }

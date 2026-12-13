@@ -1,5 +1,6 @@
 {
   "appVersion": "0.1.0",
+  "released": false,
   "formatVersion": 1,
   "quickCapture": { "accelerator": "CommandOrControl+Shift+Space", "registered": true }
 }

@@ -8,6 +8,7 @@ describe("decodeAppInfo", () => {
   it("reads the shell's reply (the fixture the Rust side is tested against too)", () => {
     expect(decodeAppInfo(fixture)).toEqual({
       appVersion: "0.1.0",
+      released: false,
       formatVersion: 1,
       quickCapture: { accelerator: "CommandOrControl+Shift+Space", registered: true },
     });
@@ -19,6 +20,8 @@ describe("decodeAppInfo", () => {
       "x",
       {},
       { ...fixture, appVersion: 1 },
+      { ...fixture, released: "yes" },
+      { appVersion: "0.1.0", formatVersion: 1, quickCapture: fixture.quickCapture },
       { ...fixture, formatVersion: 1.5 },
       { ...fixture, quickCapture: null },
       { ...fixture, quickCapture: { accelerator: "x" } },

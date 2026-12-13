@@ -2,11 +2,12 @@
 // R-3.6.168: the app's updates. Settings → Updates (the tick box kept on the device, "Check now",
 // what the check found), the automatic check after the start, and the dialog: install after
 // saving every editor, skip, later, the release page for a deb or rpm, and why an update stopped.
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import en from "../../i18n/locales/en-US.json";
+import type { AppInfo } from "../../platform/api";
 import { CHECK_EVERY_MS, decodeUpdateCheck, decodeUpdateProgress, FIRST_CHECK_MS, type UpdateCheck, type UpdateProgress, type UpdatesApi } from "../../platform/updates";
 import { createDemoCore } from "../../test/demoData";
 import { createFakePlatform, ready, renderApp, type FakePlatform } from "../../test/render";
@@ -83,6 +84,32 @@ describe("R-3.6.168: Settings → Updates", () => {
     expect(window.localStorage.getItem("allmend.updates.auto")).toBe("off");
   });
 
+  /** The shell's `app_info` for `appVersion`, a release or not. */
+  const running = (appVersion: string, released: boolean): AppInfo => ({ appVersion, released, formatVersion: 1, quickCapture: { accelerator: "CommandOrControl+Shift+Space", registered: false } });
+
+  it("says which version is running, before any check", async () => {
+    // The owner, 2026-12-13: "can we get the version tag into the settings screen around the
+    // auto-update, so we see which version we are running".
+    const platform: FakePlatform = {
+      ...platformWith(fakeUpdates(() => Promise.resolve({ kind: "upToDate", version: "0.1.3" }))),
+      appInfo: () => Promise.resolve(running("0.1.3", true)),
+    };
+    const section = await openSettings(platform);
+    expect(await within(section).findByText(fill(en["update.current"], { version: "0.1.3" }))).toBeInTheDocument();
+  });
+
+  it("marks a build that isn't the tagged release as a development build (assumed 2026-12-13, docs/assumptions/general.md#a6)", async () => {
+    // The owner asked for the version "if it is a tagged version": an untagged or local build
+    // says so, so it is never taken for the release.
+    const platform: FakePlatform = {
+      ...platformWith(fakeUpdates(() => Promise.resolve({ kind: "upToDate", version: "0.1.3" }))),
+      appInfo: () => Promise.resolve(running("0.1.3", false)),
+    };
+    const section = await openSettings(platform);
+    expect(await within(section).findByText(fill(en["update.currentDevelopment"], { version: "0.1.3" }))).toBeInTheDocument();
+    expect(within(section).queryByText(fill(en["update.current"], { version: "0.1.3" }))).toBeNull();
+  });
+
   it("checks now and says the app is up to date", async () => {
     const updates = fakeUpdates(() => Promise.resolve({ kind: "upToDate", version: "0.1.0" }));
     const section = await openSettings(platformWith(updates));
@@ -103,6 +130,33 @@ describe("R-3.6.168: Settings → Updates", () => {
     await userEvent.click(within(section).getByRole("button", { name: en["update.checkNow"] }));
     expect(await within(section).findByText(en["update.checkFailed"])).toBeInTheDocument();
     expect(platform.reported).toEqual([]);
+  });
+
+  it("says when a check last got an answer, kept on this device; a failed check leaves it as it was", async () => {
+    // The owner, 2026-12-13: "we should maybe show \"last checked on..\" under the check for updates".
+    const lastLine = (section: HTMLElement) => within(section).queryByText(/^Last checked /u);
+    const answered = await openSettings(platformWith(fakeUpdates(() => Promise.resolve({ kind: "upToDate", version: "0.1.3" }))));
+    expect(lastLine(answered)).toBeNull();
+    await userEvent.click(within(answered).getByRole("button", { name: en["update.checkNow"] }));
+    await waitFor(() => {
+      expect(lastLine(answered)).not.toBeNull();
+    });
+    expect(window.localStorage.getItem("allmend.updates.lastChecked")).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    cleanup();
+    window.localStorage.setItem("allmend.updates.lastChecked", "2026-12-01T09:30:00.000Z");
+    const failed = await openSettings(platformWith(fakeUpdates(() => Promise.reject(new CoreError("unavailable", "offline")))));
+    expect(lastLine(failed)).toHaveTextContent(/Dec 1, 2026/u);
+    await userEvent.click(within(failed).getByRole("button", { name: en["update.checkNow"] }));
+    expect(await within(failed).findByText(en["update.checkFailed"])).toBeInTheDocument();
+    expect(lastLine(failed)).toHaveTextContent(/Dec 1, 2026/u);
+    expect(window.localStorage.getItem("allmend.updates.lastChecked")).toBe("2026-12-01T09:30:00.000Z");
+  });
+
+  it("a build that isn't installed asks GitHub nothing, so it says no time", async () => {
+    const section = await openSettings(platformWith(fakeUpdates(() => Promise.resolve({ kind: "notBundled" }))));
+    await userEvent.click(within(section).getByRole("button", { name: en["update.checkNow"] }));
+    await within(section).findByText(fill(en["update.notBundled"], { product: "Allmend" }));
+    expect(within(section).queryByText(/^Last checked /u)).toBeNull();
   });
 
   it("isn't there on the web", async () => {

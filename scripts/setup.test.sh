@@ -32,13 +32,30 @@ for wf in check release; do
     done
 done
 
-# Every apt-get update on CI first drops the runner image's Microsoft source: it answered 403
-# on 2026-12-13 and failed the desktop job on ubuntu-24.04, though nothing comes from it.
-for wf in check release; do
-  f="$here/../.github/workflows/$wf.yml"
-  updates=$(grep -c "sudo apt-get update" "$f")
-  drops=$(grep -c "sudo rm -f \$(grep -l packages.microsoft.com /etc/apt/sources.list.d/\* 2>/dev/null)" "$f")
-  [ "$updates" -eq "$drops" ] || fail "$wf.yml runs apt-get update $updates times but drops the Microsoft source $drops times"
+# CI's apt-get update goes through one place, `setup.sh --ci-apt-update`: it drops the runner
+# image's Microsoft source (it answered 403 on 2026-12-13 and failed the desktop job on
+# ubuntu-24.04, though nothing comes from it), leaves every other source, and then updates.
+printf 'deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n' > "$dir/microsoft-prod.list"
+mkdir "$dir/sources" "$dir/sudobin"
+mv "$dir/microsoft-prod.list" "$dir/sources/"
+printf 'deb http://archive.ubuntu.com/ubuntu noble main\n' > "$dir/sources/ubuntu.list"
+printf '#!/bin/sh\necho "$*" >> "%s"\n[ "$1" = rm ] && shift 2 && command rm -f "$@"\nexit 0\n' "$dir/apt.log" > "$dir/sudobin/sudo"
+chmod +x "$dir/sudobin/sudo"
+APT_SOURCES_DIR="$dir/sources" PATH="$dir/sudobin:$PATH" sh "$setup" --ci-apt-update || fail "--ci-apt-update failed"
+[ "$(cat "$dir/apt.log")" = "rm -f $dir/sources/microsoft-prod.list
+apt-get update" ] || fail "--ci-apt-update does not drop the Microsoft source and then update: $(cat "$dir/apt.log")"
+[ -f "$dir/sources/ubuntu.list" ] || fail "--ci-apt-update dropped a source other than Microsoft's"
+[ -f "$dir/sources/microsoft-prod.list" ] && fail "--ci-apt-update left the Microsoft source"
+# Without a Microsoft source it only updates.
+rm "$dir/apt.log"
+APT_SOURCES_DIR="$dir/sources" PATH="$dir/sudobin:$PATH" sh "$setup" --ci-apt-update || fail "--ci-apt-update failed without a Microsoft source"
+[ "$(cat "$dir/apt.log")" = "apt-get update" ] || fail "--ci-apt-update without a Microsoft source: $(cat "$dir/apt.log")"
+# No workflow runs apt-get update itself, and every apt-get install comes right after the call.
+for f in "$here"/../.github/workflows/*.yml; do
+  grep -q "apt-get update" "$f" && fail "$(basename "$f") runs apt-get update itself, not through setup.sh --ci-apt-update"
+  awk -v wf="$(basename "$f")" '
+    /sudo apt-get install/ && prev !~ /^ *sh scripts\/setup\.sh --ci-apt-update( |$)/ { print wf ": apt-get install without setup.sh --ci-apt-update just before it: " $0; bad = 1 }
+    { prev = $0 } END { exit bad }' "$f" >&2 || fail "a workflow installs with apt without --ci-apt-update first"
 done
 
 # The gate's job installs every target rust-toolchain.toml lists, and `make portability` checks

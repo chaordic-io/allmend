@@ -18,6 +18,8 @@ use crate::quick_capture::{self, Registration};
 pub struct AppInfo {
     /// The app's version.
     pub app_version: String,
+    /// Whether this build is the release its version names ([`is_release`]).
+    pub released: bool,
     /// The vault format version the linked vault-core reads and writes.
     pub format_version: u32,
     /// The global quick-capture hotkey.
@@ -34,11 +36,25 @@ pub struct QuickCapture {
     pub registered: bool,
 }
 
+/// Whether a build is the release its version names: built from the tag `v<version>` (R-3.6.168,
+/// a release's version is its tag without the "v"). No tag, an empty one or another version's
+/// is a development build (assumed 2026-12-13, docs/assumptions/general.md#a6). The tag is `ALLMEND_RELEASE_TAG` at
+/// build time, which release.yml sets to the tag of a run started by one (empty otherwise);
+/// build.rs builds again when it changes.
+#[must_use]
+pub fn is_release(tag: Option<&str>, version: &str) -> bool {
+    tag.and_then(|tag| tag.strip_prefix('v')) == Some(version)
+}
+
 /// Builds the `app_info` answer.
 #[must_use]
 pub fn build_app_info(registration: Registration) -> AppInfo {
     AppInfo {
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
+        released: is_release(
+            option_env!("ALLMEND_RELEASE_TAG"),
+            env!("CARGO_PKG_VERSION"),
+        ),
         format_version: vault_core::FORMAT_VERSION,
         quick_capture: QuickCapture {
             accelerator: quick_capture::ACCELERATOR.to_owned(),
@@ -148,7 +164,7 @@ pub fn report_client_error(code: String, operation: String, detail: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_app_info, folder_to_string, log_client_error, picked_folder};
+    use super::{build_app_info, folder_to_string, is_release, log_client_error, picked_folder};
     use crate::logged;
     use crate::quick_capture::Registration;
     use tauri_plugin_dialog::FilePath;
@@ -160,11 +176,39 @@ mod tests {
     fn app_info_matches_the_typescript_fixture() -> Result<(), serde_json::Error> {
         let mut expected: serde_json::Value = serde_json::from_str(FIXTURE)?;
         expected["appVersion"] = env!("CARGO_PKG_VERSION").into();
+        expected["released"] = is_release(
+            option_env!("ALLMEND_RELEASE_TAG"),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .into();
         assert_eq!(
             serde_json::to_value(build_app_info(Registration { registered: true }))?,
             expected
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_release_is_built_from_its_versions_tag() {
+        assert!(is_release(Some("v0.1.3"), "0.1.3"));
+        assert!(!is_release(None, "0.1.3"));
+        assert!(!is_release(Some(""), "0.1.3"));
+        assert!(!is_release(Some("0.1.3"), "0.1.3"));
+        assert!(!is_release(Some("v0.1.2"), "0.1.3"));
+        assert!(!is_release(Some("v0.1.3-rc.1"), "0.1.3"));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn only_the_tag_v_version_is_that_versions_release(
+            version in "[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}",
+            tag in proptest::option::of(".{0,12}"),
+        ) {
+            let own = format!("v{version}");
+            proptest::prop_assert!(is_release(Some(&own), &version));
+            let tag = tag.as_deref();
+            proptest::prop_assert_eq!(is_release(tag, &version), tag == Some(own.as_str()));
+        }
     }
 
     #[test]

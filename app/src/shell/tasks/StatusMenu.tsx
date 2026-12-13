@@ -110,7 +110,18 @@ export function TaskStatusMenu({
  * choosing the chosen status again clears it
  * (docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md).
  */
-export function CaptureStatusButton({ vault, value, onChange }: { readonly vault: string | undefined; readonly value: string | null; readonly onChange: (status: string | null) => void }) {
+export function CaptureStatusButton({
+  vault,
+  value,
+  onChange,
+  label,
+}: {
+  readonly vault: string | undefined;
+  readonly value: string | null;
+  readonly onChange: (status: string | null) => void;
+  /** The button's name; the new task's ("Status of the new task: …") when absent. */
+  readonly label?: string | undefined;
+}) {
   const t = useT();
   const statuses = useVaultStatuses(vault);
   const current: StatusPick | null = value === null ? null : { kind: "status", name: value };
@@ -118,7 +129,7 @@ export function CaptureStatusButton({ vault, value, onChange }: { readonly vault
   if (statuses.length === 0 && value === null) return null;
   return (
     <StatusMenu
-      label={value === null ? t("capture.statusNone") : t("capture.status", { status: value })}
+      label={label ?? (value === null ? t("capture.statusNone") : t("capture.status", { status: value }))}
       statuses={statuses}
       current={current}
       cancel={false}

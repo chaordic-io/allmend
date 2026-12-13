@@ -32,6 +32,37 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Other:
   <!-- review: {"file": "app/src/styles.css", "lens": "behaviour", "title": "The attached card's \u00d7 is hidden on touch devices but can still be tapped, so tapping a card's corner removes the attachment", "unit": "app-ui"} -->
 
+- [ ] **A5. Asking to edit another task while the edit box holds unsaved changes** — built (app/src/shell/tasks/TaskList.tsx)
+  Decision 2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-adding-one-fi: the box no longer closes when focus leaves it. When another task's title is clicked (or `e` pressed on it) while the open box has changes, something has to give.
+  - [x] The focus goes back to the open box, which stays; nothing is lost or written _(recommended, built)_
+  - [ ] Save the open box, then edit the other task
+  - [ ] Discard the open box's changes and edit the other task
+  - [ ] Other:
+
+- [ ] **A6. What Settings → Updates says when the running build is not a tagged release** — built (app/src/shell/updates/Updates.tsx, app/src-tauri/src/commands.rs `is_release`)
+  The product owner asked to see the version running "if it is a tagged version" (R-3.6.168). A build counts as the release when release.yml built it from the tag `v<version>` (`ALLMEND_RELEASE_TAG`); a local or untagged build has a version too, but is not that release.
+  - [x] Show the version and say it is a development build: "You have version 0.1.3, a development build, not a release." _(recommended, built)_
+  - [ ] Show the version line only for a tagged release, nothing otherwise
+  - [ ] Show "You have version 0.1.3." for every build
+  - [ ] Other:
+
+- [ ] **A7. Should a build that isn't a tagged release show its version the same way as a release?** — built (app/src/shell/updates/Updates.tsx:102)
+  Review (behaviour): The owner asked for the version shown in Settings → Updates "if it is a tagged version". Updates.tsx shows `appInfo().appVersion`, which is `CARGO_PKG_VERSION` / tauri.conf.json `version` (0.1.3). That is the same for every build from the tree: a `workflow_dispatch` run of release.yml (bundles kept as workflow artifacts, no tag), a local `tauri build`, or a dev build between releases. All of them say "You have version 0.1.3.", the same as the tagged v0.1.3 release, so the screen can't tell the user whether they're running the release. R-3.6.168 says "a release's version is its tag without the 'v'" but doesn't say what an untagged build shows. The owner's wording reads as conditional, so this may matter to them.
+  - [x] Option 3: the shell's app_info reports whether the build came from a version tag (set by release.yml's tag run) and the UI adds a short, localised "development build" marker when it didn't. A tagged release reads exactly as it does now, and an untagged build is never mistaken for the release. Record the answer in R-3.6.168. _(recommended, built)_
+  - [ ] Current: every build shows its Cargo/tauri.conf version the same way, tagged or not
+  - [ ] Show the version only when the build was made from a matching version tag (the release workflow passes a build-time flag, for example from GITHUB_REF), and show nothing otherwise
+  - [ ] Always show the version, and mark untagged builds (for example "0.1.3, development build" or with the commit), with a build-time flag the shell reports in app_info
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/updates/Updates.tsx", "lens": "behaviour", "title": "Should a build that isn't a tagged release show its version the same way as a release?", "unit": "app-ui"} -->
+
+- [ ] **A8. R-3.6.168 still says Settings → Updates always shows "You have version …"; the new development-build line and the `released` flag are not in the spec, not even as an assumption** — built (docs/SPEC.md:4383)
+  Review (behaviour): What Settings → Updates should say when the running build is not the tagged release its version names (a local or untagged build). The user asked to see the version "if it is a tagged version".
+  - [x] Show the version and say it is a development build: "You have version 0.1.3, a development build, not a release." _(recommended, built)_
+  - [ ] Show the version line only for a tagged release, nothing otherwise
+  - [ ] Show "You have version 0.1.3." for every build
+  - [ ] Other:
+  <!-- review: {"file": "docs/SPEC.md", "lens": "behaviour", "title": "R-3.6.168 still says Settings \u2192 Updates always shows \"You have version \u2026\"; the new development-build line and the `released` flag are not in the spec, not even as an assumption", "unit": null} -->
+
 ## Settled
 
 - A1. E6: the update signing key is handed to the whole bundle build, where every npm package and crate build script runs, and to any branch that can dispatch the workflow → One signing job runs only for tags in the `release` environment, and the owner moves the secrets into that environment and limits it to v* tags (built) (product owner, 2026-12-12) → docs/decisions/2026-12-12-the-release-environment-holds-the-update-key-and-admits-only.md

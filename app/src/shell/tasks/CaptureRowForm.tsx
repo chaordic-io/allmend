@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
-import type { CaptureDefaults, CaptureRequest, CaptureResult, Op, TaskRef, VaultId, VaultSummary } from "../../core/types";
+import type { CaptureDefaults, CaptureRequest, CaptureResult, TaskRef, VaultId, VaultSummary } from "../../core/types";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useList, useT } from "../../i18n/useT";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
@@ -17,9 +17,8 @@ import { withStatus } from "./statusPicks";
 import { CaptureStatusButton } from "./StatusMenu";
 import { DescriptionBox } from "./DescriptionBox";
 import { descriptionLines } from "./description";
-import { AttachMenu, PendingChips } from "./TaskFileControls";
+import { pickedNoteOps, TaskBoxExtras } from "./TaskBox";
 import { anyPicked, NOTHING_PICKED, useAttachFiles, type Picked } from "./taskFiles";
-import { NotePickerDialog } from "./TaskNotes";
 
 /** What a list's defaults give a new task, in words ("due Sat 28 Nov, project Website"). */
 export function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary | null; readonly defaults: CaptureDefaults }) {
@@ -144,11 +143,7 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
   /** Puts the picked notes and the new note into the added task's `Context:` list, saying in a toast what couldn't be. */
   const attachNotes = async (vaultId: VaultId, task: TaskRef, chosen: Picked) => {
     try {
-      const links = await Promise.all(chosen.notes.map((n) => core.linkFor(vaultId, task.path, { kind: "note", path: n.path }, null, false)));
-      const ops: Op[] = [
-        ...(links.length === 0 ? [] : [{ kind: "set_context" as const, task, add: links, remove: [] }]),
-        ...(chosen.newNote ? [{ kind: "new_note_for_task" as const, task }] : []),
-      ];
+      const ops = await pickedNoteOps(core, vaultId, task, chosen);
       if (ops.length > 0) await core.applyOps(vaultId, ops);
     } catch (raw: unknown) {
       const names = [...chosen.notes.map((n) => n.title), ...(chosen.newNote ? [t("attach.newNote")] : [])];
@@ -188,7 +183,6 @@ export function CaptureRowForm({
   const missingId = useId();
   // A task needs a title (product owner, 2026-12-11): saving with a description but no title
   // marks the title instead, until something is typed in it (R-3.6.167).
-  const [pickingNote, setPickingNote] = useState(false);
   const [asked, setAsked] = useState(false);
   const titleEmpty = row.state.text.trim() === "";
   const described = row.description.trim() !== "";
@@ -241,46 +235,18 @@ export function CaptureRowForm({
           {row.vault !== null && row.describing && (
             <DescriptionBox key={row.descriptionKey} vault={row.vault.id} initial="" autoFocus onText={row.setDescription} onSave={attempt} onEscape={onCancel} />
           )}
-          <PendingChips
-            files={row.picked.files}
-            notes={row.picked.notes}
-            newNote={row.picked.newNote}
-            onRemoveFile={(file) => {
-              row.setPicked({ ...row.picked, files: row.picked.files.filter((f) => f !== file) });
-            }}
-            onRemoveNote={(note) => {
-              row.setPicked({ ...row.picked, notes: row.picked.notes.filter((n) => n.path !== note.path) });
-            }}
-            onRemoveNewNote={() => {
-              row.setPicked({ ...row.picked, newNote: false });
-            }}
+          <TaskBoxExtras
+            vault={row.vault?.id ?? null}
+            picked={row.picked}
+            onPicked={row.setPicked}
+            onDescribe={
+              row.describing
+                ? undefined
+                : () => {
+                    row.setDescribing(true);
+                  }
+            }
           />
-          <div className="add-task__extras">
-            {!row.describing && (
-              <button
-                type="button"
-                className="add-task__extra"
-                onClick={() => {
-                  row.setDescribing(true);
-                }}
-              >
-                {t("detail.description")}
-              </button>
-            )}
-            <AttachMenu
-              className="add-task__extra"
-              disabled={row.vault === null}
-              onFiles={(files) => {
-                row.setPicked({ ...row.picked, files: [...row.picked.files, ...files] });
-              }}
-              onNote={() => {
-                setPickingNote(true);
-              }}
-              onNewNote={() => {
-                row.setPicked({ ...row.picked, newNote: true });
-              }}
-            />
-          </div>
         </div>
         <CaptureStatusButton vault={row.vault?.id} value={row.status} onChange={row.setStatus} />
       </div>
@@ -299,19 +265,6 @@ export function CaptureRowForm({
         <p className="dialog__note dialog__note--error" role="alert">
           {note}
         </p>
-      )}
-      {pickingNote && row.vault !== null && (
-        <NotePickerDialog
-          vault={row.vault.id}
-          title={t("attach.noteDialog")}
-          onPick={(note) => {
-            if (!row.picked.notes.some((n) => n.path === note.path)) row.setPicked({ ...row.picked, notes: [...row.picked.notes, note] });
-            return Promise.resolve(true);
-          }}
-          onClose={() => {
-            setPickingNote(false);
-          }}
-        />
       )}
       <div className="add-task__actions">
         {row.describing && <span className="add-task__hint">{t("task.addHint", { mod: keyboard === "mac" ? "⌘" : t("shortcut.mod") })}</span>}

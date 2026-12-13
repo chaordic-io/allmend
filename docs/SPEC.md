@@ -3192,7 +3192,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   core writes the canonical line. With no vault open it asks for one first. On desktop a global hotkey,
   `CommandOrControl+Shift+Space`, raises the window and opens
   quick capture. It is not registered under Wayland (the OS hotkey API there is X11-only) or when
-  another app holds it; the app works without it and reports which (`app_info`). A desktop
+  another app holds it; the app works without it and reports which (`app_info`, which
+  also gives the app's version, whether the build is that tagged release (R-3.6.168) and the format
+  version). A desktop
   shortcut to `allmend add --gui` stands in for it (R-3.6.73).
 - **R-3.6.5** The UI language is the first of the system's preferred languages that has a catalogue:
   the same region first, then the language's first listed variant (`de-AT` gets de-DE, `en-AU`
@@ -3255,7 +3257,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   chip (R-3.6.58), the project's title or "from <note>", an avatar per assignee (an agent, `agent:<name>`, marked as one, R-3.6.68), a parent's progress ("2/3") and a subtask's "in: <parent>" when its parent is not shown (R-3.6.67), a blocked task's "Blocked by …" chip (R-3.6.69), and actions on hover or focus (R-3.6.47); under the title, the first line of its description (R-3.6.167)
   (docs/decisions/2026-11-27-dates-outside-the-current-year-show-the-year.md, docs/decisions/2026-11-27-a-recurring-task-s-chip-words-its-rule.md).
 - **R-3.6.14** In a focused task list: `j`/`k` (or the arrow keys) move, `x` completes or reopens, `e`
-  (or a click on the title outside its links, R-3.6.13) edits the title in place, the title alone (R-3.6.167; Enter saves, Escape cancels), `t`/`m` set the due date to today/tomorrow,
+  (or a click on the title outside its links, R-3.6.13) edits the task in place, in the box adding a task shows, filled in (R-3.6.167; Enter saves, Escape cancels), `t`/`m` set the due date to today/tomorrow,
   `d` opens a date picker (or clears the date), `1`, `2` and `3` set the priority to high, medium
   and low and the same key again clears it (R-3.6.59), `s` opens the status menu (R-3.6.57), Enter (or a click on the row's meta line or its Details action) opens the detail panel, `o` opens the source note at the task's line, Mod+Enter opens the first link in its title, `p` moves it to a
   project, Left and Right fold and unfold a parent's subtasks (R-3.6.67). Keys with Ctrl, Cmd or Alt are left to the app's shortcuts. A reschedule (`t`, `m`, the
@@ -4380,7 +4382,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   2026-12-11-the-desktop-app-updates-itself-from-github-releases-after-as). It asks the latest
   published GitHub Release (never a draft or pre-release) for `latest.json` 10 seconds after start
   and every 24 hours while it runs, when Settings → Updates' tick box "Check for updates
-  automatically" is on (the default; kept on this device), and whenever "Check now" is pressed. With
+  automatically" is on (the default; kept on this device), and whenever "Check now" is pressed. Settings → Updates also says the version running
+  ("You have version 0.1.3.", the shell's `app_info`; a release's version is its tag without the "v";
+  product owner, 2026-12-13). A build that is not the release its version names (not built by
+  release.yml from the tag `v<version>`, which it passes in as `ALLMEND_RELEASE_TAG`; so a local or
+  untagged build) says "You have version 0.1.3, a development build, not a release." instead
+  (`app_info`'s `released`; assumed 2026-12-13, not confirmed; docs/assumptions/general.md#a6). Under "Check now" it says when a check last got an answer
+  from GitHub ("Last checked 13 Dec 2026, 15:02.", remembered on this device); a check that fails
+  is said only there, and is not tried again before the next one (product owner, 2026-12-13: "once a
+  day, if kept open is fine. A failed check should only show on settings"). With
   the tick box off the app makes no update request on its own. The request carries nothing but the
   request itself (no identifiers, no vault data). A version newer than the running one is offered in
   a dialog with its version, its release notes as plain text and a link to its release page:
@@ -5531,8 +5541,21 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   ("Give the task a title." when there is no description) and the focus in it, and keeps the field
   and its text; with anything picked with Attach (R-3.6.39) and neither title nor description, it marks the title
   "Give the task a title." and keeps the files; typing a title clears the mark. "Add" is offered
-  once the title or the description holds text, or anything is picked. **Editing in place** (R-3.6.14) is the title alone; the row keeps its description
-  line. **The opened task** (R-3.6.17) shows the prose (R-3.1.61) as text with its links, which
+  once the title or the description holds text, or anything is picked. **Editing in place**
+  (R-3.6.14; decision 2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-adding-one-fi)
+  shows, in the row's place, the box adding shows, filled in: the title as written (not read by
+  the capture grammar; `[[` suggestions and Mod+K as in R-3.6.98), the description box with the
+  task's prose when it has some (loaded from the task first; until then, or if it can't be, no
+  description is offered, so an empty box never replaces it), otherwise "Description"; "Attach"
+  (R-3.6.39) with its chips; the status button for an open task (R-3.6.57); Cancel and Save, with
+  "Ctrl/Cmd+Enter saves, Esc cancels" beside them while the description box shows. Enter in the
+  title, Ctrl/Cmd+Enter in the box, or Save writes what changed in one batch (`set_title`,
+  `set_description`, `set_status`, the picked notes' links by `set_context`, `new_note_for_task`),
+  then attaches the picked files; nothing changed writes nothing. Escape or Cancel discards; focus
+  leaving the box changes nothing (it stays until saved or cancelled); a write that fails keeps the
+  box and its contents; an emptied title is marked as when adding. Asking to edit another task
+  while the box holds changes puts the focus back in the box (assumed 2026-12-13, not confirmed;
+  docs/assumptions/general.md#a5). In a long list the row stays rendered while its box is open. **The opened task** (R-3.6.17) shows the prose (R-3.1.61) as text with its links, which
   open (from the core's parse of it, as a comment's), under "Description", with what is attached
   under it as cards and "Attach" beside "Edit" (R-3.6.39); without prose, "Add details". A click on the text (not on a
   link), "Edit", or "Add details" opens the box with the prose, Save and Cancel, and

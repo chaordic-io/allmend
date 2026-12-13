@@ -8,10 +8,11 @@
 // So that the row's props stay equal between renders, the list hands every row the same
 // `handlers` object: a ref whose current value the list sets after each commit, read only when
 // an event fires (never while rendering), so a handler always sees the list's latest state.
-import { memo, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, type CSSProperties, type DragEvent, type ReactNode, type RefObject } from "react";
 import type { LinkRef, PlainDate, Priority, TaskRow } from "../../core/types";
 import type { StatusPick } from "./statusPicks";
 import type { RowHold } from "./pressHold";
+import type { TaskEdit } from "./TaskEditBox";
 import { TaskRowView, type RowActions, type RowFold } from "./TaskRowView";
 import { rowKey, type TreeRow } from "./tree";
 import type { Point } from "../ui/AnchoredPopover";
@@ -24,8 +25,11 @@ export interface RowHandlers {
   readonly open: (row: TaskRow, index: number) => void;
   /** Asks for the row's details ahead of opening them (R-3.6.154). */
   readonly prefetch: (row: TaskRow) => void;
-  readonly rename: (row: TaskRow, title: string) => void;
+  /** Writes the edit box's changes (R-3.6.167); resolves to whether they were written. */
+  readonly saveEdit: (row: TaskRow, edit: TaskEdit) => Promise<boolean>;
   readonly cancelEdit: () => void;
+  /** Whether the open edit box holds unsaved changes. */
+  readonly editDirty: (dirty: boolean) => void;
   readonly openLink: (row: TaskRow, index: number, link: LinkRef) => void;
   readonly edit: (row: TaskRow, index: number) => void;
   /** Its "…" menu opens or closes; `at` where a right-click opened it (R-3.6.157). */
@@ -109,6 +113,13 @@ export const TaskListRow = memo(function TaskListRow({
     if (current === null) throw new Error("a task row's event before its list committed");
     return current;
   };
+  // Stable, so the edit box's effect that reports it runs only when the box's state changes.
+  const editDirty = useCallback(
+    (dirty: boolean) => {
+      handlers.current?.editDirty(dirty);
+    },
+    [handlers],
+  );
   const fold: RowFold | undefined = !anyParent
     ? undefined
     : place.children === 0
@@ -221,9 +232,8 @@ export const TaskListRow = memo(function TaskListRow({
         onOpen={() => {
           h().open(row, i);
         }}
-        onRename={(title) => {
-          h().rename(row, title);
-        }}
+        onSaveEdit={(edit) => h().saveEdit(row, edit)}
+        onEditDirty={editDirty}
         onCancelEdit={() => {
           h().cancelEdit();
         }}

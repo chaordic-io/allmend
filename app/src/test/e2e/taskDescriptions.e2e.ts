@@ -2,7 +2,7 @@
 // Task descriptions through the real core (R-3.6.167; docs/proposals/task-description-ux.md;
 // decision 2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o): "Add task"
 // shows the title alone until "Description" is pressed, the row shows the description's first
-// line, the title edited in place is the title alone, and the opened task shows the description
+// line, a task edited in place is the box adding shows, filled in, and the opened task shows the description
 // as text, edited with "Edit" and saved with Save; Attach, Note… attaches a note to the task's
 // `Context:` list and shows it as a card (R-3.6.39; decision
 // 2026-12-13-a-task-s-files-and-notes-are-attached-in-its-context-list). Screenshots for the
@@ -44,12 +44,23 @@ test("R-3.6.167: add a task with a description on request, read it in the opened
   await expect.poll(line, { timeout: 15_000 }).toBe("Window seat, see Landing page");
   await keep(app, testInfo, "row with its description line");
 
-  // Edited in place: the title alone, Enter saves it; the description is untouched.
+  // Edited in place: the box adding shows, filled in (decision
+  // 2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-adding-one-fi): the title, the
+  // description loaded into its box, Cancel and Save. Focus leaving keeps it open, what was typed
+  // kept; Enter in the title saves; the description, unchanged, is not written.
   await app.click({ role: "button", name: `Edit “${TITLE}”` });
-  await expect.poll(() => app.evaluate<number>(`return document.querySelectorAll(".task__edit-group textarea").length;`)).toBe(0);
+  await expect
+    .poll(() => app.evaluate<string>(`return document.querySelector(".task-edit textarea")?.value ?? "";`), { timeout: 15_000 })
+    .toBe("Window seat, see [[Landing page]]\nNot on a Friday");
+  await app.waitFor({ role: "button", name: "Save" });
   await app.press("End");
   await app.type({ role: "combobox", name: "Task title" }, " to Lisbon");
+  await keep(app, testInfo, "task edited in place");
+  await app.evaluate<null>("document.activeElement.blur(); return null;");
+  await expect.poll(() => app.evaluate<string>(`return document.querySelector(".task-edit input")?.value ?? "";`)).toBe(`${TITLE} to Lisbon`);
+  await app.click({ role: "combobox", name: "Task title" });
   await app.press("Enter");
+  await expect.poll(() => app.evaluate<number>(`return document.querySelectorAll(".task-edit").length;`), { timeout: 15_000 }).toBe(0);
   await expect
     .poll(() => vault.read("Inbox.md"), { timeout: 15_000 })
     .toMatch(/^- \[ \] Book flights to Lisbon[^\n]*\n {2}Window seat, see \[\[Landing page\]\]\n {2}Not on a Friday\n/m);

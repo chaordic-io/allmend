@@ -17,6 +17,9 @@
 #   sh scripts/setup.sh --check [build]  report what is missing (exit 1 if anything is), for the
 #                                    whole gate or (build) only for building the app; installs nothing
 #   sh scripts/setup.sh --list <pm>  print the build's system packages for apt, dnf or pacman
+#   sh scripts/setup.sh --ci-apt-update  CI's `apt-get update` (every workflow step that installs
+#                                    with apt calls it): drops the runner image's sources that fail
+#                                    first, then updates
 #
 # Every target that builds the app runs `--ensure` first (`make tools`), so a build never depends on
 # what an earlier command left on the machine.
@@ -308,11 +311,23 @@ ensure() {
   fi
 }
 
+# CI's `apt-get update`, the one place every workflow's apt step goes through. The runner image's
+# own packages.microsoft.com source answered 403 on 2026-12-13 and failed `apt-get update`, though
+# nothing CI installs comes from it, so it is dropped first. APT_SOURCES_DIR: a test's fixture.
+ci_apt_update() {
+  sources=${APT_SOURCES_DIR:-/etc/apt/sources.list.d}
+  for f in "$sources"/*; do
+    [ -f "$f" ] && grep -q packages.microsoft.com "$f" && sudo rm -f "$f"
+  done
+  sudo apt-get update
+}
+
 case "${1:-}" in
+  --ci-apt-update) ci_apt_update ;;
   --check) check "${2:-all}"; report ;;
   --ensure) ensure ;;
   --list) build_packages "${2:-}" ;;
   --package-manager) package_manager ;;
   "") install ;;
-  *) echo "usage: sh scripts/setup.sh [--ensure | --check [build] | --list apt|dnf|pacman]" >&2; exit 2 ;;
+  *) echo "usage: sh scripts/setup.sh [--ensure | --check [build] | --list apt|dnf|pacman | --ci-apt-update]" >&2; exit 2 ;;
 esac
