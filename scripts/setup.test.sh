@@ -32,6 +32,15 @@ for wf in check release; do
     done
 done
 
+# Every apt-get update on CI first drops the runner image's Microsoft source: it answered 403
+# on 2026-12-13 and failed the desktop job on ubuntu-24.04, though nothing comes from it.
+for wf in check; do
+  f="$here/../.github/workflows/$wf.yml"
+  updates=$(grep -c "sudo apt-get update" "$f")
+  drops=$(grep -c "sudo rm -f \$(grep -l packages.microsoft.com /etc/apt/sources.list.d/\* 2>/dev/null)" "$f")
+  [ "$updates" -eq "$drops" ] || fail "$wf.yml runs apt-get update $updates times but drops the Microsoft source $drops times"
+done
+
 # The gate's job installs every target rust-toolchain.toml lists, and `make portability` checks
 # exactly those, both read from that file: CI's gate once installed WebAssembly alone, and
 # portability failed for want of the Android target (2026-12-11).

@@ -737,15 +737,20 @@ pub async fn mcp_session_database_failures_are_logged_once(ctx: Ctx) {
         allmend_server::config::McpConfig::default(),
     );
     // E9: a failed read of the vault itself is a failure, never a vault silently left out.
+    // Both renames run on one held connection: on SQLite, renaming the column back on another
+    // pooled connection whose cached schema predates the first rename fails with "no such
+    // column" (SQLite does not reload the schema for that error), which failed CI on 2026-12-13.
+    let mut conn = app.db.pool().acquire().await.unwrap();
     sqlx::query("ALTER TABLE vaults RENAME COLUMN name TO name_gone")
-        .execute(app.db.pool())
+        .execute(&mut *conn)
         .await
         .unwrap();
     assert!(sessions.vaults(&agent).await.is_err());
     sqlx::query("ALTER TABLE vaults RENAME COLUMN name_gone TO name")
-        .execute(app.db.pool())
+        .execute(&mut *conn)
         .await
         .unwrap();
+    drop(conn);
     assert_eq!(sessions.vaults(&agent).await.unwrap().len(), 1);
     app.db.close().await;
     assert!(matches!(
