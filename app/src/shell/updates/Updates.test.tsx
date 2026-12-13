@@ -183,6 +183,14 @@ describe("R-3.6.168: the automatic check", () => {
     });
   }
 
+  /** The offer of a version without notes, opened by the first automatic check. */
+  async function offeredWithoutNotes() {
+    await started(() => Promise.resolve({ ...AVAILABLE, notes: null }));
+    await advance(FIRST_CHECK_MS);
+    const name = fill(en["update.title"], { product: "Allmend", version: "0.1.1" });
+    return { name, dialog: await screen.findByRole("dialog", { name }) };
+  }
+
   it("runs once the start is over, offering a newer version", async () => {
     const updates = await started(() => Promise.resolve(AVAILABLE));
     expect(updates.calls).toEqual([]);
@@ -206,6 +214,28 @@ describe("R-3.6.168: the automatic check", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: en["update.later"] }));
     expect(screen.queryByRole("dialog", { name })).toBeNull();
     expect(window.localStorage.getItem("allmend.updates.skip")).toBeNull();
+  });
+
+  it("the offer opens with focus on no button: Space or Enter typed for the app chooses nothing", async () => {
+    // Without notes, the first focusable element was "Skip this version": a keystroke meant for
+    // the note being written skipped the version the offer had opened for on its own.
+    const { name, dialog } = await offeredWithoutNotes();
+    expect(within(dialog).queryByLabelText(en["update.notes"])).toBeNull();
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name }));
+    await userEvent.keyboard(" {Enter}");
+    expect(screen.getByRole("dialog", { name })).toBe(dialog);
+    expect(window.localStorage.getItem("allmend.updates.skip")).toBeNull();
+  });
+
+  it("Shift+Tab from the title it opens on stays inside the offer, on its last button", async () => {
+    // The title isn't in the Tab order: Shift+Tab from it went past the dialog to the app behind it.
+    const { name, dialog } = await offeredWithoutNotes();
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name }));
+    await userEvent.tab({ shift: true });
+    const buttons = within(dialog).getAllByRole("button");
+    expect(document.activeElement).toBe(buttons.at(-1));
+    await userEvent.tab();
+    expect(document.activeElement).toBe(buttons[0]);
   });
 
   it("runs again every day while the app runs", async () => {

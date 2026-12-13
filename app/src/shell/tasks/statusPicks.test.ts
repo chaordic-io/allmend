@@ -5,8 +5,8 @@
 // removed To do and Done from the menu and made choosing the checked option clear it).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { CaptureDefaults, NotePath, PlainDate, TaskRef, VaultId } from "../../core/types";
-import { currentPick, pickKey, samePick, sameStatus, statusOp, statusPicks, withStatus, type StatusPick } from "./statusPicks";
+import type { NotePath, TaskRef, VaultId } from "../../core/types";
+import { currentPick, pickKey, samePick, sameStatus, statusOp, statusPicks, type StatusPick } from "./statusPicks";
 
 const STATUSES = ["In progress", "Blocked", "Waiting"];
 const REF: TaskRef = { vault: "v" as VaultId, path: "Inbox.md" as NotePath, line: 3, id: null };
@@ -82,31 +82,6 @@ describe("R-3.6.57: the status menu's choices", () => {
         if (samePick(chosen, now)) expect(op).toEqual({ kind: "set_status", task: REF, status: null });
         else if (chosen.kind === "cancelled") expect(op).toEqual({ kind: "cancel", task: REF });
         else expect(op).toEqual({ kind: "set_status", task: REF, status: chosen.name });
-      }),
-    );
-  });
-});
-
-describe("R-3.6.57, R-3.10.19: the status a captured task takes", () => {
-  it("R-3.6.57: puts the button's status into the list's defaults, or takes it out for none", () => {
-    const due = "2026-11-28" as PlainDate;
-    expect(withStatus(null, null)).toBeNull();
-    expect(withStatus(null, "Blocked")).toEqual({ status: "Blocked" });
-    expect(withStatus({ due }, "Waiting")).toEqual({ due, status: "Waiting" });
-    expect(withStatus({ due, status: "Blocked" }, null)).toEqual({ due });
-    expect(withStatus({ status: "Blocked" }, null)).toBeNull();
-  });
-
-  it("R-3.6.57: keeps every other default as it is (property)", () => {
-    const defaults: fc.Arbitrary<CaptureDefaults> = fc.record(
-      { due: fc.constant("2026-11-28" as PlainDate), project: fc.string(), tag: fc.string(), priority: fc.constantFrom("high" as const, "medium" as const, "low" as const), status: fc.string() },
-      { requiredKeys: [] },
-    );
-    fc.assert(
-      fc.property(fc.option(defaults, { nil: null }), fc.option(fc.string({ minLength: 1 }), { nil: null }), (base, status) => {
-        const out = withStatus(base, status);
-        const rest = Object.fromEntries(Object.entries(base ?? {}).filter(([key]) => key !== "status"));
-        expect({ ...out }).toEqual(status === null ? rest : { ...rest, status });
       }),
     );
   });

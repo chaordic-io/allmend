@@ -13,8 +13,6 @@ import { ERROR_MESSAGES } from "../errors";
 import { formatPlainDate } from "../format";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
-import { withStatus } from "./statusPicks";
-import { CaptureStatusButton } from "./StatusMenu";
 import { DescriptionBox } from "./DescriptionBox";
 import { descriptionLines } from "./description";
 import { pickedNoteOps, TaskBoxExtras } from "./TaskBox";
@@ -37,8 +35,11 @@ export function DefaultsNote({ vault, defaults }: { readonly vault: VaultSummary
     ...(defaults.due === undefined ? [] : [t("addTask.due", { date: formatPlainDate(intl, defaults.due, dateFormat) })]),
     ...(title === undefined ? [] : [t("addTask.project", { name: title })]),
     ...(defaults.tag === undefined ? [] : [t("addTask.tag", { tag: defaults.tag })]),
-    // R-3.6.59: the level by name. The status is on the field's own button (R-3.6.57).
+    // R-3.6.59: the level by name.
     ...(defaults.priority === undefined ? [] : [t("addTask.priority", { p: defaults.priority })]),
+    // R-3.6.57: a status group's, a `status:` view's; the box has no status button (decision
+    // 2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it).
+    ...(defaults.status === undefined ? [] : [t("addTask.status", { status: defaults.status })]),
   ];
   if (parts.length === 0) return null;
   return <p className="add-task__gets">{t("addTask.gets", { fields: intl.formatList(parts, { type: "conjunction" }) })}</p>;
@@ -49,9 +50,6 @@ export interface CaptureRow {
   readonly vault: VaultSummary | null;
   readonly defaults: CaptureDefaults | null;
   readonly state: CaptureState;
-  /** The status button's choice (R-3.6.57), starting at the list's. */
-  readonly status: string | null;
-  readonly setStatus: (status: string | null) => void;
   /** The description box's text (R-3.6.167), sent with the capture as its lines. */
   readonly description: string;
   readonly setDescription: (text: string) => void;
@@ -83,8 +81,6 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
   const [error, setError] = useState<CoreError | null>(null);
   const [saving, setSaving] = useState(false);
   const state = useCaptureState(vault, undefined, undefined, options);
-  // R-3.6.57: the status button starts at the list's (a status group's, a `status:` view's), else none.
-  const [status, setStatus] = useState<string | null>(defaults?.status ?? null);
   const [description, setDescriptionText] = useState("");
   const [descriptionKey, setDescriptionKey] = useState(0);
   const [describing, setDescribing] = useState(false);
@@ -99,7 +95,6 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
   const ready = vault !== null && !saving && state.text.trim() !== "";
   const reset = () => {
     state.clear();
-    setStatus(defaults?.status ?? null);
     setDescriptionText("");
     setDescriptionKey((k) => k + 1);
     setDescribing(false);
@@ -108,7 +103,7 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
   };
   const send: CaptureRow["send"] = async (extra, after) => {
     if (vault === null || !ready) return;
-    const sent = withStatus(defaults, status);
+    // The list's defaults, its status with them (R-3.6.57); a `@status(…)` typed in the text wins.
     const lines = descriptionLines(description);
     setSaving(true);
     try {
@@ -118,7 +113,7 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
         ignored: state.ignored,
         locale: state.grammar,
         date_order: state.dateOrder,
-        ...(sent === null ? {} : { defaults: sent }),
+        ...(defaults === null ? {} : { defaults }),
         ...(lines.length === 0 ? {} : { description: lines }),
         ...extra,
       });
@@ -150,11 +145,11 @@ export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefau
       toast({ text: t("attach.notesFailed", { names: list(names), reason: t(ERROR_MESSAGES[toCoreError(raw).code]) }) });
     }
   };
-  return { vault, defaults, state, status, setStatus, description, setDescription, descriptionKey, describing, setDescribing, picked, setPicked, error, saving, ready, reset, send };
+  return { vault, defaults, state, description, setDescription, descriptionKey, describing, setDescribing, picked, setPicked, error, saving, ready, reset, send };
 }
 
 /**
- * The form of an inline capture row: the field, its status button, what the list's defaults give,
+ * The form of an inline capture row: the field, what the list's defaults give (its status too),
  * the error, and Cancel and Add. The list's keys never act from anywhere in it (R-3.6.158), its
  * buttons included: a key pressed here stays here.
  */
@@ -248,7 +243,6 @@ export function CaptureRowForm({
             }
           />
         </div>
-        <CaptureStatusButton vault={row.vault?.id} value={row.status} onChange={row.setStatus} />
       </div>
       {row.defaults !== null && <DefaultsNote vault={row.vault} defaults={row.defaults} />}
       {missing && (

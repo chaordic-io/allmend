@@ -12,11 +12,22 @@ import { expect, test } from "./fixtures";
 
 const TITLE = "Book flights";
 
+/**
+ * In the open task box (`box`: `.add-task` or `.task-edit`), how far the primary button's right
+ * edge is from the title field's, in pixels, and whether a status button is in it: the boxes have
+ * none, so Cancel and Save line up under the field (product owner 2026-12-13; decision
+ * 2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it).
+ */
+const boxLayout = (box: string) =>
+  `const form = document.querySelector(${JSON.stringify(box)}); const field = form.querySelector("input"); const save = form.querySelector(".add-task__actions .button--primary");
+   return { off: Math.round(Math.abs(field.getBoundingClientRect().right - save.getBoundingClientRect().right)), status: form.querySelector(".capture__status") !== null };`;
+
 test("R-3.6.167: add a task with a description on request, read it in the opened task, edit it there", async ({ launch }, testInfo) => {
   const { app, vault } = await launch();
   await app.click({ role: "link", name: "Inbox" });
   await app.click({ role: "button", name: "Add task" });
   await app.type({ role: "combobox", name: "New task" }, TITLE);
+  expect(await app.evaluate<{ off: number; status: boolean }>(boxLayout(".add-task"))).toEqual({ off: 0, status: false });
   await keep(app, testInfo, "add task, title only");
   // "Description" opens the box, with focus in it; Enter there starts a new line, a blank one is dropped.
   await app.click({ role: "button", name: "Description" });
@@ -53,6 +64,7 @@ test("R-3.6.167: add a task with a description on request, read it in the opened
     .poll(() => app.evaluate<string>(`return document.querySelector(".task-edit textarea")?.value ?? "";`), { timeout: 15_000 })
     .toBe("Window seat, see [[Landing page]]\nNot on a Friday");
   await app.waitFor({ role: "button", name: "Save" });
+  expect(await app.evaluate<{ off: number; status: boolean }>(boxLayout(".task-edit"))).toEqual({ off: 0, status: false });
   await app.press("End");
   await app.type({ role: "combobox", name: "Task title" }, " to Lisbon");
   await keep(app, testInfo, "task edited in place");

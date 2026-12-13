@@ -2,8 +2,9 @@
 // A task edited in place (R-3.6.14, R-3.6.167; decision
 // 2026-12-13-editing-a-task-in-a-list-opens-the-same-box-as-adding-one-fi): the box adding a task
 // shows, filled in. The title as written (link suggestions and Mod+K, R-3.6.98), the description
-// (loaded from the task first, so an empty box never replaces it), "Attach", the status button for
-// an open task, Cancel and Save. Focus leaving the box changes nothing: it stays until saved or
+// (loaded from the task first, so an empty box never replaces it), "Attach", Cancel and Save. No
+// status button: the row's status menu sets it (product owner 2026-12-13, decision
+// 2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it). Focus leaving the box changes nothing: it stays until saved or
 // cancelled, so nothing typed is lost and nothing half-typed is written.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
@@ -14,7 +15,6 @@ import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { errorReason } from "../errors";
 import { DescriptionBox } from "./DescriptionBox";
 import { descriptionLines } from "./description";
-import { CaptureStatusButton } from "./StatusMenu";
 import { TaskBoxExtras } from "./TaskBox";
 import { anyPicked, NOTHING_PICKED, type Picked } from "./taskFiles";
 import { TitleInput } from "./TitleInput";
@@ -26,15 +26,13 @@ export interface TaskEdit {
   readonly title: string | null;
   /** The description's lines (`set_description`). */
   readonly description: readonly string[] | null;
-  /** The status (`set_status`): a name, or none. */
-  readonly status: { readonly name: string | null } | null;
   /** Files, notes and a new note to attach (R-3.6.39). */
   readonly picked: Picked;
 }
 
 /** Whether a save would write nothing. */
 export function editIsEmpty(edit: TaskEdit): boolean {
-  return edit.title === null && edit.description === null && edit.status === null && !anyPicked(edit.picked);
+  return edit.title === null && edit.description === null && !anyPicked(edit.picked);
 }
 
 /** The task's description as the box opens with it: none to load, loading, loaded, or not loadable. */
@@ -58,10 +56,10 @@ export function TaskEditBox({
   const keyboard = useKeyboardPlatform();
   const missingId = useId();
   const form = useRef<HTMLFormElement>(null);
-  // The title and status as the box opened with them: a save writes only what the user changed
-  // here, never an older value over a rename or status another device or agent wrote meanwhile
-  // (never lose an edit), though the row reloads while the box stays open.
-  const [opened] = useState(() => ({ title: row.title, status: row.status_name }));
+  // The title as the box opened with it: a save writes only what the user changed here, never an
+  // older title over a rename another device or agent wrote meanwhile (never lose an edit), though
+  // the row reloads while the box stays open.
+  const [opened] = useState(() => ({ title: row.title }));
   const [title, setTitleText] = useState(row.title);
   const setTitle = useCallback((text: string) => {
     setTitleText(text);
@@ -72,8 +70,6 @@ export function TaskEditBox({
   const setDescription = useCallback((text: string) => {
     setDescriptionText(text);
   }, []);
-  const open = row.status === "open";
-  const [status, setStatus] = useState<string | null>(row.status_name);
   const [picked, setPicked] = useState<Picked>(NOTHING_PICKED);
   const [asked, setAsked] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -106,7 +102,6 @@ export function TaskEditBox({
     title: title === opened.title ? null : title,
     // Only a description that was loaded (or there was none to load) is ever written.
     description: describing && (prose.kind === "ready" || prose.kind === "none") && lines.join("\n") !== initialLines.join("\n") ? lines : null,
-    status: open && status !== opened.status ? { name: status } : null,
     picked,
   };
   const empty = editIsEmpty(edit);
@@ -183,7 +178,6 @@ export function TaskEditBox({
             }
           />
         </div>
-        {open && <CaptureStatusButton vault={row.vault} value={status} onChange={setStatus} label={t("status.menu", { title: row.title })} />}
       </div>
       {missing && (
         <p id={missingId} className="dialog__note dialog__note--error" role="alert">

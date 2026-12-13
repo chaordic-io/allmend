@@ -338,13 +338,16 @@ describe("R-3.6.14, R-3.6.167: a task edited in place is the box adding shows, f
   const box = async () => screen.findByRole("combobox", { name: en["detail.description"] });
   const button = (key: keyof typeof en) => screen.getByRole("button", { name: en[key] });
 
-  it("opens with the title, the task's description loaded, Attach, its status, Cancel and Save", async () => {
+  it("opens with the title, the task's description loaded, Attach, Cancel and Save, and no status button", async () => {
     const { title } = await editing();
     expect(title).toHaveValue(CALL);
     expect(title).toHaveClass("capture__input");
     expect(await box()).toHaveValue("Ask about the budget\nSecond line");
     expect(button("attach.menu")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: say("status.menu", { title: CALL }) })).toBeInTheDocument();
+    // The row's status menu sets the status, not the box (product owner 2026-12-13; decision
+    // 2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it).
+    expect(within(present(title.closest("form"))).queryByRole("button", { name: say("status.menu", { title: CALL }) })).toBeNull();
+    expect(within(present(title.closest("form"))).queryByRole("button", { name: en["capture.statusNone"] })).toBeNull();
     expect(button("capture.cancel")).toBeInTheDocument();
     expect(button("detail.saveDescription")).toBeInTheDocument();
     // The description is in the box, so "Description" is not offered.
@@ -406,20 +409,17 @@ describe("R-3.6.14, R-3.6.167: a task edited in place is the box adding shows, f
     expect(core.applied).toHaveLength(0);
   });
 
-  it("Save writes the title, the description and the status in one batch", async () => {
+  it("Save writes the title and the description in one batch", async () => {
     const { core, row, title } = await editing();
     await userEvent.clear(title);
     await userEvent.type(title, "Ring Bob");
     const description = await box();
     await userEvent.clear(description);
     await userEvent.type(description, "New words");
-    await userEvent.click(screen.getByRole("button", { name: say("status.menu", { title: CALL }) }));
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: "Blocked" }));
     await userEvent.click(button("detail.saveDescription"));
     expect(lastOps(core)).toEqual([
       { kind: "set_title", task: refOf(row), title: "Ring Bob" },
       { kind: "set_description", task: refOf(row), lines: ["New words"] },
-      { kind: "set_status", task: refOf(row), status: "Blocked" },
     ]);
     await waitFor(() => {
       expect(screen.queryByRole("combobox", { name: en["task.editTitle"] })).toBeNull();

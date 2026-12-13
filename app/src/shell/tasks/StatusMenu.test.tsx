@@ -215,18 +215,22 @@ describe("R-3.6.57: the status menu", () => {
     expect(screen.queryByRole("button", { name: en["capture.statusNone"] })).toBeNull();
   });
 
-  it("R-3.6.57: an Add task row's status goes with the list's defaults, and starts at none again after a save", async () => {
+  it("R-3.6.57: an Add task row has no status button; a status typed in the text goes with the task", async () => {
+    // Product owner 2026-12-13: "same input for update or add"; the row's status menu sets a
+    // status (decision 2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it).
     const { core } = await openList("#/today");
     await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
-    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Pay rent");
-    await userEvent.click(screen.getByRole("button", { name: en["capture.statusNone"] }));
-    await userEvent.click(screen.getByRole("menuitemradio", { name: "Waiting" }));
-    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "{Enter}");
+    const field = screen.getByRole("combobox", { name: en["addTask.label"] });
+    const form = present(field.closest("form"));
+    expect(within(form).queryByRole("button", { name: en["capture.statusNone"] })).toBeNull();
+    expect(form.querySelector(".capture__status")).toBeNull();
+    await userEvent.type(field, "Pay rent @status(Waiting){Enter}");
     await waitFor(() => {
-      expect(core.captured[0]?.defaults).toEqual({ due: localDate(new Date()), status: "Waiting" });
+      expect(core.captured[0]).toMatchObject({ text: "Pay rent @status(Waiting)", defaults: { due: localDate(new Date()) } });
     });
-    expect(await screen.findByRole("button", { name: en["capture.statusNone"] })).toBeInTheDocument();
+    expect(core.captured[0]?.defaults?.status).toBeUndefined();
   });
+
 });
 
 describe("R-3.6.57: a list grouped by status", () => {
@@ -256,8 +260,10 @@ describe("R-3.6.57: a list grouped by status", () => {
     expect(groups.map((g) => g.querySelector(".task-group__title")?.textContent)).toEqual([en["tasks.group.noStatus"], "In progress", "Waiting", en["tasks.group.done"], en["tasks.group.cancelled"]]);
     expect(groups.map((g) => g.querySelector(".task-group__add") !== null)).toEqual([true, true, true, false, false]);
     await userEvent.click(within(present(groups[2] as HTMLElement)).getByRole("button", { name: say("addTask.openIn", { group: "Waiting" }) }));
-    // The heading's status is the row's status button's choice.
-    expect(screen.getByRole("button", { name: say("capture.status", { status: "Waiting" }) })).toBeInTheDocument();
+    // The heading's status goes with the task, and the note under the field names it (the box has
+    // no status button: decision 2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it).
+    expect(screen.queryByRole("button", { name: say("capture.status", { status: "Waiting" }) })).toBeNull();
+    expect(screen.getByText(say("addTask.gets", { fields: `${say("addTask.tag", { tag: "board" })} and ${say("addTask.status", { status: "Waiting" })}` }))).toBeInTheDocument();
     await userEvent.type(screen.getByRole("combobox", { name: say("addTask.openIn", { group: "Waiting" }) }), "Chase the quote{Enter}");
     await waitFor(() => {
       expect(core.captured[0]?.defaults).toEqual({ tag: "board", status: "Waiting" });
@@ -269,7 +275,8 @@ describe("R-3.6.57: a list grouped by status", () => {
     const first = present(await waitFor(() => present(list.querySelector<HTMLElement>(".task-group"))));
     expect(first.querySelector(".task-group__title")).toHaveTextContent(en["tasks.group.noStatus"]);
     await userEvent.click(within(first).getByRole("button", { name: say("addTask.openIn", { group: en["tasks.group.noStatus"] }) }));
-    expect(screen.getByRole("button", { name: en["capture.statusNone"] })).toBeInTheDocument();
+    // No status to name: the note gives the list's tag alone.
+    expect(screen.getByText(say("addTask.gets", { fields: say("addTask.tag", { tag: "board" }) }))).toBeInTheDocument();
     await userEvent.type(screen.getByRole("combobox", { name: say("addTask.openIn", { group: en["tasks.group.noStatus"] }) }), "Plan the month{Enter}");
     await waitFor(() => {
       expect(core.captured[0]?.defaults).toEqual({ tag: "board" });

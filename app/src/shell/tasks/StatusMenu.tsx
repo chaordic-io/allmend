@@ -105,7 +105,8 @@ export function TaskStatusMenu({
 }
 
 /**
- * The status button beside quick capture's field and every "Add task" row's (R-3.6.57): the vault's
+ * Quick capture's status button, beside its field (R-3.6.57; the task boxes of a list have none,
+ * docs/decisions/2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it.md): the vault's
  * statuses only, `value` (a status name, or null for none) chosen; it reads "Status" with none, and
  * choosing the chosen status again clears it
  * (docs/decisions/2026-11-28-the-status-menu-offers-only-the-in-between-statuses-and-canc.md).
@@ -114,13 +115,10 @@ export function CaptureStatusButton({
   vault,
   value,
   onChange,
-  label,
 }: {
   readonly vault: string | undefined;
   readonly value: string | null;
   readonly onChange: (status: string | null) => void;
-  /** The button's name; the new task's ("Status of the new task: …") when absent. */
-  readonly label?: string | undefined;
 }) {
   const t = useT();
   const statuses = useVaultStatuses(vault);
@@ -129,7 +127,7 @@ export function CaptureStatusButton({
   if (statuses.length === 0 && value === null) return null;
   return (
     <StatusMenu
-      label={label ?? (value === null ? t("capture.statusNone") : t("capture.status", { status: value }))}
+      label={value === null ? t("capture.statusNone") : t("capture.status", { status: value })}
       statuses={statuses}
       current={current}
       cancel={false}

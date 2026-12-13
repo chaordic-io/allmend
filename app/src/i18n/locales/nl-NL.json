@@ -368,6 +368,7 @@
   "addTask.project": "project {name}",
   "addTask.projectCreated": "Project ‘{name}’ aangemaakt.",
   "addTask.save": "Toevoegen",
+  "addTask.status": "status {status}",
   "addTask.titleMissing": "Geef de taak een titel. De beschrijving blijft staan.",
   "addTask.titleNeeded": "Geef de taak een titel.",
   "addTask.tag": "tag #{tag}",

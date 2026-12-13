@@ -52,10 +52,19 @@ export function Dialog({
     const first = focusable[0];
     const last = focusable.at(-1);
     if (first === undefined || last === undefined) return;
-    if (event.shiftKey && document.activeElement === first) {
+    // Focus on something outside the Tab order (the update offer's title, which takes focus on
+    // open, or nothing inside the panel) counts as before the first field when it comes before it,
+    // and as after the last when it comes after it, so Tab and Shift+Tab never leave the dialog.
+    const active = document.activeElement;
+    const listed = focusable.some((element) => element === active);
+    const precedes = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const inside = active !== null && panel.current.contains(active);
+    const atStart = active === first || (!listed && (!inside || precedes(active, first)));
+    const atEnd = active === last || (!listed && (!inside || precedes(last, active)));
+    if (event.shiftKey && atStart) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && atEnd) {
       event.preventDefault();
       first.focus();
     }

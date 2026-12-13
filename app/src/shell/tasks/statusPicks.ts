@@ -5,7 +5,7 @@
 // statuses: they are the checkbox, so the menu never offers them. Pure: the component in
 // ./StatusMenu.tsx draws them, the core writes the choice (`set_status`, `cancel`), so the UI never
 // writes `@status` itself.
-import type { CaptureDefaults, Op, TaskRef, TaskRow } from "../../core/types";
+import type { Op, TaskRef, TaskRow } from "../../core/types";
 
 /** One choice of the status menu: a status, or Cancelled. */
 export type StatusPick = { readonly kind: "status"; readonly name: string } | { readonly kind: "cancelled" };
@@ -56,15 +56,4 @@ export function statusOp(pick: StatusPick, current: StatusPick | null, task: Tas
 /** A stable key for a choice. */
 export function pickKey(pick: StatusPick): string {
   return pick.kind === "status" ? `status:${pick.name}` : pick.kind;
-}
-
-/**
- * What an "Add task" row or quick capture sends as `defaults` with the status its button shows
- * (R-3.6.57, R-3.10.19): the list's defaults with that status, or without one for none; null when
- * nothing is left.
- */
-export function withStatus(defaults: CaptureDefaults | null, status: string | null): CaptureDefaults | null {
-  const rest: CaptureDefaults = defaults === null ? {} : Object.fromEntries(Object.entries(defaults).filter(([key]) => key !== "status"));
-  const out: CaptureDefaults = status === null ? rest : { ...rest, status };
-  return Object.keys(out).length === 0 ? null : out;
 }

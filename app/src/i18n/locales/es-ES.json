@@ -368,6 +368,7 @@
   "addTask.project": "proyecto {name}",
   "addTask.projectCreated": "Proyecto «{name}» creado.",
   "addTask.save": "Añadir",
+  "addTask.status": "estado {status}",
   "addTask.titleMissing": "Ponle un título a la tarea. La descripción se conserva.",
   "addTask.titleNeeded": "Ponle un título a la tarea.",
   "addTask.tag": "etiqueta #{tag}",

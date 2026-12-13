@@ -368,6 +368,7 @@
   "addTask.project": "projekti {name}",
   "addTask.projectCreated": "Projekti ”{name}” luotu.",
   "addTask.save": "Lisää",
+  "addTask.status": "tila {status}",
   "addTask.titleMissing": "Anna tehtävälle otsikko. Kuvaus säilyy.",
   "addTask.titleNeeded": "Anna tehtävälle otsikko.",
   "addTask.tag": "tunniste #{tag}",

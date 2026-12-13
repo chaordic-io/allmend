@@ -525,7 +525,7 @@ export function TaskList({
         setDetail(openedOf(row));
       },
       saveEdit: async (row, edit) => {
-        // One batch (R-3.6.167): what changed of the title, the description and the status, then
+        // One batch (R-3.6.167): what changed of the title and the description, then
         // the picked notes; the picked files after it. A failure keeps the box and its contents.
         const task = refOf(row);
         let ops: Op[];
@@ -533,7 +533,6 @@ export function TaskList({
           ops = [
             ...(edit.title === null ? [] : [{ kind: "set_title" as const, task, title: edit.title }]),
             ...(edit.description === null ? [] : [{ kind: "set_description" as const, task, lines: edit.description }]),
-            ...(edit.status === null ? [] : [{ kind: "set_status" as const, task, status: edit.status.name }]),
             ...(await pickedNoteOps(core, row.vault, task, edit.picked)),
           ];
         } catch (raw: unknown) {

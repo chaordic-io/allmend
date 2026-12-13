@@ -3640,7 +3640,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   field of R-3.6.18 (chips, `>`, `@` and `#` pickers), saved through the core's `capture` with the
   list's defaults (`CaptureRequest.defaults`: the `TaskQueryResult.defaults` the core gives with the
   list: Today due today, a project its key, your own views the simple fields their query fixes, the
-  Inbox and Upcoming none). The row says what the defaults give ("New tasks here: due Sat 28 Nov").
+  Inbox and Upcoming none). The row says what the defaults give ("New tasks here: due Sat 28 Nov"), a status among them (R-3.6.57).
   A grouped list also offers a row under each heading (its "+"): a day in Upcoming (Today, Tomorrow,
   later days) gives that day, a project heading that project, "No due date" and "No project" the
   list's defaults without that field; Overdue and completion days offer none. A date, priority or
@@ -3876,19 +3876,24 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   written, after the vault's own; a done task has none checked). A status sends `set_status`
   (R-3.1.66) and Cancelled `cancel`; choosing the checked option again clears it, as the priority
   keys do (R-3.6.59): `set_status` with `null`, which on a cancelled task reopens it (product owner, 2026-11-28). Each is undoable as any change (R-3.6.47). It moves and closes as
-  R-3.6.47's menus do. Quick capture and every "Add task" row (R-3.6.44) have a status button
+  R-3.6.47's menus do. Quick capture has a status button
   beside the field with the vault's statuses only, none chosen (the button then reads "Status"), and
   no button in a vault with `statuses = []` (product owner, 2026-11-28); a
   status chosen there goes with the task (`CaptureRequest.defaults.status`, R-3.10.19), choosing it
-  again clears it, and a `@status(…)` typed in the text wins (R-3.7.14). A row of an open task with
+  again clears it, and a `@status(…)` typed in the text wins (R-3.7.14). The task boxes of a list
+  (an "Add task" row, R-3.6.44; "Add subtask"; editing in place, R-3.6.167) have no status button,
+  so Cancel and Save line up under the field: the row's menu sets a status, and `@status(…)` typed
+  in a new task's text does too (product owner, 2026-12-13: "same input for update or add";
+  docs/decisions/2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it.md). A row of an open task with
   a status shows it as a chip; a list grouped by status (`group: status`, R-3.2.25) heads each
   group with its name: "No status" for open tasks without one, a status, and, in lists that show
   closed tasks (R-3.6.45), "Done" and "Cancelled" for the checkbox's ends (product owner, 2026-11-28); a group's "+" adds a task with that status (none under No status, Done and
   Cancelled, whose "+" adds one without). Ticking a task stays one click and clears its status
   (R-3.1.46). Choosing Cancelled shows a toast with Undo, as completing does; a status or clearing
-  one shows none, as a priority change shows none. The capture's status button starts at the
-  list's `defaults.status` (a status group's "+", a view fixing `status:`), else none, and goes back
-  to it after each save (product owner, 2026-11-28).
+  one shows none, as a priority change shows none. A task added in a list takes the list's
+  `defaults.status` (a status group's "+", a view fixing `status:`), named with the list's other
+  defaults under the field ("New tasks here: tag #board and status Waiting", R-3.6.44)
+  (product owner, 2026-11-28 and 2026-12-13).
 - **R-3.6.58** A cancelled task, in the All and Done lists (R-3.6.45) and wherever else it is
   listed, is greyed, its title struck through, with a "Cancelled" chip; screen readers hear
   "Cancelled" with the title.
@@ -4128,7 +4133,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   list under the task, after the last row of its subtree as shown (so each new subtask, which goes
   last, shows right above the field), indented one level deeper than the task as its subtasks are,
   with the task's subtasks unfolded (R-3.6.67) (placement after the subtree: confirmed 2026-12-08). The field is read as an "Add task" row's (R-3.6.44, R-3.6.18): dates, times,
-  priority, recurrence and `@` assignees become chips and tokens, and the status button sets a
+  priority, recurrence and `@` assignees become chips and tokens, and a typed `@status(…)` sets a
   status (R-3.6.57); but `>Name` and `#Name`, which would put the task in another note or project
   or make a project, stay title text (their chips are turned back into text, `#Name` saved as
   `\#Name`, R-3.7.14) and their pickers are not offered. The list's defaults for the task's group
@@ -5551,10 +5556,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the capture grammar; `[[` suggestions and Mod+K as in R-3.6.98), the description box with the
   task's prose when it has some (loaded from the task first; until then, or if it can't be, no
   description is offered, so an empty box never replaces it), otherwise "Description"; "Attach"
-  (R-3.6.39) with its chips; the status button for an open task (R-3.6.57); Cancel and Save, with
+  (R-3.6.39) with its chips; Cancel and Save, lined up under the field (no status button: the
+  row's menu sets it, R-3.6.57), with
   "Ctrl/Cmd+Enter saves, Esc cancels" beside them while the description box shows. Enter in the
   title, Ctrl/Cmd+Enter in the box, or Save writes what changed in one batch (`set_title`,
-  `set_description`, `set_status`, the picked notes' links by `set_context`, `new_note_for_task`),
+  `set_description`, the picked notes' links by `set_context`, `new_note_for_task`),
   then attaches the picked files; nothing changed writes nothing. Escape or Cancel discards; focus
   leaving the box changes nothing (it stays until saved or cancelled); a write that fails keeps the
   box and its contents; an emptied title is marked as when adding. Asking to edit another task

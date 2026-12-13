@@ -252,9 +252,11 @@ export function UpdateDialog({ offer, onClose }: { readonly offer: Available; re
   return (
     // Shown until a choice is made (product owner, 2026-12-13: "It should show until accepted or
     // dismissed"): only its buttons close it, never Escape or a click beside it, which could
-    // dismiss an offer that opened on its own while the user was working.
-    <Dialog labelledBy={titleId} className="update-dialog">
-      <h2 id={titleId} className="dialog__title">
+    // dismiss an offer that opened on its own while the user was working. For the same reason it
+    // opens with focus on its title, which no key activates: on the first button ("Skip this
+    // version", when there are no notes), a Space or Enter typed for the app would choose it.
+    <Dialog labelledBy={titleId} className="update-dialog" initialFocus=".dialog__title">
+      <h2 id={titleId} className="dialog__title" tabIndex={-1}>
         {t("update.title", { product: PRODUCT_NAME, version: offer.version })}
       </h2>
       <p>{t("update.current", { version: offer.current })}</p>

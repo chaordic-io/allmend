@@ -2150,6 +2150,11 @@ svg {
   gap: 8px 16px;
 }
 
+/* Focused on open so no keystroke chooses a button (R-3.6.168); only a way in, not a field. */
+.update-dialog .dialog__title:focus {
+  outline: none;
+}
+
 /* The update dialog's release notes (R-3.6.168): plain text as written, scrolled when long. */
 .update-dialog__notes {
   max-height: 40vh;
