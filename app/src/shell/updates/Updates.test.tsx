@@ -12,6 +12,9 @@ import { CHECK_EVERY_MS, decodeUpdateCheck, decodeUpdateProgress, FIRST_CHECK_MS
 import { createDemoCore } from "../../test/demoData";
 import { createFakePlatform, present, ready, renderApp, type FakePlatform } from "../../test/render";
 import { registerEditor } from "../editor/openEditor";
+import fc from "fast-check";
+import { isWebAddress } from "../../platform/webAddress";
+import { notesLink } from "./Updates";
 
 const PAGE = "https://github.com/chaordic-io/allmend/releases/tag/v0.1.1";
 
@@ -196,8 +199,16 @@ describe("R-3.6.168: the automatic check", () => {
     expect(updates.calls).toEqual([]);
     await advance(FIRST_CHECK_MS);
     const dialog = await screen.findByRole("dialog", { name: fill(en["update.title"], { product: "Allmend", version: "0.1.1" }) });
-    // The notes as written: plain text, no markdown made into markup.
-    expect(within(dialog).getByLabelText(en["update.notes"])).toHaveTextContent("## Fixes - Faster start");
+    // The notes drawn as a note reads, from the core's parse: a heading without its `##`, a bullet
+    // (product owner, 2026-12-14, decision
+    // 2026-12-14-the-update-offer-draws-its-release-notes-as-a-note-reads-not; they were plain text).
+    const notes = within(dialog).getByLabelText(en["update.notes"]);
+    await waitFor(() => {
+      expect(within(notes).getByText("Fixes")).toHaveClass("cm-heading-2");
+    });
+    expect(notes).not.toHaveTextContent("##");
+    expect(notes.querySelector(".cm-bullet")).not.toBeNull();
+    expect(notes).toHaveTextContent("Faster start");
     expect(within(dialog).getByText(fill(en["update.current"], { version: "0.1.0" }))).toBeInTheDocument();
   });
 
@@ -442,5 +453,53 @@ describe("R-3.6.168: the shell's answers are checked", () => {
     expect(decodeUpdateProgress({ downloaded: 5, total: 10 })).toEqual({ downloaded: 5, total: 10 });
     expect(decodeUpdateProgress({ downloaded: "5" })).toBeNull();
     expect(decodeUpdateProgress({ downloaded: 5, total: "10" })).toBeNull();
+  });
+});
+
+describe("R-3.6.168: the offer's release notes, drawn as a note reads", () => {
+  // Product owner, 2026-12-14: "Can we make it render markdown?" (decision
+  // 2026-12-14-the-update-offer-draws-its-release-notes-as-a-note-reads-not).
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    window.localStorage.clear();
+  });
+
+  it("draws bold and code, and opens links in the browser, relative ones from the notes as tagged", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notes = "# Allmend 0.1.1\n\nSee [0.1.0](0.1.0.md), [`LICENSE`](../../LICENSE) and [the site](https://allmend.app).\n\n- **Faster** start, `code` kept\n- [odd](javascript:alert(1))\n";
+    const platform = platformWith(fakeUpdates(() => Promise.resolve({ ...AVAILABLE, notes })));
+    renderApp({ core: createDemoCore({ conflicts: false }), platform });
+    await ready();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FIRST_CHECK_MS);
+    });
+    const dialog = await screen.findByRole("dialog", { name: fill(en["update.title"], { product: "Allmend", version: "0.1.1" }) });
+    const box = within(dialog).getByLabelText(en["update.notes"]);
+    await waitFor(() => {
+      expect(within(box).getByText("Faster")).toHaveClass("cm-strong");
+    });
+    expect(box).not.toHaveTextContent("**");
+    const link = (name: string) => within(box).getByRole("link", { name: new RegExp(name) });
+    await userEvent.click(link("0\\.1\\.0"));
+    await userEvent.click(link("LICENSE"));
+    await userEvent.click(link("the site"));
+    await userEvent.click(link("odd"));
+    expect(platform.openedLinks).toEqual([
+      "https://github.com/chaordic-io/allmend/blob/v0.1.1/docs/release-notes/0.1.0.md",
+      "https://github.com/chaordic-io/allmend/blob/v0.1.1/LICENSE",
+      "https://allmend.app/",
+    ]);
+  });
+
+  it("opens only web addresses, whatever a link says", () => {
+    fc.assert(
+      fc.property(fc.string(), (target) => {
+        const url = notesLink(target, PAGE);
+        expect(url === null || isWebAddress(url)).toBe(true);
+      }),
+    );
+    expect(notesLink("file:///etc/passwd", PAGE)).toBeNull();
+    expect(notesLink("../help/if-allmend-doesnt-start.md", PAGE)).toBe("https://github.com/chaordic-io/allmend/blob/v0.1.1/docs/help/if-allmend-doesnt-start.md");
   });
 });

@@ -6,7 +6,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { coreParse } from "../../test/coreParse";
 import { buildSpecs, type DecoSpec } from "../editor/specs";
-import { printLayout, type PrintItem } from "./layout";
+import { printLayout, reflow, type PrintItem } from "./layout";
 
 const LINES = [
   "# Plan",
@@ -113,6 +113,45 @@ describe("R-3.6.52, R-3.6.106: the print layout's properties", () => {
         expect(shown).toBe(outside.length);
       }),
       { numRuns: 300 },
+    );
+  });
+});
+
+describe("R-3.6.168: reflow, a layout for reading (the release notes)", () => {
+  const laid = (text: string) => reflow(printLayout(text, buildSpecs(coreParse("r.md", text), text)));
+  const textOf = (item: PrintItem) => (item.kind === "line" ? item.parts.map((p) => (p.kind === "text" ? p.text : `<${p.kind}>`)).join("") : `[${item.kind}]`);
+
+  it("joins a paragraph's and a list item's wrapped lines; headings, items and empty lines start their own", () => {
+    const text = "# Title\nNot joined to the heading.\nGoes on.\n\n- **One** item\n  goes on\n- [ ] Two\n  goes on too\n\nAfter.\n";
+    expect(laid(text).map(textOf)).toEqual(["Title", "Not joined to the heading. Goes on.", "", "<bullet> One item goes on", "<checkbox> Two goes on too", "", "After."]);
+    const item = laid(text)[3];
+    // The bold keeps its mark across the join.
+    expect(item?.kind === "line" && item.parts.some((p) => p.kind === "text" && p.text === "One" && p.classes.includes("cm-strong"))).toBe(true);
+  });
+
+  it("keeps every word, block, bullet and checkbox, in order, over any note", () => {
+    const word = fc.stringMatching(/^[a-z]{1,6}$/);
+    const line = fc.oneof(
+      fc.array(word, { minLength: 1, maxLength: 4 }).map((w) => w.join(" ")),
+      word.map((w) => `- ${w}`),
+      word.map((w) => `- [x] ${w}`),
+      word.map((w) => `  ${w}`),
+      word.map((w) => `## ${w}`),
+      word.map((w) => `**${w}** ${w}`),
+      fc.constant(""),
+      fc.constant("```\ncode\n```"),
+    );
+    fc.assert(
+      fc.property(fc.array(line, { maxLength: 12 }), (lines) => {
+        const text = lines.join("\n");
+        const before = printLayout(text, buildSpecs(coreParse("r.md", text), text));
+        const after = reflow(before);
+        const words = (items: readonly PrintItem[]) => items.map(textOf).join(" ").split(/\s+/).filter((w) => w !== "");
+        expect(words(after)).toEqual(words(before));
+        expect(after.length).toBeLessThanOrEqual(before.length);
+        // Reading it twice changes nothing more.
+        expect(reflow(after)).toEqual(after);
+      }),
     );
   });
 });

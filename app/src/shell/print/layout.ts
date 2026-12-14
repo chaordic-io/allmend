@@ -113,3 +113,37 @@ export function printLayout(text: string, specs: readonly DecoSpec[]): PrintItem
   if (text.endsWith("\n") && last?.kind === "line" && last.parts.length === 0) items.pop();
   return items;
 }
+
+/** Whether a line item goes on from the line before it in {@link reflow}: plain text, no mark of its own at its start. */
+function continues(item: PrintItem): item is Extract<PrintItem, { kind: "line" }> {
+  if (item.kind !== "line" || item.classes.length > 0) return false;
+  const first = item.parts[0];
+  return first !== undefined && first.kind !== "bullet" && first.kind !== "checkbox";
+}
+
+/** Whether a line item takes the next plain line onto its own in {@link reflow}: a heading or a rule doesn't. */
+function takesMore(item: PrintItem | undefined): item is Extract<PrintItem, { kind: "line" }> {
+  return item?.kind === "line" && item.parts.length > 0 && !item.classes.some((c) => c === "cm-heading" || c === "cm-rule");
+}
+
+/**
+ * A layout for reading rather than editing (the release notes in the update offer, R-3.6.168): a
+ * plain line that goes on from a line of text (a paragraph's or a list item's next line, which the
+ * editor shows as written) joins it with a space, as a soft line break reads, so text wrapped in
+ * its file wraps to the box instead. Headings, list items, checkboxes, blocks and empty lines start
+ * their own; nothing else changes.
+ */
+export function reflow(items: readonly PrintItem[]): PrintItem[] {
+  const out: PrintItem[] = [];
+  for (const item of items) {
+    const last = out.at(-1);
+    if (!continues(item) || !takesMore(last)) {
+      out.push(item);
+      continue;
+    }
+    const [first, ...rest] = item.parts;
+    const lead: PrintPart[] = first?.kind === "text" ? (first.text.trimStart() === "" ? [] : [{ ...first, text: first.text.trimStart() }]) : first === undefined ? [] : [first];
+    out[out.length - 1] = { ...last, parts: [...last.parts, { kind: "text", text: " ", classes: [] }, ...lead, ...rest] };
+  }
+  return out;
+}

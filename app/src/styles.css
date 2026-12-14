@@ -2163,8 +2163,12 @@ svg {
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The notes as written, until the core's parse is in (R-3.6.168). */
+.update-dialog__notes--text {
+  white-space: pre-wrap;
 }
 
 .settings__select {

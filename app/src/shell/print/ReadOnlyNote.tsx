@@ -25,13 +25,18 @@ import { chipView, linkKey, type ChipView } from "../editor/linkChips";
 import { ERROR_MESSAGES } from "../errors";
 import { GLYPHS } from "../format";
 import { queryErrorMessage } from "../queryErrors";
-import { printLayout, type PrintBlock, type PrintPart } from "./layout";
+import { printLayout, reflow as reflowed, type PrintBlock, type PrintPart } from "./layout";
 import { Checkbox, TaskListPrint } from "./TaskListPrint";
 import { ChipParts } from "../tasks/TitleText";
 
 /** Where a read-only note is drawn: on paper, or in the editor as an embed. */
 export interface ReadOnlyEnv {
-  readonly vault: VaultId;
+  /**
+   * The vault the note is in; `null` for text drawn outside any vault, such as a release's notes
+   * in the update offer (R-3.6.168): a `query` block then reads as its code, a `stats` block
+   * draws nothing (it has no vault to count), and embeds read as their links.
+   */
+  readonly vault: VaultId | null;
   /** On paper (R-3.6.52): static, no buttons; images draw at once (`InPrint`); diagrams light. */
   readonly print: boolean;
   /** The remote images the user loaded in the open note (R-3.6.36). */
@@ -62,6 +67,13 @@ function useEnv(): ReadOnlyEnv {
   const env = use(Env);
   if (env === null) throw new Error("ReadOnlyNote needs a ReadOnlyEnvProvider");
   return env;
+}
+
+/** The vault of a part that is drawn only inside one (the branches in {@link Block} and {@link Part} keep the rest out). */
+function useVault(): VaultId {
+  const { vault } = useEnv();
+  if (vault === null) throw new Error("a vault's part drawn outside a vault");
+  return vault;
 }
 
 function useHere(): Here {
@@ -132,7 +144,7 @@ function Code({ code, language }: { readonly code: string; readonly language: st
 function QueryTasks({ query }: { readonly query: string }) {
   const core = useCore();
   const t = useT();
-  const { vault } = useEnv();
+  const vault = useVault();
   const [shown, setShown] = useState<{ readonly rows: readonly TaskRow[] } | { readonly failed: string } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -158,20 +170,22 @@ function QueryTasks({ query }: { readonly query: string }) {
 
 /** A `stats` block's numbers (R-3.6.131), as the editor draws them. */
 function StatsInNote({ block }: { readonly block: StatsBlock }) {
-  const { vault, revision } = useEnv();
+  const vault = useVault();
+  const { revision } = useEnv();
   return <StatsBlockView vault={vault} block={block} revision={revision} />;
 }
 
 function Block({ block }: { readonly block: PrintBlock }) {
+  const { vault } = useEnv();
   switch (block.kind) {
     case "diagram":
       return <Diagram code={block.code} />;
     case "code":
       return <Code code={block.code} language={block.language} />;
     case "query":
-      return <QueryTasks query={block.query} />;
+      return vault === null ? <Code code={block.query} language={null} /> : <QueryTasks query={block.query} />;
     case "stats":
-      return <StatsInNote block={block.block} />;
+      return vault === null ? null : <StatsInNote block={block.block} />;
     case "math":
       return <MathPrint tex={block.tex} source={block.source} display block />;
     case "table":
@@ -278,6 +292,7 @@ function Part({ part }: { readonly part: PrintPart }) {
     case "bullet":
       return <span className="cm-bullet" aria-hidden="true" />;
     case "embed":
+      if (env.vault === null) return <span className="print-link">{part.alt === "" ? fileNameOf(part.link.target) : part.alt}</span>;
       return <AttachmentEmbed vault={env.vault} from={here.path} link={part.link} alt={part.alt} onOpenPdf={env.onOpenPdf} revision={env.revision} {...(env.remote === undefined ? {} : { remote: env.remote })} />;
     case "link":
       return <LinkPart part={part} />;
@@ -295,15 +310,19 @@ export function ReadOnlyNote({
   parsed,
   linkStates,
   embeds = null,
+  reflow = false,
 }: {
   readonly path: NotePath;
   readonly text: string;
   readonly parsed: ParsedNote;
   readonly linkStates: ReadonlyMap<string, LinkState>;
   readonly embeds?: ReadonlyMap<number, Embed> | null;
+  /** Read rather than edited (the release notes, R-3.6.168): a paragraph's lines flow as one ({@link reflowed}). */
+  readonly reflow?: boolean;
 }) {
   const { print } = useEnv();
-  const items = printLayout(text, buildSpecs(parsed, text));
+  const laid = printLayout(text, buildSpecs(parsed, text));
+  const items = reflow ? reflowed(laid) : laid;
   return (
     <HereContext value={{ path, states: linkStates, embeds }}>
       <InPrint.Provider value={print}>
@@ -326,7 +345,9 @@ export function ReadOnlyNote({
 /** A note embed's line in a read-only note: drawn from its embedding note's answer, or asked for. */
 function EmbedLine({ block }: { readonly block: Extract<PrintBlock, { kind: "noteEmbed" }> }) {
   const here = useHere();
+  const { vault } = useEnv();
   const spec = { link: block.link, heading: block.heading, text: block.text };
+  if (vault === null) return <EmbedChip from={here.path} spec={spec} embed={null} />;
   if (here.embeds === null) return <FetchedEmbed from={here.path} spec={spec} />;
   const embed = here.embeds.get(block.line);
   // One the core didn't draw (past its line limit) reads as its link.
@@ -355,7 +376,8 @@ export function FetchedEmbed({ from, spec }: { readonly from: NotePath; readonly
   const core = useCore();
   const t = useT();
   const env = useEnv();
-  const { vault, revision } = env;
+  const vault = useVault();
+  const { revision } = env;
   const { kind, syntax, target } = spec.link;
   const heading = spec.heading;
   const [shown, setShown] = useState<{ readonly embed: Embed } | { readonly failed: string } | null>(null);
@@ -389,6 +411,7 @@ function written(spec: EmbedSpec): string {
 /** What an embed written in the note at `from` draws, from the core's answer (R-3.6.106). */
 export function EmbedView({ from, spec, embed, card = false }: { readonly from: NotePath; readonly spec: EmbedSpec; readonly embed: Embed; readonly card?: boolean }) {
   const env = useEnv();
+  const vault = useVault();
   const t = useT();
   switch (embed.kind) {
     case "note":
@@ -406,7 +429,7 @@ export function EmbedView({ from, spec, embed, card = false }: { readonly from: 
         </EmbedFrame>
       );
     case "file":
-      return <AttachmentEmbed vault={env.vault} from={from} link={spec.link} alt={spec.text ?? fileNameOf(spec.link.target)} onOpenPdf={env.onOpenPdf} revision={env.revision} {...(env.remote === undefined ? {} : { remote: env.remote })} />;
+      return <AttachmentEmbed vault={vault} from={from} link={spec.link} alt={spec.text ?? fileNameOf(spec.link.target)} onOpenPdf={env.onOpenPdf} revision={env.revision} {...(env.remote === undefined ? {} : { remote: env.remote })} />;
     case "cycle":
     case "too_deep":
     case "limit":

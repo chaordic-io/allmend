@@ -55,7 +55,21 @@ core.data.ranked["lan"] = [
 // `help` (Which sandboxes work?).
 const agents = params.get("agents");
 if (agents !== null) window.location.hash = "#/settings";
-const platform = createFakePlatform("desktop");
+let platform = createFakePlatform("desktop");
+// `?update`: the update offer (R-3.6.168) for 0.1.4 with its release notes, opened by the first
+// automatic check, 10 seconds after the start.
+if (params.has("update")) {
+  const notes = (await import("../../../../docs/release-notes/0.1.4.md?raw")).default.trim();
+  const page = "https://github.com/chaordic-io/allmend/releases/tag/v0.1.4";
+  platform = {
+    ...platform,
+    updates: {
+      check: () => Promise.resolve({ kind: "available", version: "0.1.4", current: "0.1.3", notes, date: null, inPlace: true, page }),
+      download: () => Promise.resolve(),
+      install: () => new Promise<void>(() => undefined),
+    },
+  };
+}
 if (agents === "probe-done") {
   platform.agents?.checkStatuses.push({
     state: "done",

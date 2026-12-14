@@ -4400,7 +4400,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   day, if kept open is fine. A failed check should only show on settings"). With
   the tick box off the app makes no update request on its own. The request carries nothing but the
   request itself (no identifiers, no vault data). A version newer than the running one is offered in
-  a dialog with its version, its release notes as plain text and a link to its release page:
+  a dialog with its version, its release notes drawn as a note reads (the core's parse, the read-only
+  renderer of print and embeds, with a paragraph's wrapped lines flowing as one; shown as written until
+  the parse is in; links open in the system's browser, relative ones from the notes' file as tagged; product owner, 2026-12-14, decision
+  2026-12-14-the-update-offer-draws-its-release-notes-as-a-note-reads-not) and a link to its release page:
   "Install and restart", "Later" (asked again at the next check) and "Skip this version" (not
   offered again automatically; "Check now" still shows it). The dialog stays until one of them is
   chosen: Escape and a click beside it don't close it, so an offer that opened on its own while the

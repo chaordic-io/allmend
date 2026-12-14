@@ -15,6 +15,10 @@ import { saveOpenEditors } from "../editor/openEditor";
 import { useLoad } from "../useLoad";
 import { formatInstant } from "../format";
 import { useDateFormat } from "../../i18n/I18nProvider";
+import { useCore } from "../../core/CoreProvider";
+import type { NotePath, ParsedNote } from "../../core/types";
+import { isWebAddress } from "../../platform/webAddress";
+import { ReadOnlyEnvProvider, ReadOnlyNote, type ReadOnlyEnv } from "../print/ReadOnlyNote";
 
 type Available = Extract<UpdateCheck, { kind: "available" }>;
 
@@ -260,12 +264,7 @@ export function UpdateDialog({ offer, onClose }: { readonly offer: Available; re
         {t("update.title", { product: PRODUCT_NAME, version: offer.version })}
       </h2>
       <p>{t("update.current", { version: offer.current })}</p>
-      {offer.notes !== null && offer.notes.trim() !== "" && (
-        // The release notes as plain text: only vault-core parses markdown (CLAUDE.md).
-        <div className="update-dialog__notes" tabIndex={0} aria-label={t("update.notes")}>
-          {offer.notes}
-        </div>
-      )}
+      {offer.notes !== null && offer.notes.trim() !== "" && <ReleaseNotes notes={offer.notes} version={offer.version} page={offer.page} />}
       <p className="settings__links">
         <a
           href={offer.page}
@@ -318,5 +317,85 @@ export function UpdateDialog({ offer, onClose }: { readonly offer: Available; re
         )}
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Where a release's notes link from: their file as tagged (`docs/release-notes/` at the tag, as
+ * release.yml makes the release page's links), found from the release page
+ * (`…/releases/tag/v0.1.4` → `…/blob/v0.1.4/docs/release-notes/`).
+ */
+export function notesBase(page: string): string {
+  return `${page.replace("/releases/tag/", "/blob/")}/docs/release-notes/`;
+}
+
+/**
+ * A link in the release notes as the web address it opens: relative ones from {@link notesBase};
+ * `null` for anything that isn't a web address, which opens nothing.
+ */
+export function notesLink(target: string, page: string): string | null {
+  try {
+    const url = new URL(target, notesBase(page)).href;
+    return isWebAddress(url) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A release's notes as the app draws a note read-only (R-3.6.168; product owner, 2026-12-14),
+ * from the core's parse (only vault-core reads markdown): headings, lists, bold, code and links,
+ * which open in the system's browser; a paragraph's lines flow as one, as the notes are read. Until the parse is in, and if it fails, they show as
+ * written, so they are never missing.
+ */
+function ReleaseNotes({ notes, version, page }: { readonly notes: string; readonly version: string; readonly page: string }) {
+  const t = useT();
+  const core = useCore();
+  const platform = usePlatform();
+  const path = `release-notes/${version}.md` as NotePath;
+  const [parsed, setParsed] = useState<ParsedNote | null>(null);
+  useEffect(() => {
+    let alive = true;
+    core.parseNote(path, notes).then(
+      (next) => {
+        if (alive) setParsed(next);
+      },
+      // Shown as written: the notes are there either way, and nothing is wrong in the app.
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [core, path, notes]);
+  const env = useMemo<ReadOnlyEnv>(() => {
+    const open = (target: string) => {
+      const url = notesLink(target, page);
+      if (url !== null) void platform.openWebLink(url);
+    };
+    return {
+      vault: null,
+      print: false,
+      revision: 0,
+      onOpenPdf: (target) => {
+        open(target);
+      },
+      openNote: (target) => {
+        open(target);
+      },
+      openLink: (_from, link) => {
+        open(link.target);
+      },
+    };
+  }, [page, platform]);
+  return (
+    <div className={parsed === null ? "update-dialog__notes update-dialog__notes--text" : "update-dialog__notes"} tabIndex={0} aria-label={t("update.notes")}>
+      {parsed === null ? (
+        notes
+      ) : (
+        <ReadOnlyEnvProvider value={env}>
+          <ReadOnlyNote path={path} text={notes} parsed={parsed} linkStates={new Map()} reflow />
+        </ReadOnlyEnvProvider>
+      )}
+    </div>
   );
 }

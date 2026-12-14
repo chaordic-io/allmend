@@ -13,7 +13,8 @@ import { CoreError } from "../../core/errors";
 import type { Embed, LinkRef, NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createFakeCore, noteEmbed, type FakeCore } from "../../test/fakeCore";
-import { EmbedView, FetchedEmbed, ReadOnlyEnvProvider, type EmbedSpec, type ReadOnlyEnv } from "./ReadOnlyNote";
+import { coreParse } from "../../test/coreParse";
+import { EmbedView, FetchedEmbed, ReadOnlyEnvProvider, ReadOnlyNote, type EmbedSpec, type ReadOnlyEnv } from "./ReadOnlyNote";
 
 const V = "v" as VaultId;
 const HOST = "Host.md" as NotePath;
@@ -203,5 +204,27 @@ describe("R-3.6.106: over any embed tree", () => {
       }),
       { numRuns: 40 },
     );
+  });
+});
+
+describe("R-3.6.168: text drawn outside any vault (a release's notes)", () => {
+  it("reads a query block as its code, draws no stats, and shows embeds as links that ask nothing of a vault", async () => {
+    const core = createFakeCore();
+    const asked = vi.spyOn(core, "queryTasks");
+    const embedded = vi.spyOn(core, "embed");
+    const text = "## Notes\n\n```query\nstatus:open\n```\n\n```stats\ntasks\n```\n\n![[Plan]]\n\n![shot](shot.png)\n";
+    const path = "release-notes/0.1.5.md" as NotePath;
+    const e = env({ vault: null });
+    show(<ReadOnlyNote path={path} text={text} parsed={coreParse(path, text)} linkStates={new Map()} />, core, e);
+    expect(screen.getByText("Notes")).toHaveClass("cm-heading-2");
+    expect(screen.getByText("status:open")).toBeInTheDocument();
+    expect(screen.queryByText("tasks")).toBeNull();
+    expect(screen.getByText("shot")).toHaveClass("print-link");
+    fireEvent.click(screen.getByRole("link", { name: en["link.chip.note"].replace("{text}", "Plan") }));
+    expect(e.openLink).toHaveBeenCalledWith(path, { kind: "embed", syntax: "wiki", target: "Plan" } satisfies LinkRef);
+    expect(asked).not.toHaveBeenCalled();
+    expect(embedded).not.toHaveBeenCalled();
+    // The code block's highlighting settles.
+    await act(() => Promise.resolve());
   });
 });
