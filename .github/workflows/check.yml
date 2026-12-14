@@ -1,7 +1,10 @@
 name: check
 
 on:
+  # Branch pushes and pull requests only: a version tag points at a commit main's push already
+  # checked, and release.yml builds it (product owner, 2026-12-14: the check ran twice).
   push:
+    branches: ["**"]
   pull_request:
 
 permissions:

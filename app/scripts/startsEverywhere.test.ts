@@ -132,3 +132,14 @@ describe("the desktop app starts on every supported machine", () => {
     expect(notes).toContain(`sudo dnf install ./Allmend-${config.version}-1.x86_64.rpm`);
   });
 });
+
+describe("the check runs on branches, the release on version tags", () => {
+  // Product owner, 2026-12-14: a tag push ran the check a second time on a commit main's push
+  // had already checked.
+  it("check.yml's push trigger names branches only, so a tag push doesn't start it", () => {
+    const check = read(".github/workflows/check.yml");
+    expect(check).toMatch(/\n {2}push:\n(?: {4}#.*\n)* {4}branches: \["\*\*"\]\n/);
+    expect(check).not.toMatch(/\n {4}tags:/);
+    expect(release).toMatch(/\n {2}push:\n {4}tags: \["v\*"\]\n/);
+  });
+});
