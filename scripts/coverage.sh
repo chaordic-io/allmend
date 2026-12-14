@@ -4,7 +4,7 @@
 # 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone): the workspace's test
 # programs are built once, instrumented (`cargo llvm-cov show-env`), in one `cargo test --no-run`
 # (so with the workspace's features, as `cargo llvm-cov --workspace` builds them), then run
-# COVERAGE_JOBS at a time, each in its package's folder as cargo runs it (its own runner, its own
+# COVERAGE_JOBS at a time (default: scripts/check-jobs.sh, as many as the gate's first pass), each in its package's folder as cargo runs it (its own runner, its own
 # containers, its tests in parallel inside it), and one report merges them against the line floor.
 # The same programs run as under `cargo llvm-cov --workspace`: every package's library, binaries
 # and test targets (doc tests excluded, as cargo-llvm-cov excludes them); a program missing from
@@ -73,7 +73,7 @@ fi
 # Each program's output is printed whole when it ends, so the log reads program by program; any
 # failure fails the target once every program has ended.
 # shellcheck disable=SC2016 # expanded by the inner shell
-tr '\t' '\034' <"$work/built" | xargs -d '\n' -P "${COVERAGE_JOBS:-8}" -n 1 sh -c '
+tr '\t' '\034' <"$work/built" | xargs -d '\n' -P "${COVERAGE_JOBS:-$(sh "$(dirname "$0")/check-jobs.sh")}" -n 1 sh -c '
   IFS=$(printf "\034"); set -f; set -- $1
   out=$(cd "$1" && "$2" 2>&1); status=$?
   printf "=== %s\n%s\n" "$3" "$out"

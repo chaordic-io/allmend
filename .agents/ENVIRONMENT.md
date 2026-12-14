@@ -91,7 +91,7 @@ mobile through the app stores.
   in `target/coverage-app`; if coverage drops for no reason, compare `llvm-cov report` on one
   test binary with the full report, or `cargo llvm-cov clean --workspace`.
 - The gate runs in two passes (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone):
-  `check-parallel` side by side (`make -j8`, about 7 min here), then `check-timed` alone (`scale`,
+  `check-parallel` side by side (`make -j8` here, `-j1` below 8 cores as on CI: `scripts/check-jobs.sh`; about 7 min here), then `check-timed` alone (`scale`,
   `app-timing`, `wasm-timing`). Anything that times itself against a budget belongs in the second
   pass: a TypeScript budget in a `*.timing.test.ts` file, a Rust one in a `scale_` benchmark.
   `make coverage` runs scripts/coverage.sh (build once, 8 test programs at a time; COVERAGE_JOBS);

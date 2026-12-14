@@ -23,12 +23,12 @@ their 34 test programs run one after another; the web end-to-end journeys 13.4 m
 ## Decision
 
 - `make check` runs in two passes: `check-parallel`, every step that measures no time, side by
-  side (`make -j$(CHECK_JOBS)`, default 8, `--output-sync=target`); then `check-timed`, the steps
+  side (`make -j$(CHECK_JOBS)`, by default half the machine's cores, at most 8 and one at a time below 8 cores (`scripts/check-jobs.sh`), `--output-sync=target`); then `check-timed`, the steps
   that time themselves against a budget, one after another: `scale` (release-build benchmarks),
   `app-timing` and `wasm-timing` (the `*.timing.test.ts` files, split out of `app-test` and
   `wasm-js-test`). A failure in the first pass stops the gate.
 - `make coverage` (scripts/coverage.sh): the workspace's test programs are built once, instrumented
-  (`cargo llvm-cov show-env`), then run eight at a time, each in its package's folder as cargo runs
+  (`cargo llvm-cov show-env`), then run as many at a time as the gate's first pass runs checks, each in its package's folder as cargo runs
   it, and one `cargo llvm-cov report` checks the same line floor. The programs are exactly those
   `cargo metadata` lists (the script fails if the build disagrees); scripts/coverage.test.sh
   checks the list. Coverage is unchanged (94.15–94.18% of lines).
@@ -44,6 +44,18 @@ their 34 test programs run one after another; the web end-to-end journeys 13.4 m
 
 Measured: `make check` about 7 min (was 16); coverage 351 s (was 559 s); web journeys 3.7 min
 (was 13.4).
+
+## Amended 2026-12-14: as many at a time as the machine takes
+
+CI's gate failed on the first push of this change: its runner has 4 cores and 16 GB, and 8 checks
+at once slowed it so far that one platform `cargo check` took 20 minutes, two app tests that take
+0.7 s here passed vitest's 5 s limit, and one of them, still running after its timeout, acted on
+the next test's page (React's "not wrapped in act" errors there). On one core shared with six busy
+processes the same tests pass in 20 s, so it took the whole pass at once. The job count now comes
+from the machine (`scripts/check-jobs.sh`, tested by `scripts/check-jobs.test.sh`): this 16-core
+machine keeps 8, CI's runner runs the checks one after another as before. Turned down: raising
+the tests' time limit (hides what the overload does to every check) and a CI-only setting in
+`check.yml` (a second place deciding the same thing; any small machine needs it).
 
 ## Alternatives turned down
 

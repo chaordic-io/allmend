@@ -42,7 +42,8 @@ PORTABLE_TARGETS := $(shell sed -n 's/^targets *= *//p' rust-toolchain.toml | tr
 # every check that measures no time side by side (`-j`, each step's output kept together), then
 # the ones that time themselves against a budget, one at a time on an otherwise idle machine, so
 # nothing beside them skews what they measure. A failure in the first pass stops the gate.
-CHECK_JOBS ?= 8
+# How many at once: half the cores, at most 8, one at a time below 8 cores (scripts/check-jobs.sh).
+CHECK_JOBS ?= $(shell sh scripts/check-jobs.sh)
 # Cargo runs as many jobs as the machine has cores, as on its own; without this it reads make's
 # job server from MAKEFLAGS, which make keeps from a recipe not marked `+`, and warns on every run.
 export CARGO_MAKEFLAGS :=
@@ -73,6 +74,7 @@ setup-test:
 	# make keeps from a recipe not marked `+` and they would warn about.
 	MAKEFLAGS= MFLAGS= sh scripts/setup.test.sh
 	sh scripts/coverage.test.sh
+	sh scripts/check-jobs.test.sh
 
 # The bundle smoke's own test (its verdicts, vault check and pinned images); the smoke itself needs
 # Docker and the bundles: `make bundle-smoke`.
