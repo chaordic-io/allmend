@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4
+
+Adding and editing a task in a list use one box without a status button, with Cancel and Save
+lined up with the field; a list's own status is named in "New tasks here"; an update offer that opens by
+itself no longer takes a stray key press as a choice; lists of every task in a large vault open
+faster. See [`docs/release-notes/0.1.4.md`](docs/release-notes/0.1.4.md).
+
 ## 0.1.3
 
 Editing a task in a list opens the same box as adding one, filled in (title, description,

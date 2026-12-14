@@ -827,6 +827,17 @@ describe("R-3.6.167, R-3.6.168: the 0.1.3 release notes name what the app shows"
   });
 });
 
+describe("R-3.6.57, R-3.6.168: the 0.1.4 release notes name what the app shows", () => {
+  it("names the box's buttons, the defaults note and the offer's buttons as labelled", () => {
+    const notes = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "release-notes", "0.1.4.md"), "utf8");
+    for (const key of ["capture.cancel", "detail.saveDescription", "update.install", "update.skip", "update.checkNow"] as const) {
+      expect(notes, key).toContain(`**${en[key]}**`);
+    }
+    expect(notes).toContain(`**${en["addTask.gets"].replace(/: \{fields\}$/, "")}**`);
+    expect(notes).toContain(`Settings → ${en["update.heading"]}`);
+  });
+});
+
 describe("R-3.6.39: picked files wait for a title", () => {
   // Found by the review (rejected as unspecified, built on the owner's "a task without a title is
   // invalid … should highlight the title field"): Enter with files only did nothing and said nothing.
