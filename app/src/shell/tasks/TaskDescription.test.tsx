@@ -15,6 +15,7 @@ import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import type { NotePath, Op, TaskRow } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
+import { EMPTY_DAYS_AHEAD } from "./groups";
 import { createDemoCore } from "../../test/demoData";
 import { CoreError } from "../../core/errors";
 import { detailOf, keyOf, refOf, task, type FakeCore } from "../../test/fakeCore";
@@ -835,6 +836,19 @@ describe("R-3.6.57, R-3.6.168: the 0.1.4 release notes name what the app shows",
     }
     expect(notes).toContain(`**${en["addTask.gets"].replace(/: \{fields\}$/, "")}**`);
     expect(notes).toContain(`Settings → ${en["update.heading"]}`);
+  });
+});
+
+describe("R-3.6.30, R-3.6.168: the 0.1.5 release notes name what the app shows", () => {
+  it("names Upcoming, its toggle and the offer's buttons as labelled, and the year the days reach", () => {
+    const notes = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "release-notes", "0.1.5.md"), "utf8");
+    for (const key of ["nav.upcoming", "tasks.status.open", "tasks.status.done", "tasks.status.all", "update.install", "update.checkNow"] as const) {
+      expect(notes, key).toContain(`**${en[key]}**`);
+    }
+    expect(notes).toContain(`Settings → ${en["update.heading"]}`);
+    // "a year ahead at most": the days without tasks stop at EMPTY_DAYS_AHEAD (366 days, ./groups.ts).
+    expect(EMPTY_DAYS_AHEAD).toBe(366);
+    expect(notes).toContain("a year ahead at most");
   });
 });
 

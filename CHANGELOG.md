@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5
+
+Upcoming shows every day from today, also the days without tasks, to drop or add tasks on, a week
+more each time you scroll to the end; the + beside a day is larger and always faintly visible; an
+update offer's release notes read as formatted text. See
+[`docs/release-notes/0.1.5.md`](docs/release-notes/0.1.5.md).
+
 ## 0.1.4
 
 Adding and editing a task in a list use one box without a status button, with Cancel and Save
