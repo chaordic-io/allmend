@@ -25,6 +25,19 @@ export type GroupHeading =
   | { readonly kind: "done" }
   | { readonly kind: "cancelled" };
 
+/** The heading of a day from today on: Today, Tomorrow, or the day. */
+export function dayHeading(date: PlainDate, today: PlainDate): GroupHeading {
+  if (date === today) return { kind: "today" };
+  return date === addDays(today, 1) ? { kind: "tomorrow" } : { kind: "day", date };
+}
+
+/** The date a heading of a day from today on names; null for any other heading. */
+export function headingDate(heading: GroupHeading, today: PlainDate): PlainDate | null {
+  if (heading.kind === "today") return today;
+  if (heading.kind === "tomorrow") return addDays(today, 1);
+  return heading.kind === "day" ? heading.date : null;
+}
+
 /** The heading of `row`'s group, or null when its list is not grouped. */
 export function groupHeading(row: TaskRow, today: PlainDate): GroupHeading | null {
   switch (row.group) {
@@ -35,8 +48,7 @@ export function groupHeading(row: TaskRow, today: PlainDate): GroupHeading | nul
     case "due":
       if (row.due === null) return { kind: "noDate" };
       if (row.due < today) return { kind: "overdue" };
-      if (row.due === today) return { kind: "today" };
-      return row.due === addDays(today, 1) ? { kind: "tomorrow" } : { kind: "day", date: row.due };
+      return dayHeading(row.due, today);
     case "done":
       return { kind: "completed", date: row.done ?? row.cancelled };
     case "status":
@@ -90,4 +102,54 @@ export function groupKey(heading: GroupHeading | null): string {
     case "cancelled":
       return heading.kind;
   }
+}
+
+/** How far ahead Upcoming's days without tasks reach: past it, only days with tasks are headed. */
+export const EMPTY_DAYS_AHEAD = 366;
+/** How many days without tasks Upcoming shows past its last task, and adds each time its end comes into view. */
+export const EMPTY_DAYS_STEP = 7;
+
+/** The days without tasks Upcoming shows between and after its days with tasks (R-3.6.30). */
+export interface EmptyDays {
+  /** By row: the days to head, empty, before that row's own heading. */
+  readonly before: ReadonlyMap<number, readonly PlainDate[]>;
+  /** Where the days after the last one with tasks go: before the "No due date" group's first row, or the end (`rows.length`). */
+  readonly endAt: number;
+  /** The days after the last one with tasks. */
+  readonly end: readonly PlainDate[];
+  /** Whether more days come when the end comes into view: not with a "No due date" group below, nor at {@link EMPTY_DAYS_AHEAD}. */
+  readonly more: boolean;
+}
+
+/** The days from `from` to `to`, both included; none when `to` is before `from`. */
+function daysFrom(from: PlainDate, to: PlainDate): PlainDate[] {
+  const out: PlainDate[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+/**
+ * Upcoming's days without tasks (R-3.6.30; product owner, 2026-12-18): every day from today
+ * that heads no task, up to the last day with tasks and `extra` days after it, so the gaps show
+ * and a task can be added to or dropped on any day. Never past {@link EMPTY_DAYS_AHEAD} days from
+ * today: a task due further on is headed without the days before it. `headings` are
+ * {@link headingsFor}'s for the rows, which the core gives in date order.
+ */
+export function emptyDays(headings: readonly (GroupHeading | null)[], today: PlainDate, extra: number): EmptyDays {
+  const limit = addDays(today, EMPTY_DAYS_AHEAD - 1);
+  const before = new Map<number, readonly PlainDate[]>();
+  let next = today;
+  let endAt = headings.length;
+  headings.forEach((heading, index) => {
+    if (heading === null) return;
+    if (heading.kind === "noDate" && endAt === headings.length) endAt = index;
+    const date = headingDate(heading, today);
+    if (date === null || date < next || endAt < index) return;
+    const gap = daysFrom(next, date <= limit ? addDays(date, -1) : limit);
+    if (gap.length > 0) before.set(index, gap);
+    next = addDays(date, 1);
+  });
+  const last = next <= limit ? addDays(next, extra - 1) : next;
+  const end = next <= limit ? daysFrom(next, last < limit ? last : limit) : [];
+  return { before, endAt, end, more: endAt === headings.length && next <= limit && last < limit };
 }

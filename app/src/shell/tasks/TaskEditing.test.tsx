@@ -17,7 +17,7 @@ import { settle } from "../../test/settle";
 import { restoreZoneAfterEach } from "../../test/zone";
 import { formatNumericDate } from "../../i18n/dateFormat";
 import { ERROR_MESSAGES } from "../errors";
-import { formatDue } from "../format";
+import { formatDayHeading, formatDue } from "../format";
 import { addDays, localDate } from "./dates";
 
 const today = () => localDate(new Date());
@@ -326,6 +326,77 @@ describe("R-3.6.46: drag to reschedule in Upcoming", () => {
     });
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: null });
     expect(await screen.findByText(en["task.dueCleared"])).toBeInTheDocument();
+  });
+
+  // Product owner, 2026-12-18: days without tasks show in Upcoming, so tasks can be moved to them
+  // or added to them (decision 2026-12-18-upcoming-shows-every-day-from-today-days-without-tasks-too).
+  it("takes a drop on a day without tasks, and adds to it with its own row", async () => {
+    const { core } = await open("#/upcoming");
+    const empty = headingNamed(en["tasks.group.today"]);
+    expect(empty).toHaveClass("task-group--empty");
+    const data = dragData();
+    fireEvent.dragStart(rowNamed("Dentist"), { dataTransfer: data });
+    expect(empty).toHaveClass("task-drop-day");
+    await act(async () => {
+      fireEvent.drop(empty, { dataTransfer: data });
+      await Promise.resolve();
+    });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "set_due", due: today() });
+    const name = say("addTask.openIn", { group: en["tasks.group.today"] });
+    await userEvent.click(within(headingNamed(en["tasks.group.today"])).getByRole("button", { name }));
+    await userEvent.type(screen.getByRole("combobox", { name }), "Pack{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]?.defaults).toEqual({ due: today() });
+  });
+
+  it("brings a week more each time its end comes into view; Done and Today show no empty days", async () => {
+    const observers: { callback: IntersectionObserverCallback; target: Element | null }[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        readonly entry: { callback: IntersectionObserverCallback; target: Element | null };
+        constructor(callback: IntersectionObserverCallback) {
+          this.entry = { callback, target: null };
+          observers.push(this.entry);
+        }
+        observe(target: Element) {
+          this.entry.target = target;
+        }
+        disconnect() {
+          return undefined;
+        }
+      },
+    );
+    try {
+      await open("#/upcoming");
+      const days = () => document.querySelectorAll(".task-group:not(.task-group--overdue)").length;
+      const before = days();
+      const end = () => present(observers.filter((o) => o.target?.classList.contains("task-days-more") === true && o.target.isConnected).at(-1));
+      // Out of view: nothing comes.
+      act(() => {
+        end().callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+      });
+      expect(days()).toBe(before);
+      act(() => {
+        end().callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+      });
+      expect(days()).toBe(before + 7);
+      // The days run on without a gap: the last heading is the day after the one before it.
+      const titles = [...document.querySelectorAll(".task-group--day .task-group__title")].map((el) => el.textContent);
+      const intl = createIntl({ locale: "en-US", messages: {} });
+      expect(titles.at(-1)).toBe(formatDayHeading(intl, addDays(today(), before + 7 - 1)));
+      await userEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.done"] }));
+      await waitFor(() => {
+        expect(document.querySelector(".task-group--empty")).toBeNull();
+      });
+      expect(document.querySelector(".task-days-more")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await open("#/today");
+    expect(document.querySelector(".task-group--empty")).toBeNull();
   });
 
   it("is not offered in Today (sorted and grouped by project)", async () => {

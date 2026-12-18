@@ -92,6 +92,13 @@ export default defineConfig({
     env: { ALLMEND_COVERAGE: process.argv.includes("--coverage") ? "1" : "" },
     environment: "jsdom",
     globals: true,
+    // Under coverage, the gate's run beside the other checks (`make check`'s parallel pass, decision
+    // 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone), a test's wall-clock
+    // limit measures the machine's load: tests of 0.5 s took over 5 s there (2026-12-14 on CI,
+    // 2026-12-18 here). It is 60 s there, which still catches a hang; 5 s (Vitest's default) in
+    // every other run, so a slow test still shows (src/test/testTimeout.test.ts).
+    testTimeout: process.argv.includes("--coverage") ? 60_000 : 5_000,
+    hookTimeout: process.argv.includes("--coverage") ? 60_000 : 10_000,
     // reactCommits first: its DevTools hook must be there before React DOM loads.
     setupFiles: ["./src/test/reactCommits.ts", "./src/test/setup.ts"],
     // Mermaid goes through the app's own module graph, so the tests draw with what ships: its

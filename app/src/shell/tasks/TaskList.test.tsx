@@ -66,11 +66,20 @@ describe("R-3.6.30: grouped lists", () => {
     const items = within(list).getAllByRole("presentation", { hidden: false });
     const headings = items.filter((el) => el.classList.contains("task-group")).map(headingOf);
     expect(headings[0]).toBe(en["tasks.group.overdue"]);
-    expect(headings).toHaveLength(4);
-    // Tomorrow by name, later days by weekday and date through Intl.
-    expect(headings[1]).toBe(en["tasks.group.tomorrow"]);
+    // Every day from today is headed, days without tasks too (product owner, 2026-12-18; decision
+    // 2026-12-18-upcoming-shows-every-day-from-today-days-without-tasks-too; before it only days with tasks were): Today
+    // and Tomorrow by name, later days by weekday and date through Intl, one after another.
+    expect(headings[1]).toBe(en["tasks.group.today"]);
+    expect(headings[2]).toBe(en["tasks.group.tomorrow"]);
     const intl = createIntl({ locale: "en-US", messages: {} });
-    expect(headings[2]).toBe(formatDayHeading(intl, addDays(localDate(new Date()), 3)));
+    const now = localDate(new Date());
+    headings.slice(3).forEach((text, i) => {
+      expect(text).toBe(formatDayHeading(intl, addDays(now, i + 2)));
+    });
+    const groups = items.filter((el) => el.classList.contains("task-group"));
+    // Today has no task in the demo: its heading is an empty day's; the day in three days has one.
+    expect(groups[1]).toHaveClass("task-group--empty");
+    expect(groups[4]).not.toHaveClass("task-group--empty");
     const overdue = present(items.find((el) => el.classList.contains("task-group") && headingOf(el) === en["tasks.group.overdue"]));
     expect(overdue).toHaveClass("task-group--overdue");
     // The overdue task comes first and is still an option the keys act on.

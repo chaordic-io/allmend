@@ -8,6 +8,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-18 | [Upcoming shows every day from today, days without tasks too](decisions/2026-12-18-upcoming-shows-every-day-from-today-days-without-tasks-too.md) | product | together (product owner) | ux |  |
+| 2026-12-18 | [Under coverage in the gate, a test's time limit is 60 seconds](decisions/2026-12-18-under-coverage-in-the-gate-a-test-s-time-limit-is-60-seconds.md) | technical | agent | tooling |  |
 | 2026-12-14 | [The update offer draws its release notes as a note reads, not as raw markdown](decisions/2026-12-14-the-update-offer-draws-its-release-notes-as-a-note-reads-not.md) | product | people (product owner) | ux |  |
 | 2026-12-13 | [The update offer stays until one of its buttons is chosen](decisions/2026-12-13-the-update-offer-stays-until-one-of-its-buttons-is-chosen.md) | product | together (product owner) | ux |  |
 | 2026-12-13 | [The task boxes have no status button; the row's menu sets it](decisions/2026-12-13-the-task-boxes-have-no-status-button-the-row-s-menu-sets-it.md) | product | people (product owner) | ux |  |

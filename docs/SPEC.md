@@ -3411,6 +3411,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   date through `Intl` (and the year when it is not this year, as in R-3.6.13), and "No due date". By project: the project's title, and "No project". Each
   task row says how its list is grouped (`group`), so the client needs no query parser. Headings are
   not options: the list keys move over tasks only (docs/decisions/2026-11-26-upcoming-lists-every-dated-task-and-a-by-project-view.md).
+  Upcoming in To do heads every day from today, days without tasks too (closer together), up to the
+  last day with tasks and a week after it; each time the list's end comes into view (or within a
+  screen of it) a week more is added. Each such day takes a drop (R-3.6.46) and has its "+"
+  (R-3.6.44). Other lists, and Upcoming with Done or All, head only days with tasks; an empty
+  Upcoming shows its empty state. Days without tasks reach at most 366 days ahead (assumed
+  2026-12-18, not confirmed; docs/assumptions/general.md#a9); under a "No due date" group no more days come (product owner,
+  2026-12-18; docs/decisions/2026-12-18-upcoming-shows-every-day-from-today-days-without-tasks-too.md).
   A list over several vaults ("All vaults") is one list merged in its sort order (due date, then
   priority, for the built-in views), not one vault's tasks after another's. The vaults' views can
   define it differently (each vault's own `views/*.md`), so the first mounted vault whose query
@@ -3643,7 +3650,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   list's defaults (`CaptureRequest.defaults`: the `TaskQueryResult.defaults` the core gives with the
   list: Today due today, a project its key, your own views the simple fields their query fixes, the
   Inbox and Upcoming none). The row says what the defaults give ("New tasks here: due Sat 28 Nov"), a status among them (R-3.6.57).
-  A grouped list also offers a row under each heading (its "+"): a day in Upcoming (Today, Tomorrow,
+  A grouped list also offers a row under each heading (its "+", 15 px, faint on every heading and in
+  the accent colour on the heading under the pointer; product owner, 2026-12-18): a day in Upcoming (Today, Tomorrow,
   later days) gives that day, a project heading that project, "No due date" and "No project" the
   list's defaults without that field; Overdue and completion days offer none. A date, priority or
   `#Name` typed wins over the defaults (the core's rule). Enter saves and keeps the row open and empty
@@ -3662,7 +3670,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (docs/decisions/2026-11-27-a-to-do-done-and-all-toggle-on-every-task-list.md).
 - **R-3.6.46** In Upcoming, in To do, a task dragged onto another day's section (its heading or any
   row in it) gets that day as its due date through `set_due`, keeping its time; Today and Tomorrow
-  are targets like any day, Overdue is not, "No due date" clears the date, and the task's own day is
+  are targets like any day, days without tasks too (R-3.6.30), Overdue is not, "No due date" clears the date, and the task's own day is
   no target. The drop never reorders; a toast names the new day ("Moved to Saturday 28 November", or
   "Due date removed") with Undo; keyboard users keep `t`, `m` and `d` (docs/decisions/2026-11-27-drag-a-task-onto-a-day-in-upcoming-to-reschedule-it.md).
 - **R-3.6.47** On hover, on the selected row and on focus (always on touch screens) a task row shows

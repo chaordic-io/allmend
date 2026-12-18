@@ -5,7 +5,7 @@ import type { PlainDate, VaultId } from "../../core/types";
 import { task } from "../../test/fakeCore";
 import { present } from "../../test/render";
 import { addDays } from "./dates";
-import { groupHeading, groupKey, headingsFor, sameGroup, type GroupHeading } from "./groups";
+import { EMPTY_DAYS_AHEAD, EMPTY_DAYS_STEP, emptyDays, groupHeading, groupKey, headingDate, headingsFor, sameGroup, type GroupHeading } from "./groups";
 
 const today = "2026-11-25" as PlainDate;
 
@@ -109,5 +109,74 @@ describe("R-3.6.67: a row's group by name, so a subtask nests only under a paren
       }),
     );
     expect(groupKey(null)).toBe("");
+  });
+});
+
+// Product owner, 2026-12-18: Upcoming shows days without tasks too, so the gaps show and tasks can
+// be added to or dropped on them; past the last task, a week more each time the end comes into view.
+describe("R-3.6.30: Upcoming's days without tasks", () => {
+  const rows = (dues: readonly (PlainDate | null)[]) => dues.map((due) => task("x", { group: "due", due }));
+  /** Every day the list heads, in order: those with tasks and the empty ones. */
+  const headed = (dues: readonly (PlainDate | null)[], extra: number) => {
+    const headings = headingsFor(rows(dues), today);
+    const fill = emptyDays(headings, today, extra);
+    const out: PlainDate[] = [];
+    headings.forEach((heading, i) => {
+      if (i === fill.endAt) out.push(...fill.end);
+      out.push(...(fill.before.get(i) ?? []));
+      const date = heading === null ? null : headingDate(heading, today);
+      if (date !== null) out.push(date);
+    });
+    if (fill.endAt === headings.length) out.push(...fill.end);
+    return { out, fill };
+  };
+
+  it("heads today, the gaps and a week past the last task; overdue and undated tasks add no days", () => {
+    const { out, fill } = headed([addDays(today, -3), addDays(today, 2), addDays(today, 2), addDays(today, 4)], EMPTY_DAYS_STEP);
+    expect(out).toEqual(Array.from({ length: 5 + EMPTY_DAYS_STEP }, (_, i) => addDays(today, i)));
+    expect(fill.more).toBe(true);
+    // Under a "No due date" group the end days go above it, and no more come (they would push it away).
+    const undated = headed([addDays(today, 1), null], EMPTY_DAYS_STEP);
+    expect(undated.fill.endAt).toBe(1);
+    expect(undated.out).toEqual(Array.from({ length: 2 + EMPTY_DAYS_STEP }, (_, i) => addDays(today, i)));
+    expect(undated.fill.more).toBe(false);
+    // An empty list of due rows still heads today and the week after it.
+    expect(headed([], EMPTY_DAYS_STEP).out).toEqual(Array.from({ length: EMPTY_DAYS_STEP }, (_, i) => addDays(today, i)));
+  });
+
+  it("stops a year ahead: a task further on is headed without the days before it, and no more come", () => {
+    const far = addDays(today, 1000);
+    const { out, fill } = headed([far], EMPTY_DAYS_STEP);
+    expect(out).toHaveLength(EMPTY_DAYS_AHEAD + 1);
+    expect(out.at(-2)).toBe(addDays(today, EMPTY_DAYS_AHEAD - 1));
+    expect(out.at(-1)).toBe(far);
+    expect(fill.more).toBe(false);
+    // Scrolling on never passes the year either.
+    expect(headed([], 10_000).out).toHaveLength(EMPTY_DAYS_AHEAD);
+    expect(headed([], 10_000).fill.more).toBe(false);
+  });
+
+  it("heads every day once, in order, from today to past the last task, over any rows", () => {
+    const due = fc.option(fc.integer({ min: -10, max: 60 }).map((n) => addDays(today, n)), { nil: null });
+    fc.assert(
+      fc.property(fc.array(due, { maxLength: 20 }), fc.integer({ min: 1, max: 30 }), (dues, extra) => {
+        // As the core sorts them: dated first, by date; undated last.
+        const sorted = [...dues].sort((a, b) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)));
+        const { out } = headed(sorted, extra);
+        const last = sorted.filter((d): d is PlainDate => d !== null && d >= today).reduce<PlainDate>((m, d) => (d > m ? d : m), addDays(today, -1));
+        expect(out).toEqual(Array.from({ length: Math.round((Date.parse(last) - Date.parse(today)) / 86_400_000) + 1 + extra }, (_, i) => addDays(today, i)));
+      }),
+    );
+  });
+
+  it("heads a day at most once when rows come out of order (a move shown before the list is sorted again)", () => {
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: 0, max: 20 }).map((n) => addDays(today, n)), { maxLength: 12 }), (dues) => {
+        const { out } = headed(dues, EMPTY_DAYS_STEP);
+        const filled = out.filter((d, i) => out.indexOf(d) !== i);
+        // Only days that rows head themselves may repeat (out of order); an empty day never does.
+        for (const d of filled) expect(dues).toContain(d);
+      }),
+    );
   });
 });

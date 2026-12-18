@@ -4646,16 +4646,35 @@ svg {
   gap: 4px;
 }
 
+/* A day's "+" (R-3.6.44): faint on every heading, so it can be found; the accent on the day under
+   the pointer (product owner, 2026-12-18: "barely perceptible"). */
 .task-group__add {
   width: 28px;
   height: 28px;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--muted);
-  opacity: 0;
+  opacity: 0.45;
 }
 
 .task-group:hover .task-group__add,
 .task-group__add:focus-visible {
   opacity: 1;
+  color: var(--accent);
+}
+
+.task-group__add:hover {
+  background: var(--accent-soft);
+}
+
+/* Upcoming's days without tasks (R-3.6.30): closer together than days with tasks. */
+.task-group.task-group--empty {
+  margin-top: 0.25rem;
+}
+
+/* After Upcoming's last day: in view, it brings more days. */
+.task-days-more {
+  height: 1px;
 }
 
 .task-group__form {

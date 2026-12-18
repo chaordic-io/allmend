@@ -12,7 +12,7 @@ import { formatDayHeading, GLYPHS } from "../format";
 import { addDays, localDate } from "./dates";
 import { AddTaskRow } from "./AddTaskRow";
 import { AddSubtaskRow, subtaskDefaults } from "./AddSubtaskRow";
-import { groupHeading, groupKey, headingsFor, type GroupHeading } from "./groups";
+import { dayHeading, EMPTY_DAYS_STEP, emptyDays, groupHeading, groupKey, headingDate, headingsFor, type GroupHeading } from "./groups";
 import { useHeadingText } from "./headingText";
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import { DueDialog, ProjectDialog } from "./TaskDialogs";
@@ -145,12 +145,15 @@ const foldKey = (row: TaskRow) => (row.id === null ? rowKey(row) : `${row.vault}
 
 /** What the list shows, in order: each group's heading (R-3.6.30), then its rows, and "Add subtask"'s field under its row's subtree (R-3.6.158). */
 type Item =
-  | { readonly kind: "heading"; readonly heading: GroupHeading; readonly key: string; /** The group's first row. */ readonly row: number }
+  /** `row`: the group's first row; -1 for a day without tasks (`empty`, Upcoming's days, R-3.6.30). */
+  | { readonly kind: "heading"; readonly heading: GroupHeading; readonly key: string; readonly row: number; readonly empty?: boolean }
   | { readonly kind: "row"; readonly index: number; readonly key: string }
-  | { readonly kind: "subtask"; /** The parent's index among the shown rows. */ readonly parent: number; readonly key: string };
+  | { readonly kind: "subtask"; /** The parent's index among the shown rows. */ readonly parent: number; readonly key: string }
+  /** After Upcoming's last day: in view, it brings more days (R-3.6.30). */
+  | { readonly kind: "moreDays"; readonly key: string };
 
 /** Estimated heights until an item is rendered and measured: a row with its meta line, a heading. */
-const ESTIMATE = { row: 58, heading: 36 } as const;
+const ESTIMATE = { row: 58, heading: 36, moreDays: 1 } as const;
 /** The drag data type the list sets on its own drags (R-3.6.16), to tell them from outside ones. */
 const TASK_DRAG_TYPE = "application/x-vault-task";
 
@@ -165,6 +168,7 @@ export function TaskList({
   label,
   reorderable = false,
   reschedule = false,
+  days = false,
   addTo,
   below,
   listKey,
@@ -186,6 +190,8 @@ export function TaskList({
   readonly reorderable?: boolean;
   /** Upcoming: a row dropped on another day's section is rescheduled to that day (R-3.6.46). */
   readonly reschedule?: boolean;
+  /** Upcoming in To do: every day from today is headed, days without tasks too, more as the end comes into view (R-3.6.30). */
+  readonly days?: boolean;
   /** Given, each group heading offers an "Add task" row of its own (06 "Add task"). */
   readonly addTo?: AddTo | undefined;
   /** What each row shows below its meta line: a search hit's snippet (R-3.6.55). */
@@ -265,9 +271,28 @@ export function TaskList({
   // The field's own key stays as the task's subtree changes (its first subtask, a line added
   // above), so what is typed there, and the focus, stay.
   const fieldKey = subtaskOf === null ? "" : `s:${subtaskOf.key}`;
+  // Upcoming's days past its last task (R-3.6.30): a week more each time its end comes into view.
+  const [extraDays, setExtraDays] = useState(EMPTY_DAYS_STEP);
   const items = useMemo(() => {
     const headings = headingsFor(shown, today);
+    const filled = days && shown.some((row) => row.group === "due") ? emptyDays(headings, today, extraDays) : null;
     const out: Item[] = [];
+    // The days already headed: a row moved but not yet sorted (a drop shown at once, R-3.6.154)
+    // can head its day a second time, which then keys by its row.
+    const headed = new Set<PlainDate>();
+    const pushDays = (dates: readonly PlainDate[]) => {
+      for (const date of dates) {
+        headed.add(date);
+        out.push({ kind: "heading", heading: dayHeading(date, today), key: `day:${date}`, row: -1, empty: true });
+      }
+    };
+    // A day's heading keeps its key whether or not it has tasks, so its open "Add task" row stays open as a task arrives.
+    const headingKey = (heading: GroupHeading, row: TaskRow) => {
+      const date = filled === null ? null : headingDate(heading, today);
+      if (date === null || headed.has(date)) return `g:${rowKey(row)}`;
+      headed.add(date);
+      return `day:${date}`;
+    };
     const rowItem: number[] = [];
     const parent = subtaskKey === null ? -1 : tree.findIndex((t) => t.key === subtaskKey);
     // Under its task's subtree; at the top when the task has left the list (its text kept).
@@ -275,17 +300,52 @@ export function TaskList({
     if (fieldAfter === -2) out.push({ kind: "subtask", parent, key: fieldKey });
     shown.forEach((row, index) => {
       const heading = headings[index] ?? null;
-      if (heading !== null) out.push({ kind: "heading", heading, key: `g:${rowKey(row)}`, row: index });
+      if (filled !== null) {
+        if (index === filled.endAt) pushDays(filled.end);
+        pushDays(filled.before.get(index) ?? []);
+      }
+      if (heading !== null) out.push({ kind: "heading", heading, key: headingKey(heading, row), row: index });
       rowItem.push(out.length);
       out.push({ kind: "row", index, key: rowKey(row) });
       if (index === fieldAfter) out.push({ kind: "subtask", parent, key: fieldKey });
     });
+    if (filled !== null && filled.endAt === shown.length) pushDays(filled.end);
+    // Keyed by how far the days reach: each step watches anew, so a short list fills the view.
+    if (filled?.more === true) out.push({ kind: "moreDays", key: `more:${String(extraDays)}` });
     // Each row's group, for a drop on it (R-3.6.46).
     const groupOf = shown.map((row) => groupHeading(row, today));
     const field = out.findIndex((item) => item.kind === "subtask");
     return { list: out, keys: out.map((item) => item.key), rowItem, groupOf, field };
-  }, [shown, today, tree, subtaskKey, fieldKey]);
-  const estimate = useCallback((i: number) => (items.list[i]?.kind === "heading" ? ESTIMATE.heading : ESTIMATE.row), [items]);
+  }, [shown, today, tree, subtaskKey, fieldKey, days, extraDays]);
+  const estimate = useCallback(
+    (i: number) => {
+      const kind = items.list[i]?.kind;
+      return kind === "heading" ? ESTIMATE.heading : kind === "moreDays" ? ESTIMATE.moreDays : ESTIMATE.row;
+    },
+    [items],
+  );
+  // The end of Upcoming's days in view (or within a screen of it) brings a week more; where nothing
+  // can tell (no IntersectionObserver), no more come.
+  const watchEnd = useCallback(
+    (element: HTMLElement | null): (() => void) | undefined => {
+      if (element === null || typeof IntersectionObserver === "undefined") return undefined;
+      const from = extraDays;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            observer.disconnect();
+            setExtraDays((now) => (now === from ? now + EMPTY_DAYS_STEP : now));
+          }
+        },
+        { rootMargin: "100% 0px" },
+      );
+      observer.observe(element);
+      return () => {
+        observer.disconnect();
+      };
+    },
+    [extraDays],
+  );
   const headingText = useHeadingText(today);
   const { apply, toggle } = useTaskActions(optimism);
   const chooseStatus = useChooseStatus(optimism);
@@ -732,7 +792,7 @@ export function TaskList({
                     ref={virtual.enabled ? virtual.measure : undefined}
                     data-vkey={item.key}
                     role="presentation"
-                    className={`task-group task-group--${heading.kind}${target ? " task-drop-day" : ""}`}
+                    className={`task-group task-group--${heading.kind}${item.empty === true ? " task-group--empty" : ""}${target ? " task-drop-day" : ""}`}
                     onDragOver={(event) => {
                       if (ownDrag(event) && target) event.preventDefault();
                     }}
@@ -773,6 +833,7 @@ export function TaskList({
                   </li>
                 );
               }
+              if (item.kind === "moreDays") return <li key={item.key} ref={watchEnd} data-vkey={item.key} role="presentation" aria-hidden="true" className="task-days-more" />;
               if (item.kind === "subtask") {
                 if (subtaskOf === null) return null;
                 // The task as shown now, or as it was when the field opened, should it have left the list.

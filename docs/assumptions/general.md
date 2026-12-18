@@ -63,6 +63,13 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Other:
   <!-- review: {"file": "docs/SPEC.md", "lens": "behaviour", "title": "R-3.6.168 still says Settings \u2192 Updates always shows \"You have version \u2026\"; the new development-build line and the `released` flag are not in the spec, not even as an assumption", "unit": null} -->
 
+- [ ] **A9. How far ahead should Upcoming's days without tasks reach?** — built (app/src/shell/tasks/groups.ts)
+  Owner chose 'every day, always' for gaps (2026-12-18); a far-off date (a typo like 2096) would otherwise fill the list with empty days. Decision 2026-12-18-upcoming-shows-every-day-from-today-days-without-tasks-too.
+  - [x] A year (366 days) from today: a task due later is headed without the days before it, and scrolling adds no days past it _(recommended, built)_
+  - [ ] Two years from today
+  - [ ] No limit (a task due in 2099 makes tens of thousands of headings)
+  - [ ] Other:
+
 ## Settled
 
 - A1. E6: the update signing key is handed to the whole bundle build, where every npm package and crate build script runs, and to any branch that can dispatch the workflow → One signing job runs only for tags in the `release` environment, and the owner moves the secrets into that environment and limits it to v* tags (built) (product owner, 2026-12-12) → docs/decisions/2026-12-12-the-release-environment-holds-the-update-key-and-admits-only.md

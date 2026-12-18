@@ -46,7 +46,7 @@ export function TaskQueryView({
   readonly emptyBody: MessageKey;
   /** What the list's status choice is remembered by on this device (R-3.6.45). */
   readonly listKey: string;
-  /** Upcoming: a task dragged onto another day's section is rescheduled to it (R-3.6.46). */
+  /** Upcoming: a task dragged onto another day's section is rescheduled to it (R-3.6.46); in To do every day from today is headed, days without tasks too (R-3.6.30). */
   readonly reschedule?: boolean;
   /** The list a place shows (not a `query` block in a note): it is what Print prints (R-3.6.52). */
   readonly printable?: boolean;
@@ -181,6 +181,7 @@ export function TaskQueryView({
         startKey={result.value.start}
         reorderable={fileOrder}
         reschedule={reschedule && shown === "open"}
+        days={reschedule && shown === "open"}
         {...(addable ? { addTo: { vault, defaults } } : {})}
       />
     </>
