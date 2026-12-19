@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-19 | [The phone uses the web app until the native apps; the web app syncs with the server that serves it](decisions/2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md) | product | together (product owner) | sync, ux |  |
+| 2026-12-19 | [No reader that stops early ends a pipe under pipefail](decisions/2026-12-19-no-reader-that-stops-early-ends-a-pipe-under-pipefail.md) | technical | agent | tooling |  |
 | 2026-12-19 | [App sync: sign-in shared with the CLI, folders linked when no file differs, self-signed certificates after a warning](decisions/2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-.md) | product | people (product owner) | sync, ux |  |
 | 2026-12-18 | [Upcoming shows every day from today, days without tasks too](decisions/2026-12-18-upcoming-shows-every-day-from-today-days-without-tasks-too.md) | product | together (product owner) | ux |  |
 | 2026-12-18 | [Under coverage in the gate, a test's time limit is 60 seconds](decisions/2026-12-18-under-coverage-in-the-gate-a-test-s-time-limit-is-60-seconds.md) | technical | agent | tooling |  |

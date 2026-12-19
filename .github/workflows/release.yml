@@ -125,10 +125,10 @@ jobs:
         shell: bash
         run: |
           set -eu
-          dpkg-deb -c "$OUT"/deb/*.deb | grep -q '/THIRD-PARTY-NOTICES\.txt$'
+          dpkg-deb -c "$OUT"/deb/*.deb | grep '/THIRD-PARTY-NOTICES\.txt$' >/dev/null
           dir=$(mktemp -d)
           (cd "$dir" && "$OLDPWD"/"$OUT"/appimage/*.AppImage --appimage-extract >/dev/null)
-          find "$dir/squashfs-root" -name THIRD-PARTY-NOTICES.txt | grep -q .
+          find "$dir/squashfs-root" -name THIRD-PARTY-NOTICES.txt | grep . >/dev/null
       # Linux (R-3.6.138): each bundle installed on clean Ubuntu 22.04, 24.04, Debian 12, Fedora
       # and Arch images and started on an empty folder (scripts/bundle-smoke.sh). Built on the
       # oldest supported Ubuntu, every image is expected to pass.
@@ -390,13 +390,13 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           bin="$PWD/dist/allmend-$TARGET"
-          file "$bin" | tee /dev/stderr | grep -Eq "static(ally linked|-pie linked)"
-          if ldd "$bin" 2>&1 | grep -q "=>"; then echo "links shared libraries" >&2; exit 1; fi
+          file "$bin" | tee /dev/stderr | grep -E "static(ally linked|-pie linked)" >/dev/null
+          if ldd "$bin" 2>&1 | grep "=>" >/dev/null; then echo "links shared libraries" >&2; exit 1; fi
           vault="$(mktemp -d)/vault"
           env -i "$bin" --version
           env -i "$bin" init "$vault" --name Sandbox
           env -i "$bin" --vault "$vault" add "Check the sandbox"
-          env -i "$bin" --vault "$vault" ls | grep -q "Check the sandbox"
+          env -i "$bin" --vault "$vault" ls | grep "Check the sandbox" >/dev/null
       - name: SHA-256 sum
         working-directory: dist
         env:

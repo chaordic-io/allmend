@@ -36,7 +36,7 @@ COVERAGE_SHELL_MIN := 65
 # (the one list, which CI installs too), so a target added there is checked here without a second copy.
 PORTABLE_TARGETS := $(shell sed -n 's/^targets *= *//p' rust-toolchain.toml | tr -d '[]",')
 
-.PHONY: check-parallel check-timed app-timing wasm-timing setup setup-test tools case-check name-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
+.PHONY: check-parallel check-timed app-timing wasm-timing setup setup-test tools case-check name-check pipe-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 
 # The gate in two passes (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone):
 # every check that measures no time side by side (`-j`, each step's output kept together), then
@@ -51,7 +51,7 @@ check:
 	$(MAKE) -j$(CHECK_JOBS) --output-sync=target check-parallel
 	$(MAKE) check-timed
 
-check-parallel: setup-test bundle-smoke-test smoke-test case-check name-check licence-check lint coverage portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
+check-parallel: setup-test bundle-smoke-test smoke-test case-check name-check pipe-check licence-check lint coverage portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
 
 check-timed: scale app-timing wasm-timing
 
@@ -92,6 +92,12 @@ case-check:
 name-check:
 	sh scripts/name-check.test.sh
 	sh scripts/name-check.sh
+
+# No reader that stops early (`grep -q`, `head`) ends a pipe under pipefail, in the workflows and
+# the scripts that set it: the writer fails on the closed pipe at random (scripts/pipe-check.sh).
+pipe-check:
+	sh scripts/pipe-check.test.sh
+	sh scripts/pipe-check.sh
 
 # AGPL-3.0-or-later everywhere: the SPDX line in every source file, LICENSE as the GNU text, the
 # crates' and packages' licence, one copyright holder and one version (docs/proposals/publishing-pass.md

@@ -134,7 +134,7 @@ api() {
 code() { cat "$TMP/code"; }
 expect() { [ "$(code)" = "$1" ] || fail "$2: expected HTTP $1, got $(code): $(cat "$TMP/body")"; }
 # field NAME: the first string value of "NAME" in the JSON on stdin.
-field() { grep -o "\"$1\":\"[^\"]*\"" | head -n1 | cut -d'"' -f4; }
+field() { grep -o "\"$1\":\"[^\"]*\"" | sed -n 1p | cut -d'"' -f4; }
 
 EMAIL="owner@example.com"
 PASSWORD="correct horse battery staple"
@@ -168,7 +168,7 @@ step "pulled the change back"
 
 TOKEN_B=$(api POST /auth/login "" "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"device_name\":\"phone\"}" | field token)
 expect 200 "login (phone)"
-api GET "/vaults/$VAULT/changes?since=0" "$TOKEN_B" | grep -q "$HASH" || fail "second device does not see the change"
+api GET "/vaults/$VAULT/changes?since=0" "$TOKEN_B" | grep "$HASH" >/dev/null || fail "second device does not see the change"
 expect 200 "pull (phone)"
 api GET "/vaults/$VAULT/blobs/$HASH" "$TOKEN_B" > "$TMP/fetched"
 expect 200 "fetch blob (phone)"
@@ -189,7 +189,7 @@ REPORT=$(compose exec -T allmend-server /usr/local/bin/allmend-server verify "$V
 step "allmend-server verify: $REPORT"
 
 # E9: the happy path logs no errors.
-if compose logs --no-color allmend-server 2>&1 | grep -q '"level":"ERROR"'; then fail "allmend-server logged an error"; fi
+if compose logs --no-color allmend-server 2>&1 | grep '"level":"ERROR"' >/dev/null; then fail "allmend-server logged an error"; fi
 step "no error-level log lines"
 
 step "SMOKE PASSED"
