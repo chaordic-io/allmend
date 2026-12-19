@@ -4646,15 +4646,17 @@ svg {
   gap: 4px;
 }
 
-/* A day's "+" (R-3.6.44): faint on every heading, so it can be found; the accent on the day under
-   the pointer (product owner, 2026-12-18: "barely perceptible"). */
+/* A group's "+" (R-3.6.44): 15 px, in the accent colour, shown while the pointer is on its
+   heading's line (the heading spans the list's width), on keyboard focus, and always on touch
+   screens (below). Product owner, 2026-12-18: "barely perceptible"; 2026-12-19: "only appears
+   when mouse is inline with the date/section. But size is good." */
 .task-group__add {
   width: 28px;
   height: 28px;
   font-size: 15px;
   font-weight: 600;
   color: var(--muted);
-  opacity: 0.45;
+  opacity: 0;
 }
 
 .task-group:hover .task-group__add,

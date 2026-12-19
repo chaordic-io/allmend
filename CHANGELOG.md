@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+A cosmetic improvement to 0.1.5: the + beside a day or a group shows only while you point at its
+line, at 0.1.5's larger size. See [`docs/release-notes/0.1.6.md`](docs/release-notes/0.1.6.md).
+
 ## 0.1.5
 
 Upcoming shows every day from today, also the days without tasks, to drop or add tasks on, a week

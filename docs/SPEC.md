@@ -3650,8 +3650,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   list's defaults (`CaptureRequest.defaults`: the `TaskQueryResult.defaults` the core gives with the
   list: Today due today, a project its key, your own views the simple fields their query fixes, the
   Inbox and Upcoming none). The row says what the defaults give ("New tasks here: due Sat 28 Nov"), a status among them (R-3.6.57).
-  A grouped list also offers a row under each heading (its "+", 15 px, faint on every heading and in
-  the accent colour on the heading under the pointer; product owner, 2026-12-18): a day in Upcoming (Today, Tomorrow,
+  A grouped list also offers a row under each heading (its "+", 15 px in the accent colour, shown
+  while the pointer is on its heading's line, on focus and always on touch screens; product owner,
+  2026-12-18 and 2026-12-19): a day in Upcoming (Today, Tomorrow,
   later days) gives that day, a project heading that project, "No due date" and "No project" the
   list's defaults without that field; Overdue and completion days offer none. A date, priority or
   `#Name` typed wins over the defaults (the core's rule). Enter saves and keeps the row open and empty

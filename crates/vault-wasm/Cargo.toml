@@ -1,6 +1,6 @@
 [package]
 name = "vault-wasm"
-version = "0.1.5"
+version = "0.1.6"
 description = "vault-core for the web client, as WASM with JavaScript bindings"
 edition.workspace = true
 rust-version.workspace = true

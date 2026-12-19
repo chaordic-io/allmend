@@ -1,6 +1,6 @@
 [package]
 name = "test-support"
-version = "0.1.5"
+version = "0.1.6"
 description = "Shared test harnesses: SeaweedFS and Postgres containers under Docker or Podman, and an allmend-server process"
 edition.workspace = true
 rust-version.workspace = true

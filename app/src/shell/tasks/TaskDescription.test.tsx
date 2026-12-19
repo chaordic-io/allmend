@@ -852,6 +852,16 @@ describe("R-3.6.30, R-3.6.168: the 0.1.5 release notes name what the app shows",
   });
 });
 
+describe("R-3.6.44, R-3.6.168: the 0.1.6 release notes name what the app shows", () => {
+  it("names Upcoming and the offer's buttons as labelled", () => {
+    const notes = readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "docs", "release-notes", "0.1.6.md"), "utf8");
+    for (const key of ["nav.upcoming", "update.install", "update.checkNow"] as const) {
+      expect(notes, key).toContain(`**${en[key]}**`);
+    }
+    expect(notes).toContain(`Settings → ${en["update.heading"]}`);
+  });
+});
+
 describe("R-3.6.39: picked files wait for a title", () => {
   // Found by the review (rejected as unspecified, built on the owner's "a task without a title is
   // invalid … should highlight the title field"): Enter with files only did nothing and said nothing.

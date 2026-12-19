@@ -25,8 +25,11 @@ to be slightly bigger."
 
 ## Decision
 
-- **The "+" of a group heading** (R-3.6.44) is 15 px, faintly visible on every heading (not only on
-  hover), and in the accent colour with a soft background when the pointer is on its heading.
+- **The "+" of a group heading** (R-3.6.44) is 15 px, in the accent colour, with a soft background
+  under the pointer. It shows while the pointer is on its heading's line (the heading spans the
+  list), on keyboard focus, and always on touch screens. First built faint on every heading; the
+  owner, 2026-12-19, after seeing it: "it's probably better if it only appears when mouse is inline
+  with the date/section. But size is good."
 - **Upcoming in To do heads every day from today**, days without tasks too (R-3.6.30): Today,
   Tomorrow and each later day up to the last day with tasks, then a week more. Each time the end of
   the list comes into view (or within a screen of it), a week more is added, so there are never
@@ -39,7 +42,8 @@ to be slightly bigger."
 
 ## Alternatives turned down
 
-- The "+" shown only while the pointer is on the heading, bigger: still hard to find.
+- The "+" faint on every heading (built first, 2026-12-18): with a heading for every day, a column
+  of faint "+"s; the owner chose hover on the heading's line instead.
 - A "+ Add task" text under each day: more clutter on a list that now has many days.
 - Empty days in every list grouped by due date: Upcoming is where a drop reschedules (R-3.6.46).
 - Long runs of empty days folded into one line ("Nothing until Mon 8 June"): the owner chose every day.
