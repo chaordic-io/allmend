@@ -88,7 +88,10 @@ describe("the configuration", () => {
     expect(read("../.github/workflows/release.yml")).toMatch(/npx tauri build --bundles \$\{\{ matrix\.bundles \}\}[^\n]*--config src-tauri\/tauri\.bundle\.json/);
     // Release builds look for them in the deb, the AppImage, the macOS app and the installed msi.
     const release = read("../.github/workflows/release.yml");
-    expect(release).toContain("dpkg-deb -c \"$OUT\"/deb/*.deb | grep -q '/THIRD-PARTY-NOTICES\\.txt$'");
+    // The whole listing read (`grep … >/dev/null`, not `grep -q`): under pipefail `grep -q` closed the
+    // pipe on `tar` and failed the release at random (decision
+    // 2026-12-19-no-reader-that-stops-early-ends-a-pipe-under-pipefail).
+    expect(release).toContain("dpkg-deb -c \"$OUT\"/deb/*.deb | grep '/THIRD-PARTY-NOTICES\\.txt$' >/dev/null");
     // The macOS app's in scripts/bundle-smoke-macos.sh, which release.yml runs (R-3.6.138).
     expect(read("../scripts/bundle-smoke-macos.sh")).toContain('test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"');
     expect(release).toContain("if (-not (Test-Path (Join-Path $dir 'THIRD-PARTY-NOTICES.txt')))");
