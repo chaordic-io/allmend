@@ -1,9 +1,9 @@
 ---
 title: App sync — the desktop and web apps sign in to a sync server and keep their vaults in sync
-status: proposal             # proposal | accepted | building | built | dropped
+status: accepted             # proposal | accepted | building | built | dropped
 date: 2026-11-29
 area: [sync, ux]
-decisions: []                # the docs/decisions/ files this proposal led to
+decisions: [2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md, 2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -14,6 +14,22 @@ decisions: []                # the docs/decisions/ files this proposal led to
 ## Request (verbatim)
 
 "Did we not have an app sync proposal? But if not, write it." (product owner, 2026-11-29)
+
+2026-12-19, the product owner, while the Apple developer enrolment is delayed: "I'm thinking the
+web client + sync can carry the gap for now, what do you think? Also, if the UI carries over from
+webapp in mobile mode to mobile app eventually, testing will be easier. What do you think? I'm
+thinking rather than configuring a web client to connect ot sync, it should probably be tied to the
+sync server on the same domain it is running on. Does this make sense?" Then: "And I presume webapp
++ sync server is natively multi-user this way? Yes update the proposal." This revision adds §3.19
+(the phone on the web until the native apps), records §Q2 and §Q13, and reorders §6.
+
+Then, the same day: "PWA should exist, yes. We should also consider all the first sync-orders:
+desktop exists, sets up sync. Web is wiped, gets resync etc. Widgets and reminders out of scope, but
+we should consider mobile specific UI, for instance a lower navbar, rather than just a simple
+hamburger bar in mobile mode. on tablet, we should probably just retain mostly the desktop layout. I
+will probably run the server on my homeserver with Tailscale for now. Then next step is a subdomain
+on allmend.app with SaaS." This adds §3.2a (every first-sync order), §3.19's bottom bar and tablet
+layout, §3.20 (a home server on Tailscale, then the SaaS), and records §Q23 and §Q24.
 
 There was none. Phase 2 (docs/proposals/sync-server.md) built `allmend-server`, the sync client in
 `vault-core`, `allmend login/remote add/clone/sync/watch`, the web client and remote MCP. Its step 4
@@ -51,17 +67,24 @@ roadmap item after the MVP (.agents/STATUS.md "Roadmap" 2; docs/SPEC.md section 
   completes a task, and the app shows it.
 - **It unblocks:** notifications, review mode and agent triggers (agent-collaboration step 6),
   approvals, cross-device version history, and phase 3 (mobile).
-- **Effort:** about 40 h of agent time over 11 steps. Desktop first (steps 1–7, about 25 h), then the
-  web (steps 8–10, about 12 h).
+- **The phone, before the native apps** (§3.19, owner 2026-12-19): the web app, installed to the
+  phone's home screen, carries mobile until the App Store and Play builds. Its phone layout is
+  built and tested in the browser, and the Tauri mobile apps (phase 3) show that same UI.
+- **Effort:** about 40 h of agent time over 11 steps, plus about 13 h for the phone on the web
+  (§3.19). The desktop and the web are built side by side (§Q13 (b)), the web's phone layout with
+  them.
 
 ## Assumptions
 
-Each assumption stands for a question in §Q. None of them is decided yet: `discipline decisions
+Each assumption stood for a question in §Q; all are answered (§Q-a, 2026-12-19), with two changed
+from what is below: §Q3 links when no file differs, and §Q4 also accepts a self-signed certificate
+after a warning. `discipline decisions
 search` for sync, keychain, certificate and "app sync" found only the CLI's keychain decision and
 the claim decisions, both cited below.
 
 - The app and the CLI share one keychain entry per server (§Q1).
-- On the web, the app syncs only with the server that serves it, signed in by cookie (§Q2).
+- On the web, the app syncs only with the server that serves it, signed in by cookie (§Q2,
+  answered 2026-12-19).
 - A non-empty local folder is never linked to a server vault that already has files (§Q3).
 - Certificates are checked by the OS. Plain `http://` is allowed only to the device itself (§Q4).
 - Revoking a device or signing out never deletes local files (§Q5, §Q6).
@@ -79,6 +102,9 @@ the claim decisions, both cited below.
 - **Positioning:** "people and their agents work as equals … locally or against the server". With
   app sync, an agent on the server (remote MCP) and a person in the app see the same vault.
 - **Non-goals:** none is touched. There is no E2EE (SPEC 0) and no permissions finer than a vault.
+- **Mobile without the stores** (2026-12-19): the success measure names phase 3's devices. Until
+  the stores admit the native apps, the web app on the phone (§3.19) is how the owner's phone
+  reaches the vault, through the same server.
 
 ## 1. Current state
 
@@ -283,6 +309,27 @@ There are three entry points, all in Settings → Vaults and in the vault menu:
 **Disconnect** removes `remote.json` and the sync state, and keeps every file. The server vault is
 untouched *(convention)*.
 
+### 3.2a Every first sync, in every order (owner, 2026-12-19)
+
+What happens the first time a device meets a vault, by what each side holds. "Waiting edits" are
+the local changes not yet pushed (R-3.4.22).
+
+| # | Situation | What happens |
+|---|---|---|
+| 1 | The desktop has the vault; the server has none | **Upload to server** (entry 1): the server vault is made and every file pushed. |
+| 2 | The web app (or a new desktop) has nothing; the server has the vault | **Open from server** (entry 2). On the web, signing in lists every server vault the account is a member of, and opening one downloads it into a new OPFS folder: no folder to pick *(recommended, §Q25)*. |
+| 3 | The web app's storage was wiped (cleared site data, Safari's 7-day rule, a new phone or browser) | The same as 2: sign in again if the cookie went too, and the vaults download again. Waiting edits made only in that browser are gone with it: they existed nowhere else. To keep that window small, a round runs 1 s after an edit (§3.3), the status shows "N waiting", the app asks for persistent storage (§3.19), and signing out with waiting edits asks first (§Q6). |
+| 4 | The web app's storage is there, its cookie expired | Signed out (§3.4): the vault keeps working, edits wait, and signing in pushes them. |
+| 5 | The desktop was reinstalled; its folder, with `.allmend/local/sync/`, is still there | Signing in again resumes from the sync state: waiting edits are pushed, nothing is downloaded twice. |
+| 6 | The desktop folder is gone | The same as 2, into a new folder. |
+| 7 | A folder with files, and a server vault with files (a copy from a file-sync tool, an old backup, a vault moved to another server, §3.20) | Files equal on both sides (same SHA-256) become synced at once, with that content as their base; files on one side only go to the other. If any file differs on both sides, the link is refused and lists those files, with Upload as a new vault and Open in a new folder offered *(recommended, §Q3 (d))*. |
+| 8 | The server was restored from an older backup | Built (R-3.4.23): the client takes the server's files as they are, and its own changed files are pushed again. Nothing a device holds is lost. |
+| 9 | The server vault was deleted, or the account lost access | "Access lost" (§3.4): the local files stay; Upload as a new vault and Disconnect are offered. |
+| 10 | Two tabs of the web app, or the app and the CLI on one folder | One round at a time: a Web Lock per vault (§3.13), the cross-process lock on the desktop (§3.3). |
+
+E2e journeys cover 1, 2, 3, 4, 5 and 7; core tests cover 7's matching by hash, and 8 is tested
+already (crates/vault-core/src/sync/tests.rs).
+
 ### 3.3 The sync loop in the app
 
 - **One `SyncRunner` per connected vault**, started when the vault mounts and stopped when it
@@ -425,6 +472,19 @@ untouched *(convention)*.
   - Certificates are checked by the OS trust store (§2). A certificate the OS doesn't trust is
     refused with what is wrong (expired, wrong name, unknown issuer) and how to fix it: install the
     organisation's CA in the OS, or use a publicly trusted certificate.
+  - **A self-signed certificate** (§Q4 (b), owner 2026-12-19: "For self-signed SSL: have to warn
+    and user needs to accept it"): the desktop app shows a warning with the server's address and
+    the certificate's SHA-256 fingerprint, to compare with the server's, and connects only after
+    the user accepts it. The accepted fingerprint is kept for that server on the device (in the
+    accounts file, never in a vault) and is the only certificate that server is trusted with. A
+    different certificate later (a renewal, or someone in between) warns again with both
+    fingerprints, and nothing syncs until it is accepted. Settings → Accounts shows the pinned
+    fingerprint and can forget it. Only a self-signed certificate can be accepted this way: an
+    expired one, or one for another name, is refused as before.
+  - **On the web** the browser decides: a self-signed certificate is the browser's own warning, and
+    browsers register no service worker on a page with a certificate error, so the web app neither
+    installs nor opens offline there *(verify per browser before the step)*. Settings says so, and
+    the home-server guide (§3.20) uses Tailscale's trusted certificate.
   - There is no "ignore certificate errors" setting.
 - **Desktop CSP:** unchanged. All server traffic runs in Rust, so the webview never reaches the
   server.
@@ -622,6 +682,62 @@ anything or needing sticky routing.
   mid-run, and nothing is lost or refused that one server would have accepted. Isolation tests
   run against both replicas.
 
+### 3.19 The phone on the web, until the native apps (owner, 2026-12-19)
+
+The Apple developer enrolment is delayed, so the phone first reaches the vault through the web
+app, served by the sync server and installed to the home screen. The native apps of phase 3 later
+show the same React UI in the system web view (Tauri 2 mobile), so what is built and tested here
+carries over; only the platform port's parts (keychain, widgets, notifications, files) differ.
+
+- **Who uses it:** anyone with an account on the server. The server is multi-user already: accounts
+  (R-3.8.2, sign-up closed after the first account unless the operator opens it), devices and
+  agent tokens (R-3.8.4 to R-3.8.7), vaults shared by invite as editor or viewer (R-3.8.8), every
+  query scoped by vault and role with isolation tests (R-3.8.13). In the apps this proposal shows
+  members' names; inviting and managing members in the app stays with sharing (phase 4, §Q11),
+  until then by the CLI or the API.
+- **The phone layout** (§Q23, answered): 06 "Mobile specifics" built in the web app on phones:
+  - **a bottom bar** instead of the drawer behind a menu button (R-3.6.11 changes): the main places
+    one tap away with the thumb, and capture in thumb reach above it; what the bar has is §Q26.
+    The drawer stays for everything else (projects, views, the notes tree), opened from the bar;
+  - Today first; swipe right to complete and left to reschedule; the formatting toolbar instead of
+    keyboard shortcuts; no tab strip or split view (R-3.6.111);
+  - safe areas (the home indicator, the notch) respected; touch targets at least 44 px.
+- **A phone is the width, not the device** *(convention)*: below 768 px wide the phone layout,
+  from 768 px the desktop layout (tablets, a phone on its side above 768 px), with touch-sized
+  targets on a coarse pointer. Tablets keep the desktop layout (owner, 2026-12-19: "on tablet, we
+  should probably just retain mostly the desktop layout").
+- **Out of scope:** widgets and reminders as notifications (native, phase 3; owner 2026-12-19).
+- **Installable and offline** (06 "Web specifics", not built; owner 2026-12-19: "PWA should exist, yes"): a web app manifest and a service
+  worker that keeps the app's files, so it opens offline and installs to the home screen; the vault
+  stays in the origin's private file system (OPFS, R-3.12.1), and the app asks for persistent
+  storage (`navigator.storage.persist()`). Data the browser drops is downloaded again from the
+  server, which holds the authoritative copy.
+- **iOS Safari's limits** *(verify each against WebKit's documentation before the step)*: no folder
+  picker (File System Access API), so OPFS only; a site's script-written storage can be cleared
+  after 7 days without use unless it was added to the home screen; no background sync, so a round
+  runs only while the app is open (on open and on focus, §3.3); web push only for a home-screen
+  app, iOS 16.4 or later; no share-sheet target. Android's Chrome has none of these limits but the
+  last.
+- **Tests:** the web e2e journeys run also with Playwright's phone profiles (an iPhone in WebKit, an
+  Android phone in Chromium: viewport, touch, a coarse pointer), and journeys 1–6 (§5) include a
+  phone as device B. Playwright's WebKit is not iOS Safari: a short check on a real phone before
+  each release that changes the phone layout *(convention)*.
+
+### 3.20 A home server on Tailscale first, then the SaaS (owner, 2026-12-19)
+
+- **Now:** the owner's server runs on a home server, reached over Tailscale. The web app needs
+  HTTPS: a service worker, OPFS and the cookie's `Secure` flag work only in a secure context, and
+  plain `http://` to a tailnet address is none. Tailscale gives each machine an HTTPS certificate
+  for its `*.ts.net` name (`tailscale serve` or `tailscale cert`) *(verify against Tailscale's
+  documentation before the step)*. That certificate is publicly trusted, so the apps take it as
+  any other (§3.11, §Q4). Every device, the phone included, runs the Tailscale app.
+- **Then:** the SaaS on a subdomain of allmend.app (§3.16). Each server serves its own web app, so
+  the phone installs the SaaS's web app afresh. The vault moves with its history (§Q21 (a)), and
+  each device links to the moved vault by §3.2a row 7: its files equal the moved vault's, so it
+  links without downloading anything.
+- **Deployment docs:** `deploy/` gets a short "home server on Tailscale" guide (the server, its
+  store, HTTPS through Tailscale), with the smoke run as its check *(convention)*.
+
 ### 3.14 Spec changes in the build steps
 
 - SPEC 3.4.1:
@@ -692,16 +808,21 @@ anything or needing sticky routing.
   twice in each differing note (R-3.4.10).
 - **Link with the server winning** (local files that differ become conflict copies): no text is
   lost, but a vault full of `(conflict …)` notes is hard to clean up.
+- **Link when no file differs** *(recommended, §Q3 (d), 2026-12-19)*: equal files (same SHA-256)
+  take that content as their base, files on one side only go to the other, and any file that
+  differs on both sides refuses the link and is listed. Nothing is doubled, nothing is lost, and a
+  vault moved between servers (§3.20), a wiped-and-restored folder or a copy from a file-sync tool
+  links without a step of its own.
 - **Link with a two-way merge that treats the common lines as the base:** that is a new merge mode
   to build and prove (property tests, R-3.4.14) for a one-off situation. Not now.
 
 ### 4.5 Certificates on self-hosted servers
 
-- **The OS trust store only, no override** *(recommended, §Q4)*: the same rules as the browser and
-  the CLI, and a private CA works once it is installed.
-- **Trust-on-first-use pinning** of a self-signed certificate's fingerprint, after the user
-  confirms it: convenient for a home server. It is a second trust model to explain, and a
-  certificate renewal looks exactly like an attack.
+- **The OS trust store only, no override** (recommended before 2026-12-19): the same rules as the
+  browser and the CLI, and a private CA works once it is installed.
+- **Trust-on-first-use pinning** of a self-signed certificate's fingerprint, after a warning the
+  user accepts *(chosen, §Q4 (b), 2026-12-19)*: convenient for a home server. A renewal looks
+  exactly like an attack, so it warns again with both fingerprints and waits for the user.
 - **An "ignore certificate errors" switch:** turned down (E7, secure by default).
 
 ### 4.6 Conflict "Keep theirs"
@@ -758,6 +879,9 @@ anything or needing sticky routing.
   5. Claims: the app's "Take this" while a remote MCP session holds the task is refused with the
      holder's name.
   6. Sign-out keeps the files; signing in again pushes the waiting edits.
+- **Phone (§3.19):** the web journeys again in Playwright's iPhone (WebKit) and Android (Chromium)
+  profiles; journey 1 with a phone as device B; the app opening offline from its service worker;
+  persistent storage asked for.
 - **Smoke** (`deploy/smoke.sh`): add the web build served at `/`, a cookie login and one sync
   round; and the agent-on-server step through `/mcp`.
 - **The slow suites run in the main session after the agents** (CLAUDE.md "Commands"). Windows and
@@ -775,21 +899,28 @@ suites where named.
 | 1 | Core: the cross-process sync lock; runner triggers (focus/wake/5-minute round, stalled-stream reopen); status per vault, with signed out and access lost; spec 3.4.1 | 3 h |
 | 2 | Core: `Session::conflicts`, `Op::ResolveConflict`, the callout's local text in the merge record; property tests; spec R-3.6.24 and R-3.4.24 | 3.5 h |
 | 3 | Server: `POST /client-errors` (log, metric, limit); the cookie session with its CSRF header; static web assets at `/`; isolation tests; spec 3.8 and 05 | 3.5 h |
-| 4 | Desktop shell: accounts (keychain, fallback file), sign-in, sign-up, sign-out, devices, TLS rules; Tauri commands and tests against a real server | 3.5 h |
-| 5 | Desktop shell: Upload, Open from server, refused link, Disconnect; a runner per vault; status events; `traceparent`; client-error reporting | 3.5 h |
+| 4 | Desktop shell: accounts (keychain, fallback file), sign-in, sign-up, sign-out, devices, TLS rules and the self-signed warning with its pinned fingerprint (§3.11); Tauri commands and tests against a real server | 3.5 h |
+| 5 | Desktop shell: Upload, Open from server, the link when no file differs (§3.2a row 7) and its refusal, Disconnect; a runner per vault; status events; `traceparent`; client-error reporting | 3.5 h |
 | 6 | Desktop UI: Settings → Accounts and Vaults, the status indicator and popover, skipped files, conflict cards page and note cards; twelve catalogues; vitest; spec 3.6 and 06 | 3.5 h |
 | 7 | Claims through `confirmed` in the app, handle as the app's person; actor names in Changes; desktop e2e journeys 1–6; R-3.4.30, R-3.6.70 | 3.5 h |
 | 8 | Core: async `SyncTransport` with native `block_on`; all sync tests unchanged and green | 4 h |
 | 9 | Web: the fetch transport and event stream in `vault-wasm`; sign-in by cookie; Upload, Open, status, conflicts, claims; Web Lock per vault; spec 3.12 | 4 h |
 | 10 | Web e2e (Chromium and WebKit) journeys 1–6; smoke additions (served web, cookie round, agent on server) | 3.5 h |
 | 11 | Decisions for the answers and conventions, STATUS and the dependent proposals' notes, the review loop over the changed units, the full gate | 3 h |
+| 17 | Phone layout (§3.19): the bottom bar, Today first, thumb-reach capture, swipe to complete and reschedule, the formatting toolbar on touch, no tabs, safe areas, below 768 px; tablets on the desktop layout; twelve catalogues; vitest; Playwright phone and tablet profiles; spec 3.6 and 06 | 8 h |
+| 18 | Installable and offline web (§3.19): manifest, service worker for the app's files, persistent storage, iOS home-screen icons; e2e offline open and the wiped-storage journey (§3.2a row 3); the home-server-on-Tailscale guide (§3.20); spec 3.12 and 06 | 5 h |
 | 12 | Hosting (§3.16): `GET /info`; the two doors on sign-in; invite links with the server URL; `/.well-known/allmend` discovery; `[hosted]` config with quotas; isolation and config tests; spec 05 and 3.8 | 4 h |
 | 13 | Hosting: the operator's "Server" page; vault move SaaS ↔ self-hosted with history (export, Upload), in the smoke run | 4 h |
 | 16 | Stateless replicas (§3.18): rate limits in Postgres, MCP sessions rebuildable with their id in Postgres, the web session in Postgres; the two-replica smoke run with a replica restarted mid-run; spec 05 and 3.8 | 6 h |
 | 15 | Local agents' attribution (§3.17, §Q22): the actor in a push, its validation and recording; per-agent tokens from Connect for the local MCP; attribution and isolation tests on a real server | 7 h |
 | 14 | Live co-editing (§3.15), if §Q14 (b): presence on the event stream; the relay; Yjs sessions in the editor; the outside-edit bridge with its property tests; attribution; twelve catalogues; e2e with two browsers | 2–3 days |
 
-Total: about 39 h, plus about 8 h for hosting (steps 12–13, §3.16) and 2–3 days for live co-editing if it is in this round (§Q14), plus about 2 h with §Q11 (a): Settings → Agents lists and revokes agent tokens,
+**Order (§Q13 (b), owner 2026-12-19):** steps 1, 2, 3 and 8 first, side by side; then the desktop
+(4–7) and the web (9–10) side by side, with the phone (17–18) beside the web; then 11. The owner's
+phone reaches the vault through the web as soon as steps 3, 8, 9 and 18 are in, with the desktop
+from step 5.
+
+Total: about 39 h, plus about 13 h for the phone on the web (steps 17–18), plus about 8 h for hosting (steps 12–13, §3.16) and 2–3 days for live co-editing if it is in this round (§Q14), plus about 2 h with §Q11 (a): Settings → Agents lists and revokes agent tokens,
 added to step 6. Steps 1–3 can run in parallel. Steps 4–7 depend on 1, 2 (for step 6) and 3 (for
 client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4–7.
 
@@ -810,50 +941,53 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
 
 ## Q. Questions for the user
 
-1. **Desktop sign-in shared with the CLI?**
+1. **Desktop sign-in shared with the CLI?** *answered 2026-12-19: (a)*
    - (a) *(recommended)* One keychain entry per server for the app and the CLI. One sign-in, one
      device per machine. Without a keychain, an owner-only file in your user config folder, with a
      warning in Settings. Never in a vault folder.
    - (b) The app keeps its own entry, so the app and the CLI are two devices.
    - (c) A file only.
-2. **Web sign-in:**
+2. **Web sign-in:** *answered 2026-12-19: (a) (§Q-a)*
    - (a) *(recommended)* A cookie the browser keeps from scripts. The web app syncs with the
      server that serves it, so self-hosters get the web app from their own server.
    - (b) A token in browser storage. Any server from any web app, but a script bug could leak the
      token.
-3. **A folder that has files, and a server vault that has files:**
-   - (a) *(recommended)* Not linked. You choose "Upload as a new server vault" or "Open the server
+3. **A folder that has files, and a server vault that has files:** *answered 2026-12-19: (d)*
+   - (a) Not linked. You choose "Upload as a new server vault" or "Open the server
      vault in a new folder", and nothing is doubled.
    - (b) Linked, and files on both sides are merged with no common history. Nothing is lost, but
      shared text appears twice.
    - (c) Linked, the server's version wins, and different local files are kept as conflict copies.
-4. **Self-hosted servers and certificates:**
-   - (a) *(recommended)* Only certificates your OS trusts, including your own CA once it's installed
+   - (d) *(recommended since 2026-12-19, §3.2a row 7)* Linked when no file differs: equal files
+     are synced at once, files on one side only go to the other; a file that differs on both sides
+     refuses the link and is listed, with (a)'s two choices.
+4. **Self-hosted servers and certificates:** *answered 2026-12-19: (b), with a warning the user accepts (§3.11)*
+   - (a) Only certificates your OS trusts, including your own CA once it's installed
      in the OS. Plain `http` only to this computer.
    - (b) Also offer to trust a self-signed certificate after showing its fingerprint.
    - (c) Also allow plain `http` to any address, with a warning.
-5. **Removing a device:**
+5. **Removing a device:** *answered 2026-12-19: (a)*
    - (a) *(recommended)* Revoking it stops its sync, and its files stay on it.
    - (b) Also delete the synced vaults on that device the next time it connects (a remote wipe).
-6. **Sign-out:**
+6. **Sign-out:** *answered 2026-12-19: (a)*
    - (a) *(recommended)* Vaults stay on disk as "signed out". Waiting edits are kept and pushed after
      you sign in again.
    - (b) Also offer to remove the downloaded vaults from this device.
-7. **Signed in, who is "me" in a vault?**
+7. **Signed in, who is "me" in a vault?** *answered 2026-12-19: (a)*
    - (a) *(recommended)* Your handle in that vault. "Take this" assigns you, and "Me" filters by it.
    - (b) Keep today's local behaviour ("Take this" assigns nobody).
-8. **Where sync status shows:**
+8. **Where sync status shows:** *answered 2026-12-19: (a)*
    - (a) *(recommended)* One indicator in the sidebar with the most urgent state across vaults, and
      a click for each vault's state. Also in Settings → Vaults.
    - (b) An indicator beside each vault in the sidebar.
-9. **Several accounts on one server from one device:**
+9. **Several accounts on one server from one device:** *answered 2026-12-19: (a)*
    - (a) *(recommended)* One account per server per device for now.
    - (b) Several, each chosen per vault.
-10. **Conflict "Keep theirs" after the note changed:**
+10. **Conflict "Keep theirs" after the note changed:** *answered 2026-12-19: (a)*
     - (a) *(recommended)* Disabled with "Edit the note to choose" once the local text has changed.
       Keep mine and Keep both always work, and the file format stays as it is.
     - (b) Change the callout format to mark the local text, so Keep theirs always works.
-11. **Scope:**
+11. **Scope:** *answered 2026-12-19: (a), keeping (b) and in-app sharing open without rework (§Q-a)*
     - (a) *(recommended)* Accounts, devices and vaults only. Inviting people and managing members
       stays in phase 4 (sharing). Agent tokens: list and revoke in Settings → Agents (about 2 h more),
       and create them with `allmend token create` or remote MCP's OAuth consent.
@@ -864,8 +998,8 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
     - (a) *(recommended)* Stop writing it there, and keep only the keychain or the user config file.
       **Built** in the publishing pass (2026-12-02; decision 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va).
     - (b) Keep it.
-13. **Order:**
-    - (a) *(recommended)* Desktop first (steps 1–7), then the web (8–10), and mobile in phase 3.
+13. **Order:** *answered 2026-12-19: (b), with the phone on the web (§Q-a, §3.19)*
+    - (a) Desktop first (steps 1–7), then the web (8–10), and mobile in phase 3 (recommended before 2026-12-19).
     - (b) Desktop and web together.
     - (c) Desktop only for now.
 
@@ -918,13 +1052,71 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
     - (b) Only per-agent tokens: every local agent gets its own server token.
     - (c) Leave it: an agent's synced changes count as its device's person.
 
+23. **The phone on the web: what this round builds.** (§3.19) *answered 2026-12-19: (a) with a
+    bottom bar, tablets on the desktop layout, widgets and reminders out (§Q-a)*
+    - (a) *(recommended)* 06 "Mobile specifics" but widgets and reminders (native, phase 3):
+      Today first, thumb-reach capture, swipes, the formatting toolbar, no tabs; installable and
+      offline.
+    - (b) Only installable and offline, with the layout as it is (the drawer) and fixes the phone
+      journeys find.
+    - (c) Also web push reminders on phones that allow them (Android; iOS 16.4+ home-screen apps).
+
+24. **Where your server runs** *answered 2026-12-19: (b), a home server on Tailscale, then the
+    SaaS on allmend.app (§3.20)* while there is no SaaS: (a) a small VPS you rent, with a domain and
+    HTTPS (Caddy or similar in front); (b) a machine at home behind a tunnel; (c) wait for the SaaS.
+    This is a cost and hosting choice; the proposal builds the same either way.
+
+25. **Which vaults the web app opens after sign-in.** (§3.2a row 2) *answered 2026-12-19: (a)*
+    - (a) *(recommended)* Every server vault the account is a member of is listed; each opens on a
+      tap and downloads into its own OPFS folder. The web app is tied to its server, so its vaults
+      are the server's.
+    - (b) Every one of them opens at sign-in, downloaded at once.
+    - (c) As on the desktop: "Open from server" in the vault menu, one at a time.
+
+26. **What the phone's bottom bar holds.** (§3.19) *answered 2026-12-19: (a)*
+    - (a) *(recommended)* Today, Upcoming, Inbox, Notes and "More" (the drawer: projects, views,
+      the notes tree, Agents, Changes, Settings); capture as a round button above the bar's right
+      end; search in the top bar.
+    - (b) Today, Inbox, a capture button in the bar's middle, Search and "More".
+    - (c) Other: name the places.
+
 ## Q-a. Answers
 
 
 §Q14–§Q21 (live co-editing and hosting, added 2026-12-01): "I agree to all" (product owner,
-2026-12-01): each takes its recommended answer, (a). §Q1–§Q13 are still open.
+2026-12-01): each takes its recommended answer, (a).
 
 §Q22 (local agents' changes on the server, added 2026-12-01): "take your recommendations" (product
 owner, 2026-12-01): (a), the device vouches for its agents, with (b) per-agent tokens offered in
 Connect.
+
+§Q2 (web sign-in), 2026-12-19: (a), a cookie, the web app syncs with the server that serves it. The
+product owner: "rather than configuring a web client to connect ot sync, it should probably be tied
+to the sync server on the same domain it is running on." One web app talks to one server; another
+server is another address.
+
+§Q13 (order), 2026-12-19: (b), the desktop and the web together, with the phone on the web (§3.19).
+The product owner: "the web client + sync can carry the gap for now", while the Apple enrolment is
+delayed; a phone on the web is only useful with the desktop's vault on the same server, so both
+sides are built together ("Yes update the proposal"). §Q1 and §Q3 to §Q12, §Q25 and §Q26, 2026-12-19, asked one by one: §Q1 (a), §Q3 (d), §Q5 (a),
+§Q6 (a), §Q7 (a), §Q8 (a), §Q9 (a), §Q10 (a), §Q25 (a), §Q26 (a), each the recommendation. §Q12 was
+built as (a) on 2026-12-02. §Q4: (b), and the product owner added: "For self-signed SSL: have to warn
+and user needs to accept it" (§3.11). §Q11: "As long as we have a path to 2-3 that doesnt require
+huge rework, go with 1." So (a), built so that creating agent tokens (b) and inviting people and
+managing members (the third option offered: invites and roles in the app) are additions, not
+rework: the server has both already (agent tokens R-3.8.7, invites and roles R-3.8.8, its API and
+the CLI), so each is UI on endpoints that exist. Settings → Agents' server-token list (§3.13a) gets
+its "Create" button later beside "Revoke"; Settings → Vaults shows each vault's members with their
+roles from the start (read-only), the place where "Invite" and role changes go later *(convention)*.
+Every question of this proposal is answered.
+
+§Q23 (the phone on the web), 2026-12-19: (a) without widgets and reminders, and with a bottom bar,
+tablets on the desktop layout. The product owner: "PWA should exist, yes. … Widgets and reminders
+out of scope, but we should consider mobile specific UI, for instance a lower navbar, rather than
+just a simple hamburger bar in mobile mode. on tablet, we should probably just retain mostly the
+desktop layout."
+
+§Q24 (where the server runs), 2026-12-19: (b). The product owner: "I will probably run the server
+on my homeserver with Tailscale for now. Then next step is a subdomain on allmend.app with SaaS."
+(§3.20.)
 ## Built
