@@ -11,7 +11,7 @@ The same Rust binary serves self-hosting and the SaaS. It provides:
   which can be rebuilt from the vault store;
 - remote MCP at `/mcp`;
 - auth, members, roles, tokens;
-- the web client as static assets;
+- the web client as static assets, at `/` from `[web] dir` (R-3.8.19);
 - background jobs: blob GC, history compaction, reminders (optional).
 
 ## Storage
@@ -89,7 +89,12 @@ path = "/var/lib/allmend-server/accounts.db"
 
 - **Users:** email plus OIDC (SaaS: Google, GitHub, Apple; self-host: local password,
   optionally an OIDC provider).
-- **Device tokens:** issued at login on each client, revocable from settings.
+- **Device tokens:** issued at login on each client, revocable from settings. The web app holds
+  its device token in an `HttpOnly; Secure; SameSite=Strict` session cookie its scripts never
+  see; every request the cookie signs in that changes anything also needs `X-Allmend-Client: web`
+  (R-3.8.17).
+- **Client errors:** apps report their internal errors to `POST /client-errors`, logged once and
+  counted by platform and code (R-3.8.18).
 - **Agent tokens:** named, scoped to a vault or set of vaults, with a role (03).
 - **MCP over HTTP:** OAuth 2.1 with dynamic client registration, as the MCP spec
   requires. Consent picks the vaults and role.

@@ -6046,6 +6046,30 @@ OIDC (05 "Identity and auth") comes later.
   while startup waits on an unreachable store's or database's retries (review question vaultd#1,
   recommended answer, confirmed 2026-12-08). It logs `allmend-server listening` with the
   address it bound (`addr`), so with port 0 in `listen` the log names the port it chose.
+- **R-3.8.17** The web app signs in by cookie (docs/proposals/app-sync.md §3.11, §Q2):
+  `POST /auth/login` with `"session": "cookie"` issues a device token as for any login, but sets it
+  as the `allmend_session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`, kept 400 days, the
+  longest browsers allow) and leaves it out of the body. A request without `Authorization` is
+  signed in by that cookie, which reaches what a device token reaches, and only that: a cookie
+  holding any other token is unauthenticated. A request the cookie signs in that changes anything
+  (any method but GET, HEAD and OPTIONS) also needs `X-Allmend-Client: web`, or it is refused with
+  403 `client_header_required` before anything happens. A bearer token wins over a cookie and
+  needs no header. `POST /auth/logout` revokes the device and clears the cookie.
+- **R-3.8.18** `POST /client-errors {code, operation, detail, app_version, platform}` takes an
+  app's internal errors (decision 2026-11-27-internal-client-errors-are-reported-through-a-platform-port),
+  signed in as a device (token or cookie; agent tokens get `user_token_required`). `code`,
+  `operation` and `app_version` are 1 to 64 letters, digits or `_ . : -`; `platform` is one of
+  linux, macos, windows, web, ios, android; `detail` loses control characters other than newline
+  and tab and is cut to 2,000 characters. Limited per device (`[limits] client_errors`, burst 20,
+  then 10 a minute). Each report is logged once at error level with the request's trace id and
+  counted in `allmend_server.client_errors` by `platform` and `code` only (R-3.8.14). Answers 204.
+- **R-3.8.19** With `[web] dir` set to a folder holding the web app's build (its `index.html`;
+  the server refuses to start otherwise), any GET or HEAD no API route matches is a file of that
+  folder, `/` its `index.html`, never anything outside it. These answers also carry
+  `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`; the build's own CSP (a
+  `<meta>` tag, `connect-src 'self'`) does the rest. Every other unmatched request, and every
+  request without `[web] dir`, is `not_found`.
 
 ### 3.9 Sync API
 `allmend-server`'s sync API on the vault store (`crates/allmend-server/src/sync.rs`, routes in

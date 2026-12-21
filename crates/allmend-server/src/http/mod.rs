@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The account HTTP API (JSON; errors as problem+json, [`error`]).
 //!
-//! Routes (all JSON; "device" means `Authorization: Bearer vlt_dev_…`):
+//! Routes (all JSON; "device" means `Authorization: Bearer vlt_dev_…`, or the web app's session
+//! cookie with `X-Allmend-Client: web` on every request that changes anything, R-3.8.17):
 //!
 //! | Method | Path | Auth |
 //! |---|---|---|
@@ -12,6 +13,7 @@
 //! | GET | `/me` | device |
 //! | GET | `/me/devices` | device |
 //! | DELETE | `/me/devices/{device_id}` | device |
+//! | POST | `/client-errors` | device |
 //! | GET, POST | `/vaults` | device |
 //! | GET, PATCH, DELETE | `/vaults/{vault_id}` | device |
 //! | GET | `/vaults/{vault_id}/members` | device |
@@ -32,12 +34,14 @@
 //! | GET, POST | `/agent-tokens` | device |
 //! | DELETE | `/agent-tokens/{token_id}` | device |
 //! | GET, POST, DELETE | `/mcp` | agent token (OAuth access or by hand; streamable HTTP, R-3.13.1) |
+//! | GET | any other path, with `[web] dir` set | none: the web app's files (R-3.8.19) |
 //!
 //! Every handler that touches a vault loads the caller's standing in that vault and asks
 //! [`authz`](crate::authz) before any vault-scoped query (R-3.8.13).
 
 mod accounts;
 mod agent_tokens;
+mod client_errors;
 pub mod error;
 mod extract;
 mod health;
@@ -93,6 +97,7 @@ struct Inner {
     token_limit: RateLimiter,
     oauth_token_limit: RateLimiter,
     oauth_register_limit: RateLimiter,
+    client_error_limit: RateLimiter,
     ready: AtomicBool,
     metrics: HttpMetrics,
     gc_metrics: crate::telemetry::GcMetrics,
@@ -101,6 +106,7 @@ struct Inner {
     events_recheck: std::time::Duration,
     public_url: String,
     cors_origins: Vec<String>,
+    web_dir: Option<std::path::PathBuf>,
     mcp: crate::config::McpConfig,
     /// How long a deleted vault can be restored, in seconds (R-3.8.12).
     deleted_vault_keep_secs: i64,
@@ -142,6 +148,7 @@ impl AppState {
                 token_limit: RateLimiter::new(config.limits.token_create),
                 oauth_token_limit: RateLimiter::new(config.limits.oauth_token),
                 oauth_register_limit: RateLimiter::new(config.limits.oauth_register),
+                client_error_limit: RateLimiter::new(config.limits.client_errors),
                 ready: AtomicBool::new(true),
                 metrics: HttpMetrics::new(meter),
                 gc_metrics: crate::telemetry::GcMetrics::new(meter),
@@ -150,6 +157,7 @@ impl AppState {
                 events_recheck: std::time::Duration::from_secs(config.sync.events_recheck_secs),
                 public_url: config.public_url.clone(),
                 cors_origins: config.cors.allowed_origins.clone(),
+                web_dir: config.web.dir.clone(),
                 mcp: config.mcp,
                 deleted_vault_keep_secs: config.gc.deleted_vault_keep_secs(),
             }),
@@ -327,6 +335,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me", get(accounts::me))
         .route("/me/devices", get(accounts::list_devices))
         .route("/me/devices/{device_id}", delete(accounts::revoke_device))
+        .route("/client-errors", post(client_errors::report))
         .route("/vaults", get(vaults::list).post(vaults::create))
         .route(
             "/vaults/{vault_id}",
@@ -385,7 +394,7 @@ pub fn router(state: AppState) -> Router {
             get(agent_tokens::list_own).post(agent_tokens::create),
         )
         .route("/agent-tokens/{token_id}", delete(agent_tokens::revoke))
-        .fallback(|| async { ApiError::NotFound })
+        .merge(web_routes(&state))
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(CatchPanicLayer::custom(
@@ -395,6 +404,40 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(middleware::from_fn_with_state(state.clone(), trace))
         .with_state(state)
+}
+
+/// The web app's files at `/` (R-3.8.19), when `[web] dir` is set: any GET or HEAD no API route
+/// matched is a file of the build (`/` is its `index.html`). Everything else no route matched is
+/// `not_found` as problem+json.
+fn web_routes(state: &AppState) -> Router<AppState> {
+    let not_found = || async { ApiError::NotFound };
+    let Some(dir) = &state.inner.web_dir else {
+        return Router::new().fallback(not_found);
+    };
+    let files = tower_http::services::ServeDir::new(dir)
+        .append_index_html_on_directories(true)
+        .call_fallback_on_method_not_allowed(true)
+        .fallback(axum::handler::HandlerWithoutStateExt::into_service(
+            not_found,
+        ));
+    Router::new()
+        .fallback_service(files)
+        .layer(middleware::map_response(web_headers))
+}
+
+/// The headers of the web app's files a `<meta>` CSP can't give: never framed by another site,
+/// no content-type sniffing, no referrer.
+async fn web_headers(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    for (name, value) in [
+        ("content-security-policy", "frame-ancestors 'none'"),
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
 }
 
 /// Runs each request in a `request` span (an OpenTelemetry server span when export is on, a

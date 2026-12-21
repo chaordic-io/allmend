@@ -28,6 +28,10 @@ pub enum ApiError {
     /// An agent or invite token was presented where a signed-in user is required.
     #[error("user token required")]
     UserTokenRequired,
+    /// A state-changing request signed in by the session cookie without the
+    /// `X-Allmend-Client: web` header (R-3.8.17): a guard against cross-site requests.
+    #[error("client header required")]
+    ClientHeaderRequired,
     /// The caller may see the vault but not do this.
     #[error("forbidden")]
     Forbidden,
@@ -128,6 +132,7 @@ impl ApiError {
         match self {
             Self::Unauthenticated | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::UserTokenRequired
+            | Self::ClientHeaderRequired
             | Self::Forbidden
             | Self::SignupClosed
             | Self::InviteWrongAccount => StatusCode::FORBIDDEN,
@@ -163,6 +168,7 @@ impl ApiError {
         match self {
             Self::Unauthenticated => "unauthenticated",
             Self::UserTokenRequired => "user_token_required",
+            Self::ClientHeaderRequired => "client_header_required",
             Self::Forbidden => "forbidden",
             Self::NotFound => "not_found",
             Self::MethodNotAllowed => "method_not_allowed",
@@ -197,6 +203,9 @@ impl ApiError {
         match self {
             Self::Unauthenticated => "A valid device token is required.",
             Self::UserTokenRequired => "This endpoint needs a signed-in user, not an agent token.",
+            Self::ClientHeaderRequired => {
+                "A request signed in by the session cookie needs the X-Allmend-Client header."
+            }
             Self::Forbidden => "Your role in this vault does not allow this.",
             Self::NotFound => "Not found.",
             Self::MethodNotAllowed => "Method not allowed.",
@@ -437,6 +446,7 @@ mod tests {
         let all = [
             ApiError::Unauthenticated,
             ApiError::UserTokenRequired,
+            ApiError::ClientHeaderRequired,
             ApiError::Forbidden,
             ApiError::NotFound,
             ApiError::MethodNotAllowed,

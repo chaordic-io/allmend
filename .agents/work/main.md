@@ -80,3 +80,4 @@ nothing
 ## State
 
 - History rewritten 2026-12-04 (all hashes changed): last commits = colour schemes + performance phase 3, performance phases 1–2; origin/main still the old c24fdc3 until the owner's force-push. Agent worktrees and their branches removed (all merged; kept in the backup bundle). Review snapshot refs reaching the old file deleted (52; 26 kept).
+2026-12-21: app-sync step 8 committed (dab4780); step 3 (server: cookie session R-3.8.17, /client-errors R-3.8.18, [web] dir R-3.8.19) gate green, committed. Next per §6 order: steps 1 and 2 (core: sync lock/runner triggers/status; Session::conflicts), then desktop 4–7 and web 9–10.

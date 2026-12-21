@@ -113,17 +113,34 @@ pub(super) struct LoginRequest {
     email: String,
     password: String,
     device_name: String,
+    /// `"cookie"`: the web app's sign-in (R-3.8.17); `"token"` (the default) otherwise.
+    #[serde(default)]
+    session: SessionKind,
+}
+
+/// How a login hands over its device token.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SessionKind {
+    /// In the body, for the app to keep (the CLI, the desktop app).
+    #[default]
+    Token,
+    /// In an `HttpOnly` cookie, never in the body: the web app's scripts never see it.
+    Cookie,
 }
 
 #[derive(Debug, Serialize)]
 struct LoginResponse {
-    token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
     device: DeviceBody,
     user: UserBody,
 }
 
-/// `POST /auth/login` `{email, password, device_name}` → 200 `{token, device, user}`. A wrong
-/// email and a wrong password get the same answer, after the same work (R-3.8.4).
+/// `POST /auth/login` `{email, password, device_name, session?}` → 200 `{token, device, user}`;
+/// with `"session": "cookie"` the token is set as the session cookie instead and left out of the
+/// body (R-3.8.17). A wrong email and a wrong password get the same answer, after the same work
+/// (R-3.8.4).
 pub(super) async fn login(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -140,11 +157,23 @@ pub(super) async fn login(
         .issue_device_token(&user.id, &device_name, state.now())
         .await?;
     tracing::info!(user_id = %user.id, device_id = %device.id, "signed in");
-    Ok(axum::Json(LoginResponse {
-        token: secret.expose().to_owned(),
+    let cookie = (body.session == SessionKind::Cookie)
+        .then(|| crate::token::session_cookie_set(secret.expose()));
+    let response = LoginResponse {
+        token: cookie.is_none().then(|| secret.expose().to_owned()),
         device: DeviceBody::new(&device, &device.id),
         user: UserBody::from(&user),
-    }))
+    };
+    Ok((set_cookie(cookie), axum::Json(response)))
+}
+
+/// A `Set-Cookie` header with `value`, or no header.
+fn set_cookie(value: Option<String>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    if let Some(value) = value.and_then(|v| axum::http::HeaderValue::from_str(&v).ok()) {
+        headers.insert(axum::http::header::SET_COOKIE, value);
+    }
+    headers
 }
 
 /// Password sign-in, for `POST /auth/login` and the OAuth sign-in page alike: the per-IP and
@@ -180,16 +209,20 @@ pub(super) async fn authenticate_password(
     Ok(user.filter(|_| verified))
 }
 
-/// `POST /auth/logout` → 204; revokes the device token used.
+/// `POST /auth/logout` → 204; revokes the device token used, and removes the session cookie
+/// (R-3.8.17).
 pub(super) async fn logout(
     State(state): State<AppState>,
     auth: DeviceAuth,
-) -> Result<StatusCode, ApiError> {
+) -> Result<impl IntoResponse, ApiError> {
     state
         .db()
         .revoke_device(&auth.0.user.id, &auth.0.device_id, state.now())
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok((
+        StatusCode::NO_CONTENT,
+        set_cookie(Some(crate::token::session_cookie_clear())),
+    ))
 }
 
 /// `GET /me` → `{user}`.

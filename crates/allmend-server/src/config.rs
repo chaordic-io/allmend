@@ -32,6 +32,7 @@
 //! token_create = { burst = 20, per_minute = 10 }
 //! oauth_token = { burst = 60, per_minute = 30 }      # /oauth/token, per client address
 //! oauth_register = { burst = 20, per_minute = 10 }   # /oauth/register, per client address
+//! client_errors = { burst = 20, per_minute = 10 }    # /client-errors, per device
 //!
 //! [proxy]
 //! trust_forwarded_for = false   # true only behind a reverse proxy that sets X-Forwarded-For
@@ -48,6 +49,9 @@
 //! grace_hours = 24
 //! lease_ttl_secs = 3600
 //! deleted_vault_days = 30       # a deleted vault is purged after 30 days; restorable until then
+//!
+//! [web]                  # optional: the web app, served at / (a build of app/)
+//! dir = "/usr/share/allmend-server/web"
 //!
 //! [telemetry]            # OpenTelemetry export over OTLP/HTTP (protobuf); off without an endpoint
 //! otlp_endpoint = "http://otel-collector:4318"   # /v1/traces and /v1/metrics are appended
@@ -105,6 +109,19 @@ pub struct Config {
     /// Browser origins allowed to call the OAuth and MCP endpoints.
     #[serde(default)]
     pub cors: CorsConfig,
+    /// The web app's files.
+    #[serde(default)]
+    pub web: WebConfig,
+}
+
+/// `[web]`: the web app, served at `/` from this folder (R-3.8.19): a build of `app/`, with its
+/// `index.html`. Not served without it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebConfig {
+    /// The folder of the web build.
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
 }
 
 /// `[mcp]`: how long server-side MCP sessions are kept (R-3.13.6).
@@ -430,6 +447,9 @@ pub struct LimitsConfig {
     /// OAuth client registrations, per client address (R-3.8.10).
     #[serde(default = "default_oauth_register")]
     pub oauth_register: Limit,
+    /// Client error reports (`POST /client-errors`), per device (R-3.8.18).
+    #[serde(default = "default_client_errors")]
+    pub client_errors: Limit,
 }
 
 impl Default for LimitsConfig {
@@ -440,7 +460,15 @@ impl Default for LimitsConfig {
             token_create: default_token_create(),
             oauth_token: default_oauth_token(),
             oauth_register: default_oauth_register(),
+            client_errors: default_client_errors(),
         }
+    }
+}
+
+const fn default_client_errors() -> Limit {
+    Limit {
+        burst: 20,
+        per_minute: 10,
     }
 }
 
@@ -528,6 +556,14 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
+        // A web folder without the app in it would answer every page with "not found".
+        if let Some(dir) = &self.web.dir
+            && !dir.join("index.html").is_file()
+        {
+            return Err(ConfigError::Invalid(
+                "web.dir must be a folder with the web app's index.html",
+            ));
+        }
         if !is_http_url(&self.public_url) {
             return Err(ConfigError::Invalid("public_url must be an http(s) URL"));
         }
@@ -586,6 +622,7 @@ impl Config {
             self.limits.token_create,
             self.limits.oauth_token,
             self.limits.oauth_register,
+            self.limits.client_errors,
         ] {
             if limit.burst == 0 || limit.per_minute == 0 {
                 return Err(ConfigError::Invalid(
@@ -624,6 +661,24 @@ impl AccountsConfig {
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
     use super::*;
+
+    // R-3.8.19: a web folder must hold the app's index.html, else the server doesn't start.
+    #[test]
+    fn a_web_folder_needs_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().display().to_string().replace('\\', "\\\\");
+        let with_web = |extra: &str| format!("{MINIMAL}\n{extra}");
+        let empty = Config::parse(&with_web(&format!("[web]\ndir = \"{path}\"")));
+        assert!(
+            matches!(empty, Err(ConfigError::Invalid(m)) if m.contains("web.dir")),
+            "{empty:?}"
+        );
+        std::fs::write(dir.path().join("index.html"), "<!doctype html>").unwrap();
+        let config = Config::parse(&with_web(&format!("[web]\ndir = \"{path}\""))).unwrap();
+        assert_eq!(config.web.dir.as_deref(), Some(dir.path()));
+        assert!(Config::parse(MINIMAL).unwrap().web.dir.is_none());
+        assert!(Config::parse(&with_web("[web]\nfolder = \"x\"")).is_err());
+    }
 
     const MINIMAL: &str = r#"
         listen = "127.0.0.1:8080"

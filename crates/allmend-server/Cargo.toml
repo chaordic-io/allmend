@@ -34,7 +34,8 @@ vault-core = { workspace = true, default-features = false }
 futures-util.workspace = true
 axum.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
-tower-http = { workspace = true, features = ["catch-panic", "cors"] }
+# `fs`: the web app's files at `/` (R-3.8.18), with its path checks rather than our own.
+tower-http = { workspace = true, features = ["catch-panic", "cors", "fs"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "any", "sqlite", "postgres", "migrate", "macros"] }

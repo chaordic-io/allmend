@@ -168,9 +168,128 @@ pub fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
         .then(|| credential.trim())
 }
 
+/// The web app's session cookie (R-3.8.17): it holds a device token, set by
+/// `POST /auth/login` with `{"session": "cookie"}`.
+pub const SESSION_COOKIE: &str = "allmend_session";
+
+/// How long the browser keeps the session cookie, in seconds: 400 days, the longest browsers
+/// allow (RFC 6265bis). The device token itself lasts until it is revoked (R-3.8.5).
+pub const SESSION_COOKIE_MAX_AGE: u64 = 400 * 24 * 60 * 60;
+
+/// The header a web app request sends with the session cookie (R-3.8.17), and its value.
+pub const CLIENT_HEADER: &str = "x-allmend-client";
+
+/// The `Set-Cookie` value that stores `token` as the session: kept from scripts (`HttpOnly`),
+/// sent only over HTTPS or to localhost (`Secure`), and never with requests from other sites
+/// (`SameSite=Strict`).
+#[must_use]
+pub fn session_cookie_set(token: &str) -> String {
+    format!(
+        "{SESSION_COOKIE}={token}; Path=/; Max-Age={SESSION_COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Strict"
+    )
+}
+
+/// The `Set-Cookie` value that removes the session cookie.
+#[must_use]
+pub fn session_cookie_clear() -> String {
+    format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+}
+
+/// The session cookie's value from the `Cookie` headers, if any.
+#[must_use]
+pub fn session_cookie(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get_all(axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == SESSION_COOKIE)
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
+}
+
+/// Whether the request says it comes from the web app (`X-Allmend-Client: web`).
+#[must_use]
+pub fn is_web_client(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(CLIENT_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("web"))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
+    fn cookie_of(values: &[&str]) -> Option<String> {
+        let mut headers = axum::http::HeaderMap::new();
+        for v in values {
+            headers.append(
+                axum::http::header::COOKIE,
+                axum::http::HeaderValue::from_str(v).unwrap(),
+            );
+        }
+        session_cookie(&headers).map(str::to_owned)
+    }
+
+    // R-3.8.17: the session cookie is found among others, in any Cookie header.
+    #[test]
+    fn the_session_cookie_is_read_among_others() {
+        assert_eq!(
+            cookie_of(&["allmend_session=vlt_x"]).as_deref(),
+            Some("vlt_x")
+        );
+        assert_eq!(
+            cookie_of(&["theme=dark; allmend_session=vlt_x; lang=de"]).as_deref(),
+            Some("vlt_x")
+        );
+        assert_eq!(
+            cookie_of(&["theme=dark", "allmend_session=vlt_y"]).as_deref(),
+            Some("vlt_y")
+        );
+        assert_eq!(cookie_of(&["allmend_session="]), None);
+        assert_eq!(cookie_of(&["xallmend_session=vlt_x"]), None);
+        assert_eq!(cookie_of(&[]), None);
+    }
+
+    // R-3.8.17: the cookie is HttpOnly, Secure and SameSite=Strict; clearing it keeps them.
+    #[test]
+    fn the_session_cookie_is_kept_from_scripts_and_other_sites() {
+        for set in [session_cookie_set("vlt_x"), session_cookie_clear()] {
+            for attr in ["Path=/", "HttpOnly", "Secure", "SameSite=Strict"] {
+                assert!(set.split("; ").any(|a| a == attr), "{set} lacks {attr}");
+            }
+        }
+        assert!(session_cookie_set("vlt_x").starts_with("allmend_session=vlt_x;"));
+        assert!(session_cookie_clear().contains("Max-Age=0"));
+    }
+
+    #[test]
+    fn the_web_client_header_is_matched_ignoring_case() {
+        let mut headers = axum::http::HeaderMap::new();
+        assert!(!is_web_client(&headers));
+        headers.insert(CLIENT_HEADER, axum::http::HeaderValue::from_static("Web"));
+        assert!(is_web_client(&headers));
+        headers.insert(CLIENT_HEADER, axum::http::HeaderValue::from_static("cli"));
+        assert!(!is_web_client(&headers));
+    }
+
+    proptest! {
+        // Any other cookies around it never hide or change the session cookie.
+        #[test]
+        fn other_cookies_never_change_the_session(
+            before in proptest::collection::vec("[a-z]{1,8}=[a-z0-9]{0,8}", 0..4),
+            after in proptest::collection::vec("[a-z]{1,8}=[a-z0-9]{0,8}", 0..4),
+            token in "vlt_dev_[a-f0-9]{8}",
+        ) {
+            let mut parts = before;
+            parts.push(format!("allmend_session={token}"));
+            parts.extend(after);
+            let joined = parts.join("; ");
+            prop_assert_eq!(cookie_of(&[joined.as_str()]), Some(token));
+        }
+    }
+
     use super::*;
     use proptest::prelude::*;
 

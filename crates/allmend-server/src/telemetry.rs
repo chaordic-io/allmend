@@ -259,7 +259,12 @@ pub fn extract_parent(headers: &axum::http::HeaderMap) -> opentelemetry::Context
 #[derive(Debug, Clone)]
 pub struct HttpMetrics {
     duration: Histogram<f64>,
+    client_errors: Counter<u64>,
 }
+
+/// The counter of errors apps reported (`POST /client-errors`, R-3.8.18), by `platform` and
+/// `code`; never by user, device or path (R-3.8.14).
+pub const CLIENT_ERRORS: &str = "allmend_server.client_errors";
 
 /// The histogram of request durations; its count is the request count.
 pub const REQUEST_DURATION: &str = "http.server.request.duration";
@@ -274,7 +279,22 @@ impl HttpMetrics {
                 .with_unit("s")
                 .with_description("Duration of HTTP requests, by route, method and status class")
                 .build(),
+            client_errors: meter
+                .u64_counter(CLIENT_ERRORS)
+                .with_description("Errors apps reported, by platform and code")
+                .build(),
         }
+    }
+
+    /// Counts one reported client error.
+    pub fn client_error(&self, platform: &str, code: &str) {
+        self.client_errors.add(
+            1,
+            &[
+                KeyValue::new("platform", platform.to_owned()),
+                KeyValue::new("code", code.to_owned()),
+            ],
+        );
     }
 
     /// Records one request. `route` is the route template (never the raw path, so ids never

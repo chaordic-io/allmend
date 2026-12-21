@@ -79,10 +79,27 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T>
     }
 }
 
-/// The kind and hash of the `Authorization: Bearer` token.
+/// The kind and hash of the caller's token: the `Authorization: Bearer` token, or without one
+/// the web app's session cookie (R-3.8.17). The cookie only ever holds a device token, and a
+/// request it signs in that changes anything (any method but GET, HEAD and OPTIONS) also needs
+/// `X-Allmend-Client: web`, which a cross-site form or link cannot send.
 fn bearer(parts: &Parts) -> Result<(TokenKind, crate::token::TokenHash), ApiError> {
-    let presented = token::bearer(&parts.headers).ok_or(ApiError::Unauthenticated)?;
-    token::parse(presented).map_err(|_| ApiError::Unauthenticated)
+    if let Some(presented) = token::bearer(&parts.headers) {
+        return token::parse(presented).map_err(|_| ApiError::Unauthenticated);
+    }
+    let presented = token::session_cookie(&parts.headers).ok_or(ApiError::Unauthenticated)?;
+    let (kind, hash) = token::parse(presented).map_err(|_| ApiError::Unauthenticated)?;
+    if kind != TokenKind::Device {
+        return Err(ApiError::Unauthenticated);
+    }
+    let safe = matches!(
+        parts.method,
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    );
+    if !safe && !token::is_web_client(&parts.headers) {
+        return Err(ApiError::ClientHeaderRequired);
+    }
+    Ok((kind, hash))
 }
 
 /// The raw `{vault_id}` path segment (checked by the caller's standing lookup).

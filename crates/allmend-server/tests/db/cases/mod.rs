@@ -13,6 +13,7 @@ mod process;
 mod sync;
 mod telemetry;
 mod vaults;
+mod web;
 
 use crate::CaseFn;
 
@@ -47,6 +48,14 @@ pub fn all() -> Vec<(String, CaseFn)> {
         process::a_stop_while_starting_is_graceful,
         process::a_second_stop_while_starting_stops_at_once,
         process::a_second_ctrl_c_while_flushing_stops_at_once,
+    ]);
+    // docs/proposals/app-sync.md step 3: the web app's server side.
+    all.extend(cases![
+        web::a_cookie_session_reaches_the_device_routes_with_its_header,
+        web::a_bearer_token_wins_and_a_cookie_holds_only_device_tokens,
+        web::a_cookie_session_stays_in_its_own_vaults,
+        web::client_errors_are_logged_once_counted_and_limited,
+        web::the_web_app_is_served_beside_the_api,
     ]);
     all
 }
