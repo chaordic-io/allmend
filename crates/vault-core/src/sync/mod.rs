@@ -9,6 +9,8 @@
 
 mod client;
 mod confirm;
+#[cfg(not(target_arch = "wasm32"))]
+mod exec;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +24,8 @@ pub use client::{
     SyncStatus, is_synced,
 };
 pub use confirm::{ConfirmError, is_offline};
+#[cfg(not(target_arch = "wasm32"))]
+pub use exec::block_on;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub use http::HttpTransport;
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,8 +35,8 @@ pub use state::{
     base_blob_path,
 };
 pub use transport::{
-    ChangesPage, EventStream, MemoryServer, MemoryTransport, PushOutcome, ServerEvent,
-    SyncTransport, TransportError,
+    AsyncTransport, Blocking, ChangesPage, EventStream, MaybeSendSync, MemoryServer,
+    MemoryTransport, PushOutcome, ServerEvent, SyncTransport, TransportError, TransportFuture,
 };
 
 #[cfg(test)]

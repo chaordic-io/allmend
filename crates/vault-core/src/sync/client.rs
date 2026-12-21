@@ -24,7 +24,7 @@ use crate::vault::{
 };
 
 use super::state::{PendingPush, StateError, SyncState, base_blob_path};
-use super::transport::{PushOutcome, SyncTransport, TransportError};
+use super::transport::{AsyncTransport, Blocking, PushOutcome, SyncTransport, TransportError};
 use super::wire::{self, BlobHash, DeviceId, Manifest, Op, Rev};
 
 /// How many times one file is re-read and re-decided when it changes during a pull, and how
@@ -218,9 +218,14 @@ pub fn is_synced(path: &str) -> bool {
 /// The sync client of one vault.
 pub struct SyncClient {
     vault: Vault,
-    transport: Arc<dyn SyncTransport>,
+    /// What the round runs on (R-3.4.28).
+    pub(super) transport: Arc<dyn AsyncTransport>,
+    /// The blocking transport the client was made with, for the runner's event stream; `None`
+    /// for a client made on an async transport.
+    blocking: Option<Arc<dyn SyncTransport>>,
     options: SyncOptions,
-    round: Mutex<()>,
+    /// Held for a whole round or confirmed write, across its awaits, so they never overlap.
+    round: futures_util::lock::Mutex<()>,
     status: Mutex<SyncStatus>,
     /// Each synced file's hash as of the last scan, with the stamp it had then: a file whose
     /// settled stamp is unchanged is not read and hashed again (R-3.4.22).
@@ -245,14 +250,29 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl SyncClient {
-    /// A client for `vault` over `transport`.
+    /// A client for `vault` over a blocking `transport` (native: the CLI, the desktop app, MCP).
     #[must_use]
     pub fn new(vault: Vault, transport: Arc<dyn SyncTransport>, options: SyncOptions) -> Self {
+        let mut client =
+            Self::new_async(vault, Arc::new(Blocking(Arc::clone(&transport))), options);
+        client.blocking = Some(transport);
+        client
+    }
+
+    /// A client for `vault` over an async `transport` (the browser's `fetch`); its rounds run
+    /// with [`SyncClient::sync_async`].
+    #[must_use]
+    pub fn new_async(
+        vault: Vault,
+        transport: Arc<dyn AsyncTransport>,
+        options: SyncOptions,
+    ) -> Self {
         Self {
             vault,
             transport,
+            blocking: None,
             options,
-            round: Mutex::new(()),
+            round: futures_util::lock::Mutex::new(()),
             status: Mutex::new(SyncStatus::Idle),
             hashes: Mutex::new(HashMap::new()),
             written_bases: Mutex::new(BTreeSet::new()),
@@ -266,10 +286,11 @@ impl SyncClient {
         &self.vault
     }
 
-    /// The transport.
+    /// The blocking transport the client was made with ([`SyncClient::new`]); `None` for one
+    /// made on an async transport.
     #[must_use]
-    pub fn transport(&self) -> &Arc<dyn SyncTransport> {
-        &self.transport
+    pub fn blocking_transport(&self) -> Option<&Arc<dyn SyncTransport>> {
+        self.blocking.as_ref()
     }
 
     /// The current status (R-3.4.26).
@@ -279,8 +300,8 @@ impl SyncClient {
     }
 
     /// Holds the round lock: rounds and confirmed writes of one client never overlap.
-    pub(super) fn lock_round(&self) -> MutexGuard<'_, ()> {
-        lock(&self.round)
+    pub(super) async fn lock_round(&self) -> futures_util::lock::MutexGuard<'_, ()> {
+        self.round.lock().await
     }
 
     fn set_status(&self, status: SyncStatus) {
@@ -301,10 +322,20 @@ impl SyncClient {
     ///
     /// # Errors
     /// The round failed; the status says how.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn sync(&self) -> Result<SyncReport, SyncError> {
-        let _round = lock(&self.round);
+        super::block_on(self.sync_async())
+    }
+
+    /// [`SyncClient::sync`] as a future: the one implementation of a round, which `sync` runs
+    /// on the calling thread and the browser awaits (docs/proposals/app-sync.md §4.3).
+    ///
+    /// # Errors
+    /// The round failed; the status says how.
+    pub async fn sync_async(&self) -> Result<SyncReport, SyncError> {
+        let _round = self.lock_round().await;
         self.set_status(SyncStatus::Syncing);
-        let result = self.round();
+        let result = self.round().await;
         match &result {
             Ok(report) => self.set_status(SyncStatus::Synced { rev: report.rev }),
             Err(SyncError::Transport(e)) if e.is_transient() => {
@@ -321,10 +352,10 @@ impl SyncClient {
         result
     }
 
-    fn round(&self) -> Result<SyncReport, SyncError> {
+    async fn round(&self) -> Result<SyncReport, SyncError> {
         let mut report = SyncReport::default();
-        self.learn_role()?;
-        self.pull(&mut report)?;
+        self.learn_role().await?;
+        self.pull(&mut report).await?;
         // Conflicts, missing blobs and refused paths use up attempts; a committed batch does
         // not while more ops wait behind it (a first sync of a large vault), nor does leaving
         // out a file the server refused as too large the first time it is refused in the round
@@ -363,7 +394,7 @@ impl SyncClient {
                 continue;
             }
             let mut rest = rest;
-            if !self.upload(&batch, &contents)?.is_empty() {
+            if !self.upload(&batch, &contents).await?.is_empty() {
                 batch.append(&mut rest);
                 let (left, again) = self.leave_out_refused(batch, &mut refused_paths, &mut report);
                 if again {
@@ -374,7 +405,7 @@ impl SyncClient {
                 continue;
             }
             let change_id = self.change_id_for(&state, &batch)?;
-            let outcome = match self.transport.push(&batch, &change_id) {
+            let outcome = match self.transport.push(&batch, &change_id).await {
                 // A path the server cannot hold, because of a change since our pull (R-3.9.5):
                 // the pull brings that change, and the next listing leaves the path out. With
                 // nothing new, the refusal stands.
@@ -382,7 +413,7 @@ impl SyncClient {
                     attempts += 1;
                     self.clear_change_id()?;
                     let before = self.state()?.rev;
-                    self.pull(&mut report)?;
+                    self.pull(&mut report).await?;
                     if self.state()?.rev == before {
                         return Err(SyncError::Transport(TransportError::Server {
                             status: 422,
@@ -402,7 +433,7 @@ impl SyncClient {
                     }
                     report.pushed.push(rev);
                     self.clear_change_id()?;
-                    self.pull(&mut report)?;
+                    self.pull(&mut report).await?;
                     // Only our own change came: the rest of the listing still holds.
                     if more && self.state()?.rev == rev {
                         listed = Some(rest);
@@ -414,9 +445,9 @@ impl SyncClient {
                     attempts += 1;
                     self.clear_change_id()?;
                     let before = self.state()?.rev;
-                    self.pull(&mut report)?;
+                    self.pull(&mut report).await?;
                     if self.state()?.rev == before {
-                        self.pull_from_head(&mut report)?;
+                        self.pull_from_head(&mut report).await?;
                     }
                 }
                 PushOutcome::BlobsMissing(missing) => {
@@ -424,7 +455,7 @@ impl SyncClient {
                     // A blob refused as too large here is left out by the next listing.
                     for hash in missing {
                         if let Some(content) = contents.get(&hash) {
-                            self.put_blob(&hash, content)?;
+                            self.put_blob(&hash, content).await?;
                         }
                     }
                 }
@@ -506,7 +537,7 @@ impl SyncClient {
 
     /// Uploads the blobs of the puts in `ops` the server does not have (R-3.4.25), from
     /// `contents`; the hashes the server refused as too large ([`SyncClient::put_blob`]).
-    pub(super) fn upload(
+    pub(super) async fn upload(
         &self,
         ops: &[Op],
         contents: &HashMap<BlobHash, Vec<u8>>,
@@ -522,9 +553,9 @@ impl SyncClient {
         hashes.dedup();
         let mut refused = Vec::new();
         for chunk in hashes.chunks(1000) {
-            for hash in self.transport.missing_blobs(chunk)? {
+            for hash in self.transport.missing_blobs(chunk).await? {
                 if let Some(content) = contents.get(&hash)
-                    && !self.put_blob(&hash, content)?
+                    && !self.put_blob(&hash, content).await?
                 {
                     refused.push(hash);
                 }
@@ -564,8 +595,12 @@ impl SyncClient {
     /// Uploads one blob; `false` when the server refused it as too large (413, R-3.9.2): its
     /// content is then left out of every later push of this client and reported, so one file
     /// never stops the rest from syncing (R-3.4.22).
-    pub(super) fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<bool, SyncError> {
-        match self.transport.put_blob(hash, content) {
+    pub(super) async fn put_blob(
+        &self,
+        hash: &BlobHash,
+        content: &[u8],
+    ) -> Result<bool, SyncError> {
+        match self.transport.put_blob(hash, content).await {
             Ok(()) => Ok(true),
             Err(TransportError::Server { status: 413, .. }) => {
                 lock(&self.too_large).insert(*hash);
@@ -810,7 +845,7 @@ impl SyncClient {
 
     /// Reads the changes after `state.rev` up to the head and replays them on the bases; when
     /// the log does not continue the bases, takes the head's files instead (no renames then).
-    fn fetch_remote(&self, state: &SyncState) -> Result<Remote, SyncError> {
+    async fn fetch_remote(&self, state: &SyncState) -> Result<Remote, SyncError> {
         let mut remote = Remote {
             rev: state.rev,
             manifest: state.bases.clone(),
@@ -821,11 +856,12 @@ impl SyncClient {
         loop {
             let page = self
                 .transport
-                .changes(remote.rev, self.options.page_size.clamp(1, 1000))?;
+                .changes(remote.rev, self.options.page_size.clamp(1, 1000))
+                .await?;
             // A head behind the last revision pulled: the server was restored from a backup,
             // and the revisions after its head will be other changes than ours (R-3.4.23).
             if page.head < remote.rev {
-                return self.take_head(remote);
+                return self.take_head(remote).await;
             }
             for change in &page.changes {
                 if Some(change.rev) != remote.rev.next()
@@ -833,7 +869,7 @@ impl SyncClient {
                 {
                     // The log does not continue our bases (the server was restored, or our
                     // state is stale): take the head's files as they are.
-                    return self.take_head(remote);
+                    return self.take_head(remote).await;
                 }
                 remote.rev = change.rev;
                 let info = RemoteInfo {
@@ -861,8 +897,8 @@ impl SyncClient {
     }
 
     /// `remote` with the head's files as they are, in place of the log (R-3.4.23).
-    fn take_head(&self, mut remote: Remote) -> Result<Remote, SyncError> {
-        let (head, files) = self.transport.manifest(None)?;
+    async fn take_head(&self, mut remote: Remote) -> Result<Remote, SyncError> {
+        let (head, files) = self.transport.manifest(None).await?;
         remote.rev = head;
         remote.manifest = files;
         remote.renames.clear();
@@ -876,8 +912,8 @@ impl SyncClient {
     /// token, which the route doesn't take) or an answer without a known role leaves the stored
     /// role as the server last reported it: the role only saves the device a refused write,
     /// and the pull reports a real refusal itself.
-    fn learn_role(&self) -> Result<(), SyncError> {
-        let role = match self.transport.role() {
+    async fn learn_role(&self) -> Result<(), SyncError> {
+        let role = match self.transport.role().await {
             Ok(Some(role)) => role,
             Err(e) if e.is_transient() => return Err(e.into()),
             Ok(None) | Err(_) => return Ok(()),
@@ -891,26 +927,28 @@ impl SyncClient {
     }
 
     /// Pulls up to the head and brings the local files to it (R-3.4.23, R-3.4.24).
-    pub(super) fn pull(&self, report: &mut SyncReport) -> Result<(), SyncError> {
+    pub(super) async fn pull(&self, report: &mut SyncReport) -> Result<(), SyncError> {
         let state = self.state()?;
-        let remote = self.fetch_remote(&state)?;
-        self.apply_remote(state, remote, report)
+        let remote = self.fetch_remote(&state).await?;
+        self.apply_remote(state, remote, report).await
     }
 
     /// Takes the head's files as the remote side, whatever the log says (R-3.4.23).
-    pub(super) fn pull_from_head(&self, report: &mut SyncReport) -> Result<(), SyncError> {
+    pub(super) async fn pull_from_head(&self, report: &mut SyncReport) -> Result<(), SyncError> {
         let state = self.state()?;
-        let remote = self.take_head(Remote {
-            rev: state.rev,
-            manifest: Manifest::new(),
-            infos: HashMap::new(),
-            renames: Vec::new(),
-            from_head: true,
-        })?;
-        self.apply_remote(state, remote, report)
+        let remote = self
+            .take_head(Remote {
+                rev: state.rev,
+                manifest: Manifest::new(),
+                infos: HashMap::new(),
+                renames: Vec::new(),
+                from_head: true,
+            })
+            .await?;
+        self.apply_remote(state, remote, report).await
     }
 
-    fn apply_remote(
+    async fn apply_remote(
         &self,
         state: SyncState,
         remote: Remote,
@@ -962,7 +1000,10 @@ impl SyncClient {
                 label: "server".into(),
                 at: self.vault.clock().now(),
             });
-            match self.reconcile(&local_path, base, theirs, &info, report) {
+            match self
+                .reconcile(&local_path, base, theirs, &info, report)
+                .await
+            {
                 Ok(()) => {}
                 // A path this filesystem cannot hold (a file where the remote has a folder, or
                 // the reverse) is reported and left out, like an unusable name, so the rest of
@@ -991,7 +1032,7 @@ impl SyncClient {
         let had: BTreeSet<BlobHash> = old.iter().map(|(_, h)| *h).collect();
         for (path, hash) in manifest.iter() {
             if !had.contains(hash) && !self.vault.fs().exists(&base_blob_path(hash))? {
-                self.store_base(hash, path)?;
+                self.store_base(hash, path).await?;
             }
         }
         self.sweep_bases(&old, &manifest)?;
@@ -1050,7 +1091,7 @@ impl SyncClient {
 
     /// Brings one file from `base` to the remote version `theirs`, merging local edits
     /// (R-3.4.23, R-3.4.24, R-3.4.29). Re-decides when the file changes meanwhile.
-    fn reconcile(
+    async fn reconcile(
         &self,
         path: &VaultPath,
         base: Option<BlobHash>,
@@ -1065,7 +1106,10 @@ impl SyncClient {
             if mine == theirs {
                 return Ok(());
             }
-            let remote_bytes = theirs.map(|h| self.base_or_fetch(&h)).transpose()?;
+            let remote_bytes = match theirs {
+                Some(h) => Some(self.base_or_fetch(&h).await?),
+                None => None,
+            };
             let outcome = if mine == base || local.is_none() {
                 // Unchanged here (take theirs), or deleted here but edited there (keep theirs).
                 if mine.is_none() && theirs.is_none() {
@@ -1083,7 +1127,10 @@ impl SyncClient {
                 }
                 outcome
             } else if let (Some(local), Some(remote_bytes)) = (&local, &remote_bytes) {
-                let base_bytes = base.map(|h| self.base_or_fetch(&h)).transpose()?;
+                let base_bytes = match base {
+                    Some(h) => Some(self.base_or_fetch(&h).await?),
+                    None => None,
+                };
                 match self.merge(
                     path,
                     base_bytes.as_deref(),
@@ -1263,7 +1310,7 @@ impl SyncClient {
 
     /// Stores the base content of `hash`: the local file at `path` when it has that content,
     /// else the server's blob (checked).
-    fn store_base(&self, hash: &BlobHash, path: &wire::VaultPath) -> Result<(), SyncError> {
+    async fn store_base(&self, hash: &BlobHash, path: &wire::VaultPath) -> Result<(), SyncError> {
         let local = path
             .to_portable()
             .map(|p| self.vault.fs().read(&p))
@@ -1272,7 +1319,7 @@ impl SyncClient {
             .filter(|b| BlobHash::of(b) == *hash);
         match local {
             Some(bytes) => self.write_base(hash, &bytes),
-            None => self.base_or_fetch(hash).map(drop),
+            None => self.base_or_fetch(hash).await.map(drop),
         }
     }
 
@@ -1282,13 +1329,13 @@ impl SyncClient {
         Ok(())
     }
 
-    fn base_or_fetch(&self, hash: &BlobHash) -> Result<Vec<u8>, SyncError> {
+    async fn base_or_fetch(&self, hash: &BlobHash) -> Result<Vec<u8>, SyncError> {
         if let Some(bytes) = self.vault.fs().read(&base_blob_path(hash))?
             && BlobHash::of(&bytes) == *hash
         {
             return Ok(bytes);
         }
-        let bytes = self.transport.get_blob(hash)?;
+        let bytes = self.transport.get_blob(hash).await?;
         if BlobHash::of(&bytes) != *hash {
             return Err(TransportError::Protocol(format!("blob {hash} has other content")).into());
         }

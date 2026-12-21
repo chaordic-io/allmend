@@ -7393,6 +7393,7 @@ name = "vault-core"
 version = "0.1.6"
 dependencies = [
  "diffy",
+ "futures-util",
  "getrandom 0.4.3",
  "hex",
  "insta",

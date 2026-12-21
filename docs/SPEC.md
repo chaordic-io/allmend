@@ -3082,6 +3082,11 @@ tests, and a runner thread for native clients.
   `cas_conflict` to the conflicting paths, 422 `blobs_missing` to the missing hashes, connection
   failures to offline, and reads `GET /events` as server-sent events. The token never appears in
   debug output.
+  The client's round runs on an async form of that interface (`AsyncTransport`, without the event
+  stream), so one implementation serves the browser's `fetch` and the native blocking transports;
+  natively a round runs on the calling thread (`block_on`), and the runner follows the event stream
+  of the blocking transport. Rounds and confirmed writes of one client never overlap, also when
+  several are awaited at once on one thread.
 - **R-3.4.29** Binary files sync whole: a clash keeps the winner at the path and the loser as the
   conflict copy, on every device.
 - **R-3.4.30** Server-confirmed claims (docs/decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md): in a vault with a sync server

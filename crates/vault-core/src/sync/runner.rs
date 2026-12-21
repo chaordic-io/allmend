@@ -113,7 +113,11 @@ impl Drop for SyncRunner {
 fn listen(client: &SyncClient, tx: &Sender<Signal>, stop: &AtomicBool, options: RunnerOptions) {
     let mut backoff = options.min_backoff;
     while !stop.load(Ordering::SeqCst) {
-        if let Ok(stream) = client.transport().events() {
+        // A client made on an async transport has no stream here: it syncs when asked.
+        let Some(transport) = client.blocking_transport() else {
+            return;
+        };
+        if let Ok(stream) = transport.events() {
             let mut lively = false;
             for event in stream {
                 if stop.load(Ordering::SeqCst) {

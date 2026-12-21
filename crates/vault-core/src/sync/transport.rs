@@ -5,6 +5,8 @@
 //! [`super::HttpTransport`] (feature `http`); the browser's comes with the web client.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -147,6 +149,90 @@ pub trait SyncTransport: Send + Sync {
     /// Transport errors.
     fn role(&self) -> Result<Option<MemberRole>, TransportError> {
         Ok(None)
+    }
+}
+
+/// What an [`AsyncTransport`] call answers: a future that may wait for the network. Not `Send`:
+/// in the browser the futures of `fetch` are not, and natively [`super::block_on`] polls them on
+/// the calling thread.
+pub type TransportFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, TransportError>> + 'a>>;
+
+/// `Send + Sync` where there are threads (a client is shared between the runner's threads and
+/// the callers'); nothing in the browser, where `fetch` and its futures are bound to their thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSendSync: Send + Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + Sync + ?Sized> MaybeSendSync for T {}
+/// `Send + Sync` where there are threads; nothing in the browser.
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSendSync {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSendSync for T {}
+
+/// The sync API of one vault as [`SyncTransport`] has it, each call a future (R-3.4.28): what
+/// [`super::SyncClient`]'s one implementation of a round runs on (docs/proposals/app-sync.md
+/// §3.13, §4.3). The browser's transport waits for `fetch`; a blocking transport takes part
+/// through [`Blocking`], whose futures are ready when they are made. The event stream is not
+/// here: the native runner reads it from the blocking transport.
+pub trait AsyncTransport: MaybeSendSync {
+    /// [`SyncTransport::head`].
+    fn head(&self) -> TransportFuture<'_, Rev>;
+    /// [`SyncTransport::changes`].
+    fn changes(&self, since: Rev, limit: usize) -> TransportFuture<'_, ChangesPage>;
+    /// [`SyncTransport::manifest`].
+    fn manifest(&self, rev: Option<Rev>) -> TransportFuture<'_, (Rev, Manifest)>;
+    /// [`SyncTransport::get_blob`].
+    fn get_blob<'a>(&'a self, hash: &'a BlobHash) -> TransportFuture<'a, Vec<u8>>;
+    /// [`SyncTransport::missing_blobs`].
+    fn missing_blobs<'a>(&'a self, hashes: &'a [BlobHash]) -> TransportFuture<'a, Vec<BlobHash>>;
+    /// [`SyncTransport::put_blob`].
+    fn put_blob<'a>(&'a self, hash: &'a BlobHash, content: &'a [u8]) -> TransportFuture<'a, ()>;
+    /// [`SyncTransport::push`].
+    fn push<'a>(&'a self, ops: &'a [Op], change_id: &'a str) -> TransportFuture<'a, PushOutcome>;
+    /// [`SyncTransport::role`].
+    fn role(&self) -> TransportFuture<'_, Option<MemberRole>>;
+}
+
+/// A blocking [`SyncTransport`] as an [`AsyncTransport`]: each call runs when its future is made,
+/// and the future is ready at once. So a round over it runs exactly as it did when the client
+/// called the blocking transport itself.
+#[derive(Clone)]
+pub struct Blocking(pub Arc<dyn SyncTransport>);
+
+impl std::fmt::Debug for Blocking {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Blocking")
+    }
+}
+
+fn ready<'a, T: 'a>(answer: Result<T, TransportError>) -> TransportFuture<'a, T> {
+    Box::pin(std::future::ready(answer))
+}
+
+impl AsyncTransport for Blocking {
+    fn head(&self) -> TransportFuture<'_, Rev> {
+        ready(self.0.head())
+    }
+    fn changes(&self, since: Rev, limit: usize) -> TransportFuture<'_, ChangesPage> {
+        ready(self.0.changes(since, limit))
+    }
+    fn manifest(&self, rev: Option<Rev>) -> TransportFuture<'_, (Rev, Manifest)> {
+        ready(self.0.manifest(rev))
+    }
+    fn get_blob<'a>(&'a self, hash: &'a BlobHash) -> TransportFuture<'a, Vec<u8>> {
+        ready(self.0.get_blob(hash))
+    }
+    fn missing_blobs<'a>(&'a self, hashes: &'a [BlobHash]) -> TransportFuture<'a, Vec<BlobHash>> {
+        ready(self.0.missing_blobs(hashes))
+    }
+    fn put_blob<'a>(&'a self, hash: &'a BlobHash, content: &'a [u8]) -> TransportFuture<'a, ()> {
+        ready(self.0.put_blob(hash, content))
+    }
+    fn push<'a>(&'a self, ops: &'a [Op], change_id: &'a str) -> TransportFuture<'a, PushOutcome> {
+        ready(self.0.push(ops, change_id))
+    }
+    fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
+        ready(self.0.role())
     }
 }
 

@@ -33,6 +33,9 @@ serde_json.workspace = true
 # Warnings from the core itself (a history version that stays unreadable, E9); the binaries
 # install the subscriber.
 tracing.workspace = true
+# The sync client's round lock (R-3.4.26), held across the transport's awaits: one async round
+# per client, native and in the browser (docs/proposals/app-sync.md §4.3).
+futures-util.workspace = true
 sha2.workspace = true
 hex.workspace = true
 diffy.workspace = true

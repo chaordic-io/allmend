@@ -49,23 +49,36 @@ impl SyncClient {
     /// # Errors
     /// [`ConfirmError::Write`] for `write`'s own error; [`ConfirmError::Sync`] when the server
     /// cannot be reached, refuses, or the file kept moving for every attempt.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn confirmed<T, E>(
         &self,
         write: &mut dyn FnMut() -> Result<(T, Option<ChangeRecord>), E>,
     ) -> Result<T, ConfirmError<E>> {
-        let _round = self.lock_round();
+        super::block_on(self.confirmed_async(write))
+    }
+
+    /// [`SyncClient::confirmed`] as a future, its one implementation (docs/proposals/app-sync.md
+    /// §4.3).
+    ///
+    /// # Errors
+    /// As [`SyncClient::confirmed`].
+    pub async fn confirmed_async<T, E>(
+        &self,
+        write: &mut dyn FnMut() -> Result<(T, Option<ChangeRecord>), E>,
+    ) -> Result<T, ConfirmError<E>> {
+        let _round = self.lock_round().await;
         let mut report = SyncReport::default();
-        self.pull(&mut report).map_err(ConfirmError::Sync)?;
+        self.pull(&mut report).await.map_err(ConfirmError::Sync)?;
         for _ in 0..ATTEMPTS {
             let (value, record) = write().map_err(ConfirmError::Write)?;
             let Some(record) = record else {
                 return Ok(value);
             };
-            match self.push_one(&record) {
+            match self.push_one(&record).await {
                 Ok(Pushed::Committed) => {
                     // Committed: it counts (R-3.4.30). The pull only catches up, which the next
                     // round does too, so a failure of it does not undo the answer.
-                    let _ = self.pull(&mut report);
+                    let _ = self.pull(&mut report).await;
                     return Ok(value);
                 }
                 Ok(Pushed::Nothing) if is_release(&record) => {
@@ -93,9 +106,10 @@ impl SyncClient {
                     // wrong: start from the head's files, as a round does (R-3.4.23).
                     self.put_back(&record).map_err(ConfirmError::Sync)?;
                     let before = self.state().map_err(ConfirmError::Sync)?.rev;
-                    self.pull(&mut report).map_err(ConfirmError::Sync)?;
+                    self.pull(&mut report).await.map_err(ConfirmError::Sync)?;
                     if self.state().map_err(ConfirmError::Sync)?.rev == before {
                         self.pull_from_head(&mut report)
+                            .await
                             .map_err(ConfirmError::Sync)?;
                     }
                 }
@@ -113,7 +127,7 @@ impl SyncClient {
     /// conflict), [`Pushed::Nothing`] when the file has no change to push. A push that
     /// cannot reach the server is tried once more with the same saved change id, so a push
     /// the server committed but whose answer was lost is answered as committed (R-3.4.25).
-    fn push_one(&self, record: &ChangeRecord) -> Result<Pushed, SyncError> {
+    async fn push_one(&self, record: &ChangeRecord) -> Result<Pushed, SyncError> {
         let state = self.state()?;
         let path = record.path.as_str();
         // Without the contents: only this file's are read, below.
@@ -137,13 +151,13 @@ impl SyncClient {
                 // The file changed again since it was listed: not the version decided on.
                 return Ok(Pushed::Conflict);
             }
-            if !self.upload(&ops, &contents)?.is_empty() {
+            if !self.upload(&ops, &contents).await?.is_empty() {
                 // Too large for the server (R-3.4.22): it can never be committed.
                 return Err(SyncError::Busy(path.to_owned()));
             }
             // The state as now, with the change id a lost answer left saved.
             let change_id = self.change_id_for(&self.state()?, &ops)?;
-            let outcome = match self.transport().push(&ops, &change_id) {
+            let outcome = match self.transport.push(&ops, &change_id).await {
                 Err(e) if e.is_transient() && !retried => {
                     retried = true;
                     continue;
@@ -162,7 +176,7 @@ impl SyncClient {
                 PushOutcome::BlobsMissing(missing) => {
                     for hash in missing {
                         if let Some(content) = contents.get(&hash) {
-                            self.put_blob(&hash, content)?;
+                            self.put_blob(&hash, content).await?;
                         }
                     }
                 }

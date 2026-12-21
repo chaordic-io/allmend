@@ -1895,3 +1895,199 @@ fn r_3_3_111_a_pulled_agent_change_carries_none_of_the_local_caller_s_details() 
         })
         .unwrap();
 }
+
+/// An [`AsyncTransport`] whose answers really wait: each call runs on another thread, and its
+/// future is pending until that thread wakes it, as a browser's `fetch` is. It logs each call's
+/// name, when it starts and when its answer is taken.
+struct Waiting {
+    inner: MemoryTransport,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+struct Answer<T> {
+    slot: Arc<std::sync::Mutex<(Option<T>, Option<std::task::Waker>)>>,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+    name: &'static str,
+}
+
+impl<T> std::future::Future for Answer<T> {
+    type Output = T;
+    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<T> {
+        let mut slot = self.slot.lock().unwrap();
+        if let Some(answer) = slot.0.take() {
+            self.log.lock().unwrap().push(format!("{} done", self.name));
+            return std::task::Poll::Ready(answer);
+        }
+        slot.1 = Some(cx.waker().clone());
+        std::task::Poll::Pending
+    }
+}
+
+impl Waiting {
+    fn call<'a, T: Send + 'static>(
+        &'a self,
+        name: &'static str,
+        run: impl FnOnce(MemoryTransport) -> Result<T, TransportError> + Send + 'static,
+    ) -> TransportFuture<'a, T> {
+        type Slot<T> = (Option<Result<T, TransportError>>, Option<std::task::Waker>);
+        self.log.lock().unwrap().push(format!("{name} start"));
+        let slot: Arc<std::sync::Mutex<Slot<T>>> = Arc::new(std::sync::Mutex::new((None, None)));
+        let (inner, filled) = (self.inner.clone(), Arc::clone(&slot));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1));
+            let answer = run(inner);
+            let mut slot = filled.lock().unwrap();
+            slot.0 = Some(answer);
+            if let Some(waker) = slot.1.take() {
+                waker.wake();
+            }
+        });
+        Box::pin(Answer {
+            slot,
+            log: Arc::clone(&self.log),
+            name,
+        })
+    }
+}
+
+impl AsyncTransport for Waiting {
+    fn head(&self) -> TransportFuture<'_, wire::Rev> {
+        self.call("head", |t| t.head())
+    }
+    fn changes(&self, since: wire::Rev, limit: usize) -> TransportFuture<'_, ChangesPage> {
+        self.call("changes", move |t| t.changes(since, limit))
+    }
+    fn manifest(&self, rev: Option<wire::Rev>) -> TransportFuture<'_, (wire::Rev, wire::Manifest)> {
+        self.call("manifest", move |t| t.manifest(rev))
+    }
+    fn get_blob<'a>(&'a self, hash: &'a wire::BlobHash) -> TransportFuture<'a, Vec<u8>> {
+        let hash = *hash;
+        self.call("get_blob", move |t| t.get_blob(&hash))
+    }
+    fn missing_blobs<'a>(
+        &'a self,
+        hashes: &'a [wire::BlobHash],
+    ) -> TransportFuture<'a, Vec<wire::BlobHash>> {
+        let hashes = hashes.to_vec();
+        self.call("missing_blobs", move |t| t.missing_blobs(&hashes))
+    }
+    fn put_blob<'a>(
+        &'a self,
+        hash: &'a wire::BlobHash,
+        content: &'a [u8],
+    ) -> TransportFuture<'a, ()> {
+        let (hash, content) = (*hash, content.to_vec());
+        self.call("put_blob", move |t| t.put_blob(&hash, &content))
+    }
+    fn push<'a>(
+        &'a self,
+        ops: &'a [wire::Op],
+        change_id: &'a str,
+    ) -> TransportFuture<'a, PushOutcome> {
+        let (ops, id) = (ops.to_vec(), change_id.to_owned());
+        self.call("push", move |t| t.push(&ops, &id))
+    }
+    fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
+        self.call("role", |t| t.role())
+    }
+}
+
+/// `d`'s vault with a client on a [`Waiting`] transport to `server`, and its call log.
+fn waiting(
+    server: &MemoryServer,
+    d: &Device,
+    name: &str,
+) -> (SyncClient, Arc<std::sync::Mutex<Vec<String>>>) {
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let transport = Waiting {
+        inner: server.connect(
+            format!("user:{name}").parse().unwrap(),
+            Some(name.parse().unwrap()),
+        ),
+        log: Arc::clone(&log),
+    };
+    let client = SyncClient::new_async(
+        d.vault.clone(),
+        Arc::new(transport),
+        SyncOptions::new(name.parse().unwrap(), format!("{name}'s device")),
+    );
+    (client, log)
+}
+
+#[test]
+fn r_3_4_28_a_round_on_a_transport_that_waits_syncs_as_a_blocking_one_does() {
+    // docs/proposals/app-sync.md §4.3: one implementation of the round, awaited where the
+    // transport waits (the browser's fetch) and run on the thread over a blocking one.
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    let (client, log) = waiting(&server, &a, "laptop");
+    assert!(client.blocking_transport().is_none());
+    assert!(a.client.blocking_transport().is_some());
+    let report = block_on(client.sync_async()).unwrap();
+    assert_eq!(report.pushed.len(), 1);
+    assert_eq!(client.status(), SyncStatus::Synced { rev: report.rev });
+    assert_eq!(server.snapshot().1.len(), 6);
+    // Every answer was waited for: no call was answered before it started.
+    let log = log.lock().unwrap().clone();
+    assert!(log.iter().any(|l| l == "push done"), "{log:?}");
+    // A blocking device clones what the waiting one pushed, and the two converge both ways.
+    let b = device(&server, "phone", false);
+    b.sync();
+    assert_eq!(b.synced_files(), a.synced_files());
+    b.put("b.md", "from the phone\n");
+    a.put("a.md", "from the laptop\n");
+    b.sync();
+    block_on(client.sync_async()).unwrap();
+    b.sync();
+    assert_eq!(a.synced_files(), b.synced_files());
+    assert_eq!(a.text("b.md").unwrap(), "from the phone\n");
+    // A confirmed write runs on it too.
+    let value: Result<u8, ConfirmError<()>> =
+        block_on(client.confirmed_async(&mut || Ok((7, None))));
+    assert!(matches!(value, Ok(7)));
+}
+
+#[test]
+fn r_3_4_26_two_rounds_of_one_client_awaited_together_never_overlap() {
+    // Rounds of one client never overlap (R-3.4.26), also when two are awaited at once on one
+    // thread, as a browser tab would: the second starts only after the first's last answer.
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    let (client, log) = waiting(&server, &a, "laptop");
+    let (one, two) = block_on(futures_util::future::join(
+        client.sync_async(),
+        client.sync_async(),
+    ));
+    assert_eq!(one.unwrap().pushed.len(), 1);
+    assert_eq!(two.unwrap().pushed, Vec::new());
+    let log = log.lock().unwrap().clone();
+    // Each round starts by asking the role; the second asks only after the first ended.
+    let roles: Vec<usize> = log
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| *l == "role start")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(roles.len(), 2, "{log:?}");
+    let first_round = &log[..roles[1]];
+    assert!(first_round.iter().any(|l| l == "push done"), "{log:?}");
+    assert_eq!(
+        first_round.iter().filter(|l| l.ends_with(" start")).count(),
+        first_round.iter().filter(|l| l.ends_with(" done")).count(),
+        "the second round started while the first waited: {log:?}"
+    );
+}
+
+#[test]
+fn r_3_4_26_a_runner_on_an_async_client_has_no_event_stream_and_syncs_when_asked() {
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    let (client, _log) = waiting(&server, &a, "laptop");
+    let runner = SyncRunner::start(Arc::new(client), RunnerOptions::default());
+    runner.sync_now();
+    let round = runner
+        .rounds()
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(round.unwrap().pushed.len(), 1);
+}

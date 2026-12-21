@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-21 | [The sync client's round is async over an AsyncTransport, run natively on the calling thread](decisions/2026-12-21-the-sync-client-s-round-is-async-over-an-asynctransport-run-.md) | technical | agent | sync |  |
 | 2026-12-19 | [The phone uses the web app until the native apps; the web app syncs with the server that serves it](decisions/2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md) | product | together (product owner) | sync, ux |  |
 | 2026-12-19 | [No reader that stops early ends a pipe under pipefail](decisions/2026-12-19-no-reader-that-stops-early-ends-a-pipe-under-pipefail.md) | technical | agent | tooling |  |
 | 2026-12-19 | [App sync: sign-in shared with the CLI, folders linked when no file differs, self-signed certificates after a warning](decisions/2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-.md) | product | people (product owner) | sync, ux |  |
