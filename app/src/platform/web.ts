@@ -3,17 +3,22 @@ import { canPickFolder, pickFolder } from "@vault-wasm/js/src/storage";
 import { registerFolder } from "../core/webStorage";
 import { CoreError } from "../core/errors";
 import type { PlatformApi } from "./api";
+import type { AccountsApi } from "./accounts";
+import type { ClientErrorReport } from "../core/webServer";
+import { version } from "../../package.json";
 import { isWebAddress } from "./webAddress";
 
 /**
  * The browser build: a folder the user picks where the browser can (File System Access API,
  * Chromium-based), and the browser's own storage where it keeps files (`keepsFiles`, from
  * `canKeepFiles`); a browser that doesn't is taken for a private window (R-3.12.7). A browser has
- * no global hotkey.
+ * no global hotkey. Served by an `allmend-server`, it signs in to that server and syncs with it
+ * (R-3.12.8): Settings → Accounts, a vault's sync, and the error reports.
  */
 export function createWebPlatform(
   keepsFiles: boolean,
   picker: { can: () => boolean; pick: (id: string) => Promise<unknown> } = { can: canPickFolder, pick: pickFolder },
+  served?: { readonly accounts: AccountsApi; readonly report: (report: ClientErrorReport) => Promise<void> },
 ): PlatformApi {
   return {
     kind: "web",
@@ -41,7 +46,11 @@ export function createWebPlatform(
       return Promise.resolve();
     },
     onQuickCapture: () => () => undefined,
-    // No server is connected in this version, so there is nowhere to report to (R-3.6.35).
-    reportError: () => undefined,
+    // To the server that serves the app, when there is one and this browser is signed in to it
+    // (R-3.6.35, R-3.8.18); else nowhere. A report that fails is dropped.
+    reportError: (error, operation) => {
+      void served?.report({ code: error.code, operation, detail: error.message, appVersion: version });
+    },
+    ...(served === undefined ? {} : { accounts: served.accounts }),
   };
 }

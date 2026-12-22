@@ -1045,9 +1045,19 @@ fn capture_ops_history_and_undo_write_the_files_as_the_app() -> TestResult {
         f.error_code("core_acknowledge", json!({ "vault": id, "changes": [] })),
         Some(json!("unavailable"))
     );
-    assert_eq!(
-        f.invoke("core_list_conflicts", json!({ "scope": { "kind": "all" } }))?,
-        json!([])
+    // R-3.6.24 (app sync step 2, `Session::conflicts`): the fixture's conflict callout in
+    // "Meeting notes" comes across as the card shows it (was `[]` while the core listed none).
+    let conflicts = f.invoke("core_list_conflicts", json!({ "scope": { "kind": "all" } }))?;
+    assert_eq!(conflicts.as_array().map(Vec::len), Some(1), "{conflicts}");
+    assert_eq!(conflicts[0]["vault"], json!(id));
+    assert_eq!(conflicts[0]["path"], "Meeting notes.md");
+    assert_eq!(conflicts[0]["kind"], "text");
+    assert_eq!(conflicts[0]["line"], 5);
+    assert!(
+        conflicts[0]["theirs"]["text"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty()),
+        "{conflicts}"
     );
     // R-3.4.35 (app sync step 5): the answer also lists every open vault's own state; this
     // vault has no server, so both are `local` (was `{ "state": "local" }` alone).
@@ -1615,18 +1625,99 @@ fn ui_shell_commands() -> Vec<String> {
 /// Every quoted value in the object `export const <name> = { … } as const` of
 /// `app/src/platform/tauri.ts`.
 fn ui_command_object(name: &str) -> Vec<String> {
-    let source = include_str!("../../src/platform/tauri.ts");
+    quoted_in(
+        include_str!("../../src/platform/tauri.ts"),
+        "tauri.ts",
+        name,
+        "{",
+        "}",
+    )
+}
+
+/// Every quoted value in `export const <name> = <open> … <close> as const` of `source` (the
+/// file `file` in app/src/platform/).
+fn quoted_in(source: &str, file: &str, name: &str, open: &str, close: &str) -> Vec<String> {
     let start = source
-        .find(&format!("export const {name} = {{"))
-        .unwrap_or_else(|| panic!("{name} is in platform/tauri.ts"));
+        .find(&format!("export const {name} = {open}"))
+        .unwrap_or_else(|| panic!("{name} is in platform/{file}"));
     let block = &source[start..];
-    let block = &block[..block.find("} as const").unwrap_or(block.len())];
+    let block = &block[..block
+        .find(&format!("{close} as const"))
+        .unwrap_or(block.len())];
     block
         .split('"')
         .skip(1)
         .step_by(2)
         .map(str::to_owned)
         .collect()
+}
+
+/// The shell's account and sync commands' sources, without their tests: where every
+/// `AccountsError` is made.
+const ACCOUNTS_SOURCES: [&str; 4] = [
+    include_str!("../src/accounts/mod.rs"),
+    include_str!("../src/accounts/tls.rs"),
+    include_str!("../src/sync/mod.rs"),
+    include_str!("../src/sync/status.rs"),
+];
+
+/// The codes the account and sync commands make: the literal first argument of every
+/// `AccountsError::new(…)` and `error(…)` outside the tests.
+fn accounts_codes_made() -> std::collections::BTreeSet<String> {
+    let mut codes = std::collections::BTreeSet::new();
+    for source in ACCOUNTS_SOURCES {
+        let source = &source[..source.find("#[cfg(test)]").unwrap_or(source.len())];
+        let made = source
+            .match_indices("AccountsError::new(")
+            .map(|(at, _)| at);
+        let helper = source
+            .match_indices("error(")
+            .map(|(at, _)| at)
+            .filter(|&at| {
+                // `error(…)`, not `io_error(…)` or `core_error(…)`, which take no literal code.
+                !source[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            });
+        for at in made.chain(helper) {
+            let rest = source[at..]
+                .split_once('(')
+                .map_or("", |(_, r)| r)
+                .trim_start();
+            if let Some(literal) = rest.strip_prefix('"') {
+                codes.insert(literal[..literal.find('"').unwrap_or(0)].to_owned());
+            }
+        }
+    }
+    codes
+}
+
+// R-3.4.32 to R-3.4.34: every account and sync command the UI's adapter calls (`ACCOUNT_COMMANDS`
+// in app/src/platform/accounts.ts) is registered, and the UI knows every code the shell refuses
+// with (`ACCOUNTS_ERROR_CODES`): a code it doesn't know is `internal`, reported as a bug and
+// worded "Something went wrong".
+#[test]
+fn every_account_command_the_ui_calls_is_registered_and_its_codes_known() {
+    let accounts_ts = include_str!("../../src/platform/accounts.ts");
+    let names = quoted_in(accounts_ts, "accounts.ts", "ACCOUNT_COMMANDS", "{", "}");
+    // 15 with `sync_people` (app sync step 7, R-3.6.23: who is who in a vault on a server).
+    assert_eq!(names.len(), 15, "{names:?}");
+    for name in &names {
+        assert!(
+            name.starts_with("accounts_") || name.starts_with("sync_"),
+            "{name}"
+        );
+        assert!(
+            registered(name),
+            "{name} is not in the shell's invoke handler"
+        );
+    }
+    let known: std::collections::BTreeSet<String> =
+        quoted_in(accounts_ts, "accounts.ts", "ACCOUNTS_ERROR_CODES", "[", "]")
+            .into_iter()
+            .collect();
+    assert_eq!(known, accounts_codes_made());
 }
 
 /// The names in the shell's invoke handler (`generate_handler!` in `src/lib.rs`).
@@ -5034,4 +5125,30 @@ fn r_3_6_143_git_merge_is_shown_then_written_with_the_apps_cli() -> TestResult {
         Err(e) => assert_eq!(e["code"], "unavailable", "{e}"),
     }
     close_every_vault(&f)
+}
+
+/// The string literal `export const <name> = "…";` gives in `source`.
+fn ts_const<'a>(source: &'a str, name: &str) -> &'a str {
+    let rest = source
+        .split_once(&format!("export const {name} = \""))
+        .unwrap_or_else(|| panic!("no `{name}` in the source"))
+        .1;
+    &rest[..rest.find('"').unwrap_or(0)]
+}
+
+// R-3.4.30: the app words a claim or release the sync server couldn't confirm by the error's
+// field ("can't take or release this task while offline", "the sync server didn't confirm
+// this"); the UI's names for those fields are the shell's, or the wording falls back to the
+// generic one.
+#[test]
+fn the_claim_fields_the_ui_words_are_the_shells() {
+    let errors_ts = include_str!("../../src/core/errors.ts");
+    assert_eq!(
+        ts_const(errors_ts, "CLAIM_OFFLINE_FIELD"),
+        vault_app::sync::claims::OFFLINE_FIELD
+    );
+    assert_eq!(
+        ts_const(errors_ts, "CLAIM_UNCONFIRMED_FIELD"),
+        vault_app::sync::claims::UNCONFIRMED_FIELD
+    );
 }

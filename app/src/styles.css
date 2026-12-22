@@ -8036,3 +8036,121 @@ svg {
   z-index: 30;
   margin: 0;
 }
+
+/* The sidebar's sync indicator opens each vault's sync (app-sync §3.4, R-3.6.9). */
+.sync-indicator {
+  position: relative;
+  margin: 0;
+}
+
+.sync-indicator__button {
+  display: flex;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sync-indicator__button:hover,
+.sync-indicator__button[aria-expanded="true"] {
+  background: var(--sidebar-hover);
+}
+
+.sync-popover {
+  position: absolute;
+  z-index: 20;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(360px, 90vw);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.sync-popover__vault + .sync-popover__vault {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.sync-popover__name {
+  margin: 0 0 4px;
+  font-size: 0.875rem;
+}
+
+.sync-popover__settings {
+  display: inline-block;
+  margin-top: 12px;
+}
+
+.sync-details {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.sync-details p {
+  margin: 4px 0 0;
+}
+
+.sync-details__help--error {
+  color: var(--danger);
+}
+
+.sync-details__skipped {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+  overflow-wrap: anywhere;
+}
+
+/* Settings → Vaults: a vault's sync under its row (R-3.6.170). */
+.vault-sync {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.list__row--actions .vault-sync .button {
+  grid-row: auto;
+  grid-column: auto;
+}
+
+.vault-sync__choices {
+  border: 0;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.vault-sync__differ {
+  margin: 8px 0;
+}
+
+/* Settings → Accounts (R-3.6.169). */
+.account + .account {
+  margin-top: 8px;
+}
+
+.account__certificate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.account__fingerprint {
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+}
+
+.account__devices {
+  margin: 8px 0 0 12px;
+}

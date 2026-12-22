@@ -68,6 +68,7 @@ fn modify_line(time: Timestamp, n: u64, actor: Actor, path: &str) -> String {
         restores: None,
         merged: 0,
         merge: None,
+        conflicts: Vec::new(),
         claim: None,
         agent: None,
         extra: std::collections::BTreeMap::new(),
@@ -2638,6 +2639,7 @@ mod bulk_undo;
 mod claims;
 mod comments;
 mod completion;
+mod conflicts;
 mod context;
 mod descriptions;
 mod embeds;

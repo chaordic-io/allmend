@@ -10,6 +10,8 @@ use serde_json::json;
 use test_support::{Method, Seaweed, Server, api};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
+use vault_core::session::Session;
+use vault_core::session::api::{ConflictKeep, Op as ApiOp};
 use vault_core::sync::wire::{BlobHash, Op, VaultId};
 use vault_core::sync::{
     HttpTransport, PushOutcome, ServerEvent, SyncClient, SyncError, SyncOptions, SyncStatus,
@@ -176,6 +178,47 @@ fn r_3_4_28_two_devices_sync_through_a_real_allmend_server() {
         "the clash is a callout: {plan}"
     );
     assert_eq!(a.text("notes/phone.md"), "only on the phone\n");
+    // R-3.4.24, R-3.6.24: B's merge record keeps the callout's local text, so B's app offers
+    // Keep theirs, and the resolution syncs like any edit.
+    let plan_path = VaultPath::new("notes/plan.md").unwrap();
+    let records = b.vault.history().records().unwrap();
+    let merge = records
+        .iter()
+        .rev()
+        .find(|r| r.path == plan_path && !r.conflicts.is_empty())
+        .unwrap();
+    assert_eq!(
+        (
+            merge.conflicts[0].local.as_str(),
+            merge.conflicts[0].remote.as_str()
+        ),
+        ("Two from phone\n", "TWO from laptop\n")
+    );
+    let mut session = Session::open(
+        "b",
+        Arc::new(NativeFs::new(b.dir.path())),
+        VaultEnv::system().unwrap(),
+    )
+    .unwrap();
+    let open = session.conflicts().unwrap();
+    assert_eq!(open.len(), 1, "{open:#?}");
+    assert!(open[0].keep_theirs);
+    session
+        .apply_ops(
+            &[ApiOp::ResolveConflict {
+                vault: "b".into(),
+                path: plan_path,
+                conflict: open[0].id.clone(),
+                keep: ConflictKeep::Theirs,
+            }],
+            &Actor::App,
+        )
+        .unwrap();
+    b.sync.sync().unwrap();
+    a.sync.sync().unwrap();
+    // The blank line the merge added after the callout goes with it (R-3.6.24; assumed
+    // 2026-12-22, not confirmed).
+    assert_eq!(a.text("notes/plan.md"), "one\nTWO from laptop\nthree\n");
 
     // A lost answer: the same change pushed again with the same id is replayed, not doubled.
     let content = b"retried\n";

@@ -207,6 +207,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         sync::sync_link,
         sync::sync_open,
         sync::sync_disconnect,
+        sync::people::sync_people,
     ])
 }
 

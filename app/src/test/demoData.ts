@@ -174,7 +174,11 @@ export function demoConflict(): Conflict {
     vault: VAULT.id,
     path: "Meeting notes.md" as NotePath,
     note_title: "Meeting notes",
+    kind: "text",
     span: { start: 0, end: 10 },
+    line: 3,
+    keep_theirs: true,
+    copy: null,
     mine: { text: "- [ ] Send the agenda to the team by Friday", actor: "app", at: new Date(Date.now() - 3_600_000).toISOString() },
     theirs: { text: "- [x] Send the agenda to the team", actor: "device:Phone", at: new Date(Date.now() - 3_000_000).toISOString() },
   };

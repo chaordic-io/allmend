@@ -33,6 +33,8 @@ use vault_core::session::{ApiError, ContextOptions, Session, merge};
 
 use crate::mirror::{Flush, FlushReport, Known, Listed, MirrorFs, Pending, RefreshReport, Verdict};
 
+mod web_sync;
+
 /// Every write the web client makes is the app's (R-3.12.5).
 const APP: Actor = Actor::App;
 
@@ -224,6 +226,8 @@ struct InitOptions {
 }
 
 struct State {
+    /// The vault's sync with the server that serves the app, while it runs (R-3.12.8).
+    sync: RefCell<Option<Rc<web_sync::Syncing>>>,
     mirror: Arc<MirrorFs>,
     session: RefCell<Session>,
     storage: JsStorage,
@@ -471,14 +475,7 @@ pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
         let (listed, folders) = scan(&storage).await?;
         let (files, stats) = load(&storage, listed).await?;
         let fs = Arc::new(MirrorFs::load(files, folders).map_err(|e| err(&e.into()))?);
-        let env = || -> Result<VaultEnv, JsValue> {
-            let id_gen = OsIdGen::new().map_err(|e| err(&ApiError::internal(e.to_string())))?;
-            Ok(VaultEnv {
-                clock: Arc::new(WebClock),
-                id_gen: Box::new(id_gen),
-            })
-        };
-        let session = match Session::open(&id, fs.clone(), env()?) {
+        let session = match Session::open(&id, fs.clone(), web_env()?) {
             Ok(s) => s,
             Err(e) if e.code == "notFound" => match options.init {
                 Some(init) => {
@@ -486,27 +483,54 @@ pub fn open_vault(id: String, storage: JsStorage, options: JsValue) -> Promise {
                     config.statuses = init.statuses;
                     let locale = init.locale.unwrap_or_default();
                     let starters = (init.starters != Some(false)).then_some(locale.as_str());
-                    Session::init_choosing_starters(&id, fs.clone(), config, starters, &APP, env()?)
-                        .map_err(|e| err(&e))?
+                    Session::init_choosing_starters(
+                        &id,
+                        fs.clone(),
+                        config,
+                        starters,
+                        &APP,
+                        web_env()?,
+                    )
+                    .map_err(|e| err(&e))?
                 }
                 None => return Err(err(&e)),
             },
             Err(e) => return Err(err(&e)),
         };
-        let session = session.with_now(Box::new(local_now));
-        let vault = WebVault {
+        Ok(JsValue::from(WebVault::over(fs, session, storage, stats)))
+    })
+}
+
+/// The browser's clock and randomness, for a vault opened here.
+fn web_env() -> Result<VaultEnv, JsValue> {
+    let id_gen = OsIdGen::new().map_err(|e| err(&ApiError::internal(e.to_string())))?;
+    Ok(VaultEnv {
+        clock: Arc::new(WebClock),
+        id_gen: Box::new(id_gen),
+    })
+}
+
+impl WebVault {
+    /// The vault open in `session` on `mirror`, kept in `storage`, whose walks saw `stats`.
+    fn over(
+        mirror: Arc<MirrorFs>,
+        session: Session,
+        storage: JsStorage,
+        stats: BTreeMap<String, Known>,
+    ) -> Self {
+        Self {
             state: Rc::new(State {
-                mirror: fs,
-                session: RefCell::new(session),
+                sync: RefCell::new(None),
+                mirror,
+                session: RefCell::new(session.with_now(Box::new(local_now))),
                 storage,
                 stats: RefCell::new(stats),
                 appended: RefCell::new(BTreeMap::new()),
                 busy: Cell::new(false),
                 generation: Cell::new(0),
             }),
-        };
-        Ok(JsValue::from(vault))
-    })
+        }
+    }
 }
 
 macro_rules! read_session {
@@ -1159,6 +1183,12 @@ impl WebVault {
         read_session!(self, |s| to_js(
             &s.deleted_notes(since.as_deref()).map_err(|e| err(&e))?
         ))
+    }
+
+    /// `conflicts`: the open conflicts (R-3.6.24), conflict callouts and conflict copies, by
+    /// path and line; each is resolved with the `resolve_conflict` op.
+    pub fn conflicts(&self) -> Result<JsValue, JsValue> {
+        read_session!(self, |s| to_js(&s.conflicts().map_err(|e| err(&e))?))
     }
 
     /// `capture`; call `flush` afterwards.

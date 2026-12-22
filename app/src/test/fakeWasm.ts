@@ -109,6 +109,17 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
     },
     // The root is named after the vault, as session::files names it (R-3.10.14).
     listFolders: (root) => record("listFolders", [{ vault: id, path: root ?? "", name: root === null ? id : root.slice(root.lastIndexOf("/") + 1), folders: [], notes: [] }]),
+    conflicts: () => record("conflicts", []),
+    // A vault on this device only, unless a test links it: no remote, its sync never started.
+    syncRemote: () => record("syncRemote", null),
+    syncSetRemote: (server, vaultId, fresh) => record(`syncSetRemote ${server} ${vaultId} ${String(fresh)}`, undefined),
+    syncDisconnect: () => record("syncDisconnect", undefined),
+    syncStart: (_http, server, vaultId, device, label) => record(`syncStart ${server} ${vaultId} ${device} ${label}`, undefined),
+    syncStop: () => record("syncStop", undefined),
+    syncRound: (link) => record(`syncRound ${String(link)}`, Promise.resolve({ status: { state: "synced", server: "s", lastSync: 0 }, changed: [], error: null, trace: "t" })) as Promise<unknown>,
+    syncStatus: () => record("syncStatus", { state: "local" }),
+    syncEvents: () => record("syncEvents", Promise.resolve({ next: () => new Promise(() => undefined) })) as Promise<{ next(): Promise<unknown> }>,
+    syncClaim: (op) => record("syncClaim", Promise.resolve({ files: [], op })) as Promise<unknown>,
     flush: () => Promise.resolve({ conflicts: [] }),
     refresh: () => Promise.resolve({ changed: [] }),
     hasPending: () => false,
@@ -178,6 +189,7 @@ export function fakeModule(
               Promise.reject(options.failWith ?? { code: "io", message: "permission lapsed" })
             : Promise.resolve({ changed: options.changed ?? [], foldersChanged: options.foldersChanged ?? false }),
         recover: () => Promise.resolve(options.replayed ?? []),
+        flush: () => Promise.resolve({ conflicts: options.conflicts ?? [] }),
       };
     },
   };

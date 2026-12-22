@@ -13,10 +13,15 @@ import { idbPdfCache } from "@vault-wasm/js/src/pdfCache";
 import { browserPdfWorker, PDF_LIMITS, pdfPass, type HashMemo, type PdfCache, type PdfEntry, type PdfLimits, type PdfWorker } from "./pdfScan";
 import { CoreError, toCoreError } from "./errors";
 import type { CoreEvent, NewVault, NotePath, PdfSkipReason, VaultId, VaultScope, VaultSummary } from "./types";
-import { BROWSER_VAULT, peekFolder, rememberVault, rememberedVault, takeFolder } from "./webStorage";
+import { BROWSER_VAULT, downloadUnfinished, markDownload, peekFolder, rememberServerVault, rememberVault, rememberedServerVaults, rememberedVault, serverVaultKey, serverVaultOf, takeFolder } from "./webStorage";
+import type { SyncHttp } from "@vault-wasm/js/src/http";
+import type { SyncVaultLike, WebSync } from "./webSync";
+import type { WebSession } from "./webServer";
 
 /** The file a vault's folder has (R-3.3.3): a picked folder without it is a plain folder (R-3.6.149). */
 const VAULT_CONFIG = `${VAULT_DIR}/config.toml`;
+/** A vault's remote (R-3.3.62): the file a download from the server writes last (vault-wasm `download`). */
+const VAULT_REMOTE = `${VAULT_DIR}/local/remote.json`;
 
 /** How often the web client takes in changes made outside this tab (R-3.12.2). */
 export const REFRESH_MS = 3000;
@@ -25,6 +30,11 @@ export const REFRESH_MS = 3000;
 export interface WasmModule {
   openVault(id: string, storage: unknown, options: unknown): Promise<WebVaultLike>;
   openOpfs(id: string): Promise<unknown>;
+  /**
+   * Downloads the server vault `vaultId` (named `name`) into `storage`, which holds nothing yet,
+   * and opens it as `id` with its sync started (R-3.12.12; vault-wasm `openFromServer`).
+   */
+  openFromServer?(id: string, storage: unknown, http: SyncHttp, server: string, vaultId: string, name: string, device: string, label: string): Promise<WebVaultLike>;
   /** The id a picked folder is known by on this device, kept in the folder (R-3.12.6). */
   folderId(storage: unknown): Promise<string>;
   /** A `VaultClient` whose write-ahead copy lives in IndexedDB under `walId` (R-3.12.6). */
@@ -76,7 +86,9 @@ export interface CoreMerge {
 }
 
 /** The WebVault methods the adapter calls (crates/vault-wasm/pkg/vault_wasm.d.ts). */
-export interface WebVaultLike {
+export interface WebVaultLike extends SyncVaultLike {
+  /** The open conflicts (R-3.6.24). */
+  conflicts(): unknown;
   summary(): unknown;
   /** `status`: the list's status toggle (R-3.6.45), or null for the query's own. */
   queryTasks(query: unknown, status: string | null, assign: unknown): unknown;
@@ -159,6 +171,8 @@ export interface ClientLike {
   write<T>(f: (v: WebVaultLike) => T): Promise<{ result: T; conflicts: readonly string[] }>;
   /** `foldersChanged`: empty folders were made or removed outside the tab (R-3.10.15). */
   refresh(): Promise<{ changed: string[]; foldersChanged: boolean }>;
+  /** Writes what is pending now: what a sync round wrote beside the queue (R-3.12.11). */
+  flush(): Promise<{ conflicts: string[] }>;
   /** Replays a flush that didn't complete: the notes replayed, with any conflicts. */
   recover(): Promise<unknown>;
 }
@@ -169,6 +183,7 @@ async function loadModule(): Promise<WasmModule> {
   return {
     openVault: (id, store, options) => glue.openVault(id, store as never, options) as Promise<WebVaultLike>,
     openOpfs: (id) => openOpfs(id),
+    openFromServer: (id, store, http, server, vaultId, name, device, label) => glue.openFromServer(id, store as never, http, server, vaultId, name, device, label) as Promise<WebVaultLike>,
     folderId: (storage) => folderIdOf(storage as VaultStorage),
     createClient: (vault, id) => new VaultClient(vault as unknown as ClientVault, new IdbWal(id)) as unknown as ClientLike,
     merge: {
@@ -217,9 +232,14 @@ export interface WasmCoreOptions {
   readonly report?: (error: unknown, operation: string) => void;
   /** The device's time zone now (R-3.6.32). */
   readonly zone?: () => string;
+  /** The sync with the server that serves the app (R-3.12.8); none: every vault stays in the browser. */
+  readonly sync?: WebSync;
 }
 
-export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { report = () => undefined, zone: currentZone = deviceZone }: WasmCoreOptions = {}): CoreApi {
+/** The browser-storage folder a server vault is downloaded into. */
+const opfsOf = (vaultId: string) => `server-${vaultId}`;
+
+export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { report = () => undefined, zone: currentZone = deviceZone, sync }: WasmCoreOptions = {}): CoreApi {
   const open = new Map<string, Open>();
   const listeners = new Set<(event: CoreEvent) => void>();
   let module: Promise<WasmModule> | null = null;
@@ -256,6 +276,8 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     try {
       const { result, conflicts } = await vault.client.write((v) => f(v) as T);
       changed(vault, conflicts);
+      // A local edit: the vault's next round follows it (R-3.4.26).
+      sync?.localChanged(vault.summary.id);
       return result;
     } catch (error) {
       // A failed write (or its flush) can still have found notes changed outside the tab.
@@ -318,6 +340,8 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     if (timer !== null) return;
     timer = setInterval(tick, REFRESH_MS);
     window.addEventListener("focus", tick);
+    // The window got the focus: every vault on the server syncs now (R-3.4.26).
+    window.addEventListener("focus", () => sync?.roundAll());
   };
 
   // The vault's PDFs, read in a worker after the notes (R-3.2.48): passes until nothing is left
@@ -397,17 +421,23 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
 
   const openStorage = async (key: string, created?: NewVault): Promise<VaultSummary> => {
     const m = await wasm();
-    const folder = key === BROWSER_VAULT ? { name: "Vault", storage: await m.openOpfs(BROWSER_VAULT) } : takeFolder(key);
+    const server = serverVaultOf(key);
+    const folder = key === BROWSER_VAULT ? { name: "Vault", storage: await m.openOpfs(BROWSER_VAULT) } : server !== null ? { name: "Vault", storage: await m.openOpfs(opfsOf(server)) } : takeFolder(key);
     if (folder === undefined) throw new CoreError("notFound", `no picked folder ${key}`);
     // The write-ahead copy is keyed by what identifies the storage across visits: the browser
     // vault's fixed id, or the id kept in a picked folder, never the page's key for it, which
     // another folder can get on the next visit (R-3.12.6, E13).
-    const walId = key === BROWSER_VAULT ? BROWSER_VAULT : `folder:${await m.folderId(folder.storage)}`;
+    const walId = key === BROWSER_VAULT || server !== null ? key : `folder:${await m.folderId(folder.storage)}`;
     // The same folder picked again is the vault already open: a second session over the same
     // files would list every task twice and share one write-ahead copy (E13).
     const already = [...open.values()].find((o) => o.walId === walId);
     if (already !== undefined) return already.summary;
     const vault = await m.openVault(key, folder.storage, { init: { name: folder.name, timezone: NEW_VAULT_TIMEZONE, ...(created === undefined ? {} : { statuses: created.statuses, locale: created.locale, starters: created.starters }) } });
+    return mount(m, key, walId, vault);
+  };
+
+  /** A vault opened in the module: its client, its PDF scan and its sync. */
+  const mount = async (m: WasmModule, key: string, walId: string, vault: WebVaultLike): Promise<VaultSummary> => {
     const summary = vault.summary() as VaultSummary;
     const client = m.createClient(vault, walId);
     // A write the last visit didn't finish is replayed first; its notes count as changed.
@@ -416,15 +446,69 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     open.set(summary.id, { summary, client, walId, ...(pdfs === undefined ? {} : { pdfs }) });
     if (replayed.length > 0) emit({ kind: "vaultChanged", vault: summary.id, paths: replayed.map((r) => r.path as NotePath) });
     rememberVault(key);
+    const server = serverVaultOf(key);
+    if (server !== null) rememberServerVault(server, true);
     startRefresh();
+    sync?.attach(summary.id, { vault, lock: walId, client: syncClient(get(summary.id)) });
     return summary;
   };
+
+  /** The client as the sync uses it: what it takes in and writes reaches the views as every write's does. */
+  const syncClient = (vault: Open) => ({
+    read: <T>(f: (v: SyncVaultLike) => T) => vault.client.read(f),
+    write: async <T>(f: (v: SyncVaultLike) => T) => {
+      const written = await vault.client.write(f);
+      changed(vault, written.conflicts);
+      return written;
+    },
+    refresh: async () => {
+      const outside = await vault.client.refresh();
+      changed(vault, outside.changed);
+      return outside;
+    },
+    flush: async () => {
+      const flushed = await vault.client.flush();
+      changed(vault, flushed.conflicts);
+      return flushed;
+    },
+  });
+
+  // A server vault is downloaded into the browser's own storage, a folder of its own per server
+  // vault, and opened from there on every visit (R-3.12.12).
+  const openServerVault = async (vaultId: string, name: string, session: WebSession, http: SyncHttp): Promise<VaultId> => {
+    const m = await wasm();
+    const key = serverVaultKey(vaultId);
+    const already = open.get(key);
+    if (already !== undefined) return already.summary.id;
+    const storage = await m.openOpfs(opfsOf(vaultId));
+    const files = storage as VaultStorage;
+    // Downloaded before, on this browser: opened as it is, and its sync catches up.
+    if ((await files.read(VAULT_REMOTE)) !== null) return (await openStorage(key)).id;
+    // A download marked as started and never finished (a full storage, a closed tab) left only
+    // what it fetched from the server: that is fetched again whole. A folder with a config and no
+    // remote that no download left is a vault disconnected here (R-3.12.12): its notes may exist
+    // nowhere else, so it opens as it is and is never cleared (E13).
+    const unfinished = downloadUnfinished(vaultId);
+    if (!unfinished && (await files.read(VAULT_CONFIG)) !== null) return (await openStorage(key)).id;
+    if (m.openFromServer === undefined || sync === undefined) throw new CoreError("unavailable", "this build has no sync");
+    if (unfinished) for (const file of await files.list()) await files.remove(file.path);
+    markDownload(vaultId, true);
+    const vault = await m.openFromServer(key, storage, http, sync.server.origin, vaultId, name, session.deviceId, session.deviceName);
+    const summary = await mount(m, key, key, vault);
+    markDownload(vaultId, false);
+    return summary.id;
+  };
+  sync?.bind({ emit, report }, { openFromServer: openServerVault });
 
   return {
     listVaults: () =>
       call(async () => {
         // The browser-storage vault opens by itself once it has been used.
         if (open.size === 0 && rememberedVault() === BROWSER_VAULT) await openStorage(BROWSER_VAULT);
+        // And the server vaults downloaded here before (R-3.12.12), each on its own.
+        if (sync !== undefined) await Promise.all(rememberedServerVaults().filter((id) => !open.has(serverVaultKey(id))).map((id) => openStorage(serverVaultKey(id)).catch((error: unknown) => {
+          report(error, "openServerVault");
+        })));
         // Read again, not the summary of the open: Settings follows a config another device
         // or tab changed (`history_days`, R-3.6.116).
         return Promise.all([...open.values()].map((v) => read<VaultSummary>(v, (w) => w.summary())));
@@ -438,9 +522,12 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
           closing.pdfs.wake();
         }
         open.delete(vault);
+        sync?.detach(vault);
         // Only closing the browser vault forgets it; closing a folder leaves it to reopen on the
-        // next visit (R-3.6.29).
+        // next visit (R-3.6.29). A server vault closed stays in the browser and opens from it again.
         if (vault === BROWSER_VAULT) rememberVault(null);
+        const server = serverVaultOf(vault);
+        if (server !== null) rememberServerVault(server, false);
         return Promise.resolve();
       }),
     // The web remembers no folder that can be out of reach (R-3.6.29): none is unavailable.
@@ -564,7 +651,8 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         o.pdfs?.wake();
         return n;
       }),
-    applyOps: (vault, ops) => call(() => write(get(vault), (v) => v.applyOps(ops))),
+    // A claim in a vault on a server counts once the server committed it (R-3.4.30).
+    applyOps: (vault, ops) => call(async () => (await sync?.claim(vault, ops)) ?? write(get(vault), (v) => v.applyOps(ops))),
     undo: (vault, change) => call(() => write(get(vault), (v) => v.undo(change))),
     restore: (vault, change) => call(() => write(get(vault), (v) => v.restore(change))),
     capturePreview: (text, ignored, locale, vault, dateOrder) =>
@@ -592,8 +680,8 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     undoSince: (vault, request, dryRun) => call(() => write(get(vault), (v) => v.undoSince(request, dryRun))),
     undoChanges: (vault, changes, dryRun) => call(() => write(get(vault), (v) => v.undoChanges(changes, dryRun))),
     acknowledge: () => Promise.reject(new CoreError("unavailable", "review mode is not in the core yet")),
-    // TODO(core-api): conflict callouts aren't listed by the core yet.
-    listConflicts: () => Promise.resolve([]),
+    // The core lists them (Session::conflicts): callouts and conflict copies, a round's too (R-3.6.24).
+    listConflicts: (scope) => call(() => all(scope, (v) => v.conflicts())),
     // The web's vault is in the browser, in no folder a sync tool or git reaches (R-3.6.141 to
     // R-3.6.143 are the desktop app's): no copies, no notice, nothing to set up.
     syncConflicts: () => Promise.resolve([]),
@@ -602,7 +690,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     dismissSyncNotice: () => Promise.resolve(),
     excludeFromDropbox: () => Promise.reject(new CoreError("unavailable", "the browser's vault is in no Dropbox folder")),
     gitMerge: () => Promise.reject(new CoreError("unavailable", "the browser's vault is in no git repository")),
-    syncStatus: () => Promise.resolve({ state: "local" }),
+    syncStatus: () => Promise.resolve(sync?.summary() ?? { state: "local" }),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

@@ -4,8 +4,11 @@ import type { ContentHash, CoreEvent, NotePath, VaultId } from "./types";
 import { createWasmCore, REFRESH_MS, type ClientLike } from "./wasm";
 import type { PdfEntry } from "./pdfScan";
 import { fakeModule } from "../test/fakeWasm";
-import { BROWSER_VAULT, registerFolder } from "./webStorage";
+import { BROWSER_VAULT, downloadUnfinished, markDownload, registerFolder, serverVaultKey, serverVaultOf } from "./webStorage";
+import fc from "fast-check";
 import { MemoryStorage } from "@vault-wasm/js/src/storage";
+import type { CoreSide, WebSync } from "./webSync";
+import type { WebServer } from "./webServer";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -811,5 +814,199 @@ describe("R-3.2.48: PDFs in the web core", () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(report.mock.calls.filter(([, op]) => op === "pdfScan")).toHaveLength(1);
     await core.closeVault(v);
+  });
+});
+
+describe("R-3.12.8 to R-3.12.12: the web core with its server's sync", () => {
+  /** A sync that records what the core hands it, the claims answered as `claimed`. */
+  function fakeSync(claimed: unknown = null) {
+    const log: string[] = [];
+    let bound: CoreSide | null = null;
+    const sync: WebSync = {
+      server: { origin: "https://s" } as WebServer,
+      bind: (_host, core) => {
+        bound = core;
+        log.push("bind");
+      },
+      attach: (id, mounted) => {
+        log.push(`attach ${id} ${mounted.lock}`);
+      },
+      detach: (id) => log.push(`detach ${id}`),
+      summary: () => ({ state: "synced", vault: "browser" as VaultId, vaults: [] }),
+      localChanged: (id) => log.push(`localChanged ${id}`),
+      roundAll: () => log.push("roundAll"),
+      claim: (id, ops) => {
+        log.push(`claim ${id} ${String(ops.length)}`);
+        return Promise.resolve(claimed as never);
+      },
+      upload: () => Promise.resolve(),
+      link: () => Promise.resolve(),
+      open: (id) => (bound === null ? Promise.reject(new Error("unbound")) : bound.openFromServer(id, "Shared", { userId: "u", email: "e", deviceId: "d1", deviceName: "Firefox" }, { cancelStreams: () => undefined } as never)),
+      disconnect: () => Promise.resolve(),
+      people: () => Promise.resolve({ me: null, names: {} }),
+    };
+    return { sync, log };
+  }
+
+  it("hands each opened vault to the sync, edits and focus to its rounds, and lists conflicts and status from it", async () => {
+    const fake = fakeModule();
+    const { sync, log } = fakeSync();
+    const core = createWasmCore(() => Promise.resolve(fake.module), { sync });
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    expect(log).toEqual(["bind", `attach ${v} browser`]);
+    await core.applyOps(v, []);
+    expect(log).toContain(`localChanged ${v}`);
+    window.dispatchEvent(new Event("focus"));
+    expect(log).toContain("roundAll");
+    expect(await core.listConflicts(all)).toEqual([]);
+    expect(fake.vaults[0]?.calls).toContain("conflicts");
+    expect(await core.syncStatus()).toMatchObject({ state: "synced" });
+    await core.closeVault(v);
+    expect(log.at(-1)).toBe(`detach ${v}`);
+  });
+
+  it("sends a claim through the sync when it takes it, else applies the ops in the session (R-3.4.30)", async () => {
+    const fake = fakeModule();
+    const confirmed = { files: [{ path: "a.md", hash: null }] };
+    const { sync } = fakeSync(confirmed);
+    const core = createWasmCore(() => Promise.resolve(fake.module), { sync });
+    const v = (await core.openVault(BROWSER_VAULT)).id;
+    expect(await core.applyOps(v, [{ kind: "release_claim", task: { vault: v, path: "a.md" as NotePath, line: 1, id: null } }])).toBe(confirmed);
+    expect(fake.vaults[0]?.calls).not.toContain("applyOps");
+    const local = fakeSync(null);
+    const other = createWasmCore(() => Promise.resolve(fakeModule().module), { sync: local.sync });
+    const w = (await other.openVault(BROWSER_VAULT)).id;
+    expect(await other.applyOps(w, [])).toEqual({ files: [] });
+  });
+
+  it("downloads a server vault into its own browser folder once, opens it from there after, and on the next visit", async () => {
+    const fake = fakeModule();
+    const folders = new Map<string, MemoryStorage>();
+    fake.module.openOpfs = (id) => {
+      const storage = folders.get(id) ?? new MemoryStorage();
+      folders.set(id, storage);
+      return Promise.resolve(storage);
+    };
+    const downloads: unknown[][] = [];
+    fake.module.openFromServer = (id, storage, _http, ...rest) => {
+      downloads.push([id, ...rest]);
+      void (storage as MemoryStorage).write(".allmend/config.toml", new TextEncoder().encode("name = 'Shared'\n"));
+      // As vault-wasm's `download`: the remote last.
+      void (storage as MemoryStorage).write(".allmend/local/remote.json", new TextEncoder().encode('{"server":"https://s","vault_id":"sv9"}'));
+      return fake.module.openVault(id, storage, {});
+    };
+    const { sync, log } = fakeSync();
+    const core = createWasmCore(() => Promise.resolve(fake.module), { sync });
+    expect(await sync.open("sv9")).toBe("server:sv9");
+    expect(downloads).toEqual([["server:sv9", "https://s", "sv9", "Shared", "d1", "Firefox"]]);
+    expect(log).toContain("attach server:sv9 server:sv9");
+    // Open already: the same vault.
+    expect(await sync.open("sv9")).toBe("server:sv9");
+    await core.closeVault("server:sv9" as VaultId);
+    // Opened again after closing: downloaded already, it opens from the browser's storage, and on the next visit.
+    expect(await sync.open("sv9")).toBe("server:sv9");
+    expect(downloads).toHaveLength(1);
+    const next = fakeSync();
+    const visit = createWasmCore(() => Promise.resolve(fake.module), { sync: next.sync });
+    expect((await visit.listVaults()).map((s) => s.id)).toEqual(["server:sv9"]);
+    // A build with no sync opens no server vault.
+    const plain = createWasmCore(() => Promise.resolve(fake.module));
+    expect(await plain.listVaults()).toEqual([]);
+  });
+
+  it("downloads again what a download that did not finish left: a config with no remote is no vault (E13)", async () => {
+    const fake = fakeModule();
+    const folder = new MemoryStorage();
+    fake.module.openOpfs = () => Promise.resolve(folder);
+    const text = (s: string) => new TextEncoder().encode(s);
+    let attempts = 0;
+    fake.module.openFromServer = async (id, storage) => {
+      attempts += 1;
+      const files = storage as MemoryStorage;
+      expect(await files.list()).toEqual([]);
+      await files.write(".allmend/config.toml", text("name = 'Shared'\n"));
+      await files.write("half.md", text("only part of it"));
+      // The first attempt fails before the remote is written (a full storage, a closed tab).
+      if (attempts === 1) throw new Error("quota");
+      await files.write(".allmend/local/remote.json", text('{"server":"https://s","vault_id":"sv9"}'));
+      return fake.module.openVault(id, storage, {});
+    };
+    const { sync } = fakeSync();
+    createWasmCore(() => Promise.resolve(fake.module), { sync });
+    await expect(sync.open("sv9")).rejects.toThrow("quota");
+    expect(await folder.read(".allmend/config.toml")).not.toBeNull();
+    expect(window.localStorage.getItem("web-server-vaults") ?? "[]").not.toContain("sv9");
+    expect(await sync.open("sv9")).toBe("server:sv9");
+    expect(attempts).toBe(2);
+  });
+
+  it("opens a server vault disconnected here as it is from Open from server, never clearing its edits (R-3.12.12, E13)", async () => {
+    const fake = fakeModule();
+    const folder = new MemoryStorage();
+    fake.module.openOpfs = () => Promise.resolve(folder);
+    const text = (s: string) => new TextEncoder().encode(s);
+    let downloads = 0;
+    fake.module.openFromServer = async (id, storage) => {
+      downloads += 1;
+      await (storage as MemoryStorage).write(".allmend/config.toml", text("name = 'Shared'\n"));
+      await (storage as MemoryStorage).write(".allmend/local/remote.json", text('{"server":"https://s","vault_id":"sv9"}'));
+      return fake.module.openVault(id, storage, {});
+    };
+    const { sync } = fakeSync();
+    const core = createWasmCore(() => Promise.resolve(fake.module), { sync });
+    expect(await sync.open("sv9")).toBe("server:sv9");
+    // Disconnect removes the remote; the vault is edited here, then closed.
+    await folder.remove(".allmend/local/remote.json");
+    await folder.write("only-here.md", text("- [ ] written after the disconnect\n"));
+    await core.closeVault("server:sv9" as VaultId);
+    expect(await sync.open("sv9")).toBe("server:sv9");
+    expect(downloads).toBe(1);
+    expect(new TextDecoder().decode((await folder.read("only-here.md")) ?? new Uint8Array())).toBe("- [ ] written after the disconnect\n");
+  });
+
+  it("marks a download as unfinished until it is marked done, and reads a broken or full store as none", () => {
+    expect(downloadUnfinished("sv1")).toBe(false);
+    markDownload("sv1", true);
+    markDownload("sv2", true);
+    expect([downloadUnfinished("sv1"), downloadUnfinished("sv2")]).toEqual([true, true]);
+    markDownload("sv1", false);
+    expect([downloadUnfinished("sv1"), downloadUnfinished("sv2")]).toEqual([false, true]);
+    window.localStorage.setItem("web-server-downloads", "{not json");
+    expect(downloadUnfinished("sv2")).toBe(false);
+    window.localStorage.setItem("web-server-downloads", '{"sv2":1}');
+    expect(downloadUnfinished("sv2")).toBe(false);
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    expect(() => {
+      markDownload("sv3", true);
+    }).not.toThrow();
+    full.mockRestore();
+    expect(downloadUnfinished("sv3")).toBe(false);
+  });
+
+  it("names a server vault's download by one key and reads the vault back from it", () => {
+    fc.assert(
+      fc.property(fc.string(), (id) => {
+        expect(serverVaultOf(serverVaultKey(id))).toBe(id);
+      }),
+    );
+    expect(serverVaultOf(BROWSER_VAULT)).toBeNull();
+    expect(serverVaultOf("folder-1")).toBeNull();
+  });
+
+  it("refuses to download without the module's sync, and reports a remembered vault that won't open", async () => {
+    const fake = fakeModule();
+    fake.module.openOpfs = () => Promise.resolve(new MemoryStorage());
+    const { sync } = fakeSync();
+    createWasmCore(() => Promise.resolve(fake.module), { sync });
+    await expect(sync.open("sv1")).rejects.toMatchObject({ code: "unavailable" });
+    window.localStorage.setItem("web-server-vaults", JSON.stringify(["sv2"]));
+    const reported: string[] = [];
+    const broken = fakeModule();
+    broken.module.openVault = () => Promise.reject(new Error("quota"));
+    const visit = createWasmCore(() => Promise.resolve(broken.module), { sync: fakeSync().sync, report: (_e, op) => reported.push(op) });
+    expect(await visit.listVaults()).toEqual([]);
+    expect(reported).toEqual(["openServerVault"]);
   });
 });

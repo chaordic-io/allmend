@@ -16,6 +16,7 @@ mod attach;
 mod bulk_undo;
 mod capture_save;
 mod claims;
+mod conflicts;
 mod context;
 mod embeds;
 mod error;

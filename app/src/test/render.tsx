@@ -5,13 +5,14 @@ import { App } from "../App";
 import type { NotePath, VaultId, VaultScope, VaultSummary } from "../core/types";
 import type { PlatformApi, ShellMenu } from "../platform/api";
 import type { Platform } from "../shortcuts/keymap";
+import type { FakeAccounts } from "./fakeAccounts";
 import { createFakeAgents, type FakeAgents } from "./fakeAgents";
 import { createFakeCore, type FakeCore } from "./fakeCore";
 import { settle } from "./settle";
 import type { AppState } from "../shell/AppState";
 import en from "../i18n/locales/en-US.json";
 
-export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage" | "agents"> {
+export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage" | "agents" | "accounts"> {
   picked: string | null;
   /** Desktop only: a test sets it to see which files were opened in the system app. */
   openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
@@ -19,6 +20,8 @@ export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemote
   loadRemoteImage?: (url: string) => Promise<Blob>;
   /** Desktop only: the connect engine, its fixture data and its calls (R-3.6.75 to R-3.6.81). */
   agents?: FakeAgents;
+  /** Desktop only, set by a test: accounts on sync servers and the vaults' connections (R-3.4.32 to R-3.4.34). */
+  accounts?: FakeAccounts;
   /** The web addresses `openWebLink` was asked to open, in order. */
   readonly openedLinks: string[];
   /** Desktop only: how often the third-party notices were opened (R-3.6.145). */

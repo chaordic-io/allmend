@@ -33,6 +33,7 @@ import { Sidebar } from "./Sidebar";
 import { waitingDecisions } from "./agents/agents";
 import { AgentsProvider, useAgentsSource } from "./agents/SharedAgents";
 import { ConflictsProvider, useConflictsSource } from "./SharedConflicts";
+import { SyncPeopleProvider } from "./syncPeople";
 import { SyncNotice } from "./SyncNotice";
 import { ToastProvider, useToast } from "./Toast";
 import { UpdatesProvider } from "./updates/Updates";
@@ -90,6 +91,8 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const { setPreference } = useTheme();
   const state = useVaultState();
   const { vaults, vault, target, vaultError, openFolder, openBrowserVault, scope, bump, recent, openRecent, clearRecent, makeVault } = state;
+  // The open vaults whose people the shell is asked for (app-sync §3.6, §3.7).
+  const vaultIds = useMemo(() => (vaults ?? []).map((v) => v.id), [vaults]);
   // The main area's panes and tabs (R-3.6.107); the address is the active tab's route (R-3.6.110).
   const layoutModel = useLayoutModel({ core, vaults, platform: keyboardPlatform });
   const { route, narrow, room, tabCount, paneTabs, split, openTabs, actions: layoutActions, closeActive: closeTab, moveActive, cycle, toggleSplit, activate: activateTab } = layoutModel;
@@ -392,6 +395,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
       <LayoutActionsProvider value={layoutActions}>
       <AgentsProvider value={sharedAgents}>
       <ConflictsProvider value={sharedConflicts}>
+      <SyncPeopleProvider vaults={vaultIds}>
       <UpdatesProvider>
         <div className="app">
           <a className="skip-link" href="#main">
@@ -562,6 +566,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           )}
         </div>
       </UpdatesProvider>
+      </SyncPeopleProvider>
       </ConflictsProvider>
       </AgentsProvider>
       </LayoutActionsProvider>

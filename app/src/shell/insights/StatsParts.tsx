@@ -9,6 +9,7 @@ import type { MessageKey } from "../../i18n/messages";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useT } from "../../i18n/useT";
 import { actorText } from "../changes/describe";
+import { useSyncNames } from "../syncPeople";
 import { formatPlainDay, formatShortDay } from "../format";
 import { useLoad } from "../useLoad";
 
@@ -134,11 +135,16 @@ export function useActorName(vault: VaultId, revision: number): (actor: string) 
   const t = useT();
   const core = useCore();
   const people = useLoad(() => core.people({ kind: "vault", vault }), [core, vault, revision]);
+  // A person and a device as the vault's server names them (app-sync §3.7).
+  const sync = useSyncNames();
   const names = new Map<string, string>();
   if (people.status === "ready") for (const p of people.value) if (p.name !== null && p.name !== "") names.set(p.handle, p.name);
   return (actor) => {
     const handle = actor.startsWith("user:") ? actor.slice("user:".length) : actor;
-    return names.get(handle) ?? actorText(t, actor);
+    const named = sync.nameOf(vault, actor);
+    // Only a person's server name is a member handle; a device's is free text, never a person's.
+    const viaHandle = actor.startsWith("user:") && named !== undefined ? names.get(named) : undefined;
+    return names.get(handle) ?? viaHandle ?? actorText(t, actor, named);
   };
 }
 

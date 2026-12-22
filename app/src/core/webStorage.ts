@@ -52,3 +52,68 @@ export function rememberedVault(): string | null {
     return null;
   }
 }
+
+const SERVER_VAULTS = "web-server-vaults";
+
+/** What starts the page's key of a server vault's download. */
+const SERVER_KEY = "server:";
+
+/** The page's key for the server vault `vaultId` downloaded into this browser (R-3.12.12). */
+export function serverVaultKey(vaultId: string): string {
+  return `${SERVER_KEY}${vaultId}`;
+}
+
+/** The server vault a page key names, the inverse of `serverVaultKey`; null for any other key. */
+export function serverVaultOf(key: string): string | null {
+  return key.startsWith(SERVER_KEY) ? key.slice(SERVER_KEY.length) : null;
+}
+
+/** The server vaults downloaded into this browser that open on the next visit. */
+export function rememberedServerVaults(): string[] {
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(SERVER_VAULTS) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Opens the server vault `vaultId` on the next visit, or (`keep` false) no longer. */
+export function rememberServerVault(vaultId: string, keep: boolean): void {
+  const others = rememberedServerVaults().filter((id) => id !== vaultId);
+  try {
+    window.localStorage.setItem(SERVER_VAULTS, JSON.stringify(keep ? [...others, vaultId] : others));
+  } catch {
+    // Not remembered; it is opened from the server again next time.
+  }
+}
+
+const DOWNLOADS = "web-server-downloads";
+
+/** The server vaults whose download into this browser started and has not finished. */
+function unfinishedDownloads(): string[] {
+  try {
+    const raw: unknown = JSON.parse(window.localStorage.getItem(DOWNLOADS) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether the download of the server vault `vaultId` started and did not finish: only then is
+ * what its browser folder holds the server's, and fetched again whole (R-3.12.12, E13).
+ */
+export function downloadUnfinished(vaultId: string): boolean {
+  return unfinishedDownloads().includes(vaultId);
+}
+
+/** Marks the download of the server vault `vaultId` as started (`running`) or as finished. */
+export function markDownload(vaultId: string, running: boolean): void {
+  const others = unfinishedDownloads().filter((id) => id !== vaultId);
+  try {
+    window.localStorage.setItem(DOWNLOADS, JSON.stringify(running ? [...others, vaultId] : others));
+  } catch {
+    // Not marked: a download that then fails leaves a folder that opens as it is, never one cleared.
+  }
+}

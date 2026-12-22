@@ -70,6 +70,7 @@ use crate::history::{
     MergeNote,
 };
 use crate::ids::IdGen;
+use crate::merge::ConflictInfo;
 use crate::paths::{PathError, VaultPath};
 
 pub use crate::paths::VAULT_DIR;
@@ -832,6 +833,14 @@ impl Vault {
         )
     }
 
+    /// The zone a merge writes a conflict callout's times in, and the conflict list reads them
+    /// back in (R-3.4.24): the vault's `timezone`, UTC when it is not a known zone. One zone for
+    /// every writer and reader, so a callout's time means the same on every device.
+    #[must_use]
+    pub fn merge_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::get(&self.config().timezone).unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
     fn set_config(&self, config: VaultConfig) {
         *self
             .inner
@@ -1101,9 +1110,10 @@ impl Vault {
     }
 
     /// [`Vault::write`] for a sync merge: the history record also carries `merge`, what the
-    /// merge decided that the file no longer shows (R-3.4.24). When the merged text is the
-    /// file's current text and `merge` is not empty, a record with the same before and after
-    /// carries it, so the losing values are never lost.
+    /// merge decided that the file no longer shows, and `conflicts`, the conflict callouts it
+    /// wrote with their local text (R-3.4.24). When the merged text is the file's current text
+    /// and either is not empty, a record with the same before and after carries them, so the
+    /// losing values are never lost.
     ///
     /// # Errors
     /// As [`Vault::write`].
@@ -1114,6 +1124,7 @@ impl Vault {
         text: &str,
         actor: &Actor,
         merge: &MergeNote,
+        conflicts: &[ConflictInfo],
     ) -> Result<WriteOutcome, VaultError> {
         if is_local(path.as_str()) {
             return Err(VaultError::LocalPath(path.clone()));
@@ -1127,14 +1138,16 @@ impl Vault {
             // This side won everything: the file stays as it is, but what the merge decided
             // against the other side is still recorded, in a record whose before and after
             // are the same (R-3.4.24, E13).
-            if let (Some(note), Some(bytes)) = (merge, current.as_deref())
+            if let Some(bytes) = current.as_deref()
+                && (merge.is_some() || !conflicts.is_empty())
                 && bytes == text.as_bytes()
             {
                 self.record_version(path, Some(bytes), &Actor::External)?;
                 let hash = Some(ContentHash::of(bytes));
                 let mut record =
                     self.new_record(ChangeOp::Modify, path, None, hash, hash, actor, None);
-                record.merge = Some(Box::new(note.clone()));
+                record.merge = merge.cloned().map(Box::new);
+                record.conflicts = conflicts.to_vec();
                 self.inner.history.append(&record)?;
                 return Ok(WriteOutcome::Written(record));
             }
@@ -1145,6 +1158,7 @@ impl Vault {
                 actor,
                 Notes {
                     merge,
+                    conflicts,
                     ..Notes::default()
                 },
             )
@@ -1473,6 +1487,7 @@ impl Vault {
             self.new_record(op, path, None, before, after, actor, notes.undoes.cloned());
         record.restores = notes.restores.cloned();
         record.merge = notes.merge.cloned().map(Box::new);
+        record.conflicts = notes.conflicts.to_vec();
         record.claim = notes.claim.cloned().map(Box::new);
         if notes.received {
             // Made elsewhere: the local caller's client and model did not make it (R-3.3.111).
@@ -1508,6 +1523,7 @@ impl Vault {
             restores: None,
             merged: 0,
             merge: None,
+            conflicts: Vec::new(),
             claim: None,
             // Only an agent's writes say which client and model made them (R-3.3.111).
             agent: match actor {
@@ -1654,6 +1670,8 @@ struct Notes<'a> {
     restores: Option<&'a ChangeId>,
     /// A sync merge's decisions (R-3.4.24).
     merge: Option<&'a MergeNote>,
+    /// The conflict callouts a sync merge wrote (R-3.4.24).
+    conflicts: &'a [ConflictInfo],
     /// A claim's or a release's note (R-3.3.79).
     claim: Option<&'a ClaimNote>,
     /// A change made elsewhere and received here: it records no local agent details

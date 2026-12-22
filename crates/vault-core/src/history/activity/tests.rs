@@ -397,6 +397,7 @@ fn history_of(
                 restores: None,
                 merged: 0,
                 merge: None,
+                conflicts: Vec::new(),
                 claim: None,
                 agent: None,
                 extra: BTreeMap::new(),

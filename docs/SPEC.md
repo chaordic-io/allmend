@@ -1741,7 +1741,9 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   losing values are never lost (decision 2026-11-27-the-sync-merge-records-its-losing-values-in-history).
   Renames are kept as they are. Lines compaction cannot read (a newer version's records, or
   damage) stay verbatim in their place, with the blobs they name as `before` or `after`; a record with fields it does not know
-  keeps them and is never merged into another; a record with a claim note (R-3.3.79) is kept as
+  (in the record or inside its `merge`) keeps them and is never merged into another; a record
+  with conflict callouts (R-3.4.24) is kept as it is and ends the file's run, so each callout's
+  recorded local text stays with the merge that wrote it; a record with a claim note (R-3.3.79) is kept as
   it is and ends the file's run (decision 2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an). Blobs no remaining record refers to are removed;
   the ones a compaction could not remove (a removal failed, or the process ended) are noted in
   `.allmend/local/history/unreferenced` before the log is rewritten, and the next compaction removes
@@ -3060,7 +3062,15 @@ tests, and a runner thread for native clients.
   (R-3.4.12); when this side won everything and the file stays as it is, a record whose before and
   after are the same carries them, shown in the changes feed as a
   modification by this device (decision
-  2026-11-27-the-sync-merge-records-its-losing-values-in-history).
+  2026-11-27-the-sync-merge-records-its-losing-values-in-history). The record also keeps each
+  conflict callout the merge wrote, in its own field beside `merge` (`conflicts`: its kind, its
+  line in the merged text, the local text left in place and the remote text quoted), so the local
+  text a callout stands against is known when it is resolved (R-3.6.24) and the resolution can be
+  audited; the file format stays as it is (decision
+  2026-12-22-a-conflict-callout-s-local-text-is-kept-in-the-merge-s-histo;
+  docs/proposals/app-sync.md §4.6). Being a field of the record, a version that does not know it
+  keeps it and never compacts the record (R-3.3.12); a callout's times are written and read in
+  the vault's zone (`timezone`, UTC when it is not a known zone), on every device.
 - **R-3.4.25** A push uploads the blobs the server lacks (asking which first), then posts the ops
   (at most 1000, and no more than fit the server's 1 MiB push body; the rest follow in the next
   push) with a client change id: up to 64 characters of the device id, `-`, 32 random hex
@@ -3107,7 +3117,8 @@ tests, and a runner thread for native clients.
   `agent:<name>` when every local write history recorded from its base to what is pushed (across
   renames) was that one agent's, its name's letter case folded (R-3.3.88), under the newest
   write's spelling; a file a person, the app, the CLI, an outside program or a second agent also
-  changed since its base, and a file history cannot account for, goes as the device's own, never
+  changed since its base, and a file history cannot account for (a record compaction merged,
+  R-3.3.12, carries only its last writer, so it accounts for none), goes as the device's own, never
   as an agent's (assumed 2026-12-22, not confirmed). Each push carries one actor: a round groups its ops by actor (renames, then
   deletes, then puts, each by actor in the order they first appear) and pushes each group on its
   own; a confirmed write (R-3.4.30) pushes its one file as its agent the same way.
@@ -3145,8 +3156,15 @@ tests, and a runner thread for native clients.
   claims too (`sync_error`), never claiming locally. A release with a server is confirmed the same way, and refused offline (confirmed 2026-12-08).
   With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (confirmed 2026-12-08; release: review question Q12, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. The refusal above keeps such claims from being made with a server (assumed 2026-12-22, not confirmed: the owner's 2026-12-21 answer documents the limit rather than refusing, and the refusal confirmed on 2026-12-08 is kept), so the limit is a claim made without one: it stands on the device that made it, the server and other devices never see it, and another device's claim that changes the file (a person assigning themselves) wins there too. The confirmed write's push says it had nothing to push rather than counting it as committed.
-  Without a server, claims are reliable in the one folder (R-3.3.79). The desktop app has no sync
-  yet: its "Take this" is a local claim until app sync comes.
+  Without a server, claims are reliable in the one folder (R-3.3.79). The desktop app's "Take this"
+  and "Release claim" (R-3.6.70) in a vault on a server are confirmed the same way
+  (docs/proposals/app-sync.md §3.6), through the client of the vault's sync runner, whose round
+  lock keeps them and the rounds one at a time, by the app's person, who is the account's member
+  handle there (§Q7, R-3.6.70); a claim or release goes alone (ops holding one among others are
+  refused, `invalid`). Refused, nothing written: offline, signed out of the server, or before the
+  vault's sync started, `unavailable` with `field: "server"`; not confirmed for another reason (the
+  server refused the push, the file kept moving), `unavailable` with `field: "sync"`; both worded by
+  the app. A vault on this device only keeps the local claim.
 - **R-3.4.32** Accounts in the desktop app (docs/proposals/app-sync.md §3.1; decisions
   2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no- and
   2026-12-21-accounts-live-in-vault-core-s-sync-account-shared-by-the-cli). The app and the CLI
@@ -3175,7 +3193,8 @@ tests, and a runner thread for native clients.
   in the shell; the password crosses the bridge once per sign-in and is never kept or logged
   (R-3.8.3); tokens never appear in logs or debug output (R-3.4.28). Failures carry a code the UI
   words (`invalidAddress`, `plainHttp`, `certificate`, `unavailable`, `invalidCredentials`,
-  `signupClosed`, `signedOut`, `notSignedIn`, `refused` with the field, `io`, `internal`).
+  `signupClosed`, `signedOut`, `notSignedIn`, `refused` with the field, `io` (the sign-in
+  couldn't be read or kept on this computer), `internal`).
 - **R-3.4.33** How the desktop app reaches a server (app-sync §3.11, §Q4 (b), owner 2026-12-19:
   "For self-signed SSL: have to warn and user needs to accept it"; decision
   2026-12-21-the-desktop-app-checks-server-certificates-with-its-own-rust). Over `https://` only;
@@ -3234,6 +3253,8 @@ tests, and a runner thread for native clients.
   as any other does *(assumed 2026-12-22, not confirmed; review open#1)*. **Disconnect** stops the vault's sync, removes
   `remote.json`, the sync state and its saved bases, and keeps every file; the server vault is
   untouched, and the vault is on this device only (`notConnected` for one with no server).
+  The vault's own files failing to be read or written (its config, `remote.json`, the sync state)
+  is `vaultIo`, worded as the vault's files, never as the sign-in's `io`.
 - **R-3.4.35** The sync of open vaults in the desktop app (app-sync §3.3, §3.4, §3.8, §3.9, §3.12).
   Every open vault with a `remote.json` has its own runner (R-3.4.26), started when the vault
   opens and stopped when it closes or disconnects, as this computer's device of that server
@@ -3385,7 +3406,16 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   dark (in Settings or the palette); the choice is remembered on the device. Its colours come from
   the colour scheme (R-3.6.155).
 - **R-3.6.9** The sync indicator shows the core's state: on this device only (no server), synced,
-  syncing, offline with the number of changes waiting, or error. Only error is styled as a problem.
+  syncing, offline with the number of changes waiting, signed out (with the number waiting), access
+  lost, or error; with several vaults, the most urgent of them (R-3.4.35). Only error is styled as a
+  problem; signed out and access lost are drawn as offline is. A click on it opens a popover with
+  each open vault's state (every open vault, those on this device only too, *assumed 2026-12-22,
+  not confirmed; docs/assumptions/app-sync.md#a37*), what to do when it is signed out ("Sign in again under Settings →
+  Accounts"), has lost access (its files stay; Disconnect) or failed (worded by the error's `code`,
+  never the shell's message), its server, when it last synced (the date format setting, R-3.6.25),
+  and the files the last round skipped, each with the CLI's advice: too large ("make it smaller to
+  sync it") or a name the server or another device can't use ("rename it to sync it"), and a link to
+  Settings (docs/proposals/app-sync.md §3.4).
 - **R-3.6.10** Empty states: with no vault open, the main area says what a vault is and, where the
   platform can pick folders (desktop), offers to open one; each place says what would be listed there.
   Errors from the core are shown in the UI's words for their code, never as raw codes or messages.
@@ -3526,14 +3556,70 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   log, not a page of the feed, as it is asked after every change, 2026-12-09); an outside write over someone's recent change is flagged with Restore
   (R-3.6.72)
   (docs/decisions/2026-11-27-the-changes-feed-counts-app-and-cli-edits-as-people-filters-.md).
+  In a vault on a sync server the feed shows other devices', people's and agents' changes from
+  its first sync on, as pulled changes are recorded as their wire actor (R-3.4.23, R-3.4.27), and
+  names them as the server does (docs/proposals/app-sync.md §3.7): a person's `user:<id>` by their
+  member handle (`GET /vaults/{id}/members`), this account's `device:<id>` by the device's name
+  (`GET /me/devices`), an agent's `agent:<name>` by its name; another person's device shows as
+  that person, as the server records a device's push as its user (R-3.9.8); an actor the server
+  doesn't name shows as recorded. The same names show in a note's history, a conflict card, a
+  task's changes and Insights' actors. The desktop shell asks the server for them when a vault
+  opens and whenever its sync becomes synced again (`sync_people`), and keeps the answer in the
+  app's config folder beside the accounts (`people/<server vault id>.json`, readable by the user
+  only), never in the vault's `.allmend/local/` where agents read; while the server can't be
+  reached the kept names answer. Undo of a pulled change is the merge-based undo (R-3.4.16),
+  pushed as this device's next change.
 - **R-3.6.24** When conflicts are open, the sidebar shows their count, linking to a page of conflict
   cards: both versions with who and when, and Keep mine, Keep theirs and Keep both, which the core
-  resolves.
-- **R-3.6.25** Settings lists the mounted vaults (close one; open a folder where the platform can),
+  resolves (docs/proposals/app-sync.md §3.5, §Q10 (a); decision
+  2026-12-22-a-conflict-callout-s-local-text-is-kept-in-the-merge-s-histo):
+  - `Session::conflicts` lists a vault's open conflicts, by path and line: each conflict callout
+    (R-3.4.13) in its notes, with its kind (`text`, `title`, `frontmatter`), its span and line, an
+    `id` that stays the same while the callout's lines do (a hash of them, with its place among
+    callouts with the same lines), both sides' text, who and when, and whether Keep theirs can be
+    done; and each conflict copy of a file that is not a note (R-3.4.15, kind `copy`, recognised by
+    its name beside the file it is a copy of). The remote side's who and when come from the
+    callout's header (its time read in the vault's zone); the local side's from the change the merge
+    record (R-3.4.24) that wrote the callout was made onto. Without a record (another device merged,
+    history was compacted away, or the callout came from elsewhere) the note's last change stands
+    for the local side, and a text callout's local text shown is the lines right above it up to a
+    blank line. A callout's kind is the record's; without one, a callout indented under a task line
+    quoting one task line is a title callout, one after the frontmatter quoting its entries a
+    frontmatter one. A callout inside a fenced code block (R-3.1.8) is listed only when a merge
+    record names it (a clash on a line of code); any other there is an example of the format. The
+    note's records are found across its renames and moves (`note_lineage`, as R-3.3.79's).
+  - The op `resolve_conflict` (vault, path, the conflict's `id`, `keep`) writes one choice as the
+    caller, one compare-and-swap write of only the callout's lines (and, for Keep theirs, the local
+    text it replaces), undoable as any change; an id no longer in the note is `notFound`. Keep mine
+    removes the callout; Keep mine and Keep theirs also remove the blank line right after it when
+    the merge record says the merge put it there to end the quote (`separated`; assumed 2026-12-22,
+    not confirmed). Keep both turns the quote back into plain text below the local text; of a
+    title callout, the remote title becomes a line of the task's description (unquoted as a task
+    line it would be a subtask with the same `@id`; its tokens were merged into the task line
+    already; assumed 2026-12-22, not confirmed). Keep theirs replaces the local text with the quote: for a text callout, the record's
+    local text, only while it is still right before the callout; for a title callout, the task line
+    right above it (kept at its indent) while it is the quoted task (the same `@id`; without ids, the
+    record's task line), never a line typed under the task since; for a frontmatter callout, the
+    entries with the quoted keys (or, for clashing lines of frontmatter that is not valid YAML, the
+    record's local lines, found once as whole lines of the YAML). When
+    that local side is not known any more, `keep_theirs` is false and Keep theirs is refused
+    (`conflict`, field `keep`): "Edit the note to choose"; Keep mine and Keep both always work. Of
+    a conflict copy, Keep mine deletes the copy, Keep theirs writes the copy's content to the file
+    and then deletes the copy, Keep both is `invalid`; when the copy changed between the write and
+    the delete, the write stands (undoable) and the copy stays, listed again (as R-3.6.142). A callout an edit merged in the app wrote
+    (R-3.10.6) has no merge record yet, so its Keep theirs is off for text callouts (assumed
+    2026-12-22, not confirmed).
+  - The cards (06 "Conflicts"): Keep theirs is off, with "Edit the note to choose", when
+    `keep_theirs` is false; a conflict copy's card names the copy and
+    the file, and offers **Keep this version** (`theirs`) and **Delete the copy** (`mine`), no Keep
+    both *(assumed 2026-12-22, not confirmed; docs/assumptions/app-sync.md#a34)*.
+- **R-3.6.25** Settings lists, in the desktop app, the accounts on sync servers first (R-3.6.169),
+  then the mounted vaults (close one; open a folder where the platform can; each vault's sync and
+  Open from server in the desktop app, R-3.6.170),
   then the agents (R-3.6.78), Search (R-3.6.135), the language (R-3.6.5), the date format ("Follow language", the default, or one of
   `27.11.2026`, `27/11/2026`, `11/27/2026`, `2026-11-27`, each option showing today's date in it;
   remembered on the device and applied at once, R-3.6.7; quick capture reads numeric dates in its
-  order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the appearance (the colour scheme and the mode, R-3.6.155, R-3.6.8), says that connecting to a sync server comes
+  order, sent to the core as `date_order`, R-3.7.12; docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md), the appearance (the colour scheme and the mode, R-3.6.155, R-3.6.8), on the web says that connecting to a sync server comes
   in a later version, and ends with About (R-3.6.145). It is reachable from
   the sidebar and the palette, with or without a vault.
 - **R-3.6.26** A query the core can't parse (a view's or a `query` block's) is reported in the UI's
@@ -4410,7 +4496,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `assign:me` or `assign:none` (R-3.2.13), so a saved view holds the same filter as query text.
   It is remembered per list on the device as the status choice is (storage that refuses means
   Anyone). "Me" is the caller's handle (R-3.2.13): the local app has none, so it offers no "Me"
-  until sharing gives the device one (confirmed 2026-12-08). The select shows only
+  until sharing gives the device one (confirmed 2026-12-08). In vaults on a sync server it has one,
+  the account's member handle there (docs/proposals/app-sync.md §Q7, R-3.6.70): a list offers "Me"
+  when the vaults it shows that know a handle all know the same one, and asks the core for that
+  handle's tasks (`assign:<handle>`), as the core's `assign:me` knows no handle of the app's; over
+  vaults with different handles it offers no "Me". `assign:me` written in a view's or a `query`
+  block's own text still matches nobody in the app (assumed 2026-12-22, not confirmed). The select shows only
   once anyone in the vault is assigned, or while a choice narrows the list (confirmed 2026-12-08). A
   list a choice narrows says so: its print names the choice next to the status (R-3.6.52), and
   while it shows no task its empty state is one of its own ("No tasks for this choice", naming the
@@ -4448,12 +4539,21 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the conditional claim, as the person using the app) and "Release claim" on a held one, whoever
   holds it (`release_claim`).
   The app's person has no handle locally, so "Take this" sets the claim status and assigns nobody (confirmed 2026-12-08).
+  In a vault on a sync server the app's person is the account's member handle there (`GET /me`
+  and `GET /vaults/{id}/members`, R-3.8.9; docs/proposals/app-sync.md §3.6, §Q7), so "Take this"
+  assigns it.
   A refusal is worded by the app from its reason (someone has taken it, it is
   done, cancelled, blocked or has another status). A person's other edits stay last-write-wins:
   when the write of an op on a task went over a hold the row did not show (`held_before`), a
   toast says who took the task ("Sam took this task a moment ago"; "Someone …" when nobody is
-  named) with Undo, which undoes that write. The claim is local: the desktop app has no sync yet
-  (R-3.4.30).
+  named) with Undo, which undoes that write. In a vault on a sync server the claim and the
+  release count only once the server committed them (R-3.4.30): another device's claim committed
+  first is refused naming who holds the task ("Sam has already taken this task."); offline or
+  signed out, "You can't take or release this task while offline: the sync server has to confirm
+  it first. Nothing was changed."; not confirmed otherwise, "The sync server didn't confirm this,
+  so nothing was changed." (the wording assumed 2026-12-22, not confirmed); a claim that would
+  change nothing in the file (`unconfirmable`) says why. A vault on this device only keeps the
+  local claim.
 - **R-3.6.71** The decision handoff in the app (docs/proposals/agent-collaboration.md "Summary" 5,
   step 4): completing a task through its checkbox (a list's row, `x`, the detail panel, a
   `query` block, the editor's checkbox) asks "What was decided?" when the row says `blocking`
@@ -4597,6 +4697,41 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   version, and the publish job attaches the signatures and `latest.json` (entries `linux-x86_64`,
   `linux-x86_64-appimage`, `darwin-aarch64`, `darwin-aarch64-app`, `windows-x86_64`,
   `windows-x86_64-msi`; app/scripts/updateManifest.ts), refusing a release that lacks one.
+- **R-3.6.169** Settings → Accounts, in the desktop app above Vaults (docs/proposals/app-sync.md
+  §3.1, §3.11; R-3.4.32, R-3.4.33), lists every server this computer has a sign-in or an accepted
+  certificate for: its address, "Signed in as <email> · this device: <name>" or signed out (the
+  vaults on it keep their files and edits), a warning when the token is in the owner-only file
+  because no keychain could be used, and the accepted certificate's fingerprint with **Forget
+  certificate**. A signed-in server offers **Devices** (the account's devices with when each signed
+  in and was last used, this one marked; **Revoke** for another, **Sign out** for this one) and
+  **Sign out** (at once, as the files and waiting edits stay, *assumed 2026-12-22, not confirmed;
+  docs/assumptions/app-sync.md#a35*; it says so when the server could not be told, the device staying in the
+  account's list until revoked elsewhere); a signed-out one offers **Sign in** with its address
+  filled in. **Sign in to a server** asks for the address, email, password and this device's name
+  (the computer's name when left empty), and offers **Sign in** and **Create account**; a server
+  that takes no more accounts says so and leaves only Sign in. A self-signed certificate, or one
+  changed since it was accepted (both fingerprints shown), is shown with the server's address and
+  its SHA-256 fingerprint to compare with the server's, and nothing is sent until **Accept and
+  continue**, which accepts it and goes on with the sign-in or sign-up; a certificate that can't be
+  accepted says what is wrong. Every refusal is worded by its code (and field) (R-3.6.10). The
+  password goes to the shell with the request and is not kept by the page once the dialog closes.
+  The web app served by an `allmend-server` has Accounts for that server only, signed in by cookie
+  with no address asked for and no certificate of its own to accept (R-3.12.8); a web build no
+  server serves keeps saying that sync comes in a later version.
+- **R-3.6.170** In the desktop app each vault in Settings → Vaults shows its sync as the indicator's
+  popover does (R-3.6.9), and the ways to connect it (R-3.4.34; app-sync §3.2): a vault on this
+  device only offers **Upload to server…** (the server among those signed in to, when there are
+  several, and the name on the server, the vault's by default) and **Link to a server vault…** (the
+  account's vaults on that server with their roles); a link refused because files differ lists
+  those files and offers **Upload as a new vault…** instead, and says the server vault can be opened
+  in a new folder. A vault on a server offers **Disconnect**, which asks first ("Every file stays on
+  this device, and the vault on the server isn't touched"; *assumed 2026-12-22, not confirmed;
+  docs/assumptions/app-sync.md#a36*). **Open from server…** beside **Open
+  folder…** lists the account's vaults on a server, asks for an empty folder and opens the vault
+  there, listed with the open vaults; closing the folder picker leaves the dialog as it was. With no
+  server signed in to, the dialogs say to sign in under Accounts first. The members of a vault on a
+  server are shown read-only under People (R-3.6.123); inviting and roles come later (app-sync
+  §Q11).
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
   window itself (`tauri.conf.json` marks it `create: false`), and if the window or its web view
   can't be created it shows a native message box (GTK, AppKit or the Windows message box), as
@@ -6242,7 +6377,11 @@ OIDC (05 "Identity and auth") comes later.
   `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`,
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`; the build's own CSP (a
   `<meta>` tag, `connect-src 'self'`) does the rest. Every other unmatched request, and every
-  request without `[web] dir`, is `not_found`.
+  request without `[web] dir`, is `not_found`. The server image ships a build of the web app, made
+  from the same sources, in `/usr/share/allmend-server/web`, and `deploy/compose.yml` sets `[web]
+  dir` to it, so a self-hosted server serves the web app at `/`; `make smoke` checks it with a
+  cookie sign-in and a sync round
+  (docs/decisions/2026-12-22-the-server-image-builds-the-web-app-from-the-same-sources-an.md).
 
 ### 3.9 Sync API
 `allmend-server`'s sync API on the vault store (`crates/allmend-server/src/sync.rs`, routes in
@@ -7233,6 +7372,61 @@ the storage adapters and a client wrapper
   vault in the browser's storage; a folder the user picks is still offered where the browser can. A
   private window whose browser does keep files there is not detected: its storage ends with the
   window.
+
+Sync on the web (docs/proposals/app-sync.md §3.13, §3.19, §Q2; step 9). The round, the merge and
+the protocol are vault-core's `SyncClient`, the one implementation (R-3.4.23 to R-3.4.31), driven
+through `AsyncTransport` over `fetch` (`crates/vault-wasm/src/sync.rs`; the port to `fetch` is
+`crates/vault-wasm/js/src/http.ts`; the loop is `app/src/core/webSync.ts`).
+
+- **R-3.12.8** The web app syncs only with the server that serves it, on the page's own origin
+  (app-sync §Q2). It takes itself for served by one when `GET /healthz` answers `{"status":"ok"}`;
+  when nothing answers, it goes by whether one did on an earlier visit in this browser (assumed
+  2026-12-22, not confirmed); a gateway's 5xx, 408 or 429, or no answer within 3 s, counts as
+  nothing answering, and the start never waits on it longer (assumed 2026-12-22, not confirmed).
+  Served by one, Settings → Accounts lists that server, signed in or
+  not, and signing in asks for no address: `POST /auth/login` with `"session": "cookie"`
+  (R-3.8.17), the device named as the user gives it, else after the browser and the system
+  ("Firefox on Linux"; assumed 2026-12-22, not confirmed). No token is in the page: every request
+  is same-origin with the cookie, and every request, not only the ones that change something,
+  carries `X-Allmend-Client: web` and a `traceparent`; one round is one trace. The answers mean what
+  they mean to the desktop's transport (401 signed out, 403 and 404 access lost, a push's 409 and
+  422 decoded as vault-core's), and a request with no answer after 60 s, the desktop's limit, is
+  offline. A 401 anywhere signs the browser out for every vault (R-3.4.32). A sign-out that can't
+  reach the server signs the browser out at once all the same; as the cookie, which the page can't
+  clear, still signs it in there, the browser uses it for nothing and tells the server first on
+  the next start or sign-in (assumed 2026-12-22, not confirmed). A folder linked to another
+  server is never synced with this one: it shows its own state, signed out of that server, and
+  sends nothing (assumed 2026-12-22, not confirmed).
+  An internal error is reported to `POST /client-errors` with platform `web` while signed in
+  (R-3.6.35, R-3.8.18); else nowhere.
+- **R-3.12.9** The event stream (R-3.9.7) is a streamed `fetch` of `GET /vaults/{id}/events`, read
+  as it arrives: events split on blank lines whatever the chunks, `\r` dropped, a comment between
+  events a keep-alive; an event with a missing or unreadable `rev` is an error. A refused stream is
+  its answer's error. A stream that hears nothing for 30 s is cancelled and opened again, after a
+  wait from 1 s doubling to 60 s while it fails.
+- **R-3.12.10** A round runs on the mirror (R-3.12.1), beside the client's queue: it takes in what
+  another tab wrote first (a refresh), and its writes are journaled and then flushed like any write
+  (R-3.12.2). The notes and files it changed (updated, merged and their conflict copies) are read
+  again into the session, whose index and views follow (R-3.10.1); the views are told of them.
+  Rounds run as the desktop's do (R-3.4.26): at start, on every announcement but a keep-alive, 1 s
+  after a local edit, when the window gets focus, at least every 5 minutes, and after a failure
+  that waiting can fix after 1 s doubling to 60 s. The status each vault shows, and the most urgent
+  over all in the one indicator, are the desktop's (R-3.4.35).
+- **R-3.12.11** The rounds of one vault, its claims (R-3.4.30) and its Disconnect take turns across the tabs of
+  one browser under a Web Lock named after the vault's storage (apart from the flush's lock,
+  which a round takes inside it); in a browser without Web Locks, within the page. A claim or
+  release in a vault on a server is sent alone, through the server, as the account's member
+  handle there, and resolves only once the server committed it; offline or signed out it is
+  refused with the field `server`, not confirmed with the field `sync`, nothing kept.
+- **R-3.12.12** Upload, Link, Disconnect and Open from server are the desktop's (R-3.4.34), on the
+  one server. Open from server downloads the server vault into a new folder of the browser's own
+  storage (`server-<id>` in OPFS), no folder picked, then opens it; one downloaded before opens
+  from there and catches up. Each server vault open in the browser opens again on the next visit
+  until it is closed (assumed 2026-12-22, not confirmed); its files stay in the browser's storage
+  when it is closed. Only a download that started and did not finish (a full storage, a closed
+  tab) is cleared and fetched again; a folder disconnected in the browser (a config, no remote)
+  opens as it is from Open from server, its notes kept and not syncing until linked (assumed
+  2026-12-22, not confirmed).
 
 ### 3.13 Remote MCP: server-side sessions
 `allmend-server` serves the MCP tools at `<public_url>/mcp` on the server's copy of each vault (code in

@@ -883,7 +883,7 @@ pub fn claim_at(
     actor: &Actor,
     confirm: &Confirm,
 ) -> Result<Option<ClaimResult>, ToolError> {
-    let chosen = task_line(s, at).ok_or_else(|| {
+    let chosen = s.task_line(at).ok_or_else(|| {
         ToolError::new(
             "not_found",
             format!("no task {} in {}", at.index + 1, at.path),
@@ -891,19 +891,12 @@ pub fn claim_at(
     })?;
     let server = matches!(confirm, Confirm::Server(_));
     confirmed(s, confirm, &mut |s| {
-        if task_line(s, at).as_deref() != Some(chosen.as_str()) {
+        if s.task_line(at).as_deref() != Some(chosen.as_str()) {
             return Ok((None, None));
         }
         let (r, change) = claim_step(s, at, claimant, force, actor, server)?;
         Ok((Some(r), change))
     })
-}
-
-/// The line of the task at `at`, as `s` has the note now.
-fn task_line(s: &Session, at: &TaskRef) -> Option<String> {
-    let note = s.note(&at.path)?;
-    let span = note.tasks.get(at.index)?.location.line_span;
-    note.source().get(span.start..span.end).map(str::to_owned)
 }
 
 /// One local claim of the task at `at`: its result and the change it wrote. With `server`, a

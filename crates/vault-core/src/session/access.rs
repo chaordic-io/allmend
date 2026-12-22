@@ -6,8 +6,6 @@
 use std::borrow::Cow;
 use std::sync::{Mutex, PoisonError};
 
-use jiff::tz::TimeZone;
-
 use super::Session;
 use crate::format::{Edit, EditError, ParsedNote, apply_edits, keep_line_endings};
 use crate::history::{Actor, ChangeFilter, ChangeId, ChangeRecord};
@@ -506,7 +504,7 @@ impl Session {
             path: path.clone(),
             local,
             remote,
-            time_zone: TimeZone::get(&self.vault.config().timezone).unwrap_or(TimeZone::UTC),
+            time_zone: self.vault.merge_zone(),
         }
     }
 

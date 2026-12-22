@@ -1306,7 +1306,7 @@ export interface SearchResult {
 /**
  * session::api `Op` (the subset the UI uses): the core turns each into minimal line edits
  * (CLAUDE.md "Minimal writes"), adding an `@id` when it touches a task. `move` places the task
- * before `before` (which must be in `note`, R-3.6.16), or at the end of `note` when it is null. `resolve_conflict` is TODO(core-api).
+ * before `before` (which must be in `note`, R-3.6.16), or at the end of `note` when it is null.
  */
 export type Op =
   /**
@@ -1379,7 +1379,13 @@ export type Op =
   /** Appends text to the end of the note (or under `heading`), each line a line of its own (R-3.1.57). */
   | { readonly kind: "append_to_note"; readonly path: NotePath; readonly text: string; readonly heading: string | null }
   | { readonly kind: "write_note"; readonly vault: VaultId; readonly path: NotePath; readonly expected: ContentHash; readonly text: string }
-  | { readonly kind: "resolve_conflict"; readonly vault: VaultId; readonly path: NotePath; readonly conflict: string; readonly keep: "mine" | "theirs" | "both" }
+  /**
+   * Resolves an open conflict (R-3.6.24) by its `Conflict.id`, as one undoable write of only its lines: `mine` removes the
+   * callout, `both` turns the quote into plain text below, `theirs` replaces the local text with the quote (`conflict`
+   * when `keep_theirs` is false: "Edit the note to choose"). A conflict copy: `mine` deletes the copy, `theirs` puts the
+   * copy's content in place and deletes the copy, `both` is `invalid`.
+   */
+  | { readonly kind: "resolve_conflict"; readonly vault: VaultId; readonly path: NotePath; readonly conflict: string; readonly keep: ConflictKeep }
   // Notes, folders and projects (06 "Notes tree", R-3.1.36): `created` names what a create op
   // made; a name is made portable by the core, ` 2`, ` 3`… when a note's is taken. Each goes
   // through history (`changes`, undone newest first).
@@ -1484,6 +1490,8 @@ export interface ConflictInfo {
   readonly line: number;
   readonly local: string;
   readonly remote: string;
+  /** Whether the merge put a blank line after the callout to end its quote (R-3.6.24). */
+  readonly separated: boolean;
 }
 
 /** session::api `NoteMerge`: a write merged onto a newer version of its note (R-3.10.6). */
@@ -1876,18 +1884,42 @@ export interface HistoryFilter {
   readonly limit?: number;
 }
 
-/** TODO(core-api: no listing yet; merge `ConflictInfo` has kind, line, local, remote): a `> [!conflict]` callout the merge left in a note (04, 06 "Conflicts"). */
+/** session::api `ConflictKind`: a callout about text, a task's title or a frontmatter entry (R-3.4.13), or a conflict copy of a file that is not a note (R-3.4.15). */
+export type ConflictKind = "text" | "title" | "frontmatter" | "copy";
+
+/** session::api `ConflictKeep`: what `resolve_conflict` keeps. */
+export type ConflictKeep = "mine" | "theirs" | "both";
+
+/**
+ * session::api `Conflict`: an open conflict as `Session::conflicts` lists it (R-3.6.24, 06 "Conflicts"): a
+ * `> [!conflict]` callout in a note, or a conflict copy of a file that is not a note.
+ */
 export interface Conflict {
+  /** What `resolve_conflict` names it by; the same while the callout's lines are. */
   readonly id: string;
   readonly vault: VaultId;
+  /** The note; for a copy, the file it is a copy of. */
   readonly path: NotePath;
   readonly note_title: string;
+  readonly kind: ConflictKind;
+  /** The callout's bytes in the note (a copy: empty). */
   readonly span: Span;
+  /** The callout's 1-based `[!conflict]` line (a copy: 0). */
+  readonly line: number;
+  /** The version in place (the local side). */
   readonly mine: ConflictSide;
+  /** The quoted version (a copy: the copy's). */
   readonly theirs: ConflictSide;
+  /** Whether Keep theirs can be done; false: "Edit the note to choose" (app-sync §Q10). */
+  readonly keep_theirs: boolean;
+  /** For a copy: the copy; null otherwise. */
+  readonly copy: NotePath | null;
 }
+
+/** session::api `ConflictSide`: one side's text (empty for a copy), who and when. */
 export interface ConflictSide {
   readonly text: string;
+  /** An actor (`device:…`, `app`) or the name a callout's header gives (`conflict copy (Dropbox)`). */
   readonly actor: Actor;
   readonly at: string;
 }

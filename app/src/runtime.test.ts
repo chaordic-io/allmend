@@ -5,7 +5,8 @@ import { CORE_COMMANDS } from "./core/tauri";
 import { REFRESH_MS } from "./core/wasm";
 import { BROWSER_VAULT } from "./core/webStorage";
 import { SHELL_COMMANDS } from "./platform/tauri";
-import { createRuntime } from "./runtime";
+import { createRuntime, PROBE_TIMEOUT_MS, servedByServer } from "./runtime";
+import { createWebServer } from "./core/webServer";
 import { fakeModule } from "./test/fakeWasm";
 
 afterEach(() => {
@@ -71,5 +72,86 @@ describe("R-3.6.35: internal errors reach the platform's report", () => {
     await web.core.openVault(BROWSER_VAULT);
     await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
     expect(none).not.toHaveBeenCalled();
+  });
+});
+
+describe("R-3.12.8: the web app served by an allmend-server", () => {
+  it("knows it is served by one when its /healthz answers, and remembers it for when it can't be reached", async () => {
+    const answer = (status: number, body: string) => () => Promise.resolve(new Response(body, { status }));
+    expect(await servedByServer(answer(200, '{"status":"ok"}'))).toBe(true);
+    expect(await servedByServer(() => Promise.reject(new TypeError("offline")))).toBe(true);
+    // A static host answers its page, or nothing: no server, and none remembered.
+    expect(await servedByServer(answer(200, "<html></html>"))).toBe(false);
+    expect(await servedByServer(() => Promise.reject(new TypeError("offline")))).toBe(false);
+    expect(await servedByServer(answer(404, "not found"))).toBe(false);
+  });
+
+  it("takes a gateway's error while the server restarts for out of reach, keeping what it knew", async () => {
+    const answer = (status: number, body: string) => () => Promise.resolve(new Response(body, { status }));
+    expect(await servedByServer(answer(200, '{"status":"ok"}'))).toBe(true);
+    for (const status of [502, 503, 504, 500, 408, 429]) expect(await servedByServer(answer(status, "Bad Gateway"))).toBe(true);
+    expect(window.localStorage.getItem("web-served-by-server")).toBe("1");
+    // And never served: a gateway's error says nothing new.
+    window.localStorage.clear();
+    expect(await servedByServer(answer(503, ""))).toBe(false);
+  });
+
+  it("names itself on the probe as on every request, with a trace", async () => {
+    const seen: RequestInit[] = [];
+    await servedByServer((_path, init) => {
+      seen.push(init);
+      return Promise.resolve(new Response('{"status":"ok"}'));
+    });
+    expect(seen[0]?.headers).toMatchObject({ "x-allmend-client": "web", traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/u) as unknown });
+  });
+
+  it("goes by the last visit when /healthz does not answer in time, and the start does not wait for it longer", async () => {
+    vi.useFakeTimers();
+    window.localStorage.setItem("web-served-by-server", "1");
+    let signal: AbortSignal | undefined;
+    const pending = servedByServer((_path, init) => {
+      signal = init.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    });
+    await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS);
+    expect(await pending).toBe(true);
+    expect(signal?.aborted).toBe(true);
+    expect(PROBE_TIMEOUT_MS).toBeLessThanOrEqual(3000);
+  });
+
+  it("checks the storage while the server is probed, not after", async () => {
+    const order: string[] = [];
+    let answer: (value: null) => void = () => undefined;
+    const probe = new Promise<null>((resolve) => {
+      answer = resolve;
+    });
+    const started = createRuntime(
+      false,
+      () => {
+        order.push("keepsFiles");
+        return Promise.resolve(true);
+      },
+      undefined,
+      () => {
+        order.push("probe");
+        return probe;
+      },
+    );
+    await Promise.resolve();
+    expect(order).toEqual(["probe", "keepsFiles"]);
+    answer(null);
+    expect((await started).platform.kind).toBe("web");
+  });
+
+  it("gives the web platform its accounts and the core its sync when served by one", async () => {
+    const fake = fakeModule();
+    const served = await createRuntime(false, () => Promise.resolve(true), () => Promise.resolve(fake.module), () => Promise.resolve(createWebServer("https://s", () => Promise.resolve(new Response(null, { status: 401 })))));
+    expect(served.platform.accounts?.fixedServer).toBe("https://s");
+    await served.core.openVault(BROWSER_VAULT);
+    await vi.waitFor(() => {
+      expect(fake.vaults[0]?.calls).toContain("syncRemote");
+    });
+    const alone = await createRuntime(false, () => Promise.resolve(true), undefined, () => Promise.resolve(null));
+    expect(alone.platform.accounts).toBeUndefined();
   });
 });

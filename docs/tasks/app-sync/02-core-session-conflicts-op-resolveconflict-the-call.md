@@ -1,18 +1,18 @@
 ---
 title: 'Core: Session::conflicts, Op::ResolveConflict, the callout''s local text in the merge record (step 2)'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/vault-core/src/session, crates/vault-core/src/sync/client.rs, crates/vault-core/src/vault/tests.rs, crates/vault-core/src/merge, crates/vault-core/src/ops, crates/vault-core/src/history, crates/vault-core/tests, crates/vault-wasm/src, app/src/core, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.24, R-3.4.24]   # the docs/SPEC.md section(s)
 acceptance: [crates/vault-core/src/session/tests/conflicts.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
-started: '2026-12-21T21:41:50.535Z'
-base: 827998da23dbc6289235718233b05f988f66c39d
-built:
-built-tree:
-units: []
+started: '2026-12-22T07:39:09.319Z'
+base: c357fa62379273e4839229742bc47a5b133e3eed
+built: '2026-12-22T08:24:09.783Z'
+built-tree: 4b422111acf207fda38150d02865adb4750cf140
+units: [app-ui-core, vault-core-format, vault-core-merge, vault-core-session, vault-core-sync, vault-core-vault-history, vault-wasm]
 blocked-by:
 ---
 

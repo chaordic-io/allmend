@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { ActivityEvent, Actor, ChangeEntry, ChangeOp } from "../../core/types";
+import type { ActivityEvent, Actor, ChangeEntry, ChangeOp, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
+import { useSyncNames } from "../syncPeople";
 
 /** An actor string split into its kind and name (`agent:Claude` → agent, Claude; R-3.4.27). */
 export function parseActor(actor: Actor): { kind: string; name: string } {
@@ -8,14 +9,18 @@ export function parseActor(actor: Actor): { kind: string; name: string } {
   return colon === -1 ? { kind: actor, name: "" } : { kind: actor.slice(0, colon), name: actor.slice(colon + 1) };
 }
 
-/** Who made a change, as text (an agent and a device are named as such). */
-export function actorText(t: ReturnType<typeof useT>, actor: Actor): string {
+/**
+ * Who made a change, as text (an agent and a device are named as such). `named` is the name the
+ * vault's sync server gives the actor (app-sync §3.7): a person's handle for `user:<id>`, a
+ * device's name for `device:<id>`; without one, the id as recorded.
+ */
+export function actorText(t: ReturnType<typeof useT>, actor: Actor, named?: string): string {
   const { kind, name } = parseActor(actor);
   switch (kind) {
     case "user":
-      return name;
+      return named ?? name;
     case "device":
-      return t("actor.device", { name });
+      return t("actor.device", { name: named ?? name });
     case "agent":
       return t("actor.agent", { name });
     case "app":
@@ -29,10 +34,31 @@ export function actorText(t: ReturnType<typeof useT>, actor: Actor): string {
   }
 }
 
-/** Who made a change, in words (an agent and a device are named as such). */
-export function ActorName({ actor }: { readonly actor: Actor }) {
+/** `actorText` with the names the vaults' servers give (app-sync §3.7): for the vault `vault`, or any open vault. */
+export function useActorText(vault?: VaultId): (actor: Actor) => string {
   const t = useT();
-  return <>{actorText(t, actor)}</>;
+  const names = useSyncNames();
+  return (actor) => actorText(t, actor, names.nameOf(vault, actor));
+}
+
+/**
+ * An actor split into its kind and the name a sentence gives it: a person (`user:<id>`) and a
+ * device (`device:<id>`) as a vault's server names them (app-sync §3.7), else as recorded. Any
+ * open vault's name serves, as a server's ids are its own and the same id never gets two names,
+ * so one group of the Changes feed, which may span vaults, names its actor one way throughout.
+ */
+export function useNamedActor(): (actor: Actor) => { kind: string; name: string } {
+  const names = useSyncNames();
+  return (actor) => {
+    const { kind, name } = parseActor(actor);
+    return kind === "user" || kind === "device" ? { kind, name: names.nameOf(undefined, actor) ?? name } : { kind, name };
+  };
+}
+
+/** Who made a change in `vault`, in words (an agent and a device are named as such; a person and a device as the vault's server names them). */
+export function ActorName({ actor, vault }: { readonly actor: Actor; readonly vault?: VaultId | undefined }) {
+  const text = useActorText(vault);
+  return <>{text(actor)}</>;
 }
 
 const OP_MESSAGES = {

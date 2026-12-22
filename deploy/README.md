@@ -33,6 +33,15 @@ Probes: `GET /healthz` (the process runs) and `GET /readyz` (the account databas
 compose file uses `/readyz` as the health check. The image also declares a `HEALTHCHECK` on
 `/healthz` (port 8080), which Docker keeps but Podman drops from OCI images.
 
+## The web app
+
+The image carries the web app, and the compose file serves it at `/` (`[web] dir` in its config):
+open `ALLMEND_SERVER_PUBLIC_URL` in a browser to sign in and use your vaults there. A web app
+syncs only with the server that serves it. Reach it through the TLS reverse proxy: its sign-in is
+a `Secure` cookie, which Safari (WebKit) does not keep over plain `http://`, not even from
+`localhost`, and its offline storage needs a secure context too. To serve no web app, remove the
+`[web]` table from the config.
+
 ## Configuration
 
 The compose file writes `/etc/allmend-server/allmend-server.toml` from `deploy/.env`. For other setups (a
@@ -106,4 +115,6 @@ account-database migrations at start. Back up the account database first.
 `make smoke` builds the image and starts this compose file under a unique project name. It runs
 the critical path through the HTTP API: sign up, device login, create a vault, push a change
 with a blob, pull it, a second device sees it, an agent token scoped to another vault is refused,
-then `allmend-server verify`. It then removes everything (`deploy/smoke.sh`).
+the web app is served at `/` (its page, script and WebAssembly), a browser's cookie sign-in syncs
+one change and logs out, an agent completes a task through `/mcp`, then `allmend-server verify`.
+It then removes everything (`deploy/smoke.sh`).

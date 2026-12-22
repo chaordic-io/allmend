@@ -232,6 +232,15 @@ impl ApiError {
         self.refusal = Some(refusal);
         self
     }
+
+    /// A claim or release refused (R-3.6.70), or an agent's completion refused as its claim
+    /// would be (R-3.3.79): `conflict` with the refusal `claimRefused`, which the app words.
+    #[must_use]
+    pub fn claim_refused(reason: crate::ops::ClaimRefusal) -> Self {
+        Self::conflict(reason.to_string()).with_refusal(Refusal::ClaimRefused {
+            reason: Box::new(reason),
+        })
+    }
 }
 
 impl From<FsError> for ApiError {
@@ -326,22 +335,16 @@ impl From<OpError> for ApiError {
             }
             // R-3.3.79: an agent's completion of a task not ready yet, refused as its claim
             // would be.
-            OpError::NotReady(n) => claim_refused(crate::ops::ClaimRefusal::NotReady(*n)),
+            OpError::NotReady(n) => Self::claim_refused(crate::ops::ClaimRefusal::NotReady(*n)),
             // R-3.3.79: an agent's completion of a task it has not claimed.
-            OpError::NotClaimed(hold) => claim_refused(crate::ops::ClaimRefusal::NotClaimed {
-                hold: hold.map(|h| *h),
-            }),
+            OpError::NotClaimed(hold) => {
+                Self::claim_refused(crate::ops::ClaimRefusal::NotClaimed {
+                    hold: hold.map(|h| *h),
+                })
+            }
             _ => Self::invalid(e.to_string()),
         }
     }
-}
-
-/// An agent's completion refused as its claim would be (R-3.3.79): `conflict`, with the claim
-/// refusal.
-fn claim_refused(reason: crate::ops::ClaimRefusal) -> ApiError {
-    ApiError::conflict(reason.to_string()).with_refusal(Refusal::ClaimRefused {
-        reason: Box::new(reason),
-    })
 }
 
 #[cfg(test)]

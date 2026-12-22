@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// R-3.12.8, R-3.12.12: Settings → Accounts and a vault's sync on the web answer as the desktop
+// shell's commands do, over the one server that serves the app.
+import { describe, expect, it } from "vitest";
+import type { WebServer, WebSession } from "../core/webServer";
+import type { WebSync } from "../core/webSync";
+import { NO_SYNC_PEOPLE } from "./accounts";
+import { browserDeviceName, createWebAccounts } from "./webAccounts";
+import { createWebPlatform } from "./web";
+import { CoreError } from "../core/errors";
+
+const ORIGIN = "https://sync.example.org";
+const SESSION: WebSession = { userId: "u1", email: "sam@example.org", deviceId: "d1", deviceName: "Firefox on Linux" };
+
+function setUp(session: WebSession | null = SESSION) {
+  const calls: string[] = [];
+  let current = session;
+  const server = {
+    origin: ORIGIN,
+    session: () => Promise.resolve(current),
+    signIn: (email: string, _password: string, device: string) => {
+      calls.push(`signIn ${email} ${device}`);
+      current = SESSION;
+      return Promise.resolve(SESSION);
+    },
+    signUp: (email: string, _password: string, device: string) => {
+      calls.push(`signUp ${email} ${device}`);
+      return Promise.resolve(SESSION);
+    },
+    signOut: () => {
+      calls.push("signOut");
+      current = null;
+      return Promise.resolve(true);
+    },
+    devices: () => Promise.resolve([]),
+    revokeDevice: (id: string) => {
+      calls.push(`revoke ${id}`);
+      return Promise.resolve();
+    },
+    vaults: () => Promise.resolve([{ id: "sv1", name: "Work", role: "owner" }]),
+  } as unknown as WebServer;
+  const sync = {
+    upload: (vault: string, name?: string) => {
+      calls.push(`upload ${vault} ${String(name)}`);
+      return Promise.resolve();
+    },
+    link: (vault: string, id: string) => {
+      calls.push(`link ${vault} ${id}`);
+      return Promise.resolve();
+    },
+    open: (id: string) => {
+      calls.push(`open ${id}`);
+      return Promise.resolve(`server:${id}`);
+    },
+    disconnect: (vault: string) => {
+      calls.push(`disconnect ${vault}`);
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an error as the binding raises it
+      return Promise.reject({ code: "notConnected", message: "no server" });
+    },
+    people: () => Promise.resolve(NO_SYNC_PEOPLE),
+  } as unknown as WebSync;
+  return { calls, api: createWebAccounts(server, sync, () => "Chrome on macOS") };
+}
+
+describe("createWebAccounts (R-3.12.8)", () => {
+  it("lists the one server, signed in or not, with no keychain and no certificate of its own", async () => {
+    const { api } = setUp();
+    expect(api.fixedServer).toBe(ORIGIN);
+    expect(await api.list()).toEqual([{ server: ORIGIN, email: "sam@example.org", deviceId: "d1", deviceName: "Firefox on Linux", signedIn: true, storedIn: null, certificate: null }]);
+    expect(await setUp(null).api.list()).toEqual([{ server: ORIGIN, email: null, deviceId: null, deviceName: null, signedIn: false, storedIn: null, certificate: null }]);
+    expect(await api.checkCertificate(ORIGIN)).toBeNull();
+    await expect(api.acceptCertificate(ORIGIN, "ab")).rejects.toMatchObject({ code: "certificate" });
+    await api.forgetCertificate(ORIGIN);
+  });
+
+  it("signs in and up as this browser, named as the user said or after the browser", async () => {
+    const { api, calls } = setUp(null);
+    expect(await api.signIn({ server: ORIGIN, email: "sam@example.org", password: "p" })).toMatchObject({ signedIn: true });
+    await api.signUp({ server: ORIGIN, email: "sam@example.org", password: "p", deviceName: " Desk " });
+    expect(calls).toEqual(["signIn sam@example.org Chrome on macOS", "signUp sam@example.org Desk"]);
+  });
+
+  it("refuses any other server: the web app syncs only with its own (app-sync §Q2)", async () => {
+    const { api, calls } = setUp();
+    await expect(api.signIn({ server: "https://elsewhere", email: "a", password: "p" })).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.serverVaults("https://elsewhere")).rejects.toMatchObject({ code: "invalidAddress" });
+    expect(calls).toEqual([]);
+  });
+
+  it("revokes another device, and signs out for this browser's own", async () => {
+    const { api, calls } = setUp();
+    expect(await api.revokeDevice(ORIGIN, "d2")).toBe(false);
+    expect(await api.revokeDevice(ORIGIN, "d1")).toBe(true);
+    expect(calls).toEqual(["revoke d2", "signOut"]);
+    expect(await api.signOut(ORIGIN)).toEqual({ serverTold: true });
+    expect(await api.devices(ORIGIN)).toEqual([]);
+  });
+
+  it("connects vaults through the sync, its refusals as the accounts UI reads them", async () => {
+    const { api, calls } = setUp();
+    expect(await api.serverVaults(ORIGIN)).toEqual([{ id: "sv1", name: "Work", role: "owner" }]);
+    await api.upload("v1", ORIGIN);
+    await api.upload("v1", ORIGIN, "Named");
+    await api.link("v1", ORIGIN, "sv1");
+    expect(await api.open(ORIGIN, "sv1", "")).toBe("server:sv1");
+    await expect(api.disconnect("v1")).rejects.toMatchObject({ code: "notConnected", name: "AccountsFailure" });
+    expect(await api.people("v1")).toEqual(NO_SYNC_PEOPLE);
+    expect(calls).toEqual(["upload v1 undefined", "upload v1 Named", "link v1 sv1", "open sv1", "disconnect v1"]);
+  });
+
+  it.each([
+    ["Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0", "Firefox on Linux"],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15", "Safari on macOS"],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0", "Edge on Windows"],
+    ["Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36", "Chrome on Android"],
+    ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile Safari/604.1", "Safari on iOS"],
+    ["curl/8", "Browser"],
+  ])("names a browser's device after it: %s", (agent, name) => {
+    expect(browserDeviceName(agent)).toBe(name);
+  });
+});
+
+describe("the web platform served by a server (R-3.6.35, R-3.8.18)", () => {
+  it("reports an internal error to the server, and has its accounts", () => {
+    const reports: unknown[] = [];
+    const { api } = setUp();
+    const platform = createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("no")) }, {
+      accounts: api,
+      report: (r) => {
+        reports.push(r);
+        return Promise.resolve();
+      },
+    });
+    expect(platform.accounts).toBe(api);
+    platform.reportError(new CoreError("internal", "broken"), "syncRound");
+    expect(reports).toEqual([{ code: "internal", operation: "syncRound", detail: "broken", appVersion: expect.stringMatching(/^\d+\.\d+\.\d+/u) as unknown }]);
+    const alone = createWebPlatform(true, { can: () => false, pick: () => Promise.reject(new Error("no")) });
+    expect(alone.accounts).toBeUndefined();
+    alone.reportError(new CoreError("internal", "broken"), "x");
+  });
+});

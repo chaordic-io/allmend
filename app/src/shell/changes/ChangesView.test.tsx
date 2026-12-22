@@ -110,7 +110,7 @@ describe("R-3.6.72: an outside write over a recent change", () => {
     const restore = core.restore.bind(core);
     vi.spyOn(core, "restore").mockImplementation(async (vault, change) => ({
       ...(await restore(vault, change)),
-      merges: [{ path: "Plan.md" as NotePath, conflicts: [{ kind: "text", line: 3, local: "B", remote: "C" }] }],
+      merges: [{ path: "Plan.md" as NotePath, conflicts: [{ kind: "text", line: 3, local: "B", remote: "C", separated: false }] }],
     }));
     render(wrap(core));
     await userEvent.click(await screen.findByRole("button", { name: /^Restore: / }));

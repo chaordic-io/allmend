@@ -106,6 +106,70 @@ fn r_3_9_14_a_file_a_person_also_changed_is_the_person_s() {
     assert_eq!(recorded(&server, "b.md").0, "user:laptop");
 }
 
+/// Compacts `d`'s history as it would be once its records are past retention (R-3.3.12).
+fn compact_past_retention(d: &Device) {
+    let retention = crate::history::Retention::default();
+    let now = d
+        .vault
+        .clock()
+        .now()
+        .checked_add(retention.full)
+        .unwrap()
+        .checked_add(jiff::SignedDuration::from_hours(48))
+        .unwrap();
+    d.vault.history().compact(now, &retention).unwrap();
+}
+
+/// The newest history record of `path` in `d`'s vault.
+fn newest_record(d: &Device, path: &str) -> crate::history::ChangeRecord {
+    d.vault
+        .history()
+        .records()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|r| r.path.as_str() == path)
+        .unwrap()
+}
+
+#[test]
+fn r_3_9_14_a_compacted_record_vouches_for_no_agent() {
+    // Regression: compaction merges a day's changes of a file into one record carrying the last
+    // writer's actor (R-3.3.12). A note the person made and the agent then edited, never
+    // synced, became one record from nothing to the agent's text, as the agent: the whole note
+    // was pushed as the agent's.
+    let (server, a, _) = synced_pair();
+    a.put("plan.md", "the person's plan\n");
+    write_as(
+        &a,
+        "plan.md",
+        Some("the person's plan, by the agent\n"),
+        &claude(),
+    );
+    compact_past_retention(&a);
+    let merged = newest_record(&a, "plan.md");
+    assert_eq!(
+        (merged.merged, &merged.actor, merged.before),
+        (2, &claude(), None)
+    );
+    a.sync();
+    assert_eq!(recorded(&server, "plan.md").0, "user:laptop");
+}
+
+#[test]
+fn r_3_9_14_a_compacted_record_of_the_agent_alone_is_the_person_s() {
+    // A merged record does not say who made the changes it replaced, so even when every one was
+    // the agent's, the device does not vouch for it: the push is the person's.
+    let (server, a, _) = synced_pair();
+    write_as(&a, "new.md", Some("by the agent\n"), &claude());
+    write_as(&a, "new.md", Some("by the agent, twice\n"), &claude());
+    compact_past_retention(&a);
+    let merged = newest_record(&a, "new.md");
+    assert_eq!((merged.merged, &merged.actor), (2, &claude()));
+    a.sync();
+    assert_eq!(recorded(&server, "new.md").0, "user:laptop");
+}
+
 #[test]
 fn r_3_9_14_two_agents_on_one_file_are_the_person_s_and_case_is_one_agent() {
     let (server, a, _) = synced_pair();

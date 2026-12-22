@@ -490,6 +490,7 @@ mod tests {
             restores: None,
             merged: 0,
             merge: None,
+            conflicts: Vec::new(),
             claim: None,
             agent: None,
             extra: std::collections::BTreeMap::new(),

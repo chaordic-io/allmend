@@ -23,6 +23,10 @@ Where the code is (found by task 14's builder): the MCP's confirmed-claim sync c
 crates/vault-cli (`remote::claim_confirm`, and `mcp` in commands.rs); `allmend sync` and
 `allmend watch` make theirs there too. Connect's option needs text in all twelve catalogues.
 
+Also from task app-sync/05 (proposal §Q11 (a)): list and revoke the server's agent tokens in
+Settings → Agents. vault-core's AccountApi has no agent-token calls and the shell no commands for it;
+add them here with the issuing call, then the small UI on PlatformApi.accounts.
+
 Open product question, to list as an assumption (built on the most conservative option, marked
 assumed): what happens when the server refuses an agent's token (revoked, expired, role removed)?
 Conservative default: that agent's push is refused and reported as the agent's sign-in needing

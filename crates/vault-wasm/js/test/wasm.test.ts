@@ -388,6 +388,31 @@ describe("vault-wasm in Node", () => {
     expect(vault.deletedNotes(undefined)).toEqual([]);
   });
 
+  it("lists the open conflicts in the app's shape and resolves one with resolve_conflict (R-3.6.24)", async () => {
+    type Side = { text: string; actor: string; at: string };
+    type Conflict = { id: string; vault: string; path: string; kind: string; line: number; keep_theirs: boolean; copy: string | null; mine: Side; theirs: Side };
+    const { vault, storage, client } = await fresh();
+    expect(vault.conflicts()).toEqual([]);
+    const note = "# Plan\n\nThe venue is booked\n> [!conflict] Remote version — device:phone, 2026-11-25 14:02\n> The venue is cancelled\n\nOutro\n";
+    await client.write((v) => v.applyOps([{ kind: "write_note", vault: "v1", path: "Plan.md", expected: null, text: note }]));
+    const list = vault.conflicts() as Conflict[];
+    expect(list).toHaveLength(1);
+    const c = list[0] as Conflict;
+    expect(Object.keys(c).sort()).toEqual(["copy", "id", "keep_theirs", "kind", "line", "mine", "note_title", "path", "span", "theirs", "vault"]);
+    // No merge record wrote it here, so Keep theirs of a text callout is off; `copy` is null.
+    expect([c.vault, c.path, c.kind, c.line, c.keep_theirs, c.copy]).toEqual(["v1", "Plan.md", "text", 4, false, null]);
+    expect(c.theirs).toEqual({ text: "The venue is cancelled\n", actor: "device:phone", at: "2026-11-25T14:02:00Z" });
+    expect([c.mine.text, c.mine.actor, typeof c.mine.at]).toEqual(["The venue is booked\n", "app", "string"]);
+    expect(Number.isNaN(Date.parse(c.mine.at))).toBe(false);
+    // An id no longer in the note is notFound, and nothing is written.
+    await expect(
+      client.write((v) => v.applyOps([{ kind: "resolve_conflict", vault: "v1", path: "Plan.md", conflict: "k-000000000000", keep: "mine" }])),
+    ).rejects.toMatchObject({ code: "notFound" });
+    await client.write((v) => v.applyOps([{ kind: "resolve_conflict", vault: "v1", path: "Plan.md", conflict: c.id, keep: "mine" }]));
+    expect(text(storage.files.get("Plan.md")?.data)).toBe("# Plan\n\nThe venue is booked\n\nOutro\n");
+    expect(vault.conflicts()).toEqual([]);
+  });
+
   it("undoes the app's changes since a time and takes the bulk undo back, in the app's shapes (R-3.10.42)", async () => {
     type Bulk = { vault: string; dry_run: boolean; until: string; undone: { change: string; path: string; undo: string | null }[]; skipped: unknown[] };
     const { vault, storage, client } = await fresh();

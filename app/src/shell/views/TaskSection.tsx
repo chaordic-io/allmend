@@ -22,6 +22,7 @@ import { useRegisterPrintable, type Printable } from "../print/printing";
 import { TaskListPrint } from "../print/PrintViews";
 import { usePrintItems } from "../print/usePrint";
 import { RowMenu, type MenuItem } from "../tasks/RowMenu";
+import { meAwaited, meOver, useSyncNames } from "../syncPeople";
 
 /**
  * A task list for a query, with its "Add task" row (06 "Add task"), its status toggle
@@ -93,7 +94,17 @@ export function TaskQueryView({
   // would leave the rows' start behind; TaskList starts anew on a new `listKey` by itself.
   const start = JSON.stringify([scopeKey, key, status, assignKey]);
   const tasksRev = useScopedRevision(scope, "notes", "files", "projects", "settings");
-  const result = useLoad(() => core.queryTasks(scope, query, status, assign ?? undefined).then((value) => ({ ...value, start })), [core, scopeKey, key, tasksRev, status, assignKey]);
+  // "Me" is the app's person: in vaults on a sync server, the account's member handle there
+  // (app-sync §Q7), asked for as that handle, since the core knows no handle of the app's own.
+  const syncNames = useSyncNames();
+  const scopeVaults = scope.kind === "vault" ? [scope.vault] : (app.vaults ?? []).map((v) => v.id);
+  const me = meOver(syncNames, scopeVaults);
+  const asked: AssignChoice | null = assign === "me" && me !== null ? { handle: me } : assign;
+  const askedKey = JSON.stringify(asked);
+  // On "Me" while the shell has not said yet who that is, the list keeps loading: the core's
+  // `assign:me` would match nobody and show the list as empty.
+  const awaitingMe = assign === "me" && meAwaited(syncNames, scopeVaults);
+  const result = useLoad(() => (awaitingMe ? new Promise<never>(() => undefined) : core.queryTasks(scope, query, status, asked ?? undefined).then((value) => ({ ...value, start }))), [core, scopeKey, key, tasksRev, status, askedKey, awaitingMe]);
   const intl = useIntl();
   const printItems = usePrintItems();
   // What printing the list prints (R-3.6.52): its tasks as shown, under its name, vault and status.
@@ -162,7 +173,7 @@ export function TaskQueryView({
     <div className="tasks__bar">
       {addable ? <AddTaskRow vault={vault} defaults={defaults} /> : <span />}
       <div className="tasks__bar-end">
-        {assignable && <AssignFilter value={assign} onChange={setAssign} handles={inVault} people={known} />}
+        {assignable && <AssignFilter value={assign} onChange={setAssign} handles={inVault} people={known} me={me} />}
         {!fixed && <StatusToggle value={status} onChange={setStatus} />}
         {printable && (
           <RowMenu label={t("print.listMenu")} items={[...menuItems, ...printItems]} className="tasks__more" tabbable>

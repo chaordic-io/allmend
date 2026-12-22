@@ -184,6 +184,244 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] The agent's, if the agent wrote it last
   - [ ] Other:
 
+- [ ] **A28. What should Keep both do with a task-title conflict?** — built (task app-sync/02 · crates/vault-core/src/merge/callout.rs (plan, Keep::Both for Title); docs/SPEC.md R-3.6.24 (marked assumed 2026-12-22))
+  The proposal says Keep both turns the quote into plain text below. For a title conflict the quote is a whole task line, so unquoting it makes a subtask with a duplicate @id. The remote's other fields were already merged into the task line.
+  - [x] Write the remote title as a description line under the task (built) _(recommended, built)_
+  - [ ] Unquote the remote task line as it is: it becomes a subtask with the same @id
+  - [ ] Refuse Keep both for title conflicts
+  - [ ] Other:
+
+- [ ] **A29. Should conflicts written when a save from the app is merged onto a newer version of the note (R-3.10.6, replay) also keep their local text in history?** — built (task app-sync/02 · crates/vault-core/src/session/access.rs (write_note, replay_one, unchanged); docs/SPEC.md R-3.6.24 (marked assumed 2026-12-22))
+  The brief only covers the sync merge's record. Recording app-save merges would also put losing values into those records and change what the Changes feed shows for them.
+  - [x] No record for now, so Keep theirs is off for their text conflicts (built) _(recommended, built)_
+  - [ ] Write those merges with a merge record too, so Keep theirs works for them
+  - [ ] Other:
+
+- [ ] **A30. Should Conflict's new fields be required in the app's types?** — built (task app-sync/02 · app/src/core/types.ts (Conflict: kind, line, keep_theirs, copy))
+  The core always sends these fields. tsc -b fails if they are required, because app/src/test/demoData.ts builds a Conflict without them.
+  - [x] Optional in types.ts until the shell's demo data carries them (built) _(recommended, built)_
+  - [ ] Required now, which means editing app/src/test/demoData.ts (outside this task)
+  - [ ] Other:
+
+- [ ] **A31. What should Keep both do for a conflict copy of a binary file?** — built (task app-sync/02 · crates/vault-core/src/session/conflicts.rs (resolve_copy))
+  The proposal offers only two choices for binary copies. If both files were left, the copy would still be listed as a conflict because it is recognised by its name.
+  - [x] Refuse it as invalid: the card offers Keep this version and Delete the copy (built) _(recommended, built)_
+  - [ ] Leave both files and treat the conflict as handled
+  - [ ] Other:
+
+- [ ] **A32. What should be shown for who, when and the local text when history has no record of the merge?** — built (task app-sync/02 · crates/vault-core/src/session/conflicts.rs (found_in, last_writer); crates/vault-core/src/merge/callout.rs (mine_text))
+  The app's ConflictCard needs a non-null actor and time, and app/src/shell is outside this task's paths. The local text shown is only a hint; Keep theirs stays off in this case.
+  - [x] The note's last change for who and when, and the lines right above the callout up to a blank line as the local text (built) _(recommended, built)_
+  - [ ] Leave who, when and the local text empty, which would make those fields nullable in the API
+  - [ ] Other:
+
+- [ ] **A33. Keep mine and Keep theirs leave the blank line the merge added after the callout, so a paragraph becomes two paragraphs** — built (crates/vault-core/src/merge/callout.rs:392)
+  Review (behaviour): The merge adds a blank line after a callout when the next line is not blank (`Out::after_callout`), so the next line is not read as part of the quote. Keep mine removes only the callout span. `booked\n> [!conflict]…\n> cancelled\n\nOutro\n` becomes `booked\n\nOutro\n`, although neither side had a blank line there. The paragraph is split in two, or a tight list becomes loose. The property test pins this behaviour (`Keep::Mine` must equal the text before the callout followed by `after`). The file alone cannot tell whether the blank line came from the merge or from the user.
+  - [x] Record in the merge record whether a separator was added, and remove it on Keep mine or Keep theirs while the record matches _(recommended, built)_
+  - [ ] Leave the blank line (current)
+  - [ ] Remove a following blank line when the lines before the callout and after the blank line are both non-blank
+  - [ ] Other:
+  <!-- review: {"file": "crates/vault-core/src/merge/callout.rs", "lens": "behaviour", "title": "Keep mine and Keep theirs leave the blank line the merge added after the callout, so a paragraph becomes two paragraphs", "unit": "vault-core-merge"} -->
+
+- [ ] **A34. On a conflict copy's card, what does Keep this version keep?** — built (task app-sync/05 · app/src/shell/ConflictCard.tsx (the copy card); docs/SPEC.md R-3.6.24)
+  §3.5 names the two buttons of a copy's card but not which version "this" is; the core's resolve_conflict takes theirs as the copy's content and mine as deleting the copy.
+  - [x] The copy's content, which replaces the file; Delete the copy keeps the file as it is _(recommended, built)_
+  - [ ] The file in place, the copy deleted (with a second button to put the copy's content in place)
+  - [ ] Other:
+
+- [ ] **A35. Should Sign out in the desktop app ask first when the server's vaults have edits waiting?** — built (task app-sync/05 · app/src/shell/settings/Accounts.tsx (AccountRow, Sign out))
+  §Q6 asks first on the web, where a wiped browser loses waiting edits; on the desktop they stay in the folder's sync state and are pushed after the next sign-in (R-3.4.35).
+  - [x] No: the files and the waiting edits stay, so it signs out at once _(recommended, built)_
+  - [ ] Yes, as on the web, naming how many edits wait
+  - [ ] Other:
+
+- [ ] **A36. Does Disconnect ask first?** — built (task app-sync/05 · app/src/shell/settings/VaultSync.tsx (DisconnectDialog); docs/SPEC.md R-3.6.170)
+  §3.2 settles what Disconnect does, not whether it asks. Connecting the vault again later goes through Link's file check, so an accidental Disconnect costs more than a click.
+  - [x] Yes: a dialog says every file stays and the server vault is untouched _(recommended, built)_
+  - [ ] No: it disconnects at once
+  - [ ] Other:
+
+- [ ] **A37. Is the sidebar's sync indicator a button whose popover lists every open vault, those on this device only too?** — built (task app-sync/05 · app/src/shell/SyncStatusIndicator.tsx; docs/SPEC.md R-3.6.9)
+  §3.4 says a click opens a popover per vault, not whether the indicator is clickable with no vault on a server. Turning it into a button only once a vault is on a server would replace its live region at that moment.
+  - [x] Yes, whenever the vaults are known: the status element stays the same as states change _(recommended, built)_
+  - [ ] Only once a vault is on a server
+  - [ ] Other:
+
+- [ ] **A38. What does Upload show while the first upload runs?** — built (task app-sync/05 · app/src/shell/settings/VaultSync.tsx (ServerVaultDialog))
+  §3.2 names "Uploading N of M files" from the round's batches as a convention, but the shell's sync_upload and its status events (step 5) carry no batch progress; adding them is app/src-tauri work outside this task.
+  - [x] "Uploading…" on the dialog's button, then the vault's own state (Syncing, Synced) from the shell's events _(recommended, built)_
+  - [ ] "Uploading N of M files", once the shell sends the round's progress
+  - [ ] Other:
+
+- [ ] **A39. On a conflict copy's card, what does Keep this version keep?** — built (task app-sync/05 · app/src/shell/ConflictCard.tsx (the copy card); docs/SPEC.md R-3.6.24; docs/assumptions/app-sync.md#a34)
+  §3.5 names the two buttons but not which version "this" is. In the core, theirs means the copy's content and mine means deleting the copy.
+  - [x] The copy's content, which replaces the file; Delete the copy keeps the file as it is _(recommended, built)_
+  - [ ] The file in place, with the copy deleted (and a second button to put the copy's content in place)
+  - [ ] Other:
+
+- [ ] **A40. Should Sign out in the desktop app ask first when the server's vaults have edits waiting?** — built (task app-sync/05 · app/src/shell/settings/Accounts.tsx (AccountRow); docs/SPEC.md R-3.6.169; docs/assumptions/app-sync.md#a35)
+  §Q6 asks first on the web, where clearing the browser loses waiting edits; on the desktop they stay in the folder's sync state.
+  - [x] No: the files and waiting edits stay and are sent after the next sign-in, so it signs out at once _(recommended, built)_
+  - [ ] Yes, as on the web, naming how many edits wait
+  - [ ] Other:
+
+- [ ] **A41. Does Disconnect ask first?** — built (task app-sync/05 · app/src/shell/settings/VaultSync.tsx (DisconnectDialog); docs/SPEC.md R-3.6.170; docs/assumptions/app-sync.md#a36)
+  §3.2 says what Disconnect does but not whether it asks. Connecting again later goes through Link's file check.
+  - [x] Yes: a dialog says every file stays and the server vault is untouched _(recommended, built)_
+  - [ ] No: it disconnects at once
+  - [ ] Other:
+
+- [ ] **A42. Is the sidebar's sync indicator a button whose popover lists every open vault, including those on this device only?** — built (task app-sync/05 · app/src/shell/SyncStatusIndicator.tsx; docs/SPEC.md R-3.6.9; docs/assumptions/app-sync.md#a37)
+  §3.4 says a click opens a popover per vault, but not whether the indicator is clickable when no vault is on a server.
+  - [x] Yes, whenever the vaults are known, so its status element stays the same as states change _(recommended, built)_
+  - [ ] Only once a vault is on a server, which replaces the live region at that moment
+  - [ ] Other:
+
+- [ ] **A43. What does Upload show while the first upload runs?** — built (task app-sync/05 · app/src/shell/settings/VaultSync.tsx (ServerVaultDialog); docs/assumptions/app-sync.md#a38)
+  §3.2 names "Uploading N of M files" as a convention, but the shell's sync_upload and status events carry no progress, and adding it is app/src-tauri work outside this task.
+  - [x] "Uploading…" on the dialog's button, then the vault's own state from the shell's status events _(recommended, built)_
+  - [ ] "Uploading N of M files", once the shell sends the round's progress
+  - [ ] Other:
+
+- [ ] **A44. How is a claim refused while offline or signed out?** — built (task app-sync/06 · app/src-tauri/src/sync/claims.rs; app/src/shell/errors.ts; app/src/core/errors.ts)
+  The spec doesn't say how the refusal is carried. vault-core is outside this task's paths, so the shell marks the error with a field instead of a new core refusal kind.
+  - [x] As `unavailable` with field `server` (other unconfirmed outcomes: field `sync`), worded in the app _(recommended, built)_
+  - [ ] As a new `Refusal::Offline` kind in vault-core
+  - [ ] Other:
+
+- [ ] **A45. What do the claim refusals say?** — built (task app-sync/06 · app/src/i18n/locales/*.json error.claimOffline, error.claimNotConfirmed, error.claimUnconfirmable; docs/SPEC.md R-3.6.70 (marked assumed))
+  The proposal says an offline claim is refused but gives no wording.
+  - [x] "You can't take or release this task while offline: the sync server has to confirm it first. Nothing was changed." / "The sync server didn't confirm this, so nothing was changed. Try again in a moment." / an unconfirmable-claim text _(recommended, built)_
+  - [ ] Other wording
+  - [ ] Other:
+
+- [ ] **A46. Does `assign:me` typed into a view's or query block's text mean the account's handle in a synced vault?** — built (task app-sync/06 · docs/SPEC.md R-3.6.68 (marked assumed); app/src/shell/views/TaskSection.tsx)
+  §Q7 makes the handle the app's person. Making `me` mean the handle in query text would need a core change outside this task.
+  - [x] No: only the task list's "Me" filter asks for the handle; `assign:me` in text still matches nobody _(recommended, built)_
+  - [ ] Yes: the core resolves `me` to the app's handle
+  - [ ] Other:
+
+- [ ] **A47. How are other people named in Changes?** — built (task app-sync/06 · app/src-tauri/src/sync/people.rs; app/src/shell/changes/describe.tsx)
+  §3.7 says "handle or email". The members list shows email only to owners, so the handle is the name everyone can see.
+  - [x] By their member handle; another person's device is shown as that person, because the server records pushes as user:<id> _(recommended, built)_
+  - [ ] By email (only owners can see emails)
+  - [ ] Other:
+
+- [ ] **A48. When the open vaults have different handles, what does the "Me" filter do?** — built (task app-sync/06 · app/src/shell/syncPeople.tsx meOver; TaskSection.tsx)
+  Only possible with vaults on different servers or accounts. The spec doesn't cover it.
+  - [x] It isn't offered _(recommended, built)_
+  - [ ] It is offered per vault, each matching that vault's handle
+  - [ ] Other:
+
+- [ ] **A49. When are the people's names loaded again?** — built (task app-sync/06 · app/src/shell/syncPeople.tsx)
+  Names rarely change; loading on every round would add three requests per round.
+  - [x] When the vault opens, and each time its sync status turns synced _(recommended, built)_
+  - [ ] On every sync round or event
+  - [ ] Other:
+
+- [ ] **A50. "Take this" on a task without an @id can claim a different task once the server's version is pulled** — built (app/src-tauri/src/sync/claims.rs:143)
+  Review (behaviour): Which check should decide that the task a claim named by its line has not changed after the pull? A full-line match also refuses when another device has claimed that same task, because its tokens change. The journey expects that case to be refused as 'held, by sam'.
+  - [x] Compare the task's title (the line without its tokens). An inserted or renamed task is refused as a conflict ('changed somewhere else, try again'). Another device's claim of the same task is refused naming who holds it. _(recommended, built)_
+  - [ ] Compare the full line, as vault-mcp's claim_at does. Any change to the line, including another device's claim, becomes a conflict.
+  - [ ] Other:
+  <!-- review: {"file": "app/src-tauri/src/sync/claims.rs", "lens": "behaviour", "title": "\"Take this\" on a task without an @id can claim a different task once the server's version is pulled", "unit": "app-shell"} -->
+
+- [ ] **A51. After switching accounts on the same server, claims assign the previous account's handle** — built (app/src-tauri/src/sync/people.rs:181)
+  Review (behaviour): When a different account is signed in to the server, should the kept handle be dropped? And should it also be dropped while the computer is simply signed out?
+  - [x] Drop the kept handle only when a different account is signed in than the one it was saved for. While signed out, the kept handle still shows, which is display only, since a claim needs the server. _(recommended, built)_
+  - [ ] Drop the kept handle whenever its account is not the one signed in, signed out included.
+  - [ ] Other:
+  <!-- review: {"file": "app/src-tauri/src/sync/people.rs", "lens": "behaviour", "title": "After switching accounts on the same server, claims assign the previous account's handle", "unit": "app-shell"} -->
+
+- [ ] **A52. How does the web app know a server serves it, so it offers Accounts and sync?** — built (task app-sync/07 · app/src/runtime.ts servedByServer; docs/SPEC.md R-3.12.8)
+  §Q2 says the web app syncs only with its own server, but serving the web build from allmend-server is not built yet (§3.13), so nothing yet says how the page knows.
+  - [x] GET /healthz answers {"status":"ok"}; when nothing answers, go by whether it did on an earlier visit in this browser (localStorage) _(recommended, built)_
+  - [ ] A build-time flag set when allmend-server bundles the web build
+  - [ ] Always assume a server and show errors when there is none
+  - [ ] Other:
+
+- [ ] **A53. What device name does a browser sign in as when the user gives none?** — built (task app-sync/07 · app/src/platform/webAccounts.ts browserDeviceName; docs/SPEC.md R-3.12.8)
+  The desktop defaults to the host name, which a page can't read. The dialog's placeholder still says "This computer's name".
+  - [x] The browser and the system from the user agent, in English ("Firefox on Linux") _(recommended, built)_
+  - [ ] A fixed word such as "Browser"
+  - [ ] Require the user to type a name
+  - [ ] Other:
+
+- [ ] **A54. Open from server on the web (§Q25): how does the user reach a server vault?** — built (task app-sync/07 · app/src/shell/settings/VaultSync.tsx; app/src/core/wasm.ts openServerVault; docs/SPEC.md R-3.12.12)
+  §Q25 recommends listing every server vault after sign-in and downloading the chosen one into a new OPFS folder. I reused the desktop dialog instead of adding a new screen.
+  - [x] The existing Open from server dialog lists the account's server vaults; choosing one downloads it into the browser's storage with no folder picked _(recommended, built)_
+  - [ ] Signing in automatically lists and opens every server vault
+  - [ ] Other:
+
+- [ ] **A55. Does a server vault opened in the browser open again on the next visit, and what happens to its files when it is closed?** — built (task app-sync/07 · app/src/core/webStorage.ts rememberServerVault; app/src/core/wasm.ts closeVault; docs/SPEC.md R-3.12.12)
+  This follows how the browser-storage vault is remembered today (R-3.6.29). The spec doesn't say what to do with a server vault's local copy.
+  - [x] It reopens on every visit until closed; closing keeps its files in the browser's storage, and opening it again later catches up from there _(recommended, built)_
+  - [ ] Closing removes its downloaded files from the browser's storage
+  - [ ] Every server vault the account has opens on each visit
+  - [ ] Other:
+
+- [ ] **A56. Should a web build that no server serves still say "Connecting to a sync server comes in a later version"?** — built (task app-sync/07 · app/src/shell/views/SettingsView.tsx settings.serverLater; docs/SPEC.md R-3.6.169; docs/spec/06-ux.md)
+  Now that web sync exists, the sentence is slightly off for a statically hosted build. Changing it is a user-visible wording choice.
+  - [x] Keep the existing sentence for a web build no server serves _(recommended, built)_
+  - [ ] Write new copy, such as "This copy of the app has no sync server", in all 12 locales
+  - [ ] Other:
+
+- [ ] **A57. Signing out when the server answers 401 (this browser is already signed out there): is that reported as "the server was told"?** — built (task app-sync/07 · app/src/core/webServer.ts signOut)
+  The desktop warns when the server couldn't be reached. After a 401 the device is already revoked there.
+  - [x] Yes: the server has no sign-in left to end, so no "stays in your account's list" warning _(recommended, built)_
+  - [ ] No: report it as not told
+  - [ ] Other:
+
+- [ ] **A58. Signing out while the server is out of reach leaves the HttpOnly cookie, so the browser is signed in again on the next load** — built (app/src/core/webServer.ts:172)
+  Review (security): Nothing in the spec or the decisions covers a web sign-out that cannot reach the server. The HttpOnly cookie cannot be cleared by script, so the browser would otherwise be signed in again on the next load.
+  - [x] Keep a pending-logout flag in localStorage. While it is set the browser is signed out and uses the cookie for nothing. POST /auth/logout is sent first on the next start (session ask) or sign-in. The note reads: 'told the next time the app opens here and can reach it' _(recommended, built)_
+  - [ ] Refuse to sign out while the server is out of reach
+  - [ ] Current behaviour: signed out on this page only, and signed in again on the next load
+  - [ ] Other:
+  <!-- review: {"file": "app/src/core/webServer.ts", "lens": "security", "title": "Signing out while the server is out of reach leaves the HttpOnly cookie, so the browser is signed in again on the next load", "unit": "app-ui-core"} -->
+
+- [ ] **A59. A picked folder linked by the desktop to another server is synced against this page's server with the other server's vault id** — built (app/src/core/webSync.ts:139)
+  Review (behaviour): R-3.12.8 says not to sync a folder linked to another server, but it does not say what status such a folder shows.
+  - [x] Show the vault's own state: offline, signed out of that server, with its edits waiting. Send no request _(recommended, built)_
+  - [ ] A new status such as 'syncs with another server', which needs new copy in 12 locales
+  - [ ] Other:
+  <!-- review: {"file": "app/src/core/webSync.ts", "lens": "behaviour", "title": "A picked folder linked by the desktop to another server is synced against this page's server with the other server's vault id", "unit": "app-ui-core"} -->
+
+- [ ] **A60. A 5xx from /healthz while the server is down counts as "no server" and erases the remembered flag, so server vaults vanish during an outage** — built (app/src/runtime.ts:34)
+  Review (behaviour): Which /healthz answers mean 'nothing answers', so the app falls back to the remembered flag.
+  - [x] Fall back on a 5xx, 408, 429 or no answer. Treat a 2xx without the server's body, or a 404, as not served _(recommended, built)_
+  - [ ] Fall back only when no network answer comes at all (the current behaviour)
+  - [ ] Other:
+  <!-- review: {"file": "app/src/runtime.ts", "lens": "behaviour", "title": "A 5xx from /healthz while the server is down counts as \"no server\" and erases the remembered flag, so server vaults vanish during an outage", "unit": "app-ui"} -->
+
+- [ ] **A61. App start waits on the /healthz probe, with no timeout, before anything else loads** — built (app/src/runtime.ts:54)
+  Review (performance): How long the app start waits for the /healthz probe before it uses the remembered flag.
+  - [x] 3 s, run alongside the storage check _(recommended, built)_
+  - [ ] No timeout (the current behaviour)
+  - [ ] A longer limit such as 10 s
+  - [ ] Other:
+  <!-- review: {"file": "app/src/runtime.ts", "lens": "performance", "title": "App start waits on the /healthz probe, with no timeout, before anything else loads", "unit": "app-ui"} -->
+
+- [ ] **A62. Open from server now wipes a disconnected server vault's folder, losing its local edits** — built (app/src/core/wasm.ts:497)
+  Review (behaviour): R-3.12.12 does not say what Open from server does with a server vault that was disconnected in this browser. Its folder has a config and no remote, and it may hold notes that exist nowhere else.
+  - [x] Open the folder as it is: a local vault that keeps its notes and does not sync until the user links it _(recommended, built)_
+  - [ ] Refuse with a message that sends the user to Link
+  - [ ] Keep the current change's behaviour: clear the folder and download it again (this loses edits, against E13)
+  - [ ] Other:
+  <!-- review: {"file": "app/src/core/wasm.ts", "lens": "behaviour", "title": "Open from server now wipes a disconnected server vault's folder, losing its local edits", "unit": "app-ui-core"} -->
+
+- [ ] **A63. Does the self-hosted compose stack serve the web app at / by default?** — built (task app-sync/08 · deploy/compose.yml, deploy/allmend-server.toml, deploy/README.md "The web app")
+  The proposal says the server serves the web build at / (§3.13) and the web app syncs only with the server that serves it (§Q2 (a)). It doesn't say whether a fresh self-hosted install exposes the web app without the operator asking.
+  - [x] Yes: the image ships the web build and compose.yml and the example config set [web] dir to it _(recommended, built)_
+  - [ ] No: the image ships it, but the operator turns it on by adding [web] dir
+  - [ ] Other:
+
+- [ ] **A64. Should the server image ship a third-party notices file for the web app's npm packages (and the server's crates)?** — built (task app-sync/08 · deploy/allmend-server/Dockerfile (web stage and the runtime COPY))
+  The image now distributes the npm code bundled into app/dist. The desktop bundles carry notices; the server image never has. This is a licensing question, so it is for the owner.
+  - [x] Ship without, as the server binary ships today with only LICENSE and NOTICE _(recommended, built)_
+  - [ ] Generate THIRD-PARTY-NOTICES.txt in the image build with cargo-about and app/scripts/notices.ts, as the desktop bundles do (R-3.6.145)
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

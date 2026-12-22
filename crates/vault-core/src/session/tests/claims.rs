@@ -1439,3 +1439,81 @@ fn r_3_3_79_a_person_without_a_handle_holds_a_task_assigned_to_someone_else() {
     );
     assert!(s.hold(&vp("Inbox.md"), 2).is_some());
 }
+
+#[test]
+fn r_3_4_30_a_claim_by_place_for_a_server_claims_nothing_once_its_line_holds_another_task() {
+    // app-sync §3.6: a task without an `@id` is named by its place. Once the server's version
+    // is pulled, that place may hold another task (another device added one above it): the
+    // claim is then refused as a conflict and nothing is written, never made on that task.
+    let inbox = "# Inbox\n- [ ] Book the venue\n- [ ] Send invites\n";
+    let (mut s, _) = session(&[("Inbox.md", inbox)]);
+    let op = Op::ClaimTask {
+        task: at("Inbox.md", 2),
+        force: false,
+    };
+    let place = s.claim_place(&op).unwrap();
+    assert_eq!(place.as_deref(), Some("Book the venue"));
+    // As a pull of another device's version.
+    write_inbox(
+        &mut s,
+        "# Inbox\n- [ ] Sam's new task\n- [ ] Book the venue\n- [ ] Send invites\n",
+        &Actor::Cli,
+    );
+    let before = s.read_note(&vp("Inbox.md")).unwrap().text;
+    let err = s
+        .decide_claim_for_server(&op, &APP, Some("bo"), place.as_deref())
+        .unwrap_err();
+    assert_eq!(err.code, "conflict");
+    assert_eq!(s.read_note(&vp("Inbox.md")).unwrap().text, before);
+    // A place that still holds the task's line is claimed, for the member's handle.
+    let op = Op::ClaimTask {
+        task: at("Inbox.md", 3),
+        force: false,
+    };
+    let place = s.claim_place(&op).unwrap();
+    let (decided, change) = s
+        .decide_claim_for_server(&op, &APP, Some("bo"), place.as_deref())
+        .unwrap();
+    let r = decided.unwrap();
+    assert!(change.is_some());
+    assert_eq!(r.change, change.map(|c| c.id));
+    assert!(line(&s, 2).starts_with("- [ ] Book the venue @status(In progress) @assign(bo) @id("));
+    // A task named by its `@id` has no place to check.
+    let id = r.task.unwrap().id.unwrap();
+    let release = Op::ReleaseClaim {
+        task: TaskAddress {
+            id: Some(id),
+            ..at("Inbox.md", 3)
+        },
+    };
+    assert_eq!(s.claim_place(&release).unwrap(), None);
+    let (decided, _) = s
+        .decide_claim_for_server(&release, &APP, Some("bo"), None)
+        .unwrap();
+    assert!(decided.unwrap().change.is_some());
+    // Not a claim op.
+    let other = Op::EnsureId {
+        task: at("Inbox.md", 3),
+    };
+    assert_eq!(s.claim_place(&other).unwrap_err().code, "invalid");
+    // Another device's claim of the task itself keeps its title: decided on, and refused
+    // naming the holder.
+    let op = Op::ClaimTask {
+        task: at("Inbox.md", 2),
+        force: false,
+    };
+    let place = s.claim_place(&op).unwrap();
+    let text = s.read_note(&vp("Inbox.md")).unwrap().text.replace(
+        "- [ ] Sam's new task",
+        "- [ ] Sam's new task @status(In progress) @assign(sam)",
+    );
+    write_inbox(&mut s, &text, &Actor::Cli);
+    let (decided, change) = s
+        .decide_claim_for_server(&op, &APP, Some("bo"), place.as_deref())
+        .unwrap();
+    assert!(change.is_none());
+    let Err(ClaimRefusal::Held { hold }) = decided else {
+        panic!("{decided:?}")
+    };
+    assert_eq!(hold.by, vec!["sam".to_owned()]);
+}

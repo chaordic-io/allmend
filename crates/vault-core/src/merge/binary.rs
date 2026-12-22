@@ -75,6 +75,32 @@ pub fn conflict_copy_path(
     tagged_copy_path(path, "conflict", date, exists)
 }
 
+/// The file `copy` is a conflict copy of, by its name (R-3.4.15): `photo (conflict
+/// 2026-11-25).png` or `photo (conflict 2026-11-25 2).png` is one of `photo.png`. A copy whose
+/// stem was shortened to fit is not recognised. `None` when the name is no conflict copy's.
+#[must_use]
+pub fn conflict_copy_of(copy: &VaultPath) -> Option<VaultPath> {
+    let name = copy.file_name();
+    let at = name.rfind(" (conflict ")?;
+    let (stem, rest) = (&name[..at], &name[at + " (conflict ".len()..]);
+    let close = rest.find(')')?;
+    let (tag, ext) = (&rest[..close], &rest[close + 1..]);
+    let (date, n) = tag.split_once(' ').unwrap_or((tag, ""));
+    let date_ok = date.len() == 10 && jiff::civil::Date::strptime("%Y-%m-%d", date).is_ok();
+    let n_ok = n.is_empty()
+        || (n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u64>().is_ok_and(|n| n >= 2));
+    let ext_ok =
+        ext.is_empty() || (ext.starts_with('.') && ext.len() > 1 && !ext[1..].contains('.'));
+    if !(date_ok && n_ok && ext_ok) || stem.is_empty() {
+        return None;
+    }
+    let original = format!("{stem}{ext}");
+    match copy.parent() {
+        Some(p) => p.join(&original).ok(),
+        None => VaultPath::new(&original).ok(),
+    }
+}
+
 /// How many numbered names [`tagged_copy_path`] tries before it gives up: far more copies of
 /// one file on one day than a vault holds, so running out means `exists` cannot tell (a folder
 /// it cannot read, say), not that every name is really taken.

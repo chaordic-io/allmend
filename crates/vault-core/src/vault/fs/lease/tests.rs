@@ -774,6 +774,7 @@ fn r_3_3_7_lost_lock_in_a_merge_an_undo_and_a_claim_is_a_conflict() {
             "merged\n",
             &Actor::Cli,
             &crate::history::MergeNote::default(),
+            &[],
         )
         .unwrap();
     assert!(

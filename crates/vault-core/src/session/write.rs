@@ -11,9 +11,10 @@ use super::api::{
 use super::{ApiError, Session};
 use crate::capture::{self, CaptureContext, DateOrder, Grammar};
 use crate::format::{Edit, find_replace_edits};
-use crate::history::{Actor, ChangeId};
+use crate::history::{Actor, ChangeId, ChangeRecord};
 use crate::model::{DateValue, Span};
 use crate::ops::{self, FieldChange, Target, TaskRef, TriageMode};
+use crate::ops::{ClaimRefusal, Claimant};
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, UndoOutcome};
 
@@ -173,6 +174,7 @@ impl Session {
             || self.apply_task_op(op, &zone, actor, result)?
             || self.apply_procedure_op(op, actor, result)?
             || self.apply_comment_op(op, actor, result)?
+            || self.apply_conflict_op(op, actor, result)?
         {
             return Ok(());
         }
@@ -231,6 +233,7 @@ impl Session {
             | Op::AppendToNote { .. }
             | Op::EditNote { .. }
             | Op::WriteNote { .. }
+            | Op::ResolveConflict { .. }
             | Op::SetTitle { .. }
             | Op::SetPriority { .. }
             | Op::UpdateTask { .. }
@@ -437,40 +440,138 @@ impl Session {
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<bool, ApiError> {
+        if !matches!(op, Op::ClaimTask { .. } | Op::ReleaseClaim { .. }) {
+            return Ok(false);
+        }
         let claimant = self.claimant(actor, None, None);
-        let refused = |reason: crate::ops::ClaimRefusal| {
-            ApiError::conflict(reason.to_string()).with_refusal(super::Refusal::ClaimRefused {
-                reason: Box::new(reason),
-            })
-        };
+        self.claim_op_step(op, &claimant, actor, false, result)?
+            .map_err(ApiError::claim_refused)?;
+        Ok(true)
+    }
+
+    /// One decision of the claim op `op` by `claimant` as `actor`, recorded in `result`: the
+    /// change it wrote (none when the task was held already, or not held for a release), or the
+    /// refusal. With `server`, a sync server confirms it, so a claim that would change nothing
+    /// in the file is refused (`unconfirmable`, R-3.4.30) before anything is written.
+    fn claim_op_step(
+        &mut self,
+        op: &Op,
+        claimant: &Claimant,
+        actor: &Actor,
+        server: bool,
+        result: &mut ApplyResult,
+    ) -> Result<Result<Option<ChangeRecord>, ClaimRefusal>, ApiError> {
         match op {
             Op::ClaimTask { task, force } => {
                 let at = self.locate(task)?;
-                match self.claim(&at, &claimant, *force, actor)? {
+                let r = if server {
+                    self.claim_for_server(&at, claimant, *force, actor)?
+                } else {
+                    self.claim(&at, claimant, *force, actor)?
+                };
+                Ok(match r {
                     super::ClaimResult::Claimed { id, change } => {
                         result.record(&change);
                         result.task = self.task_by_id(&id);
+                        Ok(Some(*change))
                     }
                     super::ClaimResult::Already { id, .. } => {
                         result.task = id.and_then(|id| self.task_by_id(&id));
+                        Ok(None)
                     }
-                    super::ClaimResult::Refused(reason) => return Err(refused(reason)),
-                }
+                    super::ClaimResult::Refused(reason) => Err(reason),
+                })
             }
             Op::ReleaseClaim { task } => {
                 let at = self.locate(task)?;
-                match self.release(&at, &claimant, actor)? {
+                Ok(match self.release(&at, claimant, actor)? {
                     super::ReleaseResult::Released { change, .. } => {
                         result.record(&change);
                         result.task = change.claim.as_ref().and_then(|c| self.task_by_id(&c.task));
+                        Ok(Some(*change))
                     }
-                    super::ReleaseResult::NotHeld => {}
-                    super::ReleaseResult::Refused(reason) => return Err(refused(reason)),
-                }
+                    super::ReleaseResult::NotHeld => Ok(None),
+                    super::ReleaseResult::Refused(reason) => Err(reason),
+                })
             }
-            _ => return Ok(false),
+            _ => Err(ApiError::invalid("not a claim op")),
         }
-        Ok(true)
+    }
+
+    /// The title of the task a claim op names by its place alone (its address has no `@id`), as
+    /// the note has it now: what [`Session::decide_claim_for_server`] checks again once the
+    /// server's version is pulled. `None` for a task named by its `@id`.
+    ///
+    /// # Errors
+    /// `invalid` for an op that is no claim or release; `notFound` when there is no such task.
+    pub fn claim_place(&self, op: &Op) -> Result<Option<String>, ApiError> {
+        let task = claim_address(op)?;
+        if task.id.is_some() {
+            return Ok(None);
+        }
+        let at = self.locate(task)?;
+        Ok(self.task_title(&at))
+    }
+
+    /// One decision of the claim op `op` ("Take this" or "Release claim") in a vault whose sync
+    /// server confirms it (R-3.4.30), as `actor`, by the member `handle` (whom a claim assigns,
+    /// app-sync §Q7): the result and the change it wrote, or the refusal to give. Run on the
+    /// server's version of the note, once per attempt of [`crate::sync::SyncClient::confirmed`].
+    ///
+    /// `place` is what [`Session::claim_place`] gave before the server's version was pulled. A
+    /// task named by its place alone is decided on only while that place still holds a task of
+    /// that title: another device may have added a task above it or moved it, and the line may
+    /// now hold another task, which must not be claimed in its place. Another device's claim or
+    /// edit of its tokens keeps the title, so it is decided on (a claim held by another is
+    /// refused naming the holder).
+    ///
+    /// # Errors
+    /// `conflict` when the task named by its place moved or changed meanwhile (nothing is
+    /// written); `invalid` for an op that is no claim or release; `notFound`; storage errors.
+    pub fn decide_claim_for_server(
+        &mut self,
+        op: &Op,
+        actor: &Actor,
+        handle: Option<&str>,
+        place: Option<&str>,
+    ) -> Result<(Result<ApplyResult, ClaimRefusal>, Option<ChangeRecord>), ApiError> {
+        let task = claim_address(op)?;
+        if let Some(title) = place
+            && task.id.is_none()
+        {
+            let same = self
+                .locate(task)
+                .ok()
+                .and_then(|at| self.task_title(&at))
+                .is_some_and(|now| now == title);
+            if !same {
+                return Err(ApiError::conflict(format!(
+                    "the task on line {} of `{}` moved or was renamed on the sync server; nothing was claimed or released",
+                    task.line, task.path
+                )));
+            }
+        }
+        let claimant = self.claimant(actor, handle, None);
+        let mut result = ApplyResult::default();
+        Ok(
+            match self.claim_op_step(op, &claimant, actor, true, &mut result)? {
+                Ok(change) => (Ok(result), change),
+                Err(reason) => (Err(reason), None),
+            },
+        )
+    }
+
+    /// The title of the task at `at`, as the note has it now.
+    fn task_title(&self, at: &TaskRef) -> Option<String> {
+        Some(self.note(&at.path)?.tasks.get(at.index)?.title.clone())
+    }
+
+    /// The line of the task at `at`, as the note has it now.
+    #[must_use]
+    pub fn task_line(&self, at: &TaskRef) -> Option<String> {
+        let note = self.note(&at.path)?;
+        let span = note.tasks.get(at.index)?.location.line_span;
+        note.source().get(span.start..span.end).map(str::to_owned)
     }
 
     /// Completing, cancelling and reopening tasks, stamped `stamp` in `zone`; `false` for the
@@ -873,4 +974,12 @@ fn agent_assignee(who: &str) -> Result<(), ApiError> {
             ApiError::invalid(format!("`{who}` is not an agent (`agent:<name>`)"))
                 .with_field("assign")
         })
+}
+
+/// The task a claim or release names.
+fn claim_address(op: &Op) -> Result<&TaskAddress, ApiError> {
+    match op {
+        Op::ClaimTask { task, .. } | Op::ReleaseClaim { task } => Ok(task),
+        _ => Err(ApiError::invalid("not a claim op")),
+    }
 }

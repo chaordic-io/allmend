@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { ClaimRefusal, ConnectionsLock, CoreError, CoreErrorCode } from "../core/errors";
+import { CLAIM_OFFLINE_FIELD, CLAIM_UNCONFIRMED_FIELD, type ClaimRefusal, type ConnectionsLock, type CoreError, type CoreErrorCode } from "../core/errors";
 import type { MessageKey } from "../i18n/messages";
 import { PRODUCT_NAME } from "../product";
 import { fileStem } from "./notes/tree";
@@ -35,6 +35,8 @@ function claimReason(t: Translate, list: ListFormat, refusal: ClaimRefusal): str
       return t("error.claimNotAssigned");
     case "assigned_to_others":
       return t("error.claimAssignedToOthers", { names: holderNames(t, list, refusal.assignees, false), count: refusal.assignees.length });
+    case "unconfirmable":
+      return t("error.claimUnconfirmable");
   }
 }
 
@@ -66,5 +68,8 @@ export function errorReason(t: Translate, list: ListFormat, error: CoreError): s
   // R-3.6.163: only a comment's author changes it; the app offers Edit and Delete only on its own.
   if (refusal?.kind === "notOwnComment") return t("error.notOwnComment");
   if (refusal?.kind === "invalidInput") return refusal.input === "" ? t("procedure.inputsRefused") : t("procedure.inputRefusedNamed", { input: refusal.input });
+  // R-3.4.30: a claim or release the vault's sync server couldn't confirm; nothing was written.
+  if (error.code === "unavailable" && error.field === CLAIM_OFFLINE_FIELD) return t("error.claimOffline");
+  if (error.code === "unavailable" && error.field === CLAIM_UNCONFIRMED_FIELD) return t("error.claimNotConfirmed");
   return t(ERROR_MESSAGES[error.code]);
 }

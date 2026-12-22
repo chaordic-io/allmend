@@ -19,6 +19,7 @@
 //! (docs/decisions/2026-11-25-merge-uses-its-own-diff-over-atoms-instead-of-diffy.md).
 
 mod binary;
+pub mod callout;
 mod doc;
 mod engine;
 mod task;
@@ -26,7 +27,8 @@ mod task;
 mod tests;
 
 pub use binary::{
-    BinaryMerge, MAX_COPY_ATTEMPTS, conflict_copy_path, merge_binary, tagged_copy_path,
+    BinaryMerge, MAX_COPY_ATTEMPTS, conflict_copy_of, conflict_copy_path, merge_binary,
+    tagged_copy_path,
 };
 pub use doc::{NoteVersion, SIMILARITY_THRESHOLD, match_versions};
 
@@ -101,7 +103,7 @@ pub struct FieldResolution {
 }
 
 /// What a conflict callout is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConflictKind {
     /// Both sides changed the same lines (R-3.4.10).
@@ -112,8 +114,10 @@ pub enum ConflictKind {
     Frontmatter,
 }
 
-/// A conflict callout written into the merged text (R-3.4.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// A conflict callout written into the merged text (R-3.4.13). A sync merge's history record
+/// keeps each one (R-3.4.24), so the local text it stands against is known when the conflict
+/// is resolved (R-3.6.24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConflictInfo {
     /// What it is about.
     pub kind: ConflictKind,
@@ -123,6 +127,11 @@ pub struct ConflictInfo {
     pub local: String,
     /// The remote text that the callout quotes.
     pub remote: String,
+    /// Whether the merge put a blank line right after the callout to end its quote (the next
+    /// line was not blank), which Keep mine and Keep theirs remove with it (R-3.6.24; assumed
+    /// 2026-12-22, not confirmed).
+    #[serde(default)]
+    pub separated: bool,
 }
 
 /// Text one side deleted while the other edited it; the edited text was kept (R-3.4.9).

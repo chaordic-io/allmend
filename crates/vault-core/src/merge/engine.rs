@@ -681,9 +681,17 @@ impl<'a> Engine<'a, '_> {
         for c in std::mem::take(&mut w.pending_fm) {
             w.callout(&self, &c);
         }
+        // A callout is separated when the blank line after its last quote line is one the
+        // writer added.
+        let mut conflicts = w.conflicts;
+        for c in &mut conflicts {
+            let quote = split_lines(&c.remote).len().max(1);
+            let after = c.line + u32::try_from(quote).unwrap_or(u32::MAX - c.line) + 1;
+            c.separated = w.out.separators.contains(&after);
+        }
         MergeResult {
             text: w.out.text,
-            conflicts: w.conflicts,
+            conflicts,
             resolutions: w.resolutions,
             kept_edits: self.kept_edits,
             dropped_duplicates: self.dropped,
@@ -733,6 +741,7 @@ impl Writer {
                         line: start,
                         local: o.line.clone(),
                         remote: remote.clone(),
+                        separated: false,
                     });
                 }
                 self.tasks.insert(*k, o.line);
@@ -799,6 +808,7 @@ impl Writer {
             line: start,
             local: e.texts(&c.local),
             remote: quoted,
+            separated: false,
         });
     }
 }
@@ -820,7 +830,7 @@ fn line_key<'a>(doc: &Doc<'a>, i: usize) -> std::borrow::Cow<'a, str> {
 }
 
 /// The lines of `text` without terminators.
-fn split_lines(text: &str) -> Vec<&str> {
+pub(super) fn split_lines(text: &str) -> Vec<&str> {
     let mut lines = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {
@@ -855,6 +865,8 @@ struct Out {
     /// A callout was just written: the next non-blank line gets a blank line before it, so it
     /// is not read as part of the quote.
     after_callout: bool,
+    /// The 1-based lines of the blank lines written after a callout to end its quote.
+    separators: Vec<u32>,
 }
 
 impl Out {
@@ -882,17 +894,23 @@ impl Out {
             self.after_callout = false;
             let first = split_lines(s).first().copied().unwrap_or_default();
             if !first.trim().is_empty() {
-                self.text.push('\n');
+                self.separate();
             }
         }
         self.text.push_str(s);
+    }
+
+    /// Writes the blank line that ends a callout's quote.
+    fn separate(&mut self) {
+        self.separators.push(line_count(&self.text) + 1);
+        self.text.push('\n');
     }
 
     /// Writes a conflict callout (R-3.4.13) and returns its 1-based line.
     fn callout(&mut self, indent: &str, label: &str, lines: &[&str]) -> u32 {
         self.end_line(">");
         if self.after_callout {
-            self.text.push('\n');
+            self.separate();
         }
         let line = line_count(&self.text) + 1;
         let _ = writeln!(self.text, "{indent}> [!conflict] {label}");

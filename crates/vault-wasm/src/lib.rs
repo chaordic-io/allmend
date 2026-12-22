@@ -6,9 +6,12 @@
 //! - [`mirror`]: the storage bridge, an in-memory mirror of the vault journaled and flushed
 //!   through JavaScript (a picked folder or OPFS);
 //! - `bindings` (wasm32 only): the `wasm-bindgen` exports over the session;
+//! - [`sync`]: the web app's sync with the server that serves it (R-3.12.8 to R-3.12.12): the
+//!   transport over `fetch`, the event stream, Open from server and confirmed claims;
 //! - [`zone`]: the browser's time zone from what it reports.
 
 pub mod mirror;
+pub mod sync;
 pub mod zone;
 
 #[cfg(target_arch = "wasm32")]

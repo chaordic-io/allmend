@@ -385,6 +385,226 @@ proptest! {
     }
 }
 
+/// `text` without the blank line it starts with, when the merge put one there after a callout
+/// (`separated`): Keep mine and Keep theirs remove it with the callout (R-3.6.24; assumed
+/// 2026-12-22, not confirmed).
+fn without_separator(text: &str, separated: bool) -> &str {
+    if !separated {
+        return text;
+    }
+    text.strip_prefix("\r\n")
+        .or_else(|| text.strip_prefix('\n'))
+        .or_else(|| text.strip_prefix('\r'))
+        .unwrap_or(text)
+}
+
+/// The start and end (without its terminator) of the line that ends right before `at`.
+fn line_before(text: &str, at: usize) -> Option<(usize, usize)> {
+    let before = &text[..at];
+    let body = before
+        .strip_suffix("\r\n")
+        .or_else(|| before.strip_suffix('\n'))
+        .or_else(|| before.strip_suffix('\r'))?;
+    Some((body.rfind(['\n', '\r']).map_or(0, |i| i + 1), body.len()))
+}
+
+/// Whether a frontmatter callout's quote is entries of valid YAML whose keys `note`'s valid
+/// frontmatter all has: then Keep theirs replaces them and is never refused.
+fn quoted_keys_all_present(note: &ParsedNote, quoted: &[String], path: &VaultPath) -> bool {
+    let Some(fm) = note.frontmatter.as_ref().filter(|f| f.error.is_none()) else {
+        return false;
+    };
+    let mut yaml = String::from("---\n");
+    for q in quoted {
+        yaml.push_str(q);
+        yaml.push('\n');
+    }
+    yaml.push_str("---\n");
+    let quote = ParsedNote::parse(path.clone(), yaml.clone());
+    let Some(qfm) = quote.frontmatter.as_ref().filter(|f| f.error.is_none()) else {
+        return false;
+    };
+    // One line per entry, each a key of the note's frontmatter.
+    qfm.keys.len() == quoted.len()
+        && qfm.span.end == yaml.len()
+        && qfm
+            .keys
+            .iter()
+            .all(|k| fm.keys.iter().any(|n| n.key == k.key))
+}
+
+/// R-3.6.24: Keep theirs of `c` (recorded as `k`) in `text` gave `out`: the local side gave way
+/// to the quote and nothing else changed but the callout and its separator (`rest` follows).
+fn assert_theirs_replaces_only_the_local_side(
+    text: &str,
+    c: &vault_core::merge::callout::Callout,
+    k: &vault_core::merge::ConflictInfo,
+    out: &str,
+    rest: &str,
+) -> Result<(), TestCaseError> {
+    use vault_core::merge::ConflictKind;
+    prop_assert!(out.ends_with(rest));
+    match k.kind {
+        // Exactly the local text right before the callout gives way to the quote.
+        ConflictKind::Text => {
+            let local = c.local_before(text, &k.local).unwrap();
+            let want = format!("{}{}{rest}", &text[..local.start], c.unquoted(text));
+            prop_assert_eq!(out, want.as_str(), "in\n{}", text);
+        }
+        // Only the task line above changes, to the quoted one at its indent.
+        ConflictKind::Title => {
+            let (start, end) = line_before(text, c.span.start).unwrap();
+            let line = &text[start..end];
+            let indent = &line[..line.len() - line.trim_start().len()];
+            let want = format!(
+                "{}{indent}{}{}{rest}",
+                &text[..start],
+                c.quoted[0],
+                &text[end..c.span.start]
+            );
+            prop_assert_eq!(out, want.as_str(), "in\n{}", text);
+        }
+        ConflictKind::Frontmatter => {
+            for q in &c.quoted {
+                prop_assert!(
+                    out.contains(q.as_str()),
+                    "{:?} lost from\n{}\nwhich was\n{}",
+                    q,
+                    out,
+                    text
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// R-3.6.24: checks each choice on each callout the merge wrote into `r.text`: found again at
+/// its line with its quote, "mine" removes only it, "both" turns its quote into plain text and
+/// keeps the local text, "theirs" (always possible for a title or a text callout whose recorded
+/// local text is right before it, and for a frontmatter callout whose quoted keys are all in
+/// valid frontmatter) replaces only the local text; every other callout stays, and the result
+/// reads as a note that round-trips.
+fn assert_each_choice_resolves(r: &MergeResult, path: &VaultPath) -> Result<(), TestCaseError> {
+    use vault_core::merge::ConflictKind;
+    use vault_core::merge::callout::{Keep, callouts, resolve};
+    let text = &r.text;
+    let note = ParsedNote::parse(path.clone(), text.clone());
+    let found = callouts(&note);
+    prop_assert_eq!(found.len(), r.conflicts.len(), "{}", text);
+    let shape = |c: &vault_core::merge::callout::Callout| (c.label.clone(), c.quoted.clone());
+    for (i, (c, k)) in found.iter().zip(&r.conflicts).enumerate() {
+        prop_assert_eq!(c.line, k.line);
+        let remote: Vec<&str> = split_keep(&k.remote).into_iter().map(content).collect();
+        if k.kind == ConflictKind::Title {
+            prop_assert_eq!(&c.quoted, &vec![k.remote.trim_start().to_owned()]);
+        } else {
+            prop_assert_eq!(&c.quoted, &remote);
+        }
+        prop_assert!(c.is_written_by(k), "{:?} {:?}", c, k);
+        let others: Vec<_> = found
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, o)| shape(o))
+            .collect();
+        let after = &text[c.span.end..];
+        // What follows once the callout is gone with its separator (Keep mine, Keep theirs).
+        let rest = without_separator(after, k.separated);
+        let fm_resolvable =
+            k.kind == ConflictKind::Frontmatter && quoted_keys_all_present(&note, &c.quoted, path);
+        for keep in [Keep::Mine, Keep::Both, Keep::Theirs] {
+            let out = resolve(text, &note, c, k.kind, keep, Some(k));
+            let Ok(out) = out else {
+                prop_assert_eq!(keep, Keep::Theirs);
+                prop_assert!(
+                    (k.kind == ConflictKind::Frontmatter && !fm_resolvable)
+                        || (k.kind == ConflictKind::Text
+                            && c.local_before(text, &k.local).is_none()),
+                    "{:?} refused in\n{}",
+                    k.kind,
+                    text
+                );
+                continue;
+            };
+            let out_note = ParsedNote::parse(path.clone(), out.clone());
+            let left: Vec<_> = callouts(&out_note).iter().map(shape).collect();
+            prop_assert_eq!(
+                &left,
+                &others,
+                "{:?} of callout {} in\n{}\ngave\n{}",
+                keep,
+                i,
+                text,
+                out
+            );
+            prop_assert_eq!(out_note.source(), out.as_str());
+            match keep {
+                Keep::Mine => prop_assert_eq!(&out, &format!("{}{rest}", &text[..c.span.start])),
+                Keep::Both => {
+                    prop_assert!(out.ends_with(after));
+                    prop_assert!(out.starts_with(&text[..c.span.start]));
+                    let lines: std::collections::HashSet<&str> =
+                        split_keep(&out).into_iter().map(content).collect();
+                    for q in &c.quoted {
+                        let want = if k.kind == ConflictKind::Title {
+                            parse_task_line(q)
+                                .map_or_else(|| q.clone(), |t| t.title.trim().to_owned())
+                        } else {
+                            q.clone()
+                        };
+                        prop_assert!(
+                            lines.iter().any(|l| l.contains(want.as_str())),
+                            "{:?} ({:?}) lost from\n{}\nwhich was\n{}",
+                            want,
+                            k.kind,
+                            out,
+                            text
+                        );
+                    }
+                }
+                Keep::Theirs => assert_theirs_replaces_only_the_local_side(text, c, k, &out, rest)?,
+            }
+        }
+        if k.kind == ConflictKind::Title
+            || c.local_before(text, &k.local).is_some()
+            || fm_resolvable
+        {
+            prop_assert!(
+                resolve(text, &note, c, k.kind, Keep::Theirs, Some(k)).is_ok(),
+                "{}",
+                text
+            );
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases(1000)))]
+
+    /// R-3.6.24, R-3.4.13, R-3.4.14: every callout the merge writes resolves by each choice
+    /// as it says, touching nothing else, and "both" loses neither side's text.
+    #[test]
+    fn r_3_6_24_every_callout_resolves_by_each_choice(seed: u64, ls: u64, rs: u64, mix: u64, dt in -100i64..100) {
+        // R-3.6.24
+        let (base, local, remote, _) = history(seed, ls, rs, false);
+        let remote = mix_eols(&remote, mix);
+        let c = ctx(0, dt);
+        assert_each_choice_resolves(&merge3(&base, &local, &remote, &c), &c.path)?;
+    }
+
+    /// R-3.6.24 with raw line edits on both sides (an agent or `sed` working on the file).
+    #[test]
+    fn r_3_6_24_every_callout_resolves_after_raw_line_edits(seed: u64, ls: u64, rs: u64, la: u64, ra: u64) {
+        // R-3.6.24
+        let (base, local, remote, _) = history(seed, ls, rs, false);
+        let (local, remote) = (model::raw_edit(&local, la), model::raw_edit(&remote, ra));
+        let c = ctx(0, 1);
+        assert_each_choice_resolves(&merge3(&base, &local, &remote, &c), &c.path)?;
+    }
+}
+
 /// A note of frontmatter keys and tasks; one side deletes some of them, the other edits some
 /// (`edited`) and inserts new ones before any of them or at the end of the frontmatter or the
 /// tasks (`inserted`, one slot per item and one per end). Returns the base, the deleting side

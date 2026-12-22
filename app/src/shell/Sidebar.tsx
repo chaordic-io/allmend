@@ -250,7 +250,7 @@ export function Sidebar({
           <Icon item="insights" />
           <span>{t(SIDEBAR_LABELS.insights)}</span>
         </a>
-        <SyncStatusIndicator open={vaults?.map((v) => v.id) ?? null} />
+        <SyncStatusIndicator vaults={vaults ?? null} onNavigate={onNavigate} />
         {conflicts > 0 && (
           <a className="conflict-indicator" href={formatHash({ section: "conflicts" })} onClick={onNavigate}>
             <span className="conflict-indicator__dot" aria-hidden="true" />

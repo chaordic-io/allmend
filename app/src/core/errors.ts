@@ -84,17 +84,25 @@ export type CoreRefusal =
     };
 
 /**
- * ops::ClaimRefusal (R-3.10.30): why a claim was refused. The app only meets `held`, `done`,
- * `cancelled`, `blocked` and `has_status` (no claim mode applies to a person), and knows them all
- * but `unconfirmable`, which only a claim a sync server confirms meets (R-3.4.30; the app has no
- * sync yet), and `not_ready` and `not_claimed`, which only an agent meets (R-3.3.79), so those
- * read as the generic refusal.
+ * ops::ClaimRefusal (R-3.10.30): why a claim was refused. The app meets `held`, `done`,
+ * `cancelled`, `blocked` and `has_status` (no claim mode applies to a person), and `unconfirmable`
+ * in a vault on a sync server, whose claims the server confirms (R-3.4.30); `not_ready` and
+ * `not_claimed` only an agent meets (R-3.3.79), so those read as the generic refusal.
  */
 export type ClaimRefusal =
   | { readonly reason: "held"; readonly hold: Hold }
-  | { readonly reason: "done" | "cancelled" | "blocked" | "not_assigned" }
+  | { readonly reason: "done" | "cancelled" | "blocked" | "not_assigned" | "unconfirmable" }
   | { readonly reason: "has_status"; readonly status: string }
   | { readonly reason: "assigned_to_others"; readonly assignees: readonly string[] };
+
+/**
+ * The `field` of an `unavailable` error a claim or release gets in a vault on a sync server
+ * (R-3.4.30; the shell's sync::claims): `server` when the server couldn't be reached or this
+ * computer is signed out of it, `sync` when it didn't confirm for another reason. Nothing was
+ * claimed or released.
+ */
+export const CLAIM_OFFLINE_FIELD = "server";
+export const CLAIM_UNCONFIRMED_FIELD = "sync";
 
 export class CoreError extends Error {
   readonly code: CoreErrorCode;
@@ -135,6 +143,7 @@ function claimRefusalIn(raw: object): ClaimRefusal | undefined {
     case "cancelled":
     case "blocked":
     case "not_assigned":
+    case "unconfirmable":
       return { reason };
     case "has_status":
       return typeof status === "string" ? { reason, status } : undefined;

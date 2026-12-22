@@ -52,9 +52,11 @@ pub struct CompactReport {
 ///   carrying the notes (R-3.4.24). A run of a
 ///   file's changes also ends at a recent record of the file or at a change dated another day
 ///   (a clock that stepped), so each record's `before` stays the previous record's `after`;
-/// - renames, records with a claim note (R-3.3.79: it says who holds the task), and records
-///   with fields this version does not know (written by a newer one), are kept as they are and
-///   end the file's run.
+/// - renames, records with a claim note (R-3.3.79: it says who holds the task), records with
+///   conflict callouts (R-3.4.24: each entry's local text belongs to the merge that wrote it, and
+///   the newest record with a callout's quote is the one that tells its local text, R-3.6.24),
+///   and records with fields this version does not know (written by a newer one, in the record
+///   or in its merge note), are kept as they are and end the file's run.
 ///
 /// Dropping a run can bring two runs of one day together, so this repeats until nothing
 /// changes: a second compaction then changes nothing either.
@@ -105,7 +107,9 @@ fn compact_once(
         if record.time >= cutoff
             || record.op == ChangeOp::Rename
             || record.claim.is_some()
+            || !record.conflicts.is_empty()
             || !record.extra.is_empty()
+            || record.merge.as_ref().is_some_and(|m| !m.extra.is_empty())
         {
             for p in [Some(&record.path), record.from.as_ref()]
                 .into_iter()
@@ -137,9 +141,7 @@ fn compact_once(
         let first_record = &records[first].1;
         let mut note = MergeNote::default();
         for r in run.iter().filter_map(|&i| records[i].1.merge.as_ref()) {
-            note.resolutions.extend(r.resolutions.iter().cloned());
-            note.dropped_duplicates
-                .extend(r.dropped_duplicates.iter().cloned());
+            note.extend(r);
         }
         // A run that ends where it started is dropped, unless a merge note would go with it: then
         // it is kept as one record with the same before and after, so the losing values are

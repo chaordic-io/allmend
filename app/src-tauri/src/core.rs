@@ -2413,18 +2413,31 @@ pub fn core_read_pdfs_again(vaults: State<'_, Vaults>, vault: String) -> Result<
     Ok(n)
 }
 
-/// Applies ops as the app.
+/// Applies ops as the app. In a vault on a sync server, "Take this" and "Release claim" count
+/// only once the server committed them, and the app's person is the account's member handle
+/// there (R-3.4.30, R-3.6.70; [`crate::sync::claims`]).
 ///
 /// # Errors
-/// As the session's `apply_ops`.
+/// As the session's `apply_ops`; a claim or release in a vault on a server `unavailable` when
+/// the server can't confirm it (field `server`: offline or signed out).
 #[tauri::command(async)]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
 pub fn core_apply_ops(
     vaults: State<'_, Vaults>,
+    accounts: State<'_, crate::accounts::Accounts>,
     vault: String,
     ops: Vec<Op>,
 ) -> Result<ApplyResult, ApiError> {
-    vaults.get(&vault)?.session().apply_ops(&ops, &ACTOR)
+    let open = vaults.get(&vault)?;
+    let store = accounts.store();
+    // The confirmed claim reaches the server with the blocking client, which must not run on
+    // the async runtime's threads.
+    if let Some(confirmed) =
+        crate::accounts::blocking(|| crate::sync::claims::apply(&open, &store, &ops, &ACTOR))
+    {
+        return confirmed;
+    }
+    open.session().apply_ops(&ops, &ACTOR)
 }
 
 /// Undoes a change as the app.
@@ -2667,13 +2680,23 @@ pub fn agents_set_change_check(vaults: State<'_, Vaults>, seconds: u64) -> Resul
     vaults.change_check().set(seconds)
 }
 
-/// Conflict callouts, once the core lists them; none until then.
+/// The open conflicts of the vaults of `scope` (R-3.6.24, `Session::conflicts`): the conflict
+/// callouts in their notes and the conflict copies of other files, each vault's in path and line
+/// order; the sidebar's count, the Conflicts page and a note's cards read them.
+///
+/// # Errors
+/// `notFound` for a vault that isn't open; storage errors.
 #[tauri::command(async)]
-#[must_use]
-#[allow(clippy::needless_pass_by_value)] // Tauri passes managed state by value.
-pub fn core_list_conflicts(scope: Scope) -> Vec<serde_json::Value> {
-    let _ = scope;
-    Vec::new()
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_list_conflicts(
+    vaults: State<'_, Vaults>,
+    scope: Scope,
+) -> Result<Vec<vault_core::session::api::Conflict>, ApiError> {
+    let mut out = Vec::new();
+    for conflicts in vaults.each(&scope, |open| open.session().conflicts())? {
+        out.extend(conflicts?);
+    }
+    Ok(out)
 }
 
 /// The sync of every open vault, and the most urgent of them for the sidebar (R-3.4.35): `local`

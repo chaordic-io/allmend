@@ -17,6 +17,8 @@
 //!
 //! All server traffic runs here, through the certificate rules of R-3.4.33 ([`tls`]).
 
+pub mod claims;
+pub mod people;
 pub mod status;
 
 use std::path::Path;
@@ -70,6 +72,8 @@ type Reconnect = Arc<dyn Fn(String) + Send + Sync>;
 /// One open vault's sync: its last state, and the thread running its runner while it has one.
 pub struct Link {
     view: Arc<Mutex<SyncView>>,
+    /// The client of the vault's runner while it runs: claims go through it (R-3.4.30).
+    client: Arc<Mutex<Option<Arc<SyncClient>>>>,
     signals: Option<Sender<Signal>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -88,6 +92,7 @@ impl Link {
     fn idle(view: SyncView) -> Self {
         Self {
             view: Arc::new(Mutex::new(view)),
+            client: Arc::new(Mutex::new(None)),
             signals: None,
             stop: Arc::new(AtomicBool::new(false)),
             thread: None,
@@ -98,6 +103,16 @@ impl Link {
     #[must_use]
     pub fn view(&self) -> SyncView {
         self.view
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The client of the vault's runner, while it runs: none on this device only, signed out,
+    /// or before the vault's sync started.
+    #[must_use]
+    pub fn client(&self) -> Option<Arc<SyncClient>> {
+        self.client
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -146,17 +161,19 @@ fn error(code: &'static str, message: impl Into<String>) -> AccountsError {
     AccountsError::new(code, message)
 }
 
+/// The vault's own files couldn't be read or written on this computer: `vaultIo`, not the
+/// accounts' `io`, which is about the sign-in kept in the keychain (R-3.6.10).
 fn io_error(e: &dyn std::fmt::Display) -> AccountsError {
-    error("io", e.to_string())
+    error("vaultIo", e.to_string())
 }
 
 fn core_error(e: &ApiError) -> AccountsError {
-    let code = match e.code {
-        "notFound" => "notFound",
-        "invalid" => "invalid",
-        _ => "io",
-    };
-    error(code, e.message.clone())
+    let message = e.message.clone();
+    match e.code {
+        "notFound" => error("notFound", message),
+        "invalid" => error("invalid", message),
+        _ => error("vaultIo", message),
+    }
 }
 
 /// A server vault's sync API as this computer reaches it: the transport, the sign-in it uses and
@@ -288,7 +305,7 @@ fn sync_error(e: &SyncError) -> AccountsError {
             error("unavailable", message)
         }
         SyncError::Differ(paths) => files_differ(paths),
-        SyncError::Vault(_) | SyncError::State(_) => error("io", message),
+        SyncError::Vault(_) | SyncError::State(_) => error("vaultIo", message),
     }
 }
 
@@ -400,6 +417,7 @@ struct Driver {
     remote: Remote,
     store: AccountStore,
     view: Arc<Mutex<SyncView>>,
+    client: Arc<Mutex<Option<Arc<SyncClient>>>>,
     publish: Publish,
     reconnect: Reconnect,
     stop: Arc<AtomicBool>,
@@ -473,6 +491,7 @@ impl Driver {
                 return;
             }
         };
+        *self.client.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&client));
         let runner = SyncRunner::start(Arc::clone(&client), RunnerOptions::default());
         let mut report = None;
         let mut at = None;
@@ -517,6 +536,8 @@ impl Driver {
             });
             self.show(opened.with_certificate(view));
         }
+        // Claims no longer go through it (R-3.4.30): stopped or signed out.
+        *self.client.lock().unwrap_or_else(PoisonError::into_inner) = None;
         // Signed out, this vault shows it itself rather than wait to be connected again: the
         // vault may not be listed yet, and then nothing would (R-3.4.35). A sign-in that replaced
         // the refused one meanwhile connects the vault again instead.
@@ -562,6 +583,7 @@ fn start(
         remote,
         store,
         view: Arc::clone(&link.view),
+        client: Arc::clone(&link.client),
         publish,
         reconnect,
         stop: Arc::clone(&link.stop),
@@ -1102,6 +1124,18 @@ mod tests {
         );
     }
 
+    /// Regression (review app-ui-core#1): the vault's own files failing is `vaultIo`, which the
+    /// UI words as the vault's files; never `io`, which it words as the sign-in in the keychain.
+    #[test]
+    fn r_3_6_10_the_vaults_files_failing_is_not_the_sign_in_failing() {
+        let state = vault_core::sync::StateError::Corrupt("garbled".to_owned());
+        assert_eq!(sync_error(&SyncError::State(state)).code, "vaultIo");
+        assert_eq!(io_error(&"disk full").code, "vaultIo");
+        assert_eq!(core_error(&ApiError::not_found("gone")).code, "notFound");
+        assert_eq!(core_error(&ApiError::invalid("bad")).code, "invalid");
+        assert_eq!(core_error(&ApiError::io("disk full")).code, "vaultIo");
+    }
+
     /// Regression (review app-shell#2): replacing a vault's link stops the old one outside the
     /// lock, so the window's focus, the watcher and the status read never wait for its round.
     #[test]
@@ -1410,6 +1444,7 @@ mod tests {
             },
             store: store.clone(),
             view: Arc::new(Mutex::new(SyncView::of(SyncState::Syncing, Some(url)))),
+            client: Arc::default(),
             publish: Arc::new(move |_, view: &SyncView| heard.lock().unwrap().push(view.clone())),
             // Nothing connects the vault again.
             reconnect: Arc::new(|_| {}),

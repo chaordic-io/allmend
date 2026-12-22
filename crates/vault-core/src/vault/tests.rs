@@ -1129,7 +1129,7 @@ fn losing_due() -> crate::history::MergeNote {
             kept: "@due(2026-12-02)".into(),
             lost: "@due(2026-12-01)".into(),
         }],
-        dropped_duplicates: Vec::new(),
+        ..crate::history::MergeNote::default()
     }
 }
 
@@ -1146,7 +1146,7 @@ fn r_3_4_24_a_merge_this_side_won_records_its_losing_values() {
     let before = vault.history().records().unwrap().len();
     let note = losing_due();
     let outcome = vault
-        .write_merge(&a, Some(&h("v2\n")), "v2\n", &Actor::Cli, &note)
+        .write_merge(&a, Some(&h("v2\n")), "v2\n", &Actor::Cli, &note, &[])
         .unwrap();
     let records = vault.history().records().unwrap();
     assert_eq!(records.len(), before + 2, "{records:#?}");
@@ -1187,14 +1187,14 @@ fn r_3_4_24_a_merge_this_side_won_records_its_losing_values() {
     let empty = crate::history::MergeNote::default();
     assert!(matches!(
         vault
-            .write_merge(&a, Some(&h("v2\n")), "v2\n", &Actor::Cli, &empty)
+            .write_merge(&a, Some(&h("v2\n")), "v2\n", &Actor::Cli, &empty, &[])
             .unwrap(),
         WriteOutcome::Unchanged { .. }
     ));
     assert_eq!(vault.history().records().unwrap().len(), before + 2);
     // A merge that changes the text: one ordinary record carrying the note.
     let changed = vault
-        .write_merge(&a, Some(&h("v2\n")), "v3\n", &Actor::Cli, &note)
+        .write_merge(&a, Some(&h("v2\n")), "v3\n", &Actor::Cli, &note, &[])
         .unwrap();
     let changed = changed.change().unwrap();
     assert_eq!(

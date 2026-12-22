@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Smoke test of the self-hosting setup (deploy/compose.yml) through allmend-server's HTTP API:
 # sign up → device login → create vault → push a change with a blob → pull it → a second device
-# sees it → an agent token scoped to another vault is refused → `allmend-server verify` → tear down.
+# sees it → an agent token scoped to another vault is refused → the web app served at `/` → a
+# cookie sign-in and one sync round with it → an agent on the server completes a task through
+# `/mcp` → `allmend-server verify` → tear down.
 #
 #   deploy/smoke.sh [image]        # default image: allmend-server:local (build it with `make image`)
 #
@@ -151,13 +153,20 @@ expect 201 "create vault"; step "created vault $VAULT"
 OTHER=$(api POST /vaults "$TOKEN_A" '{"name":"Other"}' | field id)
 expect 201 "create second vault"
 
-printf '# Inbox\n\n- [ ] smoke test the deployment @id(t-smk1)\n' > "$TMP/note.md"
+printf '# Inbox\n\n- [ ] smoke test the deployment @assign(agent:smoke-scout) @id(t-smk1)\n' > "$TMP/note.md"
 HASH=$(sha256sum "$TMP/note.md" | cut -d' ' -f1)
 curl -sS -m 20 -o "$TMP/body" -w '%{http_code}' -X PUT -H "Authorization: Bearer $TOKEN_A" \
   -H 'Content-Type: application/octet-stream' --data-binary "@$TMP/note.md" "$BASE/vaults/$VAULT/blobs/$HASH" > "$TMP/code"
 expect 204 "upload blob"
+# The vault's settings, as `allmend init` writes them: with them it is a vault the server's own
+# copy opens (an agent's MCP session below), not only files.
+printf 'name = "Smoke"\ntimezone = "UTC"\ninbox = "Inbox.md"\n' > "$TMP/config.toml"
+CONFIG_HASH=$(sha256sum "$TMP/config.toml" | cut -d' ' -f1)
+curl -sS -m 20 -o "$TMP/body" -w '%{http_code}' -X PUT -H "Authorization: Bearer $TOKEN_A" \
+  -H 'Content-Type: application/octet-stream' --data-binary "@$TMP/config.toml" "$BASE/vaults/$VAULT/blobs/$CONFIG_HASH" > "$TMP/code"
+expect 204 "upload the config's blob"
 REV=$(api POST "/vaults/$VAULT/changes" "$TOKEN_A" \
-  "{\"ops\":[{\"op\":\"put\",\"path\":\"Inbox.md\",\"hash\":\"$HASH\",\"base_hash\":null}],\"client_change_id\":\"smoke-1\"}" \
+  "{\"ops\":[{\"op\":\"put\",\"path\":\"Inbox.md\",\"hash\":\"$HASH\",\"base_hash\":null},{\"op\":\"put\",\"path\":\".allmend/config.toml\",\"hash\":\"$CONFIG_HASH\",\"base_hash\":null}],\"client_change_id\":\"smoke-1\"}" \
   | grep -o '"rev":[0-9]*' | cut -d: -f2)
 expect 201 "push change"; [ "$REV" = "1" ] || fail "expected rev 1, got $REV"; step "pushed rev $REV with blob ${HASH:0:12}…"
 
@@ -184,6 +193,121 @@ case "$(code)" in 403|404) ;; *) fail "agent token scoped to another vault read 
 api POST "/vaults/$VAULT/changes" "$AGENT" '{"ops":[]}' >/dev/null
 case "$(code)" in 403|404) ;; *) fail "agent token scoped to another vault wrote this one (HTTP $(code))";; esac
 step "agent token scoped to another vault is refused (HTTP $(code))"
+
+# --- the web app, served at / from the image (R-3.8.19) -------------------------------------
+# get PATH OUT: a GET without a token; the body in OUT, the headers in $TMP/headers.
+get() { curl -sS -m 20 -D "$TMP/headers" -o "$2" -w '%{http_code}' "$BASE$1" > "$TMP/code"; }
+# header NAME: the value of response header NAME (case-insensitive), without the line's CR.
+header() { grep -i "^$1:" "$TMP/headers" | sed -n 1p | cut -d: -f2- | tr -d '\r' | sed 's/^ *//'; }
+get / "$TMP/index.html"
+expect 200 "the web app at /"
+grep -q '<div id="root">' "$TMP/index.html" || fail "/ is not the web app's index.html"
+[ "$(header x-frame-options)" = DENY ] || fail "the web app is served without X-Frame-Options: DENY"
+ENTRY=$(grep -o 'src="/assets/index-[A-Za-z0-9_-]*\.js"' "$TMP/index.html" | sed -n 1p | cut -d'"' -f2)
+[ -n "$ENTRY" ] || fail "index.html names no entry script"
+get "$ENTRY" "$TMP/entry.js"
+expect 200 "the web app's entry script"
+case "$(header content-type)" in *javascript*) ;; *) fail "$ENTRY served as $(header content-type)";; esac
+# The web core: the module the entry script loads, and the WebAssembly it loads, served so a
+# browser compiles it as it streams (application/wasm).
+CORE=$(grep -o 'vault_wasm-[A-Za-z0-9_-]*\.js' "$TMP/entry.js" | sed -n 1p)
+[ -n "$CORE" ] || fail "the entry script loads no web core"
+get "/assets/$CORE" "$TMP/core.js"
+expect 200 "the web core's module"
+WASM=$(grep -o 'vault_wasm_bg-[A-Za-z0-9_-]*\.wasm' "$TMP/core.js" | sed -n 1p)
+[ -n "$WASM" ] || fail "the web core's module loads no WebAssembly"
+get "/assets/$WASM" "$TMP/core.wasm"
+expect 200 "the web core's WebAssembly"
+[ "$(header content-type)" = application/wasm ] || fail "$WASM served as $(header content-type)"
+step "the web app is served at / (entry $ENTRY, core $WASM)"
+
+# --- a cookie sign-in and one sync round with it (R-3.8.17) --------------------------------
+# web METHOD PATH [BODY [TYPE]]: a request as the web app makes it, signed in by the session
+# cookie and with its client header (X-Allmend-Client: web); the HTTP status is `code`.
+web() {
+  local method=$1 path=$2 body=${3:-} type=${4:-application/json}
+  local args=(-sS -m 20 -D "$TMP/headers" -o "$TMP/body" -w '%{http_code}' -X "$method" "$BASE$path"
+              -H "Cookie: allmend_session=$SESSION" -H 'X-Allmend-Client: web')
+  [ -z "$body" ] || args+=(-H "Content-Type: $type" --data-binary "$body")
+  curl "${args[@]}" > "$TMP/code"
+  cat "$TMP/body"
+}
+curl -sS -m 20 -D "$TMP/headers" -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
+  --data-binary "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"device_name\":\"browser\",\"session\":\"cookie\"}" > "$TMP/code"
+expect 200 "cookie login (browser)"
+SESSION=$(header set-cookie | grep -o '^allmend_session=[^;]*' | cut -d= -f2-)
+[ -n "$SESSION" ] || fail "a cookie login set no allmend_session cookie"
+case "$(header set-cookie)" in *HttpOnly*Secure*SameSite=Strict*) ;; *) fail "the session cookie lacks HttpOnly, Secure or SameSite=Strict: $(header set-cookie)";; esac
+grep -q '"token"' "$TMP/body" && fail "a cookie login put the token in its body"
+web GET /me | grep "\"$EMAIL\"" >/dev/null || fail "the session cookie does not sign in: $(cat "$TMP/body")"
+expect 200 "GET /me by cookie"
+# Without the client header, a change the cookie signs in is refused before anything happens.
+curl -sS -m 20 -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/vaults/$VAULT/changes" -H "Cookie: allmend_session=$SESSION" \
+  -H 'Content-Type: application/json' --data-binary '{"ops":[]}' > "$TMP/code"
+expect 403 "a change by cookie without X-Allmend-Client"
+grep -q client_header_required "$TMP/body" || fail "refused without naming the client header: $(cat "$TMP/body")"
+step "signed in by cookie (a change without the client header refused)"
+
+printf '# From the browser\n\nWritten in the web app.\n' > "$TMP/web.md"
+WEB_HASH=$(sha256sum "$TMP/web.md" | cut -d' ' -f1)
+web PUT "/vaults/$VAULT/blobs/$WEB_HASH" "@$TMP/web.md" application/octet-stream >/dev/null
+expect 204 "upload blob by cookie"
+WEB_REV=$(web POST "/vaults/$VAULT/changes" \
+  "{\"ops\":[{\"op\":\"put\",\"path\":\"From the browser.md\",\"hash\":\"$WEB_HASH\",\"base_hash\":null}],\"client_change_id\":\"smoke-web-1\"}" \
+  | grep -o '"rev":[0-9]*' | cut -d: -f2)
+expect 201 "push change by cookie"; [ "$WEB_REV" = "2" ] || fail "expected rev 2, got $WEB_REV"
+web GET "/vaults/$VAULT/changes?since=$REV" | grep "$WEB_HASH" >/dev/null || fail "the cookie's pull lacks its change"
+expect 200 "pull by cookie"
+api GET "/vaults/$VAULT/changes?since=$REV" "$TOKEN_A" | grep "$WEB_HASH" >/dev/null || fail "the laptop does not see the browser's change"
+step "one sync round by cookie: pushed rev $WEB_REV, pulled back, and the laptop sees it"
+web POST /auth/logout >/dev/null
+expect 204 "logout by cookie"
+web GET /me >/dev/null
+expect 401 "the cookie after logout"
+step "logged out: the cookie no longer signs in"
+
+# --- an agent on the server, through /mcp (R-3.13.1, R-3.13.2) -----------------------------
+SCOUT=$(api POST /agent-tokens "$TOKEN_A" "{\"name\":\"smoke-scout\",\"role\":\"editor\",\"vault_ids\":[\"$VAULT\"]}" | field token)
+expect 201 "create the agent's token"
+MCP_SESSION=""
+# mcp BODY: one JSON-RPC message to /mcp as the agent, in its session once it has one; the
+# answer (JSON, or an event stream's data) on stdout, its headers in $TMP/headers. Its Host is
+# the public URL's, as a reverse proxy passes it on: /mcp refuses any other (DNS rebinding).
+PUBLIC_HOST=${ALLMEND_SERVER_PUBLIC_URL#*://}; PUBLIC_HOST=${PUBLIC_HOST%%/*}
+mcp() {
+  local args=(-sS -m 30 -D "$TMP/headers" -o "$TMP/body" -w '%{http_code}' -X POST "$BASE/mcp" -H "Host: $PUBLIC_HOST"
+              -H "Authorization: Bearer $SCOUT" -H 'Content-Type: application/json'
+              -H 'Accept: application/json, text/event-stream' --data-binary "$1")
+  [ -z "$MCP_SESSION" ] || args+=(-H "Mcp-Session-Id: $MCP_SESSION")
+  curl "${args[@]}" > "$TMP/code"
+  case "$(code)" in 2??) ;; *) fail "MCP $1: HTTP $(code): $(cat "$TMP/body")";; esac
+  cat "$TMP/body"
+}
+mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' > "$TMP/init"
+grep '"serverInfo"' "$TMP/init" >/dev/null || fail "MCP initialize: $(cat "$TMP/init")"
+MCP_SESSION=$(header mcp-session-id)
+[ -n "$MCP_SESSION" ] || fail "MCP initialize gave no session"
+mcp '{"jsonrpc":"2.0","method":"notifications/initialized"}' >/dev/null
+# tool NAME ARGS: calls a tool; fails the smoke when the call is an error.
+tool() {
+  local answer
+  answer=$(mcp "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}")
+  case "$answer" in *'"result"'*) ;; *) fail "MCP $1: $answer";; esac
+  case "$answer" in *'"isError":true'*) fail "MCP $1 failed: $answer";; esac
+}
+tool claim_task '{"id":"t-smk1"}'
+tool complete_task '{"id":"t-smk1"}'
+# The agent's change reached the vault as the agent's (R-3.9.8): the laptop pulls it.
+api GET "/vaults/$VAULT/changes?since=$WEB_REV" "$TOKEN_A" > "$TMP/changes"
+expect 200 "pull the agent's change"
+grep -q 'agent:smoke-scout' "$TMP/changes" || fail "no change by agent:smoke-scout: $(cat "$TMP/changes")"
+# The last put of Inbox.md: its op object, then its own "hash" (not "base_hash").
+DONE_HASH=$(grep -o '{[^{}]*"path":"Inbox.md"[^{}]*}' "$TMP/changes" | grep -o '"hash":"[0-9a-f]\{64\}"' | tail -n 1 | cut -d'"' -f4 || true)
+[ -n "$DONE_HASH" ] || fail "the agent's change has no Inbox.md: $(cat "$TMP/changes")"
+api GET "/vaults/$VAULT/blobs/$DONE_HASH" "$TOKEN_A" > "$TMP/done.md"
+expect 200 "fetch the agent's Inbox.md"
+grep -q '^- \[x\] smoke test the deployment' "$TMP/done.md" || fail "the task is not done in the agent's Inbox.md: $(cat "$TMP/done.md")"
+step "an agent on the server completed t-smk1 through /mcp, and the laptop pulls it done"
 
 REPORT=$(compose exec -T allmend-server /usr/local/bin/allmend-server verify "$VAULT" 2>/dev/null) || fail "allmend-server verify: $REPORT"
 step "allmend-server verify: $REPORT"

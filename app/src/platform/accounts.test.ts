@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// R-3.4.32 to R-3.4.34: the shell's account and sync commands, their replies checked at the
+// boundary and their refusals kept with code, field, certificate and paths.
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import fc from "fast-check";
+import { afterEach, describe, expect, it } from "vitest";
+import { ACCOUNT_COMMANDS, ACCOUNTS_ERROR_CODES, AccountsFailure, acceptable, certificateIn, decodeAccounts, decodeCertificateCheck, decodeDevices, decodeServerVaults, decodeSyncPeople, toAccountsFailure } from "./accounts";
+import { createTauriAccounts } from "./tauri";
+
+afterEach(() => {
+  clearMocks();
+});
+
+const SERVER = "https://sync.example.com";
+
+describe("the account replies", () => {
+  it("decodes an account, a missing field read as none, and refuses a wrong one", () => {
+    expect(decodeAccounts([{ server: SERVER, email: "me@example.com", deviceId: "d1", deviceName: "Laptop", signedIn: true, storedIn: "file" }])).toEqual([
+      { server: SERVER, email: "me@example.com", deviceId: "d1", deviceName: "Laptop", signedIn: true, storedIn: "file", certificate: null },
+    ]);
+    expect(() => decodeAccounts([{ server: SERVER, signedIn: "yes" }])).toThrow(TypeError);
+    expect(() => decodeAccounts([{ server: SERVER, signedIn: true, storedIn: "disk" }])).toThrow(TypeError);
+    expect(() => decodeAccounts({})).toThrow(TypeError);
+  });
+
+  it("decodes devices and server vaults", () => {
+    expect(decodeDevices([{ id: "d1", name: "Laptop", createdAt: "2026-12-22T08:00:00Z", lastUsedAt: null, current: true }])).toEqual([
+      { id: "d1", name: "Laptop", createdAt: "2026-12-22T08:00:00Z", lastUsedAt: null, current: true },
+    ]);
+    expect(() => decodeDevices([{ id: "d1", name: "Laptop", current: true }])).toThrow(TypeError);
+    expect(decodeServerVaults([{ id: "v", name: "Team", role: "editor" }])).toEqual([{ id: "v", name: "Team", role: "editor" }]);
+    expect(() => decodeServerVaults([{ id: "v" }])).toThrow(TypeError);
+  });
+
+  it("decodes who is who in a vault on a server (app-sync §3.7), and refuses a name that is no text", () => {
+    expect(decodeSyncPeople({ me: "bo", names: { "user:u1": "ana", "device:d1": "Laptop" } })).toEqual({ me: "bo", names: { "user:u1": "ana", "device:d1": "Laptop" } });
+    expect(decodeSyncPeople({ names: {} })).toEqual({ me: null, names: {} });
+    expect(() => decodeSyncPeople({ me: null, names: { "user:u1": 7 } })).toThrow(TypeError);
+    expect(() => decodeSyncPeople({ me: 3, names: {} })).toThrow(TypeError);
+    expect(() => decodeSyncPeople(null)).toThrow(TypeError);
+  });
+
+  it("reads each certificate problem the shell sends, and only those", () => {
+    expect(decodeCertificateCheck(null)).toBeNull();
+    expect(decodeCertificateCheck({ kind: "selfSigned", fingerprint: "ab" })).toEqual({ kind: "selfSigned", fingerprint: "ab" });
+    expect(certificateIn({ kind: "changed", pinned: "a", presented: "b" })).toEqual({ kind: "changed", pinned: "a", presented: "b" });
+    expect(certificateIn({ kind: "other", fingerprint: "a", reason: "revoked" })).toEqual({ kind: "other", fingerprint: "a", reason: "revoked" });
+    expect(certificateIn({ kind: "changed", pinned: "a" })).toBeUndefined();
+    expect(() => decodeCertificateCheck({ kind: "nope" })).toThrow(TypeError);
+  });
+
+  it("R-3.4.33: only a self-signed certificate or a changed one's new fingerprint can be accepted", () => {
+    expect(acceptable({ kind: "selfSigned", fingerprint: "a" })).toBe("a");
+    expect(acceptable({ kind: "changed", pinned: "a", presented: "b" })).toBe("b");
+    for (const kind of ["expired", "wrongName", "unknownIssuer"] as const) expect(acceptable({ kind, fingerprint: "a" })).toBeNull();
+    expect(acceptable({ kind: "other", fingerprint: "a", reason: "r" })).toBeNull();
+  });
+});
+
+describe("toAccountsFailure", () => {
+  it("keeps every code the shell sends, with its field, certificate and paths", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...ACCOUNTS_ERROR_CODES), fc.option(fc.string(), { nil: undefined }), fc.array(fc.string()), (code, field, paths) => {
+        const failure = toAccountsFailure({ code, message: "m", field, paths });
+        expect(failure.code).toBe(code);
+        expect(failure.field).toBe(field);
+        expect(failure.paths).toEqual(paths);
+      }),
+    );
+  });
+
+  it("makes anything else internal", () => {
+    expect(toAccountsFailure({ code: "teapot" }).code).toBe("internal");
+    expect(toAccountsFailure(new Error("boom")).code).toBe("internal");
+    expect(toAccountsFailure("boom").message).toBe("boom");
+    const failure = new AccountsFailure("unavailable");
+    expect(toAccountsFailure(failure)).toBe(failure);
+  });
+});
+
+describe("the Tauri accounts adapter", () => {
+  it("sends each command with the shell's argument names", async () => {
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === ACCOUNT_COMMANDS.signIn) return { server: SERVER, email: "me@example.com", deviceId: "d1", deviceName: "Laptop", signedIn: true, storedIn: "keychain", certificate: null };
+      if (cmd === ACCOUNT_COMMANDS.open) return { vault: "v-new", state: "synced" };
+      if (cmd === ACCOUNT_COMMANDS.revokeDevice) return false;
+      if (cmd === ACCOUNT_COMMANDS.signUp) return { server: SERVER, signedIn: true };
+      if (cmd === ACCOUNT_COMMANDS.signOut) return { serverTold: false };
+      if (cmd === ACCOUNT_COMMANDS.list || cmd === ACCOUNT_COMMANDS.devices || cmd === ACCOUNT_COMMANDS.serverVaults) return [];
+      if (cmd === ACCOUNT_COMMANDS.acceptCertificate) return "ab";
+      if (cmd === ACCOUNT_COMMANDS.people) return { me: "bo", names: { "user:u1": "ana" } };
+      return null;
+    });
+    const api = createTauriAccounts(() => undefined);
+    await api.signIn({ server: SERVER, email: "me@example.com", password: "pw", deviceName: "  " });
+    expect(await api.open(SERVER, "sv-1", "/home/me/Team")).toBe("v-new");
+    expect(await api.revokeDevice(SERVER, "d2")).toBe(false);
+    await api.upload("v1", SERVER);
+    await api.link("v1", SERVER, "sv-1");
+    expect(await api.list()).toEqual([]);
+    await api.signUp({ server: SERVER, email: "me@example.com", password: "pw", deviceName: "Laptop" });
+    expect(await api.signOut(SERVER)).toEqual({ serverTold: false });
+    expect(await api.devices(SERVER)).toEqual([]);
+    expect(await api.checkCertificate(SERVER)).toBeNull();
+    expect(await api.acceptCertificate(SERVER, "ab")).toBe("ab");
+    await api.forgetCertificate(SERVER);
+    expect(await api.serverVaults(SERVER)).toEqual([]);
+    await api.upload("v1", SERVER, "Team");
+    await api.disconnect("v1");
+    expect(await api.people("v1")).toEqual({ me: "bo", names: { "user:u1": "ana" } });
+    expect(calls).toEqual([
+      // An empty device name is left to the shell, which takes the host name.
+      { cmd: ACCOUNT_COMMANDS.signIn, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null } },
+      { cmd: ACCOUNT_COMMANDS.open, args: { server: SERVER, vaultId: "sv-1", folder: "/home/me/Team" } },
+      { cmd: ACCOUNT_COMMANDS.revokeDevice, args: { server: SERVER, deviceId: "d2" } },
+      { cmd: ACCOUNT_COMMANDS.upload, args: { vault: "v1", server: SERVER, name: null } },
+      { cmd: ACCOUNT_COMMANDS.link, args: { vault: "v1", server: SERVER, vaultId: "sv-1" } },
+      { cmd: ACCOUNT_COMMANDS.list, args: {} },
+      { cmd: ACCOUNT_COMMANDS.signUp, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: "Laptop" } },
+      { cmd: ACCOUNT_COMMANDS.signOut, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.devices, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.checkCertificate, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.acceptCertificate, args: { server: SERVER, fingerprint: "ab" } },
+      { cmd: ACCOUNT_COMMANDS.forgetCertificate, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.serverVaults, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.upload, args: { vault: "v1", server: SERVER, name: "Team" } },
+      { cmd: ACCOUNT_COMMANDS.disconnect, args: { vault: "v1" } },
+      { cmd: ACCOUNT_COMMANDS.people, args: { vault: "v1" } },
+    ]);
+    // Every command the adapter has, once at least.
+    expect(new Set(calls.map((c) => c.cmd))).toEqual(new Set(Object.values(ACCOUNT_COMMANDS)));
+  });
+
+  it("rejects a malformed reply to sign-out or to accepting a certificate as internal, and reports it (R-3.6.35)", async () => {
+    mockIPC((cmd) => {
+      if (cmd === ACCOUNT_COMMANDS.signOut) return { serverTold: "yes" };
+      if (cmd === ACCOUNT_COMMANDS.acceptCertificate) return 42;
+      if (cmd === ACCOUNT_COMMANDS.revokeDevice) return "no";
+      return null;
+    });
+    const reported: string[] = [];
+    const api = createTauriAccounts((error, operation) => {
+      reported.push(`${error.code} ${operation}`);
+    });
+    await expect(api.signOut(SERVER)).rejects.toMatchObject({ code: "internal" });
+    await expect(api.acceptCertificate(SERVER, "ab")).rejects.toMatchObject({ code: "internal" });
+    await expect(api.revokeDevice(SERVER, "d2")).rejects.toMatchObject({ code: "internal" });
+    expect(reported).toEqual([`internal ${ACCOUNT_COMMANDS.signOut}`, `internal ${ACCOUNT_COMMANDS.acceptCertificate}`, `internal ${ACCOUNT_COMMANDS.revokeDevice}`]);
+  });
+
+  it("rejects a refusal as an AccountsFailure, reporting only internal ones and bad replies (R-3.6.35)", async () => {
+    let refusal: unknown = { code: "filesDiffer", message: "files differ", paths: ["a.md"] };
+    mockIPC((cmd) => {
+      if (cmd === ACCOUNT_COMMANDS.link) throw refusal;
+      return { not: "a list" };
+    });
+    const reported: string[] = [];
+    const api = createTauriAccounts((error, operation) => {
+      reported.push(`${error.code} ${operation}`);
+    });
+    const refused = await api.link("v1", SERVER, "sv-1").then(
+      () => null,
+      (raw: unknown) => raw,
+    );
+    expect(refused).toBeInstanceOf(AccountsFailure);
+    expect((refused as AccountsFailure).paths).toEqual(["a.md"]);
+    expect(reported).toEqual([]);
+    refusal = { code: "internal", message: "bug" };
+    await expect(api.link("v1", SERVER, "sv-1")).rejects.toMatchObject({ code: "internal" });
+    await expect(api.list()).rejects.toMatchObject({ code: "internal" });
+    expect(reported).toEqual([`internal ${ACCOUNT_COMMANDS.link}`, `internal ${ACCOUNT_COMMANDS.list}`]);
+  });
+});

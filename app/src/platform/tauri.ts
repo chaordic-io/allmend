@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { toCoreError } from "../core/errors";
+import { CoreError, toCoreError } from "../core/errors";
 import { reportIfInternal } from "../core/reporting";
+import {
+  ACCOUNT_COMMANDS,
+  decodeAccount,
+  decodeAccounts,
+  decodeCertificateCheck,
+  decodeDevices,
+  decodeServerVaults,
+  decodeSyncPeople,
+  decodeVaultSync,
+  toAccountsFailure,
+  type AccountsApi,
+} from "./accounts";
 import {
   decodeCheckStarted,
   decodeCheckStatus,
@@ -137,6 +149,63 @@ export function createTauriAgents(report: PlatformApi["reportError"]): AgentsApi
 }
 
 /**
+ * The shell's accounts and sync connections through `invoke`, each reply checked. A refusal (a
+ * wrong password, a server out of reach, a certificate to accept) rejects as an AccountsFailure the
+ * UI words by its code; `internal`, or a reply the decoder refuses, is a bug and is reported
+ * (R-3.6.35) before it rejects.
+ */
+export function createTauriAccounts(report: PlatformApi["reportError"]): AccountsApi {
+  const call = async <T>(command: string, args: Record<string, unknown> | undefined, decode: (raw: unknown) => T): Promise<T> => {
+    try {
+      return decode(await invoke<unknown>(command, args));
+    } catch (raw: unknown) {
+      const failure = toAccountsFailure(raw);
+      if (failure.code === "internal") {
+        try {
+          report(new CoreError("internal", failure.message), command);
+        } catch {
+          // A broken report must not hide the error it reports.
+        }
+      }
+      throw failure;
+    }
+  };
+  const nothing = () => undefined;
+  const signIn = (command: string) => (request: Parameters<AccountsApi["signIn"]>[0]) =>
+    call(command, { server: request.server, email: request.email, password: request.password, deviceName: request.deviceName === undefined || request.deviceName.trim() === "" ? null : request.deviceName }, (raw) => decodeAccount(raw, command));
+  const c = ACCOUNT_COMMANDS;
+  return {
+    list: () => call(c.list, undefined, decodeAccounts),
+    signIn: signIn(c.signIn),
+    signUp: signIn(c.signUp),
+    signOut: (server) =>
+      call(c.signOut, { server }, (raw) => {
+        if (typeof raw !== "object" || raw === null || typeof (raw as { serverTold?: unknown }).serverTold !== "boolean") throw new TypeError(`${c.signOut}: serverTold`);
+        return { serverTold: (raw as { serverTold: boolean }).serverTold };
+      }),
+    devices: (server) => call(c.devices, { server }, decodeDevices),
+    revokeDevice: (server, deviceId) =>
+      call(c.revokeDevice, { server, deviceId }, (raw) => {
+        if (typeof raw !== "boolean") throw new TypeError(`${c.revokeDevice}: not a boolean`);
+        return raw;
+      }),
+    checkCertificate: (server) => call(c.checkCertificate, { server }, decodeCertificateCheck),
+    acceptCertificate: (server, fingerprint) =>
+      call(c.acceptCertificate, { server, fingerprint }, (raw) => {
+        if (raw !== null && typeof raw !== "string") throw new TypeError(`${c.acceptCertificate}: not a string or null`);
+        return raw;
+      }),
+    forgetCertificate: (server) => call(c.forgetCertificate, { server }, nothing),
+    serverVaults: (server) => call(c.serverVaults, { server }, decodeServerVaults),
+    upload: (vault, server, name) => call(c.upload, { vault, server, name: name ?? null }, nothing),
+    link: (vault, server, vaultId) => call(c.link, { vault, server, vaultId }, nothing),
+    open: (server, vaultId, folder) => call(c.open, { server, vaultId, folder }, decodeVaultSync(c.open)),
+    disconnect: (vault) => call(c.disconnect, { vault }, nothing),
+    people: (vault) => call(c.people, { vault }, decodeSyncPeople),
+  };
+}
+
+/**
  * A shell event's listener, called only until `stop`: `ready` settles once the shell listens
  * (refused when it can't), and `active` says whether `stop` has not been called yet. A refused
  * listen is a failure of the shell, reported once here (R-3.6.35), whether or not anyone waits
@@ -190,6 +259,7 @@ export function createTauriPlatform(): PlatformApi {
     openThirdPartyNotices: () => invokeShell(report, "openThirdPartyNotices", SHELL_COMMANDS.openThirdPartyNotices, {}, () => undefined),
     agents: createTauriAgents(report),
     updates: createTauriUpdates(report),
+    accounts: createTauriAccounts(report),
     menu: {
       onCloseTab: (listener) => listenWhileActive(report, CLOSE_TAB_EVENT, listener).stop,
       // The folder comes from the shell's own list; opening it goes through the same check (R-3.6.34).

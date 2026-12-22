@@ -133,6 +133,11 @@ export interface AppState {
    * the question names it; null when nothing is asked.
    */
   readonly makeVault: MakeVault | null;
+  /**
+   * A vault the shell opened by itself (Open from server, R-3.4.34): read from the core's list
+   * and brought into view as any vault opened. Absent in a test's own state.
+   */
+  readonly vaultOpened?: (id: VaultId) => Promise<void>;
 }
 
 /**

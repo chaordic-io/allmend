@@ -42,5 +42,11 @@ max_blob_bytes = 33554432     # 32 MiB per file
 retention_days = 30           # every change of the last 30 days keeps its blobs (history)
 deleted_vault_days = 30       # a deleted vault is purged 30 days later; its account owner can restore it until then
 
+# The web app, served at / (R-3.8.19): a folder with a build of app/ (`npm run build`, its dist/).
+# The image ships one at this path; without [web] nothing is served at /, and a folder without the
+# app's index.html keeps the server from starting.
+[web]
+dir = "/usr/share/allmend-server/web"
+
 # [telemetry]
 # otlp_endpoint = "http://otel-collector:4318"

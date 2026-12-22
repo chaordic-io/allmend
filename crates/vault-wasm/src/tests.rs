@@ -20,7 +20,7 @@ use vault_core::vault::{ContentHash, Fs, ManualClock, VaultConfig, VaultEnv};
 
 use crate::mirror::{Known, Listed, MirrorFs, Pending, RefreshPlan, Verdict};
 
-type Storage = BTreeMap<VaultPath, Vec<u8>>;
+pub(crate) type Storage = BTreeMap<VaultPath, Vec<u8>>;
 
 fn vp(s: &str) -> VaultPath {
     VaultPath::new(s).unwrap()
@@ -96,7 +96,7 @@ fn try_drive(mirror: &MirrorFs, storage: &mut Storage) -> (Vec<VaultPath>, Resul
 }
 
 /// [`try_drive`] that must not fail; returns the conflicts.
-fn drive(mirror: &MirrorFs, storage: &mut Storage) -> Vec<VaultPath> {
+pub(crate) fn drive(mirror: &MirrorFs, storage: &mut Storage) -> Vec<VaultPath> {
     let (conflicts, result) = try_drive(mirror, storage);
     result.unwrap();
     conflicts
@@ -465,7 +465,7 @@ proptest! {
 // The session over the mirror
 
 /// A fixed clock and ids from `seed`, so runs are repeatable.
-fn seeded_env(seed: u64) -> VaultEnv {
+pub(crate) fn seeded_env(seed: u64) -> VaultEnv {
     VaultEnv {
         clock: Arc::new(ManualClock::new(Timestamp::constant(1_795_600_000, 0))),
         id_gen: Box::new(SeededIdGen::new(seed)),
@@ -968,4 +968,38 @@ fn r_3_12_3_unchanged_files_are_not_read_and_removed_ones_go() {
     let read: Vec<&str> = plan.read.iter().map(|(_, p)| p.as_str()).collect();
     assert_eq!(read, ["a.md"]);
     assert!(plan.gone.is_empty(), "{plan:?}");
+}
+
+#[test]
+fn r_3_6_24_the_web_vault_lists_conflicts_and_resolves_one_as_the_app_asks() {
+    // R-3.6.24, R-3.12.1: a callout in a note of the browser's vault is listed by the session
+    // the bindings' `conflicts` reads, and the app's `resolve_conflict` op, as JSON, resolves it.
+    let (mirror, mut s) = new_session(seeded_env(9));
+    let mut storage = Storage::new();
+    let note = vp("Plan.md");
+    let merged = "# Plan\n\nbooked\n> [!conflict] Remote version — device:phone, 2026-11-25 14:02\n> cancelled\n\nend\n";
+    s.apply_ops(
+        &[Op::WriteNote {
+            vault: "v1".into(),
+            path: note.clone(),
+            expected: None,
+            text: merged.into(),
+        }],
+        &Actor::App,
+    )
+    .unwrap();
+    let list = s.conflicts().unwrap();
+    assert_eq!(list.len(), 1, "{list:#?}");
+    let op: Op = serde_json::from_value(serde_json::json!({
+        "kind": "resolve_conflict",
+        "vault": "v1",
+        "path": "Plan.md",
+        "conflict": list[0].id,
+        "keep": "both",
+    }))
+    .unwrap();
+    s.apply_ops(&[op], &Actor::App).unwrap();
+    drive(&mirror, &mut storage);
+    assert_eq!(storage[&note], b"# Plan\n\nbooked\ncancelled\n\nend\n");
+    assert_eq!(s.conflicts().unwrap().len(), 0);
 }

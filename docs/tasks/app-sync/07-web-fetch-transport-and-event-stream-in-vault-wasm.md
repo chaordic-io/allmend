@@ -1,13 +1,19 @@
 ---
 title: 'Web: fetch transport and event stream in vault-wasm, cookie sign-in, Upload, Open, status, conflicts, claims, Web Lock per vault (step 9)'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/vault-wasm, app/src, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: [app-sync/05]    # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.12.1, R-3.12.2]   # the docs/SPEC.md section(s)
 acceptance: [crates/vault-wasm/src/sync.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-22T11:26:42.688Z'
+base: 9a17ae95b72df1a2e9349605a8e2bef7e67301e0
+built: '2026-12-22T12:15:37.878Z'
+built-tree: 0d8e3ffca111cedb22dd85be57fcf9186ef42170
+units: [app-ui, app-ui-core, vault-wasm]
+blocked-by:
 ---
 
 ## Brief

@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Accounts on sync servers and vaults on them (R-3.4.32 to R-3.4.34; docs/proposals/app-sync.md
+// §3.1, §3.2): what the desktop shell's account and sync commands answer
+// (app/src-tauri/src/accounts/, app/src-tauri/src/sync/), checked at the boundary. Every server
+// request runs in the shell; the page only asks it.
+
+/** Where a sign-in's token is kept (accounts `TokenPlace`): the file earns a warning in Accounts. */
+export type TokenPlace = "keychain" | "file";
+
+/** A server in Settings → Accounts (accounts `AccountView`). */
+export interface AccountView {
+  readonly server: string;
+  readonly email: string | null;
+  readonly deviceId: string | null;
+  readonly deviceName: string | null;
+  readonly signedIn: boolean;
+  readonly storedIn: TokenPlace | null;
+  /** The fingerprint of the self-signed certificate accepted for the server (R-3.4.33). */
+  readonly certificate: string | null;
+}
+
+/** A device of the account (`GET /me/devices`, R-3.8.6). */
+export interface AccountDevice {
+  readonly id: string;
+  readonly name: string;
+  /** RFC 3339. */
+  readonly createdAt: string;
+  readonly lastUsedAt: string | null;
+  /** This computer. */
+  readonly current: boolean;
+}
+
+/** A server vault the account is a member of (`GET /vaults`). */
+export interface ServerVault {
+  readonly id: string;
+  readonly name: string;
+  /** `owner`, `editor` or `viewer`. */
+  readonly role: string;
+}
+
+/** What is wrong with a server's certificate (accounts::tls `CertificateProblem`, R-3.4.33). */
+export type CertificateProblem =
+  | { readonly kind: "selfSigned"; readonly fingerprint: string }
+  | { readonly kind: "changed"; readonly pinned: string; readonly presented: string }
+  | { readonly kind: "expired" | "wrongName" | "unknownIssuer"; readonly fingerprint: string }
+  | { readonly kind: "other"; readonly fingerprint: string; readonly reason: string };
+
+/**
+ * Who is who in a vault on a server (sync::people `SyncPeople`; app-sync §3.6, §3.7, §Q7): the
+ * account's member handle there, which is the app's person ("Take this" assigns it, "Me" means
+ * it), and the names of the actors its Changes feed shows (`user:<id>` a member's handle,
+ * `device:<id>` this account's device's name). Empty for a vault on this device only.
+ */
+export interface SyncPeople {
+  readonly me: string | null;
+  readonly names: Readonly<Record<string, string>>;
+}
+
+/** Nobody known: a vault on this device only, or before the server ever answered. */
+export const NO_SYNC_PEOPLE: SyncPeople = { me: null, names: {} };
+
+/** The fingerprint the user may accept: a self-signed certificate's or a changed one's new one; null for a refusal. */
+export function acceptable(problem: CertificateProblem): string | null {
+  switch (problem.kind) {
+    case "selfSigned":
+      return problem.fingerprint;
+    case "changed":
+      return problem.presented;
+    case "expired":
+    case "wrongName":
+    case "unknownIssuer":
+    case "other":
+      return null;
+  }
+}
+
+/** The account and sync commands' failure codes (accounts `AccountsError.code`): `io` is the sign-in kept on this computer, `vaultIo` the vault's own files. */
+export const ACCOUNTS_ERROR_CODES = [
+  "invalidAddress",
+  "plainHttp",
+  "certificate",
+  "unavailable",
+  "invalidCredentials",
+  "signupClosed",
+  "signedOut",
+  "notSignedIn",
+  "refused",
+  "io",
+  "vaultIo",
+  "internal",
+  "filesDiffer",
+  "accessLost",
+  "connected",
+  "notConnected",
+  "notEmpty",
+  "notFound",
+  "invalid",
+] as const;
+export type AccountsErrorCode = (typeof ACCOUNTS_ERROR_CODES)[number];
+
+/** A refused account or sync command, as the shell says it: a code the UI words, the field it is about, and what goes with the code. */
+export class AccountsFailure extends Error {
+  readonly code: AccountsErrorCode;
+  readonly field: string | undefined;
+  readonly certificate: CertificateProblem | undefined;
+  /** For `filesDiffer`: the files that differ, sorted. */
+  readonly paths: readonly string[];
+
+  constructor(code: AccountsErrorCode, detail?: string, extra: { field?: string; certificate?: CertificateProblem; paths?: readonly string[] } = {}) {
+    super(detail ?? code);
+    this.name = "AccountsFailure";
+    this.code = code;
+    this.field = extra.field;
+    this.certificate = extra.certificate;
+    this.paths = extra.paths ?? [];
+  }
+}
+
+/** The desktop shell's accounts and the vaults' connections to servers; on the web, the account on the server that serves the app. */
+export interface AccountsApi {
+  /**
+   * The one server the app signs in to, when it has no choice (the web app's: the server that
+   * serves it, R-3.12.8): no address is asked for, and Open from server downloads into the
+   * browser's own storage, no folder picked (R-3.12.12).
+   */
+  readonly fixedServer?: string;
+  /** Every server this computer has an account or an accepted certificate for, in URL order. */
+  list(): Promise<readonly AccountView[]>;
+  /** Signs in; the device name defaults to the host name in the shell. */
+  signIn(request: SignInRequest): Promise<AccountView>;
+  /** Creates an account and signs in; `signupClosed` when the server takes no more. */
+  signUp(request: SignInRequest): Promise<AccountView>;
+  /** Signs out; whether the server was told. */
+  signOut(server: string): Promise<{ readonly serverTold: boolean }>;
+  devices(server: string): Promise<readonly AccountDevice[]>;
+  /** Revokes a device; true when it was this computer's own, which is signed out instead. */
+  revokeDevice(server: string, deviceId: string): Promise<boolean>;
+  /** Null when the app may talk to the server; else what is wrong with its certificate. */
+  checkCertificate(server: string): Promise<CertificateProblem | null>;
+  /** Accepts the certificate with `fingerprint` if the server still shows it. */
+  acceptCertificate(server: string, fingerprint: string): Promise<string | null>;
+  forgetCertificate(server: string): Promise<void>;
+  /** The account's vaults on the server. */
+  serverVaults(server: string): Promise<readonly ServerVault[]>;
+  /** Uploads an open vault as a new server vault (named as the vault unless `name`). */
+  upload(vault: string, server: string, name?: string): Promise<void>;
+  /** Links an open vault to a server vault; `filesDiffer` with the paths when a file differs. */
+  link(vault: string, server: string, vaultId: string): Promise<void>;
+  /** Downloads a server vault into the empty `folder` and opens it; the new vault's id. */
+  open(server: string, vaultId: string, folder: string): Promise<string>;
+  /** Stops syncing an open vault; every file stays. */
+  disconnect(vault: string): Promise<void>;
+  /** Who is who in an open vault on a server: the server's answer, else the names last kept (never refused for being offline). */
+  people(vault: string): Promise<SyncPeople>;
+}
+
+export interface SignInRequest {
+  readonly server: string;
+  readonly email: string;
+  readonly password: string;
+  /** Empty or absent: the host name. */
+  readonly deviceName?: string;
+}
+
+/** The shell's account and sync commands (app/src-tauri/src/accounts/mod.rs, sync/mod.rs). */
+export const ACCOUNT_COMMANDS = {
+  list: "accounts_list",
+  signIn: "accounts_sign_in",
+  signUp: "accounts_sign_up",
+  signOut: "accounts_sign_out",
+  devices: "accounts_devices",
+  revokeDevice: "accounts_revoke_device",
+  checkCertificate: "accounts_check_certificate",
+  acceptCertificate: "accounts_accept_certificate",
+  forgetCertificate: "accounts_forget_certificate",
+  serverVaults: "sync_server_vaults",
+  upload: "sync_upload",
+  link: "sync_link",
+  open: "sync_open",
+  disconnect: "sync_disconnect",
+  people: "sync_people",
+} as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+const optionalString = (value: unknown): value is string | null | undefined => value === null || value === undefined || typeof value === "string";
+
+function fail(command: string, what: string): never {
+  throw new TypeError(`${command}: ${what}`);
+}
+
+/** Checks one `AccountView`. */
+export function decodeAccount(raw: unknown, command: string = ACCOUNT_COMMANDS.list): AccountView {
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { server, email, deviceId, deviceName, signedIn, storedIn, certificate } = raw;
+  if (typeof server !== "string") fail(command, "server");
+  if (!optionalString(email) || !optionalString(deviceId) || !optionalString(deviceName) || !optionalString(certificate)) fail(command, "email, deviceId, deviceName or certificate");
+  if (typeof signedIn !== "boolean") fail(command, "signedIn");
+  if (storedIn !== null && storedIn !== undefined && storedIn !== "keychain" && storedIn !== "file") fail(command, "storedIn");
+  return { server, email: email ?? null, deviceId: deviceId ?? null, deviceName: deviceName ?? null, signedIn, storedIn: storedIn ?? null, certificate: certificate ?? null };
+}
+
+export function decodeAccounts(raw: unknown): readonly AccountView[] {
+  if (!Array.isArray(raw)) fail(ACCOUNT_COMMANDS.list, "not a list");
+  return raw.map((item) => decodeAccount(item));
+}
+
+export function decodeDevices(raw: unknown): readonly AccountDevice[] {
+  const command = ACCOUNT_COMMANDS.devices;
+  if (!Array.isArray(raw)) fail(command, "not a list");
+  return raw.map((item: unknown) => {
+    if (!isRecord(item)) fail(command, "not an object");
+    const { id, name, createdAt, lastUsedAt, current } = item;
+    if (typeof id !== "string" || typeof name !== "string" || typeof createdAt !== "string") fail(command, "id, name or createdAt");
+    if (!optionalString(lastUsedAt) || typeof current !== "boolean") fail(command, "lastUsedAt or current");
+    return { id, name, createdAt, lastUsedAt: lastUsedAt ?? null, current };
+  });
+}
+
+export function decodeServerVaults(raw: unknown): readonly ServerVault[] {
+  const command = ACCOUNT_COMMANDS.serverVaults;
+  if (!Array.isArray(raw)) fail(command, "not a list");
+  return raw.map((item: unknown) => {
+    if (!isRecord(item)) fail(command, "not an object");
+    const { id, name, role } = item;
+    if (typeof id !== "string" || typeof name !== "string" || typeof role !== "string") fail(command, "id, name or role");
+    return { id, name, role };
+  });
+}
+
+/** Checks one `SyncPeople`. */
+export function decodeSyncPeople(raw: unknown): SyncPeople {
+  const command = ACCOUNT_COMMANDS.people;
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { me, names } = raw;
+  if (!optionalString(me)) fail(command, "me");
+  if (!isRecord(names) || !Object.values(names).every((n) => typeof n === "string")) fail(command, "names");
+  return { me: me ?? null, names: { ...(names as Record<string, string>) } };
+}
+
+/** A certificate problem, or undefined for anything that is not one. */
+export function certificateIn(raw: unknown): CertificateProblem | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { kind, fingerprint, pinned, presented, reason } = raw;
+  switch (kind) {
+    case "selfSigned":
+    case "expired":
+    case "wrongName":
+    case "unknownIssuer":
+      return typeof fingerprint === "string" ? { kind, fingerprint } : undefined;
+    case "changed":
+      return typeof pinned === "string" && typeof presented === "string" ? { kind, pinned, presented } : undefined;
+    case "other":
+      return typeof fingerprint === "string" && typeof reason === "string" ? { kind, fingerprint, reason } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+export function decodeCertificateCheck(raw: unknown): CertificateProblem | null {
+  if (raw === null || raw === undefined) return null;
+  return certificateIn(raw) ?? fail(ACCOUNT_COMMANDS.checkCertificate, "not a certificate problem");
+}
+
+/** `VaultSync`'s vault id (the rest is the state, which the `syncStatus` event brings as well). */
+export function decodeVaultSync(command: string): (raw: unknown) => string {
+  return (raw) => {
+    const vault = isRecord(raw) ? raw["vault"] : undefined;
+    if (typeof vault !== "string") fail(command, "vault");
+    return vault;
+  };
+}
+
+function isCode(value: unknown): value is AccountsErrorCode {
+  return ACCOUNTS_ERROR_CODES.some((code) => code === value);
+}
+
+const isStrings = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
+
+/** A rejection of an account or sync command as an AccountsFailure: `internal` for anything that is not the shell's error. */
+export function toAccountsFailure(raw: unknown): AccountsFailure {
+  if (raw instanceof AccountsFailure) return raw;
+  const code = isRecord(raw) ? raw["code"] : undefined;
+  if (isRecord(raw) && isCode(code)) {
+    const { message: said, field: about, certificate: problem, paths: files } = raw;
+    const message = typeof said === "string" ? said : undefined;
+    const field = typeof about === "string" ? about : undefined;
+    const certificate = certificateIn(problem);
+    const paths = isStrings(files) ? files : undefined;
+    return new AccountsFailure(code, message, { ...(field === undefined ? {} : { field }), ...(certificate === undefined ? {} : { certificate }), ...(paths === undefined ? {} : { paths }) });
+  }
+  if (raw instanceof Error) return new AccountsFailure("internal", raw.message);
+  return new AccountsFailure("internal", typeof raw === "string" ? raw : undefined);
+}

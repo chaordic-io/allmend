@@ -1,13 +1,19 @@
 ---
 title: 'Desktop UI: Settings Accounts and Vaults, status indicator and popover, skipped files, conflict cards, twelve catalogues (step 6)'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: [app-sync/02, app-sync/04] # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.9, R-3.6.10, R-3.6.24] # the docs/SPEC.md section(s)
 acceptance: [app/src/shell/settings/Accounts.test.tsx] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-22T09:02:10.104Z'
+base: 286bd51459c83fcd069d5e4e41b56940dbe83600
+built: '2026-12-22T09:40:33.487Z'
+built-tree: 540ff32e92e1c6f1ee8f9f6096b6b8cda40164ba
+units: [app-ui, app-ui-core, app-ui-tasks]
+blocked-by:
 ---
 
 ## Brief

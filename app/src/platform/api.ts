@@ -4,6 +4,7 @@
 // errors are reported.
 import type { CoreError } from "../core/errors";
 import type { NotePath, VaultId } from "../core/types";
+import type { AccountsApi } from "./accounts";
 import type { AgentsApi } from "./agents";
 import type { UpdatesApi } from "./updates";
 
@@ -83,6 +84,12 @@ export interface PlatformApi {
    * installed in place after asking. Desktop only; absent on the web.
    */
   readonly updates?: UpdatesApi;
+  /**
+   * Accounts on sync servers and the vaults' connections to them (R-3.4.32 to R-3.4.34): Settings →
+   * Accounts and the sync rows of Settings → Vaults. Desktop only; the web app syncs with the
+   * server that serves it (app-sync §Q2) and has none of this.
+   */
+  readonly accounts?: AccountsApi;
   /** Called when the global quick-capture hotkey fires. */
   onQuickCapture(listener: () => void): () => void;
   /**

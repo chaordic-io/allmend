@@ -57,6 +57,13 @@ export interface LaunchOptions {
    * fixture vault isn't put in its storage (R-3.12.7).
    */
   readonly privateWindow?: boolean;
+  /**
+   * Web only: where the page is loaded from instead of the suite's own server (`vite preview`):
+   * the address of an `allmend-server` that serves the web build (R-3.8.19), for the journeys
+   * that sync with it (webSync.e2e.ts, R-3.12.8). Its certificate is the suite's own,
+   * self-signed, so the browser takes it unchecked.
+   */
+  readonly origin?: string;
   /** Web only: the browser's viewport, for a journey at a phone's width (R-3.6.47). */
   readonly viewport?: { readonly width: number; readonly height: number };
   /**
@@ -92,6 +99,11 @@ export interface LaunchOptions {
    * storage, opened through the vault menu's "Open folder…" (the folder picker answered with it).
    */
   readonly extraVaults?: readonly string[];
+  /**
+   * Desktop only: more environment for the app (and the driver): a journey against a sync server
+   * keeps the app's sign-in out of the system keychain (`ALLMEND_KEYRING=off`, appSync.e2e.ts).
+   */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 /** Writes `files` into the vault through `vault`. */
@@ -348,6 +360,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           ...(options.home === undefined ? {} : { HOME: options.home, ALLMEND_TEST_HOME: options.home }),
           ...(options.pickedFolder === undefined ? {} : { ALLMEND_TEST_PICKED_FOLDER: options.pickedFolder }),
           ...mounts,
+          ...options.env,
         });
         cleanups.push(() => driver.stop());
         app = await desktopApp(driver, appBinary, [folder.root]);
@@ -355,7 +368,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
         // Launched only for the web projects, so a desktop run needs no browser installed.
         const contextOptions = {
           locale: options.locale ?? "en-US",
-          ...(baseURL === undefined ? {} : { baseURL }),
+          ...(options.origin === undefined ? (baseURL === undefined ? {} : { baseURL }) : { baseURL: options.origin, ignoreHTTPSErrors: true }),
           ...(options.viewport === undefined ? {} : { viewport: { ...options.viewport } }),
         };
         let context: BrowserContext;

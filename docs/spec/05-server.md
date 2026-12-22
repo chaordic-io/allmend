@@ -78,7 +78,9 @@ path = "/var/lib/allmend-server/accounts.db"
 ## Deployment
 
 - **Self-host:** the minimal setup is a compose file with `allmend-server` (SQLite) and SeaweedFS. All vault
-  data is in the store, and only the SQLite account file is local to `allmend-server`. With Postgres it can
+  data is in the store, and only the SQLite account file is local to `allmend-server`. The image
+  carries the web app, and the compose file serves it at `/` (R-3.8.19); a browser reaches it
+  through the TLS proxy, as the session cookie is `Secure` (R-3.8.17). With Postgres it can
   run several replicas, and the notifier fans out through Postgres `LISTEN/NOTIFY`.
 - **Replicas** (docs/proposals/app-sync.md §3.18): with Postgres, any request may reach any
   replica, and a replica can be added, stopped or restarted at any time; no sticky routing. Vault

@@ -19,6 +19,9 @@ import { SearchSetting } from "./SearchSetting";
 import { PeopleSection } from "../people/PeopleSection";
 import { useAddStarterTemplates } from "../notes/templates";
 import { UpdateSetting } from "../updates/Updates";
+import { AccountsSection } from "../settings/Accounts";
+import { OpenFromServerButton, VaultSyncRow } from "../settings/VaultSync";
+import { stateOf, useSyncStates } from "../syncStates";
 
 /** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
 function folderName(folder: string): string {
@@ -34,7 +37,7 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
   ymd: "dateFormat.ymd",
 };
 
-/** Settings: the mounted vaults (each with "Add starter templates", R-3.6.146), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), the app's updates (R-3.6.168), and About: the licence, the source and the third-party licences (R-3.6.145). */
+/** Settings: the accounts on sync servers where the platform has them (R-3.6.169), the mounted vaults (each with "Add starter templates", R-3.6.146, and its sync, R-3.6.170), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), the app's updates (R-3.6.168), and About: the licence, the source and the third-party licences (R-3.6.145). */
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
@@ -48,8 +51,10 @@ export function SettingsView() {
   const vaultsId = useId();
   const languageId = useId();
   const serverId = useId();
+  const sync = useSyncStates(vaults?.map((v) => v.id) ?? null);
   return (
     <div className="settings">
+      <AccountsSection />
       <section className="settings__section" aria-labelledby={vaultsId}>
         <h2 id={vaultsId}>{t("settings.vaults")}</h2>
         {vaults !== null && vaults.length === 0 && unavailable.length === 0 && <p className="detail__empty">{t("vault.none.title")}</p>}
@@ -65,6 +70,7 @@ export function SettingsView() {
               <button type="button" className="button" onClick={() => void closeVault(vault)}>
                 {t("settings.closeVault")}
               </button>
+              <VaultSyncRow vault={vault} status={stateOf(sync, vault.id)} />
             </li>
           ))}
           {/* Remembered but not reachable at start (R-3.6.33): retried or closed by the user. */}
@@ -91,6 +97,7 @@ export function SettingsView() {
             {t("vault.open")}
           </button>
         )}
+        <OpenFromServerButton />
         {/* Only where no vault can be kept at all: a browser that keeps one in its storage can. */}
         {!platform.canPickFolder && !platform.browserStorage && <p className="detail__empty">{t("vault.none.unsupported")}</p>}
       </section>
@@ -140,10 +147,13 @@ export function SettingsView() {
         </select>
       </section>
       <AppearanceSetting />
-      <section className="settings__section" aria-labelledby={serverId}>
-        <h2 id={serverId}>{t("settings.server")}</h2>
-        <p className="detail__empty">{t("settings.serverLater")}</p>
-      </section>
+      {/* Where the platform has no accounts (the web until its own sign-in, app-sync step 9). */}
+      {platform.accounts === undefined && (
+        <section className="settings__section" aria-labelledby={serverId}>
+          <h2 id={serverId}>{t("settings.server")}</h2>
+          <p className="detail__empty">{t("settings.serverLater")}</p>
+        </section>
+      )}
       <UpdateSetting />
       <AboutSection />
     </div>

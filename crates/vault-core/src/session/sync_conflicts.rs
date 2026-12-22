@@ -57,6 +57,17 @@ impl SyncConflict {
     }
 }
 
+/// The outcome of deleting a conflict copy after the side chosen was written (`wrote`: this
+/// resolution recorded a change). When the copy changed in between (the sync tool or a sync
+/// round rewrote it), the write stands and can be undone (R-3.6.142, R-3.6.24): the copy stays,
+/// and is listed again against what the file now holds.
+pub(super) fn copy_removed(removed: Result<(), ApiError>, wrote: bool) -> Result<(), ApiError> {
+    match removed {
+        Err(e) if e.code == "conflict" && wrote => Ok(()),
+        other => other,
+    }
+}
+
 impl Session {
     /// What `copy` is a conflict copy of for certain, as the storage holds it now ([`copy_of`]
     /// with the tools the vault is in and the computers known to share it): a possible copy is
@@ -89,7 +100,7 @@ impl Session {
                 actor: other,
                 at: now,
             },
-            time_zone: self.zone(),
+            time_zone: self.vault.merge_zone(),
         }
     }
 
@@ -175,7 +186,7 @@ impl Session {
         Ok(out)
     }
 
-    fn title_or_name(&self, path: &VaultPath) -> String {
+    pub(super) fn title_or_name(&self, path: &VaultPath) -> String {
         self.index
             .note(path)
             .map(|n| n.title)
@@ -240,13 +251,7 @@ impl Session {
                 self.cas(copy, &other_hash, &NewContent::Delete, actor, &mut result)
             });
             self.reread_written(&[path.clone(), copy.clone()]);
-            match removed {
-                // The tool rewrote the copy after the note was written: the note's change
-                // stands and can be undone (R-3.6.142); the copy stays, and the card shows it
-                // again against what the note now holds.
-                Err(e) if e.code == "conflict" && result.change.is_some() => return Ok(result),
-                other => other?,
-            }
+            copy_removed(removed, !result.changes.is_empty())?;
         } else {
             let m = read_markers(&this)
                 .ok_or_else(|| ApiError::not_found(format!("`{path}` has no git markers")))?;
@@ -262,7 +267,7 @@ impl Session {
     }
 
     /// One compare-and-swap write, recorded in `result`; a conflict is an error.
-    fn cas(
+    pub(super) fn cas(
         &self,
         path: &VaultPath,
         expected: &ContentHash,

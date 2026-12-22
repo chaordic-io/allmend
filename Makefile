@@ -36,7 +36,7 @@ COVERAGE_SHELL_MIN := 65
 # (the one list, which CI installs too), so a target added there is checked here without a second copy.
 PORTABLE_TARGETS := $(shell sed -n 's/^targets *= *//p' rust-toolchain.toml | tr -d '[]",')
 
-.PHONY: check-parallel check-timed app-timing wasm-timing setup setup-test tools case-check name-check pipe-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build app-e2e-desktop app-e2e-web perf wasm wasm-js-test
+.PHONY: check-parallel check-timed app-timing wasm-timing setup setup-test tools case-check name-check pipe-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build e2e-programs app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 
 # The gate in two passes (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone):
 # every check that measures no time side by side (`-j`, each step's output kept together), then
@@ -269,14 +269,24 @@ XVFB := $(if $(DISPLAY),,xvfb-run -a -s "-screen 0 1440x900x24")
 $(TAURI_DRIVER):
 	cargo install --locked tauri-driver@$(TAURI_DRIVER_VERSION) --root $(CURDIR)/target/tools
 
-app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER) wasm
-	cd app && npx tauri build --debug --no-bundle
-	# The CLI the Agents page journey runs as an agent would (agentsPage.e2e.ts), and the PDF helper
-	# the app runs from beside its program (R-3.2.48, pdfSearch.e2e.ts): both in target/debug.
+# What the journeys run beside the app. The CLI: an agent on the Agents page (agentsPage.e2e.ts),
+# another person's computer in the app-sync journeys, and the PDF helper the desktop app runs from
+# beside its program (R-3.2.48, pdfSearch.e2e.ts): both in target/debug. The sync server the
+# app-sync journeys start (src/test/e2e/syncServer.ts; desktop and web), built here into its own
+# target folder with the same flags, so a cold build never runs inside a journey's time limit (the
+# journey's own build is then up to date at once).
+e2e-programs:
 	cargo build -p vault-cli --locked
+	CARGO_TARGET_DIR=target/allmend-server-e2e RUSTFLAGS= CARGO_ENCODED_RUSTFLAGS= LLVM_PROFILE_FILE= \
+		cargo build -p allmend-server --bin allmend-server --locked
+
+app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER) wasm e2e-programs
+	cd app && npx tauri build --debug --no-bundle
 	TAURI_DRIVER=$(TAURI_DRIVER) $(XVFB) sh -c '$(E2E) --project=desktop'
 
-app-e2e-web: $(APP_DEPS) wasm
+# The web journeys run on the production build; the app-sync ones (webSync.e2e.ts) have the sync
+# server serve that build (`[web] dir`, app/dist) and load it from there.
+app-e2e-web: $(APP_DEPS) wasm e2e-programs
 	cd app && npx playwright install chromium webkit && npm run build
 	# Several journeys at once, each in its own browser context; then the ones that time frames
 	# (TIMED in playwright.config.ts), alone, so nothing beside them skews what they measure.
@@ -300,7 +310,8 @@ perf: $(APP_DEPS) $(TAURI_DRIVER) wasm
 
 ALLMEND_SERVER_IMAGE ?= allmend-server:local
 
-# The allmend-server container image (deploy/allmend-server/Dockerfile). The build context is only the files git
+# The allmend-server container image (deploy/allmend-server/Dockerfile), with the web app it serves
+# at `/`, built in the image from the same files. The build context is only the files git
 # knows about (tracked or not ignored), so target/ and node_modules/ never reach the builder.
 image:
 	git ls-files -z -co --exclude-standard | tar --null -T - --ignore-failed-read -cf - 2>/dev/null \
@@ -311,7 +322,8 @@ smoke-test:
 	bash deploy/smoke.test.sh
 
 # The self-hosting smoke test: the image, deploy/compose.yml, and the critical path through the
-# HTTP API (deploy/smoke.sh). Leaves nothing running.
+# HTTP API (deploy/smoke.sh): sync by device token, the web app the image serves at `/`, a cookie
+# sign-in and sync round, and an agent on the server through `/mcp`. Leaves nothing running.
 smoke: image
 	deploy/smoke.sh $(ALLMEND_SERVER_IMAGE)
 

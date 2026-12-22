@@ -134,7 +134,9 @@ impl SyncClient {
 /// The agent whose writes alone lead from `origin` to `start`, looking back from the newest
 /// record: each step takes the newest record (older than the last one taken) that left the
 /// path with the content looked for, and goes on from what it found there (across a rename to
-/// the path it came from). `None` when a step finds no record or another actor's.
+/// the path it came from). `None` when a step finds no record or another actor's, or a
+/// record compaction merged (R-3.3.12): it carries only its last writer's actor, so it cannot
+/// vouch that the agent made every change it stands for.
 fn chain_agent(
     records: &[ChangeRecord],
     by_path: &HashMap<&str, Vec<usize>>,
@@ -152,6 +154,9 @@ fn chain_agent(
             .copied()
             .find(|&i| i < older_than && records.get(i).is_some_and(|r| r.after == content))?;
         let record = records.get(index)?;
+        if record.merged > 0 {
+            return None;
+        }
         let LocalActor::Agent(name) = &record.actor else {
             return None;
         };

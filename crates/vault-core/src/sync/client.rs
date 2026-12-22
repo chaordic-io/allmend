@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 use crate::history::{Actor, ChangeFilter, MergeNote};
 use crate::merge::{
@@ -1532,15 +1531,17 @@ impl SyncClient {
         );
         if let (true, Ok(l), Ok(r), Ok(b)) = texts {
             let merged = merge3(b.unwrap_or_default(), l, r, &ctx);
-            // The losing values and dropped duplicates go into the merge's history record
-            // (R-3.4.6, R-3.4.12, E13).
-            let note = MergeNote {
-                resolutions: merged.resolutions.clone(),
-                dropped_duplicates: merged.dropped_duplicates.clone(),
-            };
-            let outcome =
-                self.vault
-                    .write_merge(path, Some(&expected), &merged.text, &me, &note)?;
+            // The losing values, dropped duplicates and conflict callouts with their local
+            // text go into the merge's history record (R-3.4.6, R-3.4.12, R-3.4.24, E13).
+            let note = MergeNote::of(&merged);
+            let outcome = self.vault.write_merge(
+                path,
+                Some(&expected),
+                &merged.text,
+                &me,
+                &note,
+                &merged.conflicts,
+            )?;
             if !matches!(outcome, WriteOutcome::Conflict { .. }) {
                 report.updated.insert(path.clone());
                 report.merged.push(MergedFile {
@@ -1640,7 +1641,7 @@ impl SyncClient {
                 actor: info.label.clone(),
                 at: info.at,
             },
-            time_zone: TimeZone::get(&self.vault.config().timezone).unwrap_or(TimeZone::UTC),
+            time_zone: self.vault.merge_zone(),
         }
     }
 

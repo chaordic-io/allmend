@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Who is who in the open vaults on sync servers (docs/proposals/app-sync.md §3.6, §3.7, §Q7;
+// R-3.6.23, R-3.6.68, R-3.6.70): the account's member handle in each, which is the app's person
+// ("Me", and whom "Take this" assigns), and the names the server gives the actors of the Changes
+// feed (a person's `user:<id>` their handle, this account's `device:<id>` the device's name).
+// Asked of the desktop shell once per open vault, and again whenever a vault's sync becomes
+// synced; the web build and the tests without accounts know nobody.
+import {
+  createContext,
+  use,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { useCore } from "../core/CoreProvider";
+import type { VaultId } from "../core/types";
+import { NO_SYNC_PEOPLE, type SyncPeople } from "../platform/accounts";
+import { usePlatform } from "../platform/PlatformProvider";
+
+export interface SyncNames {
+  /**
+   * The name the vault's server gives `actor`, if it gives one. Without a vault, the first vault
+   * that names it (a server's ids are its own, so no two vaults name one id differently).
+   */
+  nameOf(vault: VaultId | undefined, actor: string): string | undefined;
+  /** The app's person in `vault`: the account's member handle there; null on this device only, or while not known. */
+  meOf(vault: VaultId): string | null;
+  /** Whether the shell has answered for `vault` yet (or failed to): until then `meOf` is null for want of an answer. */
+  known(vault: VaultId): boolean;
+}
+
+const NOBODY: SyncNames = {
+  nameOf: () => undefined,
+  meOf: () => null,
+  known: () => true,
+};
+
+const Context = createContext<SyncNames>(NOBODY);
+
+/** The names `people` (by vault) give; the vaults in `waiting` have no answer yet. */
+export function namesFrom(
+  people: ReadonlyMap<VaultId, SyncPeople>,
+  waiting: ReadonlySet<VaultId> = new Set(),
+): SyncNames {
+  return {
+    nameOf: (vault, actor) => {
+      if (vault !== undefined) return people.get(vault)?.names[actor];
+      for (const known of people.values()) {
+        const name = known.names[actor];
+        if (name !== undefined) return name;
+      }
+      return undefined;
+    },
+    meOf: (vault) => people.get(vault)?.me ?? null,
+    known: (vault) => !waiting.has(vault),
+  };
+}
+
+/**
+ * "Me" over the vaults of a list (R-3.6.68): the one handle the app's person has in all of them
+ * that know it, so `assign:me` is that handle; null when none knows one, or two know different
+ * ones (the list then offers no "Me").
+ */
+export function meOver(
+  names: SyncNames,
+  vaults: readonly VaultId[],
+): string | null {
+  const handles = new Set(
+    vaults
+      .map((vault) => names.meOf(vault))
+      .filter((me): me is string => me !== null),
+  );
+  return handles.size === 1 ? ([...handles][0] ?? null) : null;
+}
+
+/**
+ * Whether "Me" over `vaults` may still become a handle: none is known yet and the shell has not
+ * answered for one of them. A list on "Me" waits for it rather than asking the core for
+ * `assign:me`, which knows no handle of the app's and would match nobody (R-3.6.68).
+ */
+export function meAwaited(
+  names: SyncNames,
+  vaults: readonly VaultId[],
+): boolean {
+  return (
+    meOver(names, vaults) === null &&
+    vaults.some((vault) => !names.known(vault))
+  );
+}
+
+/**
+ * Asks the shell who is who in each of `vaults`, and again when one's sync becomes synced after
+ * it was not (offline, signed out, an error): not after each round, which goes syncing, synced.
+ */
+export function SyncPeopleProvider({
+  vaults,
+  children,
+}: {
+  readonly vaults: readonly VaultId[];
+  readonly children: ReactNode;
+}) {
+  const api = usePlatform().accounts;
+  const core = useCore();
+  const [people, setPeople] = useState<ReadonlyMap<VaultId, SyncPeople>>(
+    () => new Map(),
+  );
+  // By value: the list is a new array on every render.
+  const vaultsKey = vaults.join("\n");
+  useEffect(() => {
+    if (api === undefined) return undefined;
+    const open = (vaultsKey === "" ? [] : vaultsKey.split("\n")) as VaultId[];
+    let live = true;
+    const load = (vault: VaultId) => {
+      api.people(vault).then(
+        (known) => {
+          if (live) setPeople((now) => new Map(now).set(vault, known));
+        },
+        // A vault closed meanwhile, or its remote unreadable: its actors keep the names the
+        // core gives them (an internal error was reported by the platform already), and it is
+        // answered for, with nobody, if it never was.
+        () => {
+          if (live)
+            setPeople((now) =>
+              now.has(vault) ? now : new Map(now).set(vault, NO_SYNC_PEOPLE),
+            );
+        },
+      );
+    };
+    for (const vault of open) load(vault);
+    const last = new Map<VaultId, string>();
+    const stop = core.subscribe((event) => {
+      if (
+        event.kind !== "syncStatus" ||
+        event.vault === undefined ||
+        !open.includes(event.vault)
+      )
+        return;
+      const state = event.status.state;
+      // A round of its own goes syncing then synced: only the settled states count.
+      if (state === "syncing") return;
+      const was = last.get(event.vault);
+      last.set(event.vault, state);
+      // Synced again after it was not (a sign-in, back online): the server may name more.
+      if (state === "synced" && was !== "synced") load(event.vault);
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [api, core, vaultsKey]);
+  const value = useMemo(() => {
+    const open = (vaultsKey === "" ? [] : vaultsKey.split("\n")) as VaultId[];
+    const waiting = new Set(
+      api === undefined ? [] : open.filter((vault) => !people.has(vault)),
+    );
+    return namesFrom(people, waiting);
+  }, [api, people, vaultsKey]);
+  return <Context value={value}>{children}</Context>;
+}
+
+/** Who is who in the open vaults on servers; nobody outside the provider. */
+export function useSyncNames(): SyncNames {
+  return use(Context);
+}

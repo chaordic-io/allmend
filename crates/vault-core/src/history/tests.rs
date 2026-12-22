@@ -44,6 +44,7 @@ fn rec(
         restores: None,
         merged: 0,
         merge: None,
+        conflicts: Vec::new(),
         claim: None,
         agent: None,
         extra: std::collections::BTreeMap::new(),
@@ -210,14 +211,30 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
         proptest::option::of(".{0,20}"),
         proptest::option::of("[a-z]{1,8}\\.md"),
         0u32..5,
-        proptest::option::of(arb_note()),
+        (
+            proptest::option::of(arb_note()),
+            proptest::collection::vec(arb_conflict(), 0..3),
+        ),
         arb_extra(),
         proptest::option::of(arb_claim()),
         proptest::option::of(arb_details()),
     )
         .prop_filter_map(
             "portable path",
-            |(n, secs, actor, path, before, after, from, merged, merge, extra, claim, details)| {
+            |(
+                n,
+                secs,
+                actor,
+                path,
+                before,
+                after,
+                from,
+                merged,
+                (merge, conflicts),
+                extra,
+                claim,
+                details,
+            )| {
                 let path = VaultPath::new(&path).ok()?;
                 let time = Timestamp::from_second(secs).ok()?;
                 let before = before.map(|b| h(&b));
@@ -237,6 +254,7 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
                     restores: (n % 5 == 0).then(|| ChangeId::new(time, n / 5)),
                     merged,
                     merge: merge.map(Box::new),
+                    conflicts,
                     claim: claim.map(Box::new),
                     // R-3.3.111: only an agent's write carries its client and model.
                     agent: details
@@ -290,6 +308,19 @@ fn arb_claim() -> impl Strategy<Value = super::ClaimNote> {
         )
 }
 
+/// A conflict callout a merge wrote (R-3.4.24).
+fn arb_conflict() -> impl Strategy<Value = crate::merge::ConflictInfo> {
+    (1u32..500, ".{0,20}", ".{0,20}", any::<bool>()).prop_map(|(line, local, remote, separated)| {
+        crate::merge::ConflictInfo {
+            kind: crate::merge::ConflictKind::Text,
+            line,
+            local,
+            remote,
+            separated,
+        }
+    })
+}
+
 /// A small merge note: a resolution and a dropped duplicate, either of them or both.
 fn arb_note() -> impl Strategy<Value = MergeNote> {
     use crate::merge::{DroppedDuplicate, FieldResolution, Side, WinnerRule};
@@ -330,6 +361,7 @@ fn arb_note() -> impl Strategy<Value = MergeNote> {
                     })
                     .into_iter()
                     .collect(),
+                extra: std::collections::BTreeMap::new(),
             };
             (!note.is_empty()).then_some(note)
         })
@@ -1018,6 +1050,7 @@ fn note_at(at: usize) -> MergeNote {
             dropped: format!("{task}-2"),
             text: format!("- [ ] Water @id({task}-2)\n"),
         }],
+        extra: std::collections::BTreeMap::new(),
     }
 }
 
@@ -1219,12 +1252,12 @@ fn r_3_3_12_merged_records_keep_every_merge_note() {
     let mut first = rec(1, t, Actor::Cli, "a.md", Some("0"), Some("1"));
     first.merge = Some(Box::new(MergeNote {
         resolutions: vec![resolution.clone()],
-        dropped_duplicates: Vec::new(),
+        ..MergeNote::default()
     }));
     let mut second = rec(2, t, Actor::Cli, "a.md", Some("1"), Some("2"));
     second.merge = Some(Box::new(MergeNote {
-        resolutions: Vec::new(),
         dropped_duplicates: vec![dropped.clone()],
+        ..MergeNote::default()
     }));
     let kept = compact_records(&[first, second], now, &Retention::default());
     assert_eq!(kept.len(), 1);
@@ -1233,6 +1266,7 @@ fn r_3_3_12_merged_records_keep_every_merge_note() {
         Some(&MergeNote {
             resolutions: vec![resolution],
             dropped_duplicates: vec![dropped],
+            extra: std::collections::BTreeMap::new(),
         })
     );
     // The note round-trips through a log line.
@@ -1244,6 +1278,78 @@ fn r_3_3_12_merged_records_keep_every_merge_note() {
             .to_line()
             .contains("merge\"")
     );
+}
+
+/// A text conflict callout's entry, quoting `remote` against `local`.
+fn conflict_entry(local: &str, remote: &str) -> crate::merge::ConflictInfo {
+    crate::merge::ConflictInfo {
+        kind: crate::merge::ConflictKind::Text,
+        line: 3,
+        local: local.into(),
+        remote: remote.into(),
+        separated: true,
+    }
+}
+
+#[test]
+fn r_3_3_12_records_with_conflict_callouts_are_kept_as_they_are() {
+    // R-3.3.12, R-3.4.24, R-3.6.24: two merges of one day that wrote the same quote against
+    // different local text stay two records, so the newest one still tells the callout's local
+    // text; merged into one, its entries would come oldest first.
+    let now = ts("2026-11-25T12:00:00Z");
+    let t = "2026-10-01T09:00:00Z";
+    let mut first = rec(1, t, Actor::Cli, "a.md", Some("0"), Some("1"));
+    first.conflicts = vec![conflict_entry("a\n", "theirs\n")];
+    let mut second = rec(2, t, Actor::Cli, "a.md", Some("1"), Some("2"));
+    second.conflicts = vec![conflict_entry("b\n", "theirs\n")];
+    let third = rec(3, t, Actor::Cli, "a.md", Some("2"), Some("3"));
+    let fourth = rec(4, t, Actor::Cli, "a.md", Some("3"), Some("4"));
+    let records = [first.clone(), second.clone(), third, fourth];
+    let kept = compact_records(&records, now, &Retention::default());
+    // The two plain records after them still merge into one.
+    assert_eq!(kept.len(), 3, "{kept:#?}");
+    assert_eq!((&kept[0], &kept[1]), (&first, &second));
+    assert_eq!(
+        (kept[2].merged, kept[2].before, kept[2].after),
+        (2, Some(h("2")), Some(h("4")))
+    );
+}
+
+#[test]
+fn r_3_3_12_conflict_callouts_are_a_field_of_the_record_not_of_merge() {
+    // R-3.3.12, R-3.4.24: `conflicts` sits beside `merge`, so a version that does not know it
+    // keeps it in its unknown fields and never compacts the record (inside `merge`, which older
+    // versions read without unknown fields, it would be dropped by their rewrite of the log).
+    let t = "2026-10-01T09:00:00Z";
+    let mut r = rec(1, t, Actor::Cli, "a.md", Some("0"), Some("1"));
+    r.merge = Some(Box::new(note_at(1)));
+    r.conflicts = vec![conflict_entry("mine\n", "theirs\n")];
+    let line: serde_json::Value = serde_json::from_str(r.to_line().trim_end()).unwrap();
+    assert_eq!(line["conflicts"][0]["local"], "mine\n");
+    assert_eq!(line["conflicts"][0]["separated"], true);
+    assert!(line["merge"].get("conflicts").is_none(), "{line}");
+}
+
+#[test]
+fn r_3_3_12_an_unknown_field_inside_merge_survives_compaction() {
+    // R-3.3.12: a newer version's field inside `merge` is kept verbatim, and its record is never
+    // merged into another (a merged record would be written without it).
+    let now = ts("2026-11-25T12:00:00Z");
+    let t = "2026-10-01T09:00:00Z";
+    let mut first = rec(1, t, Actor::Cli, "a.md", Some("0"), Some("1"));
+    let mut note = note_at(1);
+    note.extra
+        .insert("future".into(), serde_json::json!({"kept": [1, 2]}));
+    first.merge = Some(Box::new(note));
+    let line = first.to_line();
+    let back: ChangeRecord = serde_json::from_str(line.trim_end()).unwrap();
+    assert_eq!(back, first);
+    let second = rec(2, t, Actor::Cli, "a.md", Some("1"), Some("2"));
+    let third = rec(3, t, Actor::Cli, "a.md", Some("2"), Some("3"));
+    let kept = compact_records(&[back, second, third], now, &Retention::default());
+    assert_eq!(kept.len(), 2, "{kept:#?}");
+    assert_eq!(kept[0].to_line(), line);
+    assert!(line.contains(r#""future":{"kept":[1,2]}"#), "{line}");
 }
 
 #[test]

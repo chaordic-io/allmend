@@ -377,7 +377,7 @@ export interface CoreApi {
   deletedNotes(vault: VaultId, since?: string): Promise<readonly DeletedNote[]>;
   /** Marks review-mode changes as reviewed. */
   acknowledge(vault: VaultId, changes: readonly string[]): Promise<void>;
-  /** Open conflict callouts. */
+  /** The open conflicts (`Session::conflicts`, R-3.6.24): conflict callouts in the notes and conflict copies of other files, by path and line; resolved with the `resolve_conflict` op. */
   listConflicts(scope: VaultScope): Promise<readonly Conflict[]>;
   /** The conflicts sync tools and git left (R-3.1.86, R-3.1.87, R-3.6.142): each tool's conflict copy of a note, each note with git's markers. None where the vault is no folder on this computer (the web). */
   syncConflicts(scope: VaultScope): Promise<readonly SyncConflict[]>;

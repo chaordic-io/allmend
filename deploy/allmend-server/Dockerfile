@@ -6,7 +6,11 @@
 # (`make image` streams only the files git knows about as the build context, so `target/` and
 # `node_modules/` never reach the builder.)
 #
-# Base images are pinned by the digest of their multi-arch index, resolved on 2026-11-25. To bump
+# The image also ships the web app (R-3.8.19): its build, from the same sources, is served at `/`
+# from /usr/share/allmend-server/web (`[web] dir` in the config; deploy/compose.yml sets it).
+#
+# Base images are pinned by the digest of their multi-arch index, resolved on 2026-11-25 (Node:
+# 2026-12-22). To bump
 # one, resolve the new digest (`docker buildx imagetools inspect <image>:<tag>`, or the registry's
 # manifest endpoint) and update it here.
 
@@ -31,6 +35,37 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && install -D -m 0755 target/release/allmend-server /out/allmend-server \
  && install -d -m 0755 /out/data /out/etc
 
+# The web core (vault-core as WebAssembly, crates/vault-wasm and crates/pdf-wasm), built as `make
+# wasm` builds it, beside the server: the wasm32 target, and wasm-bindgen's CLI at the version
+# mise.toml pins (the one that matches the =0.2.130 library in Cargo.toml), from crates.io with its
+# lockfile (crates.io checks each download against the index's checksum).
+FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS wasm
+ENV RUSTUP_TOOLCHAIN=1.100.1
+RUN rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo install --locked wasm-bindgen-cli --version 0.2.130 --root /usr/local
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    rm -f rust-toolchain.toml \
+ && cargo build --locked -p vault-wasm -p pdf-wasm --profile wasm-release --target wasm32-unknown-unknown \
+ && wasm-bindgen --target web --out-dir /out/vault-wasm/pkg target/wasm32-unknown-unknown/wasm-release/vault_wasm.wasm \
+ && wasm-bindgen --target web --out-dir /out/pdf-wasm/pkg target/wasm32-unknown-unknown/wasm-release/pdf_wasm.wasm
+
+# The web app (app/): `npm run build` (type check, then Vite) on Node as mise.toml pins it, with
+# the packages each lockfile names (`npm ci`), over the web core built above.
+FROM docker.io/library/node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9 AS web
+WORKDIR /src
+COPY . .
+COPY --from=wasm /out/vault-wasm/pkg crates/vault-wasm/pkg
+COPY --from=wasm /out/pdf-wasm/pkg crates/pdf-wasm/pkg
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --prefix crates/vault-wasm/js --no-audit --no-fund \
+ && npm ci --prefix app --no-audit --no-fund \
+ && npm run --prefix app build \
+ && test -f app/dist/index.html
+
 # Distroless: glibc, CA certificates, tzdata, no shell; runs as uid 65532 ("nonroot").
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 LABEL org.opencontainers.image.title="allmend-server" \
@@ -38,6 +73,8 @@ LABEL org.opencontainers.image.title="allmend-server" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/chaordic-io/allmend"
 COPY --from=build /out/allmend-server /usr/local/bin/allmend-server
+# The web app, served at / when the config's `[web] dir` names this folder (R-3.8.19).
+COPY --from=web /src/app/dist /usr/share/allmend-server/web
 # The licence travels with the program (AGPL-3.0 section 4).
 COPY LICENSE NOTICE /usr/share/doc/allmend-server/
 # The SQLite account database lives here; mount a volume. The config is read from

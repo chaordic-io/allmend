@@ -105,3 +105,7 @@ configs:
       [storage.accounts]
       kind = "sqlite"
       path = "/var/lib/allmend-server/accounts.db"
+
+      # The web app the image ships, served at / (R-3.8.19).
+      [web]
+      dir = "/usr/share/allmend-server/web"

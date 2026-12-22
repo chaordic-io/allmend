@@ -70,6 +70,8 @@ describe("toCoreError", () => {
       { reason: "not_assigned" },
       { reason: "has_status", status: "Waiting" },
       { reason: "assigned_to_others", assignees: ["sam", "mia"] },
+      // R-3.4.30: a claim a sync server would have to confirm that changes nothing in the file.
+      { reason: "unconfirmable" },
     ];
     for (const reason of kept) {
       expect(toCoreError({ code: "conflict", refusal: { kind: "claimRefused", ...reason } }).refusal).toEqual({ kind: "claimRefused", reason });

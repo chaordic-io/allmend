@@ -95,7 +95,9 @@ A conflict inside a pipe table puts its callout after the table's last line, so 
 reads as one (SPEC R-3.4.13, confirmed 2026-12-08).
 
 The UI shows conflict callouts with "keep mine", "keep theirs" and "keep both". `vault
-lint` lists them.
+lint` lists them. The merge's history record keeps each callout's local text (SPEC R-3.4.24), so
+"keep theirs" knows what to replace without a marker in the file; once that text has changed, only
+"keep mine" and "keep both" are offered (SPEC R-3.6.24).
 
 ## Claims
 

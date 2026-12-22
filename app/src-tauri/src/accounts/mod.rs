@@ -31,9 +31,10 @@ use tls::{AddressProblem, Seen};
 #[serde(rename_all = "camelCase")]
 pub struct AccountsError {
     /// `invalidAddress`, `plainHttp`, `certificate`, `unavailable`, `invalidCredentials`,
-    /// `signupClosed`, `signedOut`, `notSignedIn`, `refused`, `io` or `internal`; for a vault's
-    /// sync (R-3.4.34) also `filesDiffer`, `accessLost`, `connected`, `notConnected`, `notEmpty`,
-    /// `notFound` and `invalid`.
+    /// `signupClosed`, `signedOut`, `notSignedIn`, `refused`, `io` (the sign-in couldn't be
+    /// read or kept) or `internal`; for a vault's sync (R-3.4.34) also `filesDiffer`,
+    /// `accessLost`, `connected`, `notConnected`, `notEmpty`, `notFound`, `invalid` and
+    /// `vaultIo` (the vault's own files couldn't be read or written).
     pub code: &'static str,
     /// What happened, in English.
     pub message: String,

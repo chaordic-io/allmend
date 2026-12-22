@@ -10,7 +10,7 @@ import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
 import { formatDateValue, formatInstant } from "../format";
 import { useToast } from "../Toast";
 import { useLoad } from "../useLoad";
-import { ActorName, ChangeText, changeText, EventLines, parseActor, type EventWords } from "./describe";
+import { ActorName, ChangeText, changeText, EventLines, parseActor, useNamedActor, type EventWords } from "./describe";
 import { groupChanges, type ChangeGroup } from "./group";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { AgentMark } from "../agents/AgentMark";
@@ -40,8 +40,10 @@ function shownAgent(colors: ReturnType<typeof colorsByName>, name: string): stri
 /** Who made changes, as the bulk undo's button and dialog name them: an agent by the name the feed shows it by (R-3.6.83). */
 function useWho(colors: ReturnType<typeof colorsByName>): (actor: Actor) => string {
   const t = useT();
+  // A person and a device as the vault's server names them (app-sync §3.7), as the heading does.
+  const named = useNamedActor();
   return (actor) => {
-    const { kind, name } = parseActor(actor);
+    const { kind, name } = named(actor);
     return t("changes.overwrote.author", { kind, name: kind === "agent" ? shownAgent(colors, name) : name });
   };
 }
@@ -119,13 +121,15 @@ function OverwriteFlag({ entry, overwrote }: { readonly entry: ChangeEntry; read
   const toast = useToast();
   const { bump } = useAppState();
   const fail = useReportError();
+  // A person and a device as the vault's server names them (app-sync §3.7), as the group's heading does.
+  const named = useNamedActor();
   const [first] = overwrote.changes;
   if (first === undefined) return null;
   // The actors are worded for their place in the sentence (each locale's case, article and
   // preposition), not with the standalone labels.
-  const authors = [...new Set(overwrote.changes.map((c) => c.actor))].map((a) => t("changes.overwrote.author", parseActor(a)));
+  const authors = [...new Set(overwrote.changes.map((c) => c.actor))].map((a) => t("changes.overwrote.author", named(a)));
   const text = t("changes.overwrote", {
-    writer: t("changes.overwrote.writer", parseActor(entry.actor)),
+    writer: t("changes.overwrote.writer", named(entry.actor)),
     count: overwrote.changes.length,
     authors: intl.formatList(authors, { type: "conjunction" }),
     time: intl.formatTime(new Date(first.at), { timeStyle: "short" }),
@@ -172,6 +176,8 @@ function Group({ group, colors }: { readonly group: ChangeGroup; readonly colors
     <section className="change-group" aria-labelledby={headingId}>
       <h2 id={headingId} className="change-group__title">
         {agent === null ? (
+          // Any vault's name: a group may span vaults (All vaults), and the Undo-all button and
+          // dialog name it the same way.
           <ActorName actor={group.actor} />
         ) : (
           // An agent's mark on its colour beside its display name (R-3.6.83).

@@ -1779,6 +1779,21 @@ pub enum Op {
         /// The file.
         path: VaultPath,
     },
+    /// Resolve an open conflict (R-3.6.24) as one write of only its lines, undoable: `mine`
+    /// removes the callout, `both` turns the quote into plain text below, `theirs` replaces
+    /// the local text with the quote (refused, `conflict`, when the local text is not known
+    /// any more). For a conflict copy: `mine` deletes the copy, `theirs` puts the copy's
+    /// content in place and deletes the copy, `both` is `invalid`.
+    ResolveConflict {
+        /// The vault id.
+        vault: String,
+        /// The note (for a copy: the file it is a copy of).
+        path: VaultPath,
+        /// The conflict's `id`.
+        conflict: String,
+        /// What to keep.
+        keep: ConflictKeep,
+    },
     /// Replace a note's text. `expected` is the hash the text was edited from; when the note
     /// has changed since, the edit is merged onto the current text (R-3.10.6).
     WriteNote {
@@ -2876,6 +2891,74 @@ pub struct ResolveSyncConflict {
     /// The copy's hash as shown (with markers: the note's).
     pub other_hash: ContentHash,
 }
+
+/// What an open conflict is (R-3.6.24): a conflict callout (R-3.4.13) by what it is about, or a
+/// conflict copy of a file that is not a note (R-3.4.15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictKind {
+    /// Both sides changed the same lines (R-3.4.10).
+    Text,
+    /// Both sides changed a task's title (R-3.4.8).
+    Title,
+    /// Both sides changed the same frontmatter entry (R-3.4.11).
+    Frontmatter,
+    /// A file that is not a note, with its conflict copy beside it (R-3.4.15).
+    Copy,
+}
+
+impl From<crate::merge::ConflictKind> for ConflictKind {
+    fn from(k: crate::merge::ConflictKind) -> Self {
+        match k {
+            crate::merge::ConflictKind::Text => Self::Text,
+            crate::merge::ConflictKind::Title => Self::Title,
+            crate::merge::ConflictKind::Frontmatter => Self::Frontmatter,
+        }
+    }
+}
+
+/// One side of an open conflict (R-3.6.24): its text, who wrote it and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictSide {
+    /// The side's text (empty for a file that is not a note).
+    pub text: String,
+    /// Who: an actor (`device:…`, `user:…`, `app`), or the name a callout's header gives
+    /// (`conflict copy (Dropbox)`).
+    pub actor: String,
+    /// When that side was written.
+    pub at: jiff::Timestamp,
+}
+
+/// An open conflict, for the conflict cards (R-3.6.22, R-3.6.24).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conflict {
+    /// What `resolve_conflict` names it by: the same while the callout's lines are the same,
+    /// wherever they move in the note.
+    pub id: String,
+    /// The vault id.
+    pub vault: String,
+    /// The note (for a copy: the file it is a copy of).
+    pub path: VaultPath,
+    /// The note's title (for a copy: the file's name).
+    pub note_title: String,
+    /// What it is.
+    pub kind: ConflictKind,
+    /// The callout's bytes in the note (a copy: empty).
+    pub span: Span,
+    /// The callout's 1-based `[!conflict]` line (a copy: 0).
+    pub line: u32,
+    /// The version in place (R-3.4.13: the local side).
+    pub mine: ConflictSide,
+    /// The quoted version (a copy: the copy's).
+    pub theirs: ConflictSide,
+    /// Whether "Keep theirs" can be done: the local text the callout stands against is known
+    /// and still in place (§Q10 (a): else "Edit the note to choose").
+    pub keep_theirs: bool,
+    /// For a copy: the copy.
+    pub copy: Option<VaultPath>,
+}
+
+pub use crate::merge::callout::Keep as ConflictKeep;
 
 /// The notice about the sync tools a vault's folder is in (R-3.6.141).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

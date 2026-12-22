@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::merge::{DroppedDuplicate, FieldResolution};
+use crate::merge::{ConflictInfo, DroppedDuplicate, FieldResolution, MergeResult};
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, Fs, FsError};
 
@@ -179,6 +179,13 @@ pub struct ChangeRecord {
     /// duplicates (R-3.4.6, R-3.4.12; docs/decisions/2026-11-27-the-sync-merge-records-its-losing-values-in-history.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<Box<MergeNote>>,
+    /// For a sync merge's write: each conflict callout it wrote, with the local text the
+    /// callout stands against, so "Keep theirs" knows what to replace (R-3.4.24, R-3.6.24). A
+    /// field of the record itself, not of `merge`: a version that does not know it keeps it in
+    /// `extra` and never compacts the record, where a field inside `merge` would be dropped by
+    /// its rewrite (R-3.3.12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<ConflictInfo>,
     /// For a claim or a release (R-3.10.30): the task, who claimed it for whom, and the
     /// instance, which only history keeps, never the task line (R-3.3.79).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -226,7 +233,8 @@ pub struct ClaimNote {
 
 /// What a sync merge decided that the merged file no longer shows (R-3.4.6, R-3.4.12, E13): the
 /// task fields a winner rule decided, with the losing values, and the recurrence duplicates it
-/// dropped, with their text.
+/// dropped, with their text. The conflict callouts it wrote are the record's own
+/// [`ChangeRecord::conflicts`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeNote {
     /// The fields a winner rule decided.
@@ -235,13 +243,34 @@ pub struct MergeNote {
     /// The duplicates dropped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped_duplicates: Vec<DroppedDuplicate>,
+    /// Fields this version does not know (written by a newer one), kept as they are; a record
+    /// whose note has any is never compacted (R-3.3.12).
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl MergeNote {
+    /// What a merge's history record keeps of `merged` (R-3.4.24).
+    #[must_use]
+    pub fn of(merged: &MergeResult) -> Self {
+        Self {
+            resolutions: merged.resolutions.clone(),
+            dropped_duplicates: merged.dropped_duplicates.clone(),
+            extra: BTreeMap::new(),
+        }
+    }
+
     /// Whether the merge decided nothing worth recording.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.resolutions.is_empty() && self.dropped_duplicates.is_empty()
+        self.resolutions.is_empty() && self.dropped_duplicates.is_empty() && self.extra.is_empty()
+    }
+
+    /// Adds `other`'s decisions after these (compaction, R-3.3.12).
+    pub fn extend(&mut self, other: &Self) {
+        self.resolutions.extend(other.resolutions.iter().cloned());
+        self.dropped_duplicates
+            .extend(other.dropped_duplicates.iter().cloned());
     }
 }
 
@@ -289,6 +318,7 @@ impl ChangeRecord {
             restores: None,
             merged: 0,
             merge: None,
+            conflicts: Vec::new(),
             claim: None,
             agent: None,
             extra: BTreeMap::new(),

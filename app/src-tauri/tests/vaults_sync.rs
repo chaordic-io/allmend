@@ -724,3 +724,196 @@ fn r_3_4_35_access_lost_and_signed_out_on_the_server() {
     });
     server.assert_no_error_lines();
 }
+
+/// The other person of the claims journey.
+const SAM: &str = "sam@example.org";
+
+/// `claim_task` (or `release_claim`) of the task on `line` of `Inbox.md` in the open vault `id`.
+fn claim_op(kind: &str, id: &str, line: u32) -> Value {
+    json!({"vault": id, "ops": [{"kind": kind, "task": {"vault": id, "path": "Inbox.md", "line": line, "id": null}}]})
+}
+
+/// R-3.4.30, R-3.6.70 (app-sync §3.6, §3.7, §Q7): "Take this" in a vault on a server counts only
+/// once the server committed it, assigns the account's member handle, is refused naming the
+/// holder when another device's claim came first, and offline or signed out writes nothing; the
+/// people of the vault name the actors of its Changes feed.
+#[test]
+#[allow(clippy::too_many_lines)] // One journey on one server: each step stands on the one before.
+fn r_3_4_30_claims_in_the_app_are_confirmed_by_the_server() {
+    let store = Seaweed::start(false);
+    // Open sign-up: a second person has an account of their own (R-3.8.2).
+    let storage = store.server_storage("vaults-claims");
+    let server = Server::start_with(&|dir: &Path| {
+        format!(
+            "[signup]\nmode = \"open\"\n{storage}[storage.accounts]\nkind = \"sqlite\"\npath = \"{}\"\n",
+            dir.join("accounts.db").display()
+        )
+    });
+    let url = server.url.clone();
+    let home = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&home.path().join("allmend"));
+    let work = tempfile::tempdir().unwrap();
+    desk.ok(
+        "accounts_sign_up",
+        json!({"server": url, "email": EMAIL, "password": PASSWORD, "deviceName": "desk"}),
+    );
+    let a = work.path().join("Team");
+    let a_id = desk.open(&a);
+    write(
+        &a,
+        "Inbox.md",
+        "# Inbox\n\n- [ ] Write the release notes\n- [ ] Book the venue\n- [ ] Order the cake\n",
+    );
+    desk.ok("sync_upload", json!({"vault": a_id, "server": url}));
+    let (_, vault_id) = remote_of(&a);
+
+    // Sam, another person, a member of the vault on a computer of their own.
+    api(
+        Method::POST,
+        &format!("{url}/auth/signup"),
+        None,
+        &json!({"email": SAM, "password": PASSWORD}),
+    );
+    let owner = other_device(&url);
+    let invite = api(
+        Method::POST,
+        &format!("{url}/vaults/{vault_id}/invites"),
+        Some(&owner),
+        &json!({"email": SAM, "role": "editor"}),
+    );
+    let sam_token = api(
+        Method::POST,
+        &format!("{url}/auth/login"),
+        None,
+        &json!({"email": SAM, "password": PASSWORD, "device_name": "checker"}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    api(
+        Method::POST,
+        &format!("{url}/invites/accept"),
+        Some(&sam_token),
+        &json!({"token": invite["token"]}),
+    );
+    let sam_home = tempfile::tempdir().unwrap();
+    let laptop = Desk::new(&sam_home.path().join("allmend"));
+    laptop.ok(
+        "accounts_sign_in",
+        json!({"server": url, "email": SAM, "password": PASSWORD, "deviceName": "laptop"}),
+    );
+    let b = work.path().join("Sam");
+    std::fs::create_dir_all(&b).unwrap();
+    laptop.app.state::<Vaults>().grant(&b);
+    let b_id = laptop.ok(
+        "sync_open",
+        json!({"server": url, "vaultId": vault_id, "folder": b.display().to_string()}),
+    )["vault"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // The app's person is the account's member handle (§Q7), and the vault's people name the
+    // other person's changes (§3.7): kept beside the accounts, never in the vault.
+    let people = desk.ok("sync_people", json!({"vault": a_id}));
+    assert_eq!(people["me"], "owner", "{people}");
+    let Some((sam_actor, _)) = people["names"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, name)| *name == "sam")
+    else {
+        panic!("sam not named in {people}");
+    };
+    let sam_actor = sam_actor.clone();
+    assert!(sam_actor.starts_with("user:"), "{sam_actor}");
+    assert!(
+        people["names"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|n| n == "desk"),
+        "{people}"
+    );
+    assert!(home.path().join("allmend").join("people").is_dir());
+    assert!(!a.join(".allmend").join("local").join("people").exists());
+
+    // Committed: the claim counts and assigns the handle, on the server too.
+    let taken = desk.ok("core_apply_ops", claim_op("claim_task", &a_id, 3));
+    assert!(taken["change"].is_string(), "{taken}");
+    let inbox = read(&a, "Inbox.md").unwrap();
+    assert!(
+        inbox.contains("Write the release notes") && inbox.contains("@assign(owner)"),
+        "{inbox}"
+    );
+    wait_until("the claim on Sam's computer", || {
+        read(&b, "Inbox.md").is_some_and(|t| t.contains("@assign(owner)"))
+    });
+
+    // Another device's claim committed first: refused, naming who holds the task.
+    let sams = laptop.ok("core_apply_ops", claim_op("claim_task", &b_id, 4));
+    assert!(sams["change"].is_string(), "{sams}");
+    let refused = desk.refused("core_apply_ops", claim_op("claim_task", &a_id, 4));
+    assert_eq!(refused["code"], "conflict", "{refused}");
+    assert_eq!(refused["refusal"]["kind"], "claimRefused", "{refused}");
+    assert_eq!(refused["refusal"]["reason"], "held", "{refused}");
+    assert_eq!(
+        refused["refusal"]["hold"]["by"],
+        json!(["sam"]),
+        "{refused}"
+    );
+    assert!(
+        read(&a, "Inbox.md")
+            .unwrap()
+            .lines()
+            .any(|l| l.contains("Book the venue") && l.contains("@assign(sam)")),
+        "the desk has Sam's version"
+    );
+
+    // A release is confirmed the same way.
+    desk.ok("core_apply_ops", claim_op("release_claim", &a_id, 3));
+    wait_until("the release on Sam's computer", || {
+        read(&b, "Inbox.md").is_some_and(|t| !t.contains("@assign(owner)"))
+    });
+
+    // A claim sent together with other ops is refused whole: a claim is confirmed alone, so
+    // nothing of the batch is written (R-3.4.30).
+    let before = read(&a, "Inbox.md");
+    let task = json!({"vault": a_id, "path": "Inbox.md", "line": 5, "id": null});
+    let mixed = desk.refused(
+        "core_apply_ops",
+        json!({"vault": a_id, "ops": [
+            {"kind": "claim_task", "task": task},
+            {"kind": "set_priority", "task": task, "priority": "high"},
+        ]}),
+    );
+    assert_eq!(mixed["code"], "invalid", "{mixed}");
+    assert_eq!(read(&a, "Inbox.md"), before);
+
+    // Signed out: nothing is written, worded as offline.
+    desk.ok("accounts_sign_out", json!({"server": url}));
+    desk.heard(&a_id, |s| s["reason"] == "signedOut");
+    let out = desk.refused("core_apply_ops", claim_op("claim_task", &a_id, 5));
+    assert_eq!(
+        (out["code"].as_str(), out["field"].as_str()),
+        (Some("unavailable"), Some("server")),
+        "{out}"
+    );
+    assert_eq!(read(&a, "Inbox.md"), before);
+    // The kept names still answer while the server can't (§3.7).
+    assert_eq!(
+        desk.ok("sync_people", json!({"vault": a_id}))["me"],
+        "owner"
+    );
+
+    // The server out of reach: nothing is written either.
+    let laptop_before = read(&b, "Inbox.md");
+    drop(server);
+    let offline = laptop.refused("core_apply_ops", claim_op("claim_task", &b_id, 5));
+    assert_eq!(
+        (offline["code"].as_str(), offline["field"].as_str()),
+        (Some("unavailable"), Some("server")),
+        "{offline}"
+    );
+    assert_eq!(read(&b, "Inbox.md"), laptop_before);
+}

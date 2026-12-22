@@ -826,3 +826,35 @@ fn r_3_9_14_an_agent_s_confirmed_claim_is_pushed_as_the_agent() {
         ("agent:claude".into(), Some("a".into()))
     );
 }
+
+#[test]
+fn r_3_4_30_a_claim_by_place_never_lands_on_a_task_another_device_put_there() {
+    // app-sync §3.6: the app names a task without an `@id` by its line. B adds a task above it
+    // and pushes; A's claim pulls B's version first, where that line holds B's task: nothing
+    // is claimed (a conflict, the app's "changed somewhere else"), and B's task stays free.
+    let (server, mut a, b) = two_devices_with("# Inbox\n- [ ] Book the venue\n");
+    put_inbox(&b, "# Inbox\n- [ ] Sam's new task\n- [ ] Book the venue\n");
+    b.client.sync().unwrap();
+    let op = crate::session::api::Op::ClaimTask {
+        task: crate::session::api::TaskAddress {
+            vault: "v1".into(),
+            path: p("Inbox.md"),
+            line: 2,
+            id: None,
+        },
+        force: false,
+    };
+    let place = a.session.claim_place(&op).unwrap();
+    assert_eq!(place.as_deref(), Some("Book the venue"));
+    let out = a.client.confirmed(&mut || {
+        a.session.refresh()?;
+        a.session
+            .decide_claim_for_server(&op, &Actor::App, Some("bo"), place.as_deref())
+    });
+    let Err(crate::sync::ConfirmError::Write(e)) = out else {
+        panic!("{out:?}")
+    };
+    assert_eq!(e.code, "conflict");
+    assert!(!on_server(&server).contains("@assign"));
+    assert!(!inbox(&a).contains("@assign"));
+}

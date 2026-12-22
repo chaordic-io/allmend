@@ -416,13 +416,8 @@ fn install_packages(args: &str) -> Vec<(&str, &str)> {
         }
         options.push(word);
     }
-    for required in [
-        "--allow-scripts=@anthropic-ai/claude-code",
-        "--strict-allow-scripts",
-    ] {
-        assert!(options.contains(&required), "no {required}: {args}");
-    }
-    // Claude Code's postinstall the only script allowed: one `--allow-scripts`, naming it alone.
+    // Claude Code's postinstall the only script allowed: one `--allow-scripts`, naming it alone
+    // (checked first, so a value naming more packages fails as what it is).
     let allowed: Vec<&&str> = options
         .iter()
         .filter(|o| o.split_once('=').map_or(**o, |(name, _)| name) == "--allow-scripts")
@@ -432,6 +427,12 @@ fn install_packages(args: &str) -> Vec<(&str, &str)> {
         [&"--allow-scripts=@anthropic-ai/claude-code"],
         "scripts allowed beyond Claude Code's postinstall: {args}"
     );
+    for required in [
+        "--allow-scripts=@anthropic-ai/claude-code",
+        "--strict-allow-scripts",
+    ] {
+        assert!(options.contains(&required), "no {required}: {args}");
+    }
     assert!(
         options.iter().any(|o| o.starts_with("--before=")),
         "no --before=: {args}"
@@ -483,7 +484,7 @@ fn install_packages_fails_on_a_second_allow_scripts_option() {
 #[should_panic(expected = "scripts allowed beyond Claude Code's postinstall")]
 fn install_packages_fails_on_a_second_package_in_the_allow_scripts_value() {
     install_packages(
-        "--before=x --allow-scripts=@anthropic-ai/claude-code,some-pkg --allow-scripts=@anthropic-ai/claude-code --strict-allow-scripts @a/b@1.2.3",
+        "--before=x --allow-scripts=@anthropic-ai/claude-code,some-pkg --strict-allow-scripts @a/b@1.2.3",
     );
 }
 

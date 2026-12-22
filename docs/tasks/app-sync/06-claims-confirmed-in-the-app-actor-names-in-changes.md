@@ -1,13 +1,19 @@
 ---
 title: 'Claims confirmed in the app, actor names in Changes, desktop e2e journeys 1-6 (step 7)'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src, app/src-tauri, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
-depends-on: [app-sync/05, review-answers-2026-12-21/03]    # task ids (<proposal>/<NN>) that must be done first
+depends-on: [app-sync/05, review-answers-2026-12-21/03] # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.4.30, R-3.6.70]   # the docs/SPEC.md section(s)
 acceptance: [app/src/test/e2e/appSync.e2e.ts] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-22T09:56:38.627Z'
+base: 213e3466798c4a6983e8dd6bc9b3fd13a0b6cb23
+built: '2026-12-22T10:53:17.046Z'
+built-tree: 724dd1daf1b14be761374ff041a249c8a8f42771
+units: [app-shell, app-ui, app-ui-core, app-ui-editor, app-ui-tasks]
+blocked-by:
 ---
 
 ## Brief

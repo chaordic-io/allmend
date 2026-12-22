@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { useId } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../core/CoreProvider";
-import type { Conflict, ConflictSide, NotePath, VaultId } from "../core/types";
+import type { Conflict, ConflictKeep, ConflictSide, NotePath, VaultId } from "../core/types";
 import { useT } from "../i18n/useT";
 import { formatHash } from "../routing/routes";
 import { useAppState, useInVault } from "./AppState";
@@ -22,7 +23,8 @@ function Side({ label, side }: { readonly label: string; readonly side: Conflict
         {GLYPHS.separator}
         {formatInstant(intl, side.at, dateFormat)}
       </p>
-      <pre className="conflict__text">{side.text}</pre>
+      {/* A conflict copy's sides have no text: the files are what differs. */}
+      {side.text !== "" && <pre className="conflict__text">{side.text}</pre>}
     </div>
   );
 }
@@ -37,19 +39,57 @@ export function ConflictNoteLink({ conflict }: { readonly conflict: { readonly v
   );
 }
 
-/** 06 "Conflicts": a conflict callout as a card with keep mine, keep theirs and keep both. */
+/**
+ * 06 "Conflicts": a conflict callout as a card with Keep mine, Keep theirs and Keep both (R-3.6.24).
+ * Keep theirs is off, with "Edit the note to choose", when the core no longer knows the local text
+ * it would replace (app-sync §Q10). A conflict copy of a file that is not a note (R-3.4.15) offers
+ * "Keep this version" (the copy's content in place of the file's) and "Delete the copy".
+ */
 export function ConflictCard({ conflict, showNote }: { readonly conflict: Conflict; readonly showNote: boolean }) {
   const t = useT();
   const core = useCore();
   const report = useReportError();
   const { bump } = useAppState();
-  const resolve = (keep: "mine" | "theirs" | "both") => {
+  const hintId = useId();
+  const resolve = (keep: ConflictKeep) => {
     core.applyOps(conflict.vault, [{ kind: "resolve_conflict", vault: conflict.vault, path: conflict.path, conflict: conflict.id, keep }]).then(() => {
       bump();
     }, (raw: unknown) => {
       report(raw);
     });
   };
+  const button = (keep: ConflictKeep, label: string, primary = false, disabled = false) => (
+    <button
+      type="button"
+      className={primary ? "button button--primary" : "button"}
+      disabled={disabled}
+      aria-describedby={disabled ? hintId : undefined}
+      onClick={() => {
+        resolve(keep);
+      }}
+    >
+      {label}
+    </button>
+  );
+  if (conflict.kind === "copy") {
+    const copy = conflict.copy ?? conflict.path;
+    return (
+      <article className="conflict" aria-label={t("conflict.copyLabel", { file: conflict.path })}>
+        <p className="conflict__who">
+          {t("conflict.copyOf", { copy, file: conflict.path })}
+        </p>
+        <div className="conflict__sides">
+          <Side label={t("conflict.copyFile")} side={conflict.mine} />
+          <Side label={t("conflict.copyCopy")} side={conflict.theirs} />
+        </div>
+        <div className="dialog__actions">
+          {button("theirs", t("conflict.keepCopy"))}
+          {button("mine", t("conflict.deleteCopy"), true)}
+        </div>
+      </article>
+    );
+  }
+  const theirsOff = !conflict.keep_theirs;
   return (
     <article className="conflict" aria-label={t("conflict.label", { note: conflict.note_title })}>
       {showNote && <ConflictNoteLink conflict={conflict} />}
@@ -58,34 +98,15 @@ export function ConflictCard({ conflict, showNote }: { readonly conflict: Confli
         <Side label={t("conflict.theirs")} side={conflict.theirs} />
       </div>
       <div className="dialog__actions">
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            resolve("mine");
-          }}
-        >
-          {t("conflict.keepMine")}
-        </button>
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            resolve("theirs");
-          }}
-        >
-          {t("conflict.keepTheirs")}
-        </button>
-        <button
-          type="button"
-          className="button button--primary"
-          onClick={() => {
-            resolve("both");
-          }}
-        >
-          {t("conflict.keepBoth")}
-        </button>
+        {button("mine", t("conflict.keepMine"))}
+        {button("theirs", t("conflict.keepTheirs"), false, theirsOff)}
+        {button("both", t("conflict.keepBoth"), true)}
       </div>
+      {theirsOff && (
+        <p id={hintId} className="conflict__hint">
+          {t("conflict.editToChoose")}
+        </p>
+      )}
     </article>
   );
 }

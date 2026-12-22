@@ -1,126 +1,108 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useState } from "react";
-import { useCore } from "../core/CoreProvider";
-import type { SyncStatus, SyncSummary, VaultId } from "../core/types";
+import { useId, useRef, useState } from "react";
+import type { VaultId } from "../core/types";
 import { useT } from "../i18n/useT";
-import type { MessageKey } from "../i18n/messages";
+import { formatHash } from "../routing/routes";
+import { SyncDetails, SyncStateLine } from "./SyncDetails";
+import { shownStatus, stateOf, syncClass, syncLabelKey, useSyncStates } from "./syncStates";
+import { usePressOutside } from "./usePressOutside";
 
-const LABELS: Readonly<Record<SyncStatus["state"], MessageKey>> = {
-  local: "sync.local",
-  synced: "sync.synced",
-  syncing: "sync.syncing",
-  offline: "sync.offline",
-  error: "sync.error",
-};
-
-/** How urgent a state is for the one indicator, as the shell's `SyncView::urgency` ranks it (R-3.4.35). */
-function urgency(status: SyncStatus): number {
-  switch (status.state) {
-    case "error":
-      return 6;
-    case "offline":
-      return status.reason === "accessLost" ? 5 : status.reason === "signedOut" ? 4 : 3;
-    case "syncing":
-      return 2;
-    case "synced":
-      return 1;
-    case "local":
-      return 0;
-  }
-}
-
-/** What the indicator knows: each vault's own state where the shell names vaults, else the one state. */
-type Known = { readonly kind: "one"; readonly status: SyncStatus } | { readonly kind: "vaults"; readonly vaults: ReadonlyMap<VaultId, SyncStatus>; readonly fallback: SyncStatus };
-
-/** `summary` as known, with the vaults' events that came while it was on its way (newer than it) over it. */
-function fromSummary(summary: SyncSummary, now: Known | null): Known {
-  if (now?.kind === "one") return now;
-  if (summary.vaults === undefined) return now ?? { kind: "one", status: summary };
-  const vaults = new Map<VaultId, SyncStatus>(summary.vaults.map((v) => [v.vault, v]));
-  for (const [vault, status] of now?.vaults ?? []) vaults.set(vault, status);
-  return { kind: "vaults", vaults, fallback: summary };
-}
-
-/** The state to show: the most urgent across the vaults (the first of equals), or the one state. */
-function shownStatus(known: Known): SyncStatus {
-  if (known.kind === "one") return known.status;
-  let shown: SyncStatus | null = null;
-  for (const status of known.vaults.values()) if (shown === null || urgency(status) > urgency(shown)) shown = status;
-  return shown ?? known.fallback;
-}
-
-/** `known` after one vault's event (the desktop shell names it), or replaced by an event naming none (the web client). */
-function withEvent(known: Known | null, vault: VaultId | undefined, status: SyncStatus): Known {
-  if (vault === undefined) return { kind: "one", status };
-  const vaults = new Map(known?.kind === "vaults" ? known.vaults : []);
-  vaults.set(vault, status);
-  return { kind: "vaults", vaults, fallback: status };
+/** An open vault the popover lists, by its id and name. */
+export interface NamedVault {
+  readonly id: VaultId;
+  readonly name: string;
 }
 
 /**
- * `known` without the vaults that are no longer open: a closed vault's link has stopped, so its
- * last state (an error, offline with changes waiting) no longer counts towards the one indicator,
- * as the shell's summary ranks only the open vaults (R-3.4.35). `open` is `null` while the list
- * loads, and nothing is dropped then.
+ * 06-ux "Sync status": on this device, synced, syncing, offline (n changes waiting), signed out,
+ * access lost or error. Offline, signed out and access lost are normal states, styled like the
+ * others; only error stands out (R-3.6.9). With several vaults on servers, the most urgent state
+ * across them (R-3.4.35): one vault's event updates only that vault's state, and a vault that is
+ * closed no longer counts. A click opens a popover with each open vault's state, last sync and
+ * skipped files (app-sync §3.4), when the vaults are known (`vaults`, the open vaults; null
+ * while they load).
  */
-function withOpen(known: Known | null, open: readonly VaultId[] | null): Known | null {
-  if (known?.kind !== "vaults" || open === null) return known;
-  const vaults = new Map([...known.vaults].filter(([vault]) => open.includes(vault)));
-  if (vaults.size === known.vaults.size) return known;
-  return { kind: "vaults", vaults, fallback: vaults.size === 0 ? { state: "local" } : known.fallback };
-}
-
-/**
- * 06-ux "Sync status": synced, syncing, offline (n pending changes) or error; `local` for a vault
- * without a server. Offline is a normal state, styled like the others; only error stands out. With
- * several vaults on servers, the most urgent state across them (R-3.4.35): one vault's event updates
- * only that vault's state, and a vault that is closed no longer counts.
- */
-export function SyncStatusIndicator({ open = null }: { readonly open?: readonly VaultId[] | null }) {
-  const core = useCore();
+export function SyncStatusIndicator({ vaults = null, onNavigate }: { readonly vaults?: readonly NamedVault[] | null; readonly onNavigate?: () => void }) {
   const t = useT();
-  const [known, setKnown] = useState<Known | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    core.syncStatus().then(
-      (next) => {
-        if (current) setKnown((now) => fromSummary(next, now));
-      },
-      () => {
-        if (current) setKnown((now) => now ?? { kind: "one", status: { state: "error" } });
-      },
-    );
-    const stop = core.subscribe((event) => {
-      if (event.kind === "syncStatus") {
-        const { vault, status } = event;
-        setKnown((now) => withEvent(now, vault, status));
-      }
-    });
-    return () => {
-      current = false;
-      stop();
-    };
-  }, [core]);
-
-  // A vault closed (or forgotten) since: its last state is dropped, so a vault reopened later
-  // starts from its own new events and the summary, not from the state it was closed in. Adjusted
-  // while rendering, as React advises for state that follows a prop.
-  const openKey = open === null ? null : open.join("\n");
-  const [prunedFor, setPrunedFor] = useState(openKey);
-  if (prunedFor !== openKey) {
-    setPrunedFor(openKey);
-    setKnown(withOpen(known, open));
-  }
-
-  const shown = withOpen(known, open);
-  if (shown === null) return null;
-  const status = shownStatus(shown);
-  const label = t(LABELS[status.state], status.state === "offline" ? { pending: status.pending } : undefined);
-  return (
-    <p className={`sync sync--${status.state}`} role="status" aria-label={t("sync.label")}>
+  const known = useSyncStates(vaults?.map((v) => v.id) ?? null);
+  const [shownPopover, setShownPopover] = useState(false);
+  const popoverId = useId();
+  const stateId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  usePressOutside(shownPopover, [button, popover], () => {
+    setShownPopover(false);
+  });
+  if (known === null) return null;
+  const status = shownStatus(known);
+  const label = t(syncLabelKey(status), status.state === "offline" ? { pending: status.pending } : undefined);
+  const indicator = (
+    <span className={`sync ${syncClass(status)}`} role="status" aria-label={t("sync.label")}>
       <span className="sync__dot" aria-hidden="true" />
-      {label}
-    </p>
+      <span id={stateId}>{label}</span>
+    </span>
+  );
+  // The button stays while the vaults are known, so the live region is never replaced as states change.
+  if (vaults === null || vaults.length === 0) return <p className="sync-indicator">{indicator}</p>;
+  return (
+    <div
+      className="sync-indicator"
+      onKeyDown={(event) => {
+        // Escape on the button or in the popover closes it, and the focus goes back to the button.
+        if (event.key === "Escape" && shownPopover) {
+          event.stopPropagation();
+          setShownPopover(false);
+          button.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className="sync-indicator__button"
+        aria-label={t("sync.details")}
+        // The state inside a button is not read with it: a screen reader focusing the button
+        // hears the state as its description, not only "Sync details".
+        aria-describedby={stateId}
+        aria-expanded={shownPopover}
+        aria-controls={shownPopover ? popoverId : undefined}
+        onClick={() => {
+          setShownPopover((now) => !now);
+        }}
+      >
+        {indicator}
+      </button>
+      {shownPopover && (
+        <div
+          ref={popover}
+          id={popoverId}
+          className="sync-popover"
+          role="dialog"
+          aria-label={t("sync.details")}
+        >
+          {vaults.map((vault) => {
+            const own = stateOf(known, vault.id);
+            return (
+              <section key={vault.id} className="sync-popover__vault" aria-label={vault.name}>
+                <h3 className="sync-popover__name">{vault.name}</h3>
+                {/* A vault the shell's summary hasn't listed yet: no state rather than a guessed one. */}
+                {own !== null && <SyncStateLine status={own} />}
+                {own !== null && <SyncDetails status={own} />}
+              </section>
+            );
+          })}
+          <a
+            className="sync-popover__settings"
+            href={formatHash({ section: "settings" })}
+            onClick={() => {
+              setShownPopover(false);
+              onNavigate?.();
+            }}
+          >
+            {t("sync.settings")}
+          </a>
+        </div>
+      )}
+    </div>
   );
 }

@@ -147,13 +147,15 @@ impl Session {
             }
             // The losing values of a winner rule go into the record, as a sync merge's do
             // (R-3.4.24).
-            let note = MergeNote {
-                resolutions: merged.resolutions.clone(),
-                dropped_duplicates: merged.dropped_duplicates.clone(),
-            };
-            let outcome =
-                self.vault
-                    .write_merge(&path, expected.as_ref(), &merged.text, actor, &note)?;
+            let note = MergeNote::of(&merged);
+            let outcome = self.vault.write_merge(
+                &path,
+                expected.as_ref(),
+                &merged.text,
+                actor,
+                &note,
+                &merged.conflicts,
+            )?;
             self.reread_written(std::slice::from_ref(&path));
             match outcome {
                 WriteOutcome::Written(r) => {
