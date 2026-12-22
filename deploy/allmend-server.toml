@@ -37,6 +37,7 @@ trust_forwarded_for = false   # true only behind a reverse proxy that sets X-For
 
 [sync]
 max_blob_bytes = 33554432     # 32 MiB per file
+max_import_history_bytes = 134217728  # 128 MiB of changes one history import holds (R-3.8.24)
 
 [gc]
 retention_days = 30           # every change of the last 30 days keeps its blobs (history)

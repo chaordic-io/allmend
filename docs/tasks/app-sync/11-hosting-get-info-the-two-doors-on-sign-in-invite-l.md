@@ -1,13 +1,19 @@
 ---
 title: 'Hosting: GET /info, the two doors on sign-in, invite links with the server URL, well-known discovery, [hosted] config with quotas (step 12)'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/allmend-server, app/src, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: [app-sync/07]    # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.8.15]             # the docs/SPEC.md section(s)
 acceptance: [crates/allmend-server/tests/db/cases/hosting.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-22T14:36:24.641Z'
+base: cafce8e529c4ea30af512a047b3f58cede1011c5
+built: '2026-12-22T15:09:20.245Z'
+built-tree: 64748caf2e9c412cfcc346db417b482a476d6622
+units: [app-ui, app-ui-core, vaultd, vaultd-db, vaultd-http]
+blocked-by:
 ---
 
 ## Brief

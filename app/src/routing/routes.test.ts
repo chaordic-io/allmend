@@ -21,6 +21,8 @@ const route: fc.Arbitrary<Route> = fc.oneof(
   fc.record({ section: fc.constant("projects" as const), key: segment, tab: fc.constantFrom(...PROJECT_TABS) }),
   fc.constant({ section: "insights" } as const),
   fc.record({ section: fc.constant("insights" as const), tab: fc.constantFrom(...INSIGHTS_TABS) }),
+  // Settings opened by an invite link (R-3.8.22).
+  fc.record({ section: fc.constant("settings" as const), invite: fc.stringMatching(/^[0-9a-f]{64}$/).map((hex) => `vlt_inv_${hex}`) }),
 );
 
 describe("routes", () => {
@@ -46,6 +48,17 @@ describe("routes", () => {
     expect(parseHash("#/insights?tab=other")).toBeNull();
     expect(parseHash("#/insights/x")).toBeNull();
     expect(parseHash("#/insights?tab=graph&x=1")).toBeNull();
+  });
+
+  it("R-3.8.22: addresses Settings with an invite's token, and only a well-formed one", () => {
+    const token = `vlt_inv_${"0a".repeat(32)}`;
+    expect(formatHash({ section: "settings", invite: token })).toBe(`#/settings?invite=${token}`);
+    expect(parseHash(`#/settings?invite=${token}`)).toEqual({ section: "settings", invite: token });
+    expect(parseHash("#/settings")).toEqual({ section: "settings" });
+    expect(parseHash(`#/settings?invite=vlt_dev_${"0a".repeat(32)}`)).toBeNull();
+    expect(parseHash(`#/settings?invite=${token.toUpperCase()}`)).toBeNull();
+    expect(parseHash(`#/settings?invite=${token}&x=1`)).toBeNull();
+    expect(parseHash("#/settings?x=1")).toBeNull();
   });
 
   it("R-3.6.115: addresses Recently deleted, and nothing under it", () => {

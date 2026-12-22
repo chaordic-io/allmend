@@ -22,7 +22,7 @@ describe("R-3.6.5: the app speaks the user's language", () => {
 
   it("renders Swiss Standard German with Swiss key names", async () => {
     renderApp({ core: createFakeCore({ vaults: [VAULT] }), languages: ["de-CH"] });
-    expect(await screen.findByRole("button", { name: deCH["nav.openMenu"] })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: deCH["nav.inbox"] })).toBeInTheDocument();
     expect(paletteButton()).toHaveAttribute("title", "Ctrl+K");
     await waitFor(() => {
       expect(document.documentElement.lang).toBe("de-CH");

@@ -43,6 +43,8 @@ export function accountsErrorKey(failure: AccountsFailure): MessageKey {
     if (failure.field === "email") return "accounts.error.refusedEmail";
     if (failure.field === "password") return "accounts.error.refusedPassword";
     if (failure.field === "deviceName") return "accounts.error.refusedDeviceName";
+    // A quota of the server (R-3.8.21).
+    if (failure.field === "quota") return "accounts.error.quota";
   }
   return MESSAGES[failure.code];
 }

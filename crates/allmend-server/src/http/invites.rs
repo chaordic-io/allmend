@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::extract::{DeviceAuth, Json, VaultCaller};
 use super::vaults::{MemberBody, VaultBody};
 use super::{ApiError, AppState};
-use crate::authz::{self, Action, InviteFacts, Role};
+use crate::authz::{self, Action, Role};
 use crate::clock::rfc3339;
 use crate::db::Invite;
 use crate::email::Email;
@@ -24,6 +24,17 @@ pub const DEFAULT_EXPIRY_DAYS: i64 = 7;
 /// The longest validity an inviter can choose, in days.
 pub const MAX_EXPIRY_DAYS: i64 = 30;
 const DAY: i64 = 24 * 60 * 60;
+
+/// The invite link (R-3.8.22): the server's public URL, where its web app opens Settings with the
+/// invite to accept, and the token in the fragment, which browsers never send to a server or in
+/// a `Referer`. An app given the link takes the server from it, so joining needs no address.
+#[must_use]
+pub fn invite_link(public_url: &str, token: &str) -> String {
+    format!(
+        "{}/#/settings?invite={token}",
+        public_url.trim_end_matches('/')
+    )
+}
 
 #[derive(Debug, Serialize)]
 struct InviteBody {
@@ -55,8 +66,9 @@ pub(super) struct CreateRequest {
     expires_in_days: Option<i64>,
 }
 
-/// `POST /vaults/{vault_id}/invites` `{email, role, expires_in_days?}` → 201 `{invite, token}`
-/// (owner). The token is shown once; the inviter passes it on.
+/// `POST /vaults/{vault_id}/invites` `{email, role, expires_in_days?}` → 201 `{invite, token,
+/// link}` (owner). The token is shown once; the inviter passes it, or the link that carries it
+/// with the server's URL, on.
 pub(super) async fn create(
     State(state): State<AppState>,
     caller: VaultCaller,
@@ -94,15 +106,19 @@ pub(super) async fn create(
             &email,
             body.role,
             &auth.0.user.id,
+            state.quotas().members_per_vault,
             now,
             now + days * DAY,
         )
         .await?;
+    let link = invite_link(state.public_url(), secret.expose());
     Ok((
         StatusCode::CREATED,
-        axum::Json(
-            serde_json::json!({ "invite": InviteBody::from(&invite), "token": secret.expose() }),
-        ),
+        axum::Json(serde_json::json!({
+            "invite": InviteBody::from(&invite),
+            "token": secret.expose(),
+            "link": link,
+        })),
     ))
 }
 
@@ -168,16 +184,18 @@ pub(super) async fn accept(
     let user = &auth.0.user;
     let role = state.db().vault_role(&user.id, &invite.vault_id).await?;
     let now = state.now();
-    let facts = InviteFacts {
-        vault_id: &invite.vault_id,
-        email: invite.email.as_str(),
-        expires_at: invite.expires_at,
-        closed: invite.closed,
-    };
+    let facts = invite.facts();
     let grant = authz::authorize_accept(&facts, user.email.as_str(), role, now)?;
     let (vault, member) = state
         .db()
-        .accept_invite(&grant, &invite, &user.id, handle.as_ref(), now)
+        .accept_invite(
+            &grant,
+            &invite,
+            &user.id,
+            handle.as_ref(),
+            state.quotas().members_per_vault,
+            now,
+        )
         .await
         .map_err(|e| match e {
             // Closed or expired between the check and the write.
@@ -189,4 +207,25 @@ pub(super) async fn accept(
         "vault": VaultBody::new(&vault, member.role),
         "member": MemberBody::new(&member, false),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invite_link;
+
+    // R-3.8.22: the link is the server's URL with the token in the fragment.
+    #[test]
+    fn an_invite_link_carries_the_server_and_the_token_in_its_fragment() {
+        let token = format!("vlt_inv_{}", "a".repeat(64));
+        for url in ["https://sync.example.com", "https://sync.example.com/"] {
+            assert_eq!(
+                invite_link(url, &token),
+                format!("https://sync.example.com/#/settings?invite={token}")
+            );
+        }
+        assert_eq!(
+            invite_link("http://localhost:8080/allmend", "t"),
+            "http://localhost:8080/allmend/#/settings?invite=t"
+        );
+    }
 }

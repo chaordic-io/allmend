@@ -79,19 +79,23 @@ describe("R-3.6.1: the sidebar", () => {
     expect(await screen.findByRole("heading", { level: 1, name: en["nav.today"] })).toBeInTheDocument();
   });
 
-  it("R-3.6.11: is a drawer behind a menu button on narrow screens, with capture in thumb reach", async () => {
+  // R-3.6.11 changed (app-sync §3.19, §Q23): the drawer opens from the bottom bar's Notes and
+  // More, no longer from a menu button in the top bar (R-3.6.171, PhoneBar.test.tsx).
+  it("R-3.6.11: is a drawer opened from the bottom bar on narrow screens, with capture in thumb reach", async () => {
+    media.width = 390;
     renderApp({ core: withVault() });
     await ready();
-    const menu = screen.getByRole("button", { name: en["nav.openMenu"] });
-    expect(menu).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(menu);
-    expect(screen.getByRole("button", { name: en["nav.closeMenu"] })).toHaveAttribute("aria-expanded", "true");
+    const more = screen.getByRole("button", { name: en["nav.more"] });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
     expect(document.getElementById("sidebar")).toHaveClass("sidebar--open");
     // The same tabs in the drawer (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md).
-    expect(within(present(document.getElementById("sidebar"))).getByRole("tablist")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("link", { name: en["nav.inbox"] }));
+    const sidebar = present(document.getElementById("sidebar"));
+    expect(within(sidebar).getByRole("tablist")).toBeInTheDocument();
+    await userEvent.click(within(sidebar).getByRole("link", { name: en["nav.inbox"] }));
     expect(document.getElementById("sidebar")).not.toHaveClass("sidebar--open");
-    await userEvent.click(screen.getByRole("button", { name: en["nav.openMenu"] }));
+    await userEvent.click(screen.getByRole("button", { name: en["nav.more"] }));
     const scrim = document.querySelector(".scrim");
     expect(scrim).not.toBeNull();
     if (scrim !== null) fireEvent.click(scrim);
@@ -101,9 +105,10 @@ describe("R-3.6.1: the sidebar", () => {
   });
 
   it("R-3.6.11: the top bar's magnifying glass opens the one field, and closes the drawer", async () => {
+    media.width = 390;
     renderApp({ core: withVault() });
     await ready();
-    await userEvent.click(screen.getByRole("button", { name: en["nav.openMenu"] }));
+    await userEvent.click(screen.getByRole("button", { name: en["nav.more"] }));
     // The top bar's button: the one without the sidebar's shortcut hint.
     const glass = present(screen.getAllByRole("button", { name: en["palette.title"] }).find((b) => b.closest(".topbar") !== null));
     expect(glass).toHaveAttribute("aria-haspopup", "dialog");

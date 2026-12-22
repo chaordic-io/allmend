@@ -49,6 +49,44 @@ pub enum ServerEvent {
     KeepAlive,
 }
 
+/// A member of the vault as the server lists them (`GET /vaults/{id}/members`, R-3.8.9): what
+/// the device's member cache keeps of them (R-3.1.82). Never their account id or email: the cache
+/// is a file under `.allmend/local/`, where agents read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedMember {
+    /// The member's handle, as `@assign(…)` holds it.
+    pub handle: String,
+    /// The member's role; `None` for a role this version doesn't know.
+    pub role: Option<MemberRole>,
+}
+
+/// `GET /vaults/{id}/members`'s answer as the member cache reads it: `{members: [{handle, role,
+/// …}]}`; the account ids and emails in it are not read (R-3.8.9). Shared by the transports.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct MembersAnswer {
+    members: Vec<MemberAnswer>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct MemberAnswer {
+    handle: String,
+    role: String,
+}
+
+impl MembersAnswer {
+    /// The members listed, in the server's order.
+    #[must_use]
+    pub fn listed(self) -> Vec<ListedMember> {
+        self.members
+            .into_iter()
+            .map(|m| ListedMember {
+                role: MemberRole::parse(&m.role),
+                handle: m.handle,
+            })
+            .collect()
+    }
+}
+
 /// Why a transport call failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
@@ -166,6 +204,16 @@ pub trait SyncTransport: Send + Sync {
         Ok(None)
     }
 
+    /// The vault's members, as the server lists them (`GET /vaults/{id}/members`), for the
+    /// device's member cache (R-3.1.82); `None` when the transport can't ask. The default is a
+    /// transport that can't ask.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn members(&self) -> Result<Option<Vec<ListedMember>>, TransportError> {
+        Ok(None)
+    }
+
     /// A round (or a confirmed write) starts: the calls up to the next one belong to it. The HTTP
     /// transport starts a new trace for it, sent as `traceparent` with each request, so the
     /// server's spans and logs of one round share one trace id (R-3.4.28). The default does
@@ -221,6 +269,10 @@ pub trait AsyncTransport: MaybeSendSync {
     ) -> TransportFuture<'a, PushOutcome>;
     /// [`SyncTransport::role`].
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>>;
+    /// [`SyncTransport::members`]; the default is a transport that can't ask.
+    fn members(&self) -> TransportFuture<'_, Option<Vec<ListedMember>>> {
+        ready(Ok(None))
+    }
     /// [`SyncTransport::round_starts`]; the default does nothing.
     fn round_starts(&self) {}
 }
@@ -271,6 +323,9 @@ impl AsyncTransport for Blocking {
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
         ready(self.0.role())
     }
+    fn members(&self) -> TransportFuture<'_, Option<Vec<ListedMember>>> {
+        ready(self.0.members())
+    }
     fn round_starts(&self) {
         self.0.round_starts();
     }
@@ -285,6 +340,10 @@ struct ServerState {
     seen_change_ids: HashMap<String, (Rev, Vec<Op>, Actor)>,
     /// The largest blob accepted (allmend-server's `max_blob_bytes`, R-3.9.2); `None`: no limit.
     max_blob_bytes: Option<usize>,
+    /// The members the server lists; `None`: it doesn't list them (a transport that can't ask).
+    members: Option<Vec<ListedMember>>,
+    /// How many times the members were asked for.
+    members_asked: usize,
 }
 
 /// An in-process sync server with the API's semantics (R-3.9.3: all-or-nothing per-file
@@ -317,6 +376,17 @@ impl MemoryServer {
     /// past its `max_blob_bytes` (R-3.9.2); `None` (the default) accepts any size.
     pub fn set_max_blob_bytes(&self, limit: Option<usize>) {
         self.state().max_blob_bytes = limit;
+    }
+
+    /// Lists `members` as the vault's from now on (`None`, the default: doesn't list them).
+    pub fn set_members(&self, members: Option<Vec<ListedMember>>) {
+        self.state().members = members;
+    }
+
+    /// How many times a connection asked for the members.
+    #[must_use]
+    pub fn members_asked(&self) -> usize {
+        self.state().members_asked
     }
 
     /// A connection as `actor` from `device`.
@@ -618,5 +688,11 @@ impl SyncTransport for MemoryTransport {
     fn role(&self) -> Result<Option<MemberRole>, TransportError> {
         drop(self.check()?);
         Ok(*self.role.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn members(&self) -> Result<Option<Vec<ListedMember>>, TransportError> {
+        let mut state = self.check()?;
+        state.members_asked += 1;
+        Ok(state.members.clone())
     }
 }

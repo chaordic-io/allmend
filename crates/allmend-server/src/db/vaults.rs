@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Vaults (R-2.5, R-3.8.12).
 
-use super::{Db, DbError, StoreError, lock_and_recheck, require};
+use super::{Db, DbError, StoreError, lock_and_recheck, quotas, require};
 use crate::authz::{Action, Grant, Role};
 use crate::handle::Handle;
 use crate::ids::{UserId, VaultId};
@@ -59,20 +59,23 @@ pub(super) fn role_from_str(s: &str) -> Result<Role, DbError> {
 
 impl Db {
     /// Creates the account record of a vault (already created in the store, R-3.9.1) with its
-    /// creator as its first owner.
+    /// creator as its first owner, unless the creator owns `max_vaults` vaults already
+    /// (R-3.8.21; none: no limit).
     ///
     /// # Errors
-    /// Database failures.
+    /// [`StoreError::QuotaExceeded`]; database failures.
     pub async fn create_vault(
         &self,
         id: &VaultId,
         owner: &UserId,
         name: &str,
         handle: &Handle,
+        max_vaults: Option<u32>,
         now: i64,
-    ) -> Result<Vault, DbError> {
+    ) -> Result<Vault, StoreError> {
         let id = id.clone();
         let mut tx = self.pool.begin().await?;
+        quotas::vaults_left(&mut tx, owner, max_vaults).await?;
         sqlx::query("INSERT INTO vaults (id, name, owner_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)")
             .bind(id.as_str())
             .bind(name)
@@ -110,6 +113,18 @@ impl Db {
         rows.iter()
             .map(|(id,)| VaultId::parse(id).ok_or(DbError::Corrupt("vault id")))
             .collect()
+    }
+
+    /// A vault's name, deleted or not (for the operator's command line, never for a request).
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn vault_name(&self, id: &VaultId) -> Result<Option<String>, DbError> {
+        let row: Option<(String,)> = sqlx::query_as("SELECT name FROM vaults WHERE id = $1")
+            .bind(id.as_str())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|(name,)| name))
     }
 
     /// The vaults the user is a member of, with their role, by name.
@@ -201,11 +216,14 @@ impl Db {
     /// # Errors
     /// [`StoreError::NotFound`] if the vault was deleted or `to` is not a member;
     /// [`StoreError::NotAnOwner`] if `to` is a member but not an owner;
-    /// [`StoreError::Denied`] when the caller is not the account owner; database failures.
+    /// [`StoreError::Denied`] when the caller is not the account owner;
+    /// [`StoreError::QuotaExceeded`] when `to` owns `max_vaults` vaults already (R-3.8.21);
+    /// database failures.
     pub async fn transfer_vault(
         &self,
         grant: &Grant,
         to: &UserId,
+        max_vaults: Option<u32>,
         now: i64,
     ) -> Result<Vault, StoreError> {
         require(grant, &Action::ChangeRole)?;
@@ -230,6 +248,10 @@ impl Db {
         let (role,) = role.ok_or(StoreError::NotFound)?;
         if role_from_str(&role)? != Role::Owner {
             return Err(StoreError::NotAnOwner);
+        }
+        // To oneself changes nothing, so it counts nothing.
+        if to.as_str() != owner {
+            quotas::vaults_left(&mut tx, to, max_vaults).await?;
         }
         sqlx::query("UPDATE vaults SET owner_id = $1 WHERE id = $2")
             .bind(to.as_str())
@@ -291,18 +313,23 @@ impl Db {
     /// still deleted, inside the `keep_secs` after its deletion and not being purged, so it never
     /// races a purge.
     ///
+    /// A restored vault counts towards its account owner's `max_vaults` again (R-3.8.21).
+    ///
     /// # Errors
-    /// [`StoreError::NotFound`] when the vault may no longer be restored; database failures.
+    /// [`StoreError::NotFound`] when the vault may no longer be restored;
+    /// [`StoreError::QuotaExceeded`]; database failures.
     pub async fn restore_vault(
         &self,
         grant: &Grant,
         keep_secs: i64,
+        max_vaults: Option<u32>,
         now: i64,
     ) -> Result<Vault, StoreError> {
         require(grant, &Action::Restore)?;
         let user = grant.user().ok_or(StoreError::NotFound)?;
         let vault_id = grant.vault_id().as_str();
         let mut tx = self.pool.begin().await?;
+        quotas::vaults_left(&mut tx, user, max_vaults).await?;
         let restored = sqlx::query(
             "UPDATE vaults SET deleted_at = NULL, updated_at = $1 WHERE id = $2 AND owner_id = $3 \
              AND deleted_at IS NOT NULL AND deleted_at > $4 AND purge_started_at IS NULL",

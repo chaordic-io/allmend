@@ -44,6 +44,7 @@ import { SectionHeading, TITLES } from "./views/Main";
 import { LayoutActionsProvider, useLayoutModel, useRegionKeys } from "./layout/useLayout";
 import { Workspace } from "./layout/Workspace";
 import { SidebarHandle } from "./layout/PanelHandles";
+import { PhoneBar } from "./layout/PhoneBar";
 import { restoreWidths } from "./layout/panelWidths";
 import type { Route } from "../routing/routes";
 import { useCanPrint } from "./print/printing";
@@ -98,6 +99,15 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const { route, narrow, room, tabCount, paneTabs, split, openTabs, actions: layoutActions, closeActive: closeTab, moveActive, cycle, toggleSplit, activate: activateTab } = layoutModel;
   const [overlay, setOverlay] = useState<Overlay>("none");
   const [drawer, setDrawer] = useState(false);
+  // Only a phone's sidebar is a drawer: one left open as the window widens past 768 px (a phone
+  // turned on its side, R-3.6.171) closes, so its scrim never takes a column of the desktop grid
+  // and turning back shows the page, not a drawer nothing opened. Set while rendering, as React
+  // adjusts state to a changed value, so no frame shows the scrim in the grid.
+  const [wasNarrow, setWasNarrow] = useState(narrow);
+  if (wasNarrow !== narrow) {
+    setWasNarrow(narrow);
+    if (!narrow) setDrawer(false);
+  }
   // The vault menu (R-3.6.149): its button, or Mod+Shift+O, which opens the drawer on a phone.
   const [vaultMenu, setVaultMenu] = useState(false);
   const openVaultMenu = useCallback(() => {
@@ -158,6 +168,21 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   }, [agentsApi]);
   // Right-click opens the app's own menus, never the web view's, except in text being edited (R-3.6.148).
   useEffect(() => installContextMenuRule(document), []);
+  // The bottom bar's Notes and More (R-3.6.171): the drawer on that tab; pressed again while it
+  // shows that tab, the drawer closes.
+  const toggleDrawer = useCallback(
+    (next: SidebarTab) => {
+      if (drawer && tab === next) setDrawer(false);
+      else {
+        setTab(next);
+        setDrawer(true);
+      }
+    },
+    [drawer, tab],
+  );
+  const closeDrawer = useCallback(() => {
+    setDrawer(false);
+  }, []);
   const showTasks = useCallback(() => {
     setTab("tasks");
   }, []);
@@ -401,21 +426,9 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
           <a className="skip-link" href="#main">
             {t("app.skipToContent")}
           </a>
+          {/* A phone's top bar (R-3.6.11): the place's name and search; the drawer opens from
+              the bottom bar's Notes and More (R-3.6.171). */}
           <header className="topbar">
-            <button
-              type="button"
-              className="icon-button"
-              aria-expanded={drawer}
-              aria-controls="sidebar"
-              aria-label={t(drawer ? "nav.closeMenu" : "nav.openMenu")}
-              onClick={() => {
-                setDrawer((open) => !open);
-              }}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 7h16M4 12h16M4 17h16" />
-              </svg>
-            </button>
             <span className="topbar__title">{title}</span>
             <button type="button" className="icon-button" aria-label={t("palette.title")} aria-haspopup="dialog" onClick={openPalette}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -434,9 +447,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
             captureShortcut={shortcut(SHORTCUTS.quickCapture)}
             onCapture={openCapture}
             onPalette={openPalette}
-            onNavigate={() => {
-              setDrawer(false);
-            }}
+            onNavigate={closeDrawer}
             unreviewed={unreviewed}
             waiting={waiting}
             conflicts={conflictCount}
@@ -503,6 +514,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
               </>
             )}
           </main>
+          {narrow && <PhoneBar route={route} drawer={drawer} tab={tab} onDrawer={toggleDrawer} onNavigate={closeDrawer} />}
           <button type="button" className="fab" aria-label={t("nav.capture")} onClick={openCapture}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />

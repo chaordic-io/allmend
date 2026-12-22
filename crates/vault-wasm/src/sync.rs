@@ -37,9 +37,9 @@ use vault_core::sync::wire::{
     self, Actor as WireActor, BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId,
 };
 use vault_core::sync::{
-    AsyncTransport, ChangesPage, ConfirmError, LinkError, MaybeSendSync, MemberRole, PushOutcome,
-    Remote, ServerEvent, SyncClient, SyncError, SyncOptions, SyncReport, SyncStatus,
-    TransportError, TransportFuture,
+    AsyncTransport, ChangesPage, ConfirmError, LinkError, ListedMember, MaybeSendSync, MemberRole,
+    MembersAnswer, PushOutcome, Remote, ServerEvent, SyncClient, SyncError, SyncOptions,
+    SyncReport, SyncStatus, TransportError, TransportFuture,
 };
 use vault_core::vault::{CONFIG_PATH, Fs, Vault, VaultConfig, VaultEnv};
 
@@ -415,6 +415,13 @@ impl<H: Http> AsyncTransport for FetchTransport<H> {
         Box::pin(async move {
             let described: Described = self.get("").await?;
             Ok(MemberRole::parse(&described.vault.role))
+        })
+    }
+
+    fn members(&self) -> TransportFuture<'_, Option<Vec<ListedMember>>> {
+        Box::pin(async move {
+            let answer: MembersAnswer = self.get("/members").await?;
+            Ok(Some(answer.listed()))
         })
     }
 
@@ -1402,6 +1409,24 @@ mod tests {
         (page, device, login)
     }
 
+    /// R-3.1.82: a round filled the device's member cache from the server's list: the account,
+    /// the vault's one member, as its owner, and nothing of the account but that.
+    fn assert_members_cached(mirror: &MirrorFs) {
+        let cache = mirror
+            .read(&p(vault_core::vault::members::MEMBERS_CACHE_PATH))
+            .unwrap()
+            .unwrap();
+        let cache = String::from_utf8(cache).unwrap();
+        let read = vault_core::vault::members::read_members(Some(&cache));
+        assert!(read.as_of.is_some(), "{cache}");
+        let roles: Vec<_> = read.members.iter().map(|m| m.role.as_deref()).collect();
+        assert_eq!(roles, [Some("owner")], "{cache}");
+        assert!(
+            !cache.contains('@') && !cache.contains("user_id"),
+            "{cache}"
+        );
+    }
+
     #[test]
     fn r_3_12_8_the_web_app_syncs_with_its_server_by_cookie() {
         // E5, R-3.8.17, R-3.12.8 to R-3.12.11: against a real allmend-server on a real store. The
@@ -1467,6 +1492,7 @@ mod tests {
         );
         let pushed = block_on(b.sync_async()).unwrap();
         let rev = *pushed.pushed.last().unwrap();
+        assert_members_cached(&mirror);
         loop {
             match block_on(events.next()).unwrap().unwrap() {
                 ServerEvent::KeepAlive => {}

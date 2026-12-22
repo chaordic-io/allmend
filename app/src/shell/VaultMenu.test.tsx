@@ -379,11 +379,11 @@ describe("R-3.6.149: the vault menu", () => {
   // and its scrim took a column of the layout's grid, pushing the main area under the sidebar.
   it("opens the drawer with Mod+Shift+O only on a phone", async () => {
     await start();
-    const drawerButton = screen.getByRole("button", { name: en["nav.openMenu"] });
     await userEvent.keyboard("{Control>}{Shift>}o{/Shift}{/Control}");
     expect(menu()).toBeInTheDocument();
     expect(document.querySelector(".scrim")).toBeNull();
-    expect(drawerButton).toHaveAttribute("aria-expanded", "false");
+    // A desktop has no bottom bar to open a drawer from (R-3.6.171).
+    expect(screen.queryByRole("navigation", { name: en["nav.bar"] })).toBeNull();
     await userEvent.keyboard("{Escape}");
     expect(document.querySelector(".scrim")).toBeNull();
   });
@@ -394,7 +394,8 @@ describe("R-3.6.149: the vault menu", () => {
     await userEvent.keyboard("{Control>}{Shift>}o{/Shift}{/Control}");
     expect(menu()).toBeInTheDocument();
     expect(document.querySelector(".scrim")).not.toBeNull();
-    expect(screen.getByRole("button", { name: en["nav.closeMenu"] })).toHaveAttribute("aria-expanded", "true");
+    // The drawer is open, as the bottom bar's More shows (R-3.6.171).
+    expect(document.getElementById("sidebar")).toHaveClass("sidebar--open");
   });
 
   // Regression (review, 2026-12-03): a failed Clear recent was only kept for Settings, said nowhere.

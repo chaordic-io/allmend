@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 
 use super::extract::{DeviceAuth, Json, display_name};
 use super::{ApiError, AppState, client_ip};
+use crate::authz;
 use crate::clock::rfc3339;
 use crate::config::SignupMode;
 use crate::db::{DeviceToken, User};
@@ -18,6 +19,7 @@ use crate::db::{SignupError, SignupPolicy};
 use crate::email::Email;
 use crate::ids::DeviceTokenId;
 use crate::password::{self, Password, PasswordError};
+use crate::token::{self, TokenKind};
 
 /// A user as the API shows it.
 #[derive(Debug, Serialize)]
@@ -63,9 +65,13 @@ impl DeviceBody {
 pub(super) struct SignupRequest {
     email: String,
     password: String,
+    /// An open invite's token: lets the address it was sent to sign up where sign-up is closed
+    /// (R-3.8.2, assumed 2026-12-22, not confirmed).
+    #[serde(default)]
+    invite: Option<String>,
 }
 
-/// `POST /auth/signup` `{email, password}` → 201 `{user}`.
+/// `POST /auth/signup` `{email, password, invite?}` → 201 `{user}`.
 pub(super) async fn signup(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -90,8 +96,11 @@ pub(super) async fn signup(
     })?;
     let hash = password::hash(password).await?;
     let policy = match state.inner.signup {
-        SignupMode::FirstUser => SignupPolicy::FirstUserOnly,
         SignupMode::Open => SignupPolicy::Open,
+        SignupMode::FirstUser if invited(&state, body.invite.as_deref(), &email).await? => {
+            SignupPolicy::Open
+        }
+        SignupMode::FirstUser => SignupPolicy::FirstUserOnly,
     };
     let user = state
         .db()
@@ -106,6 +115,20 @@ pub(super) async fn signup(
         StatusCode::CREATED,
         axum::Json(serde_json::json!({ "user": UserBody::from(&user) })),
     ))
+}
+
+/// Whether `token` is an open, unexpired invite for `email` (R-3.8.2, assumed 2026-12-22, not
+/// confirmed): its newcomer may sign up on a closed server. Anything else is no invite, and
+/// sign-up stays as closed as it was: the refusal never says whether an invite exists.
+async fn invited(state: &AppState, token: Option<&str>, email: &Email) -> Result<bool, ApiError> {
+    let Some(Ok((TokenKind::Invite, hash))) = token.map(token::parse) else {
+        return Ok(false);
+    };
+    let Some(invite) = state.db().invite_by_token(&hash).await? else {
+        return Ok(false);
+    };
+    let facts = invite.facts();
+    Ok(authz::authorize_accept(&facts, email.as_str(), None, state.now()).is_ok())
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,9 +250,17 @@ pub(super) async fn logout(
     ))
 }
 
-/// `GET /me` → `{user}`.
-pub(super) async fn me(auth: DeviceAuth) -> impl IntoResponse {
-    axum::Json(serde_json::json!({ "user": UserBody::from(&auth.0.user) }))
+/// `GET /me` → `{user, operator}`: `operator` is whether the user is this server's operator,
+/// its first account (R-3.8.23).
+pub(super) async fn me(
+    State(state): State<AppState>,
+    auth: DeviceAuth,
+) -> Result<impl IntoResponse, ApiError> {
+    let operator = state.db().operator_id().await? == Some(auth.0.user.id.clone());
+    Ok(axum::Json(serde_json::json!({
+        "user": UserBody::from(&auth.0.user),
+        "operator": operator,
+    })))
 }
 
 /// `GET /me/devices` → `{devices: [{id, name, created_at, last_used_at, current}]}`.

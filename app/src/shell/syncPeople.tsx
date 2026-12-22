@@ -3,8 +3,9 @@
 // R-3.6.23, R-3.6.68, R-3.6.70): the account's member handle in each, which is the app's person
 // ("Me", and whom "Take this" assigns), and the names the server gives the actors of the Changes
 // feed (a person's `user:<id>` their handle, this account's `device:<id>` the device's name).
-// Asked of the desktop shell once per open vault, and again whenever a vault's sync becomes
-// synced; the web build and the tests without accounts know nobody.
+// Asked of the platform once per open vault, again whenever a vault's sync becomes synced, and
+// again after changes came into the vault (a member who joined later is named; at most once per
+// ASK_GAP_MS a vault); a platform without accounts knows nobody.
 import {
   createContext,
   use,
@@ -90,8 +91,18 @@ export function meAwaited(
 }
 
 /**
- * Asks the shell who is who in each of `vaults`, and again when one's sync becomes synced after
- * it was not (offline, signed out, an error): not after each round, which goes syncing, synced.
+ * A vault's names are asked for again after changes came into it at most this often: the asks of
+ * a busy vault stay one per gap, and a member who joined later is named within it (decision
+ * 2026-12-22-the-app-asks-who-is-who-again-after-changes-came-in-at-most-).
+ */
+export const ASK_GAP_MS = 10_000;
+
+/**
+ * Asks the shell who is who in each of `vaults`; again when one's sync becomes synced after it
+ * was not (offline, signed out, an error), not after each round, which goes syncing, synced; and
+ * again after changes came into a vault from outside the app (a pull, another program, another
+ * tab), whose actors may be members the names don't know yet: at once when the vault was last
+ * asked `ASK_GAP_MS` ago or longer, else once at the gap's end, however many changes came.
  */
 export function SyncPeopleProvider({
   vaults,
@@ -127,9 +138,39 @@ export function SyncPeopleProvider({
         },
       );
     };
-    for (const vault of open) load(vault);
+    // When each vault was last asked, and its ask waiting for the gap's end.
+    const asked = new Map<VaultId, number>();
+    const waiting = new Map<VaultId, ReturnType<typeof setTimeout>>();
+    const ask = (vault: VaultId) => {
+      asked.set(vault, Date.now());
+      load(vault);
+    };
+    const askSoon = (vault: VaultId) => {
+      if (waiting.has(vault)) return;
+      const wait = (asked.get(vault) ?? -Infinity) + ASK_GAP_MS - Date.now();
+      if (wait <= 0) {
+        ask(vault);
+        return;
+      }
+      waiting.set(
+        vault,
+        setTimeout(() => {
+          waiting.delete(vault);
+          if (live) ask(vault);
+        }, wait),
+      );
+    };
+    for (const vault of open) ask(vault);
     const last = new Map<VaultId, string>();
     const stop = core.subscribe((event) => {
+      if (
+        event.kind === "vaultChanged" &&
+        open.includes(event.vault) &&
+        event.paths.length > 0
+      ) {
+        askSoon(event.vault);
+        return;
+      }
       if (
         event.kind !== "syncStatus" ||
         event.vault === undefined ||
@@ -142,10 +183,11 @@ export function SyncPeopleProvider({
       const was = last.get(event.vault);
       last.set(event.vault, state);
       // Synced again after it was not (a sign-in, back online): the server may name more.
-      if (state === "synced" && was !== "synced") load(event.vault);
+      if (state === "synced" && was !== "synced") ask(event.vault);
     });
     return () => {
       live = false;
+      for (const timer of waiting.values()) clearTimeout(timer);
       stop();
     };
   }, [api, core, vaultsKey]);

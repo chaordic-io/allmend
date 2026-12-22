@@ -5,6 +5,7 @@ mod accounts;
 mod agent_attribution;
 mod agent_tokens;
 mod health;
+mod hosting;
 mod isolation;
 mod mcp;
 mod mcp_http;
@@ -15,6 +16,7 @@ mod replicas;
 mod shared_state;
 mod sync;
 mod telemetry;
+mod vault_move;
 mod vaults;
 mod web;
 
@@ -83,12 +85,42 @@ pub fn all() -> Vec<(String, CaseFn)> {
         shared_state::local_file_failures_are_logged_once,
         isolation::local_files_stay_in_their_vault,
     ]);
+    // docs/proposals/app-sync.md step 12: hosting (R-3.8.20 to R-3.8.22).
+    all.extend(cases![
+        hosting::info_says_what_the_server_offers,
+        hosting::invite_links_and_discovery_carry_the_server,
+        hosting::an_account_owns_at_most_its_vault_quota,
+        hosting::racing_creations_never_pass_the_vault_quota,
+        hosting::a_vault_has_at_most_its_member_quota,
+        hosting::an_accept_past_the_member_quota_is_refused,
+        hosting::without_hosted_nothing_is_limited,
+    ]);
+    // docs/proposals/app-sync.md step 13: moving a vault with its history (R-3.8.24), and the
+    // operator's Server page (R-3.8.23).
+    all.extend(cases![
+        vault_move::a_vault_moves_to_another_server_with_its_history,
+        vault_move::moving_back_never_names_someone_else_of_this_server,
+        vault_move::lost_versions_are_folded_and_a_lost_current_file_is_refused,
+        vault_move::a_broken_archive_is_refused_and_leaves_nothing,
+        vault_move::export_and_import_are_people_s_within_their_rights,
+        vault_move::the_operator_lists_the_accounts,
+        vault_move::the_command_line_exports_a_folder_and_imports_it,
+        vault_move::an_import_stopped_part_way_is_removed_by_gc,
+        vault_move::an_import_whose_request_goes_away_removes_what_it_made,
+        vault_move::imports_run_a_few_at_a_time,
+        vault_move::an_import_writes_its_snapshots,
+        vault_move::an_import_holds_only_so_much,
+        vault_move::an_export_cut_short_is_logged_once_and_refused_on_import,
+        vault_move::the_accounts_list_counts_what_is_live,
+        vault_move::an_export_up_to_a_revision_stops_there,
+    ]);
     all
 }
 
 fn core() -> Vec<(String, CaseFn)> {
     cases![
         accounts::first_user_signs_up_then_signup_is_closed,
+        accounts::an_invite_lets_its_address_sign_up_where_signup_is_closed,
         accounts::open_signup_normalises_and_keeps_emails_unique,
         accounts::concurrent_first_signups_have_one_winner,
         accounts::login_issues_a_hashed_device_token,

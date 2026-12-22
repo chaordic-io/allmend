@@ -422,6 +422,210 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Generate THIRD-PARTY-NOTICES.txt in the image build with cargo-about and app/scripts/notices.ts, as the desktop bundles do (R-3.6.145)
   - [ ] Other:
 
+- [ ] **A65. What does Notes in the bottom bar do?** — built (task app-sync/09 · app/src/shell/layout/PhoneBar.tsx; docs/SPEC.md R-3.6.171)
+  The answer to §Q26 lists Notes in the bar but doesn't say what it opens. The Notes page is only an "Open a note" message and the notes tree lives in the sidebar, so showing the tree on the page would put two trees on screen at once.
+  - [x] Opens the drawer on its Notes tab (notes tree, Recent, bookmarks) and is marked current while a note is shown _(recommended, built)_
+  - [ ] Goes to the Notes page, which on a phone shows the notes tree itself
+  - [ ] Goes to the Notes page as it is now ("Open a note")
+  - [ ] Other:
+
+- [ ] **A66. How does a phone open on Today when tabs from an earlier visit are kept?** — built (task app-sync/09 · app/src/shell/layout/useLayout.tsx startLayout; docs/SPEC.md R-3.6.2)
+  Section 06 says a phone opens to Today, and R-3.6.108 keeps the tabs on the device. Only a fresh start without a place in the address shows Today; a link or a reload keeps its place.
+  - [x] Today is shown in the tab that was showing; the other kept tabs stay for a wider window _(recommended, built)_
+  - [ ] Today opens in a new tab every time the app starts
+  - [ ] A kept Today tab is shown if there is one, otherwise the showing tab goes to Today
+  - [ ] The kept tabs are ignored on a phone
+  - [ ] Other:
+
+- [ ] **A67. What does swiping right on a task that is already done do?** — built (task app-sync/09 · app/src/shell/tasks/TaskListRow.tsx; docs/SPEC.md R-3.6.172)
+  Section 06 says "swipe right to complete"; it says nothing about done tasks.
+  - [x] Nothing: only an open task completes (a done row doesn't slide right) _(recommended, built)_
+  - [ ] Reopens it, as its checkbox does
+  - [ ] Other:
+
+- [ ] **A68. Which day is "Next week" in the Reschedule choices?** — built (task app-sync/09 · app/src/shell/tasks/swipe.ts rescheduleDays; docs/SPEC.md R-3.6.172)
+  Section 06 lists "today, tomorrow, next week, pick". The core's capture grammar already reads "next week" as the start of the next week.
+  - [x] The first day of next week, by the vault's week start (as quick capture reads "next week") _(recommended, built)_
+  - [ ] Seven days from today
+  - [ ] Other:
+
+- [ ] **A69. Do the phone and tablet Playwright profiles get their own projects?** — built (task app-sync/09 · app/src/test/e2e/phone.e2e.ts; app/src/test/e2e/fixtures.ts (touch option))
+  The Makefile, which names the projects `make app-e2e-web` runs, is outside this task's paths.
+  - [x] No: they are journeys in the existing web-chromium and web-webkit projects, run with touch on, so `make app-e2e-web` runs them unchanged _(recommended, built)_
+  - [ ] Yes: new phone and tablet projects in playwright.config.ts, plus Makefile changes to run them
+  - [ ] Other:
+
+- [ ] **A70. Should the bar's More show a badge when something in the drawer needs attention (waiting decisions, conflicts)?** — built (task app-sync/09 · app/src/shell/layout/PhoneBar.tsx)
+  The old menu button had no badge, and the spec doesn't ask for one on More.
+  - [x] No badge: the counts stay on their items inside the drawer, as before _(recommended, built)_
+  - [ ] A dot or count on More
+  - [ ] Other:
+
+- [ ] **A71. Do a vault's open invites count towards its member quota?** — built (task app-sync/11 · crates/allmend-server/src/db/quotas.rs members_left; docs/SPEC.md R-3.8.21)
+  The proposal says only "quotas". Counting invites means an invite can't be handed out that would later fail on accept.
+  - [x] Yes: members plus open, unexpired invites are counted when an invite is made; an accept counts members only _(recommended, built)_
+  - [ ] No: only members count, so an invite can be made past the quota and refused on accept
+  - [ ] Other:
+
+- [ ] **A72. How is a passed quota answered?** — built (task app-sync/11 · crates/allmend-server/src/http/error.rs; app/src/core/webServer.ts; docs/SPEC.md R-3.8.21)
+  The error code is a contract apps branch on. 403 is otherwise worded as "access lost" in the web app, so it is mapped separately.
+  - [x] 403 quota_exceeded, with quota and limit in the problem body; the web app words it as a limit of the account _(recommended, built)_
+  - [ ] 409 conflict
+  - [ ] 422 validation_failed on a field
+  - [ ] Other:
+
+- [ ] **A73. Which quotas does [hosted] have?** — built (task app-sync/11 · crates/allmend-server/src/config.rs HostedConfig; docs/SPEC.md R-3.8.21)
+  The spec names "quotas" without saying which ones.
+  - [x] vaults_per_account and members_per_vault; no storage quota yet ([sync] max_blob_bytes caps a single file) _(recommended, built)_
+  - [ ] Also a storage quota per account, which needs size accounting the store doesn't keep today
+  - [ ] Other:
+
+- [ ] **A74. What form does the invite link take?** — built (task app-sync/11 · crates/allmend-server/src/http/invites.rs invite_link; app/src/routing/routes.ts; docs/SPEC.md R-3.8.22)
+  The proposal says only that "invite links carry the server's URL".
+  - [x] <public_url>/#/settings?invite=<token>: opens the server's web app on Settings, token in the fragment _(recommended, built)_
+  - [ ] <public_url>/join?token=<token>: a server route, so the token reaches server and proxy logs
+  - [ ] An allmend:// deep link: needs desktop shell support
+  - [ ] Other:
+
+- [ ] **A75. Is the hosted door shown while no hosted service runs?** — built (task app-sync/11 · app/src/product.ts CLOUD; app/src/shell/settings/Accounts.tsx SignInDialog; docs/SPEC.md R-3.6.173)
+  CLAUDE.md: claims must match what is built. A door to a service that doesn't exist would claim otherwise.
+  - [x] No: CLOUD in app/src/product.ts is null, so the sign-in asks for an address straight away; setting it shows the two doors _(recommended, built)_
+  - [ ] Show an Allmend Cloud door now, pointing at a URL that doesn't serve anything yet
+  - [ ] Other:
+
+- [ ] **A76. After joining by invite on the web, is the vault opened straight away?** — built (task app-sync/11 · app/src/shell/settings/Accounts.tsx JoinDialog; docs/SPEC.md R-3.6.174)
+  Opening right away downloads the vault without asking.
+  - [x] No: the dialog names the vault and points to Open from server under Vaults _(recommended, built)_
+  - [ ] Yes: open it into the browser's storage at once
+  - [ ] Other:
+
+- [ ] **A77. Where does the desktop app accept invites and look up a server from an email or domain?** — built (task app-sync/11 · app/src/platform/accounts.ts (optional info/acceptInvite); docs/SPEC.md R-3.8.22, R-3.6.174)
+  The desktop page's CSP only lets it reach the shell, and app/src-tauri isn't in this task's paths.
+  - [x] Not yet: the desktop takes an invite link's server in the address field, and the invite is accepted in the web app; discovery waits for a shell command _(recommended, built)_
+  - [ ] Add shell commands in app/src-tauri (outside this task's paths) for GET /info, /.well-known/allmend and POST /invites/accept
+  - [ ] Other:
+
+- [ ] **A78. An invited person with no account on an invite-only server can't join: the Join dialog says to sign in, and the sign-in now hides Create account** — built (app/src/shell/settings/Accounts.tsx:601)
+  Review (behaviour): A self-hosted server is in its default mode: first-user, then `invite` after the first account (R-3.8.2, R-3.8.20). The operator invites a colleague by email, and the colleague opens the link in the web app. JoinDialog shows `accounts.join.signInFirst` ("Sign in with the email address the invite is for"). Its Sign in opens SignInDialog, which reads GET /info and, because `takesAccounts(info)` is false, leaves out Create account (`noAccounts`). The colleague has no account and nothing lets them make one: no signup path takes an invite token (crates/allmend-server/src/http/accounts.rs signup checks only SignupMode), and the spec has no operator command that creates an account. The proposal's 'members join by invite' (app-sync §3.16) therefore works only for people who already have an account, which on a closed server is nobody but the operator. Neither the spec nor the decisions say how an invited newcomer gets an account.
+  - [x] (a): an invite token is the newcomer's permission to create an account with the invited address. Show Create account in the sign-in reached from the Join dialog and pass the token to signup. Record it in R-3.6.174 and R-3.8.2 as assumed. _(recommended, built)_
+  - [ ] (a) An invite lets its invited email create an account even when sign-up is closed: the server's signup takes the invite token, and the Join dialog's sign-in offers Create account for that invite
+  - [ ] (b) The operator creates accounts (a CLI command or the planned Server page), and the Join dialog tells a newcomer to ask the operator for one
+  - [ ] (c) Current behaviour: no path; the operator has to open sign-up
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/settings/Accounts.tsx", "lens": "behaviour", "title": "An invited person with no account on an invite-only server can't join: the Join dialog says to sign in, and the sign-in now hides Create account", "unit": "app-ui"} -->
+
+- [ ] **A79. After signing in on the desktop with a pasted invite link, the token is dropped without a word, so the user thinks they joined** — built (app/src/shell/settings/Accounts.tsx:316)
+  Review (behaviour): On the desktop the user pastes an invite link into the address field, as the new hint suggests ("You can also paste an invite link here."). `serverAddress` keeps only the server, sign-in succeeds and the dialog closes. Per R-3.6.174 the desktop doesn't accept invites, but nothing tells the user that. Open from server… then doesn't list the shared vault, and nothing says the invite still has to be opened in a browser. The spec says the field takes an invite link and signs in to its server, but not what the user is told about the invite itself.
+  - [x] (b): when parseInviteLink matched the address, show a short note after sign-in that the vault is joined by opening the invite link in a browser. Mark it assumed in R-3.6.173. _(recommended, built)_
+  - [ ] (a) Current behaviour: sign in to the link's server and say nothing about the invite
+  - [ ] (b) When the address was an invite link, say after signing in that joining the vault happens by opening the link in a browser (a new message in all locales)
+  - [ ] (c) Offer to open the invite link in the browser after signing in
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/settings/Accounts.tsx", "lens": "behaviour", "title": "After signing in on the desktop with a pasted invite link, the token is dropped without a word, so the user thinks they joined", "unit": "app-ui"} -->
+
+- [ ] **A80. Who is the server's operator?** — built (task app-sync/12 · crates/allmend-server/src/db/operator.rs; docs/SPEC.md R-3.8.23)
+  §Q20 (a) asks for an operator Server page but doesn't say how the operator is known.
+  - [x] The first account (oldest by created_at, then id); no stored role _(recommended, built)_
+  - [ ] An operator role in the account database
+  - [ ] An [operator] email in the config file
+  - [ ] Other:
+
+- [ ] **A81. What can the operator do on the Server page?** — built (task app-sync/12 · app/src/shell/settings/ServerPanel.tsx; docs/SPEC.md R-3.8.23)
+  §3.16 names the page but not its actions. The read-only page is the conservative choice.
+  - [x] Only list accounts (vaults owned, devices, last use); sign-up mode stays in the config file, no removing or disabling accounts, no storage use shown _(recommended, built)_
+  - [ ] Also change the sign-up mode and remove or disable accounts from the app
+  - [ ] Other:
+
+- [ ] **A82. Who may export a vault with its history?** — built (task app-sync/12 · crates/allmend-server/src/http/moving.rs export; docs/SPEC.md R-3.8.24)
+  The spec doesn't restrict export. Agent tokens are refused for both export and import.
+  - [x] Any member who can read it (an export holds nothing a pull doesn't) _(recommended, built)_
+  - [ ] Owners only
+  - [ ] Other:
+
+- [ ] **A83. How are imported changes attributed when they name another person or device of the importing server?** — built (task app-sync/12 · crates/allmend-server/src/moving.rs Identities; docs/SPEC.md R-3.8.24)
+  An archive is the importer's claim. Keeping ids as they were could name someone on this server as the author of text they never wrote.
+  - [x] Recorded as moved-<id>; the importer's own ids and ids this server doesn't know are kept; agents keep their names _(recommended, built)_
+  - [ ] Kept as they were
+  - [ ] Mapped by email address
+  - [ ] Every change recorded as the importer
+  - [ ] Other:
+
+- [ ] **A84. What happens when the archive lacks old versions that clean-up (GC) removed on the source server?** — built (task app-sync/12 · crates/allmend-server/src/moving.rs plan; docs/SPEC.md R-3.8.24)
+  GC deletes old versions after the 30-day retention, so refusing would block moving almost every older vault.
+  - [x] The history before them becomes opening revisions by the importer; the import is refused only when a file's current content is missing _(recommended, built)_
+  - [ ] Refuse any archive that is missing any version
+  - [ ] Other:
+
+- [ ] **A85. Where is the Server page available?** — built (task app-sync/12 · app/src/platform/accounts.ts (optional serverPage/exportVault/importVault); docs/SPEC.md R-3.6.175)
+  The desktop app's network calls run in its shell, which this task does not own.
+  - [x] Only in the web app for now; the desktop app needs shell commands in app/src-tauri, which is outside this task _(recommended, built)_
+  - [ ] In both the desktop and web apps
+  - [ ] Other:
+
+- [ ] **A86. Is an imported vault opened straight away?** — built (task app-sync/12 · app/src/shell/settings/ServerPanel.tsx; docs/SPEC.md R-3.6.175)
+  This follows how R-3.6.174 handles joining a vault by invite.
+  - [x] No: the page says to open it from Open from server… under Vaults _(recommended, built)_
+  - [ ] Yes, it opens at once
+  - [ ] Other:
+
+- [ ] **A87. Does the smoke run move the vault between two servers?** — built (task app-sync/12 · deploy/smoke.sh)
+  Moving between two real servers, with the moved-id rule, is tested in vault_move.rs.
+  - [x] No: one server, export then import as a new vault, comparing the history and files byte for byte _(recommended, built)_
+  - [ ] Start a second server in the smoke run
+  - [ ] Other:
+
+- [ ] **A88. server.error.incomplete takes a pre-joined file list with no count, so fi reads plural for one file and every locale gets an English ", " list** — built (app/src/i18n/locales/en-US.json:1847)
+  Review (localisation): How many of the missing files a refused import names before it counts the rest.
+  - [x] The first five named, the rest counted ('a, b, c, d, e and 35 others'), in the locale's list form _(recommended, built)_
+  - [ ] Every file, with no limit
+  - [ ] The first ten
+  - [ ] Other:
+  <!-- review: {"file": "app/src/i18n/locales/en-US.json", "lens": "localisation", "title": "server.error.incomplete takes a pre-joined file list with no count, so fi reads plural for one file and every locale gets an English \", \" list", "unit": "app-ui-core"} -->
+
+- [ ] **A89. An import keeps every change line in memory with no overall bound, so one signed-in account can exhaust the server's memory** — built (crates/allmend-server/src/http/mod.rs:387)
+  Review (security): The route takes `/vaults/import` with no body limit (R-3.8.24 says "no size limit but a line's"). crate::moving::read pushes each `change` line into `reader.changes` (a Vec<Change>) until the body ends, and each line may be up to max_line_bytes(max_blob_bytes), about 43 MB for the 32 MiB default. Nothing caps how many changes there are: `header.head` is the client's own number and is only compared after the whole body is read. Nothing caps how many imports run at once either. Any account, which on a SaaS server with open sign-up means anyone, can stream a header with a huge `head` followed by millions of change lines carrying large `ops`, or start a few of these at once, and the process runs out of memory. That takes every tenant down with it. A push is bounded (1 to 1000 ops, PUSH_BODY_LIMIT). The import has no equivalent bound.
+  - [x] Keep the import's memory bounded. Either spill the parsed changes to a temporary file and stream them back for planning and commit, or add an operator setting that caps the bytes or changes one import may hold (and refuse with 413 or 422 past it), and limit how many imports run at once. Refuse a change line as soon as the count goes past `header.head`. Write the cap into R-3.8.24 alongside "no size limit but a line's". _(recommended, built)_
+  - [ ] something else (say what under Other)
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/http/mod.rs", "lens": "security", "title": "An import keeps every change line in memory with no overall bound, so one signed-in account can exhaust the server's memory", "unit": "vaultd-http"} -->
+
+- [ ] **A90. An import cancelled mid-request (client disconnect, proxy timeout, shutdown) leaves its store vault behind with no account record** — built (crates/allmend-server/src/http/moving.rs:105)
+  Review (behaviour): crate::moving::import creates the store vault first and purges it only when `fill(...).await` returns Err. The handler awaits this inside the HTTP request future. When the client disconnects after the body is sent, or a reverse proxy times out, hyper drops that future and the purge never runs. This is likely for a large vault, because the commit loop does one conditional store write per revision. The same happens on shutdown. The result is a store vault full of blobs and log objects with no account record. This is the orphan R-3.9.1 and the earlier fixed finding (vaults.rs:113) say must not exist, and GC never removes it. For a normal vault creation the window is one write. For an import it lasts the whole upload plus thousands of commits.
+  - [x] Run the import in a task detached from the request (tokio::spawn and await its JoinHandle), so a dropped request cannot cancel it before its own cleanup. Alternatively, guard the store vault with a drop guard that spawns the purge. Add a test that drops the request mid-import and asserts `store_vault_ids()` is unchanged. _(recommended, built)_
+  - [ ] something else (say what under Other)
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/http/moving.rs", "lens": "behaviour", "title": "An import cancelled mid-request (client disconnect, proxy timeout, shutdown) leaves its store vault behind with no account record", "unit": "vaultd-http"} -->
+
+- [ ] **A91. An import stopped part-way (process stop, restart or dropped request) leaves a store vault with every uploaded blob, and GC never removes it** — built (crates/allmend-server/src/moving.rs:671)
+  Review (behaviour): How long an import may go without progress before GC takes it as stopped and purges its store vault. This also covers vaultd-http#2.
+  - [x] An hour without a touch (the import touches its row at most once a minute while it makes progress) _(recommended, built)_
+  - [ ] A shorter deadline (for example 10 minutes)
+  - [ ] A day
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/moving.rs", "lens": "behaviour", "title": "An import stopped part-way (process stop, restart or dropped request) leaves a store vault with every uploaded blob, and GC never removes it", "unit": "vaultd"} -->
+
+- [ ] **A92. Any signed-in person can exhaust server memory: an import holds every change of an unbounded body in memory** — built (crates/allmend-server/src/moving.rs:834)
+  Review (security): R-3.8.24 said only 'no size limit but a line's'. Bounding the memory an import holds needs a limit, a default and a number of imports per process that nothing written settles (the same question covers vaultd-http#1).
+  - [x] [sync] max_import_history_bytes = 128 MiB of change lines (413 payload_too_large beyond), a change past the header's head or with more than 1000 ops refused at its line, and 2 imports per process (the rest wait) _(recommended, built)_
+  - [ ] Spill the parsed changes to a temporary file, with no limit on memory
+  - [ ] A larger default (for example 1 GiB), or a limit on the number of changes instead of bytes
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/moving.rs", "lens": "security", "title": "Any signed-in person can exhaust server memory: an import holds every change of an unbounded body in memory", "unit": "vaultd"} -->
+
+- [ ] **A93. How often does a sync round refresh the device's members cache, and what does Settings' "Members as of {time}" mean?** — built (task app-sync/18 · crates/vault-core/src/sync/client.rs (MEMBERS_REFRESH, learn_members); docs/SPEC.md R-3.1.82; app/src/shell/people/PeopleSection.tsx shows it)
+  R-3.1.82 says the cache is "replaced in full from the server by app sync" with an optional `as_of`, but gives no interval and doesn't say whether `as_of` means last confirmed or last changed.
+  - [x] Fetch the list when the cache is a minute old or more (or missing, unreadable or dated in the future), and write `as_of` on every fetch, so the time is when the server last confirmed the list _(recommended, built)_
+  - [ ] Fetch the list every round
+  - [ ] Write the cache only when the list changed, so `as_of` is when the list last changed
+  - [ ] Other:
+
+- [ ] **A94. How quickly does the app ask the server for names again after changes come into a vault?** — built (task app-sync/18 · app/src/shell/syncPeople.tsx (ASK_GAP_MS); docs/SPEC.md R-3.6.23)
+  The brief asks for a throttle so a busy vault doesn't ask every round. The spec sets no number, and journey 1 expects the name within 15 s of the change arriving.
+  - [x] At once if the vault was last asked 10 s ago or more, else once at the end of those 10 s (at most six asks a minute per vault) _(recommended, built)_
+  - [ ] Only when a shown name is an unknown `user:` id
+  - [ ] A longer gap, such as 30 s, asking only at the end of the gap
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

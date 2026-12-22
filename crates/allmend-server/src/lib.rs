@@ -8,7 +8,7 @@
 //!
 //! Layout:
 //! - pure logic: [`authz`], [`email`], [`token`], [`handle`], [`ids`], [`ratelimit`];
-//! - IO: [`sync`] (the sync engine on the vault store), [`db`] (the account database), [`http`] (the axum API), [`server`] (serve and shut down),
+//! - IO: [`sync`] (the sync engine on the vault store), [`moving`] (a vault's history archive, export and import), [`db`] (the account database), [`http`] (the axum API), [`server`] (serve and shut down),
 //!   [`cli`] (the `allmend-server` command), [`config`], [`telemetry`].
 
 pub mod authz;
@@ -22,6 +22,7 @@ pub mod handle;
 pub mod http;
 pub mod ids;
 pub mod mcp;
+pub mod moving;
 pub mod oauth;
 pub mod password;
 pub mod ratelimit;

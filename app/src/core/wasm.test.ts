@@ -865,6 +865,28 @@ describe("R-3.12.8 to R-3.12.12: the web core with its server's sync", () => {
     expect(log.at(-1)).toBe(`detach ${v}`);
   });
 
+  it("R-3.12.1: hands a change the refresh found outside the tab to the sync, and nothing when it found none", async () => {
+    // Regression (task app-sync/08, 2026-12-22): another program's edit in a picked folder was
+    // taken in by the refresh, but never counted while signed out nor pushed by a round.
+    vi.useFakeTimers();
+    try {
+      const quiet = fakeSync();
+      const still = createWasmCore(() => Promise.resolve(fakeModule().module), { sync: quiet.sync });
+      const s = (await still.openVault(BROWSER_VAULT)).id;
+      await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+      expect(quiet.log).not.toContain(`localChanged ${s}`);
+      await still.closeVault(s);
+      const { sync, log } = fakeSync();
+      const core = createWasmCore(() => Promise.resolve(fakeModule({ changed: ["Inbox.md"] }).module), { sync });
+      const v = (await core.openVault(BROWSER_VAULT)).id;
+      await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+      expect(log).toContain(`localChanged ${v}`);
+      await core.closeVault(v);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends a claim through the sync when it takes it, else applies the ops in the session (R-3.4.30)", async () => {
     const fake = fakeModule();
     const confirmed = { files: [{ path: "a.md", hash: null }] };
@@ -940,28 +962,70 @@ describe("R-3.12.8 to R-3.12.12: the web core with its server's sync", () => {
     expect(attempts).toBe(2);
   });
 
-  it("opens a server vault disconnected here as it is from Open from server, never clearing its edits (R-3.12.12, E13)", async () => {
+  /** A server vault's browser folder whose download writes its config and then its remote, counted. */
+  function serverFolder() {
     const fake = fakeModule();
     const folder = new MemoryStorage();
     fake.module.openOpfs = () => Promise.resolve(folder);
     const text = (s: string) => new TextEncoder().encode(s);
-    let downloads = 0;
+    const downloads = { count: 0 };
     fake.module.openFromServer = async (id, storage) => {
-      downloads += 1;
+      downloads.count += 1;
       await (storage as MemoryStorage).write(".allmend/config.toml", text("name = 'Shared'\n"));
       await (storage as MemoryStorage).write(".allmend/local/remote.json", text('{"server":"https://s","vault_id":"sv9"}'));
       return fake.module.openVault(id, storage, {});
     };
+    /** Disconnected here (the remote removed), edited and closed, then Open from server: the edit is kept, nothing downloaded again. */
+    const keepsEditsAfterDisconnect = async (core: ReturnType<typeof createWasmCore>, sync: WebSync) => {
+      await folder.remove(".allmend/local/remote.json");
+      await folder.write("only-here.md", text("- [ ] written after the disconnect\n"));
+      await core.closeVault("server:sv9" as VaultId);
+      expect(await sync.open("sv9")).toBe("server:sv9");
+      expect(downloads.count).toBe(1);
+      expect(new TextDecoder().decode((await folder.read("only-here.md")) ?? new Uint8Array())).toBe("- [ ] written after the disconnect\n");
+    };
+    return { fake, folder, keepsEditsAfterDisconnect };
+  }
+
+  it("opens a server vault disconnected here as it is from Open from server, never clearing its edits (R-3.12.12, E13)", async () => {
+    const { fake, keepsEditsAfterDisconnect } = serverFolder();
     const { sync } = fakeSync();
     const core = createWasmCore(() => Promise.resolve(fake.module), { sync });
     expect(await sync.open("sv9")).toBe("server:sv9");
-    // Disconnect removes the remote; the vault is edited here, then closed.
-    await folder.remove(".allmend/local/remote.json");
-    await folder.write("only-here.md", text("- [ ] written after the disconnect\n"));
-    await core.closeVault("server:sv9" as VaultId);
+    await keepsEditsAfterDisconnect(core, sync);
+  });
+
+  it("counts a download as finished once its remote is written, even when opening it then fails: a later disconnect keeps its edits (R-3.12.12, E13)", async () => {
+    const { fake, keepsEditsAfterDisconnect } = serverFolder();
+    // The first opening fails after the download (replaying the write-ahead copy).
+    const create = fake.module.createClient.bind(fake.module);
+    let failures = 1;
+    fake.module.createClient = (vault, walId) => {
+      const client = create(vault, walId);
+      if (failures === 0) return client;
+      failures -= 1;
+      return { ...client, recover: () => Promise.reject(new Error("replay")) };
+    };
+    const { sync } = fakeSync();
+    const core = createWasmCore(() => Promise.resolve(fake.module), { sync });
+    await expect(sync.open("sv9")).rejects.toThrow("replay");
+    expect(downloadUnfinished("sv9")).toBe(false);
+    // Opened then from its folder.
     expect(await sync.open("sv9")).toBe("server:sv9");
-    expect(downloads).toBe(1);
-    expect(new TextDecoder().decode((await folder.read("only-here.md")) ?? new Uint8Array())).toBe("- [ ] written after the disconnect\n");
+    await keepsEditsAfterDisconnect(core, sync);
+  });
+
+  it("drops a mark an earlier download left once its folder is seen to hold the remote", async () => {
+    const fake = fakeModule();
+    const folder = new MemoryStorage();
+    fake.module.openOpfs = () => Promise.resolve(folder);
+    await folder.write(".allmend/config.toml", new TextEncoder().encode("name = 'Shared'\n"));
+    await folder.write(".allmend/local/remote.json", new TextEncoder().encode('{"server":"https://s","vault_id":"sv9"}'));
+    markDownload("sv9", true);
+    const { sync } = fakeSync();
+    createWasmCore(() => Promise.resolve(fake.module), { sync });
+    expect(await sync.open("sv9")).toBe("server:sv9");
+    expect(downloadUnfinished("sv9")).toBe(false);
   });
 
   it("marks a download as unfinished until it is marked done, and reads a broken or full store as none", () => {

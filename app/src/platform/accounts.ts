@@ -3,6 +3,7 @@
 // §3.1, §3.2): what the desktop shell's account and sync commands answer
 // (app/src-tauri/src/accounts/, app/src-tauri/src/sync/), checked at the boundary. Every server
 // request runs in the shell; the page only asks it.
+import type { ServerInfo } from "../core/hosting";
 
 /** Where a sign-in's token is kept (accounts `TokenPlace`): the file earns a warning in Accounts. */
 export type TokenPlace = "keychain" | "file";
@@ -105,16 +106,58 @@ export class AccountsFailure extends Error {
   readonly certificate: CertificateProblem | undefined;
   /** For `filesDiffer`: the files that differ, sorted. */
   readonly paths: readonly string[];
+  /** The server's own problem code (R-3.8.11), when the refusal came from a server's answer. */
+  readonly serverCode: string | undefined;
 
-  constructor(code: AccountsErrorCode, detail?: string, extra: { field?: string; certificate?: CertificateProblem; paths?: readonly string[] } = {}) {
+  constructor(code: AccountsErrorCode, detail?: string, extra: { field?: string; certificate?: CertificateProblem; paths?: readonly string[]; serverCode?: string } = {}) {
     super(detail ?? code);
     this.name = "AccountsFailure";
     this.code = code;
     this.field = extra.field;
     this.certificate = extra.certificate;
     this.paths = extra.paths ?? [];
+    this.serverCode = extra.serverCode;
   }
 }
+
+/** An account of the server, as its operator's Server page lists it (`GET /server/accounts`, R-3.8.23). */
+export interface ServerAccount {
+  readonly id: string;
+  readonly email: string;
+  /** RFC 3339. */
+  readonly createdAt: string;
+  /** The vaults it owns as account owner (R-3.8.15). */
+  readonly vaultsOwned: number;
+  /** Its devices signed in now. */
+  readonly devices: number;
+  /** RFC 3339; null when no device of it was ever used. */
+  readonly lastUsedAt: string | null;
+}
+
+/** What the Server page shows of a server signed in to (R-3.6.175): every account for its operator, and the vaults this account owns there. */
+export interface ServerPage {
+  /** Whether this account runs the server (its first account, R-3.8.23). */
+  readonly operator: boolean;
+  /** Every account, oldest first; empty unless `operator`. */
+  readonly accounts: readonly ServerAccount[];
+  /** The vaults this account owns (as account owner, R-3.8.15), which it can move elsewhere. */
+  readonly ownVaults: readonly ServerVault[];
+}
+
+/** A vault imported with its history (`POST /vaults/import`, R-3.8.24). */
+export interface ImportedVault {
+  readonly vault: ServerVault;
+  /** Its head revision. */
+  readonly head: number;
+  /** The old server's revision the history was folded up to, as its older versions were gone there; 0 when every change came along. */
+  readonly squashed: number;
+}
+
+/** Why an invite was not accepted (R-3.8.8, R-3.8.21), in the UI's terms. */
+export type InviteRefusal = "expired" | "notFound" | "wrongAccount" | "alreadyMember" | "quota";
+
+/** Accepting an invite: the vault joined, or why not. */
+export type InviteOutcome = { readonly joined: ServerVault } | { readonly refused: InviteRefusal };
 
 /** The desktop shell's accounts and the vaults' connections to servers; on the web, the account on the server that serves the app. */
 export interface AccountsApi {
@@ -152,6 +195,23 @@ export interface AccountsApi {
   disconnect(vault: string): Promise<void>;
   /** Who is who in an open vault on a server: the server's answer, else the names last kept (never refused for being offline). */
   people(vault: string): Promise<SyncPeople>;
+  /**
+   * What a server offers (`GET /info`, R-3.8.20), where the platform can ask (the web app, its
+   * own server); null when the server doesn't say. Absent: the sign-in offers everything.
+   */
+  info?(server: string): Promise<ServerInfo | null>;
+  /** Accepts an invite on a server signed in to (R-3.8.22), where the platform can (the web app). */
+  acceptInvite?(server: string, token: string): Promise<InviteOutcome>;
+  /** The Server page of a server signed in to (R-3.6.175, R-3.8.23), where the platform can (the web app). */
+  serverPage?(server: string): Promise<ServerPage>;
+  /**
+   * Where a server vault's history archive (R-3.8.24) is downloaded from, where the platform can
+   * (the web app), once the server has said the vault is there for this account: the browser then
+   * streams the archive to disk itself, so the page never holds it.
+   */
+  exportVault?(server: string, vaultId: string): Promise<string>;
+  /** Imports a history archive as a new vault of this account (R-3.8.24), named as the archive says unless `name`. */
+  importVault?(server: string, archive: Blob, name?: string): Promise<ImportedVault>;
 }
 
 export interface SignInRequest {
@@ -160,6 +220,11 @@ export interface SignInRequest {
   readonly password: string;
   /** Empty or absent: the host name. */
   readonly deviceName?: string;
+  /**
+   * For a sign-up: the invite token that lets its invited address create an account where the
+   * server takes no new ones (R-3.8.2, assumed 2026-12-22, not confirmed). The web app only.
+   */
+  readonly invite?: string;
 }
 
 /** The shell's account and sync commands (app/src-tauri/src/accounts/mod.rs, sync/mod.rs). */

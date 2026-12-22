@@ -240,7 +240,7 @@ test("R-3.6.111: at a phone's width there is no tab strip; the open tabs are fir
   await twoTabs(app);
   await app.waitFor({ role: "tablist", name: "Tabs" }, 15_000);
   await app.resize(390, 844);
-  await app.waitFor({ role: "button", name: "Open menu" }, 15_000);
+  await app.waitFor({ role: "button", name: "More" }, 15_000);
   await expect.poll(() => app.exists({ role: "tablist", name: "Tabs" }), { timeout: 10_000 }).toBe(false);
   await app.click({ role: "button", name: "Search or type a command" });
   const open = { role: "group", name: "Open tabs" } as const;

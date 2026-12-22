@@ -1,13 +1,19 @@
 ---
 title: 'Fix: members who join later are named, the members cache is written, the web''s found edits start a round'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src/shell, app/src/core, app/src-tauri/src/sync, crates/vault-core/src/sync, crates/vault-core/src/vault/members.rs, crates/vault-core/src/vault/members_tests.rs, crates/vault-wasm/src, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: [app-sync/07]    # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.23, R-3.6.68, R-3.1.83, R-3.12.1] # the docs/SPEC.md section(s)
 acceptance: [app/src/shell/syncPeople.test.tsx] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-22T16:47:30.133Z'
+base: c8ceff19dba8262cc74e687b3100769abb7dc3fc
+built: '2026-12-22T18:18:05.544Z'
+built-tree: 438c12747f1460b6ec5a9abc24399d420d9cc01f
+units: [app-ui, app-ui-core, infra, vault-core-sync, vault-core-vault-history, vault-wasm]
+blocked-by:
 ---
 
 ## Brief
@@ -50,3 +56,20 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+- Names: `SyncPeopleProvider` also asks again after a `vaultChanged` with paths, at once when the
+  vault was last asked 10 s ago or longer, else at the gap's end (decision
+  2026-12-22-the-app-asks-who-is-who-again-after-changes-came-in-at-most-; regression tests in
+  app/src/shell/syncPeople.test.tsx).
+- Members cache: the sync round in vault-core writes it from `GET /vaults/{id}/members` once it is a
+  minute old (handle, kind, role, `as_of`), for the desktop, the web and the CLI alike (decision
+  2026-12-22-a-sync-round-replaces-the-device-s-member-cache-from-the-ser; tests in
+  crates/vault-core/src/sync/tests/members.rs, members_tests.rs, http.rs, and against a real
+  allmend-server in crates/vault-wasm/src/sync.rs).
+- Web refresh: a refresh that took in changed files calls `sync.localChanged` (regression test in
+  app/src/core/wasm.test.ts).
+- The 2026-12-21 web server decision has a dated note on WebKit and the `Secure` cookie.
+- Assumed (reported): the one-minute cache refresh and "Members as of" meaning when the server last
+  confirmed the list; the 10 s gap for names.
+- The names tests let the lists' 100 ms coalescing pass inside act after each change (the gate's
+  coverage run saw act warnings when the fake clock, following the real one, fired it between acts).

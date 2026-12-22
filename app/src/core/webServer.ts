@@ -5,7 +5,8 @@
 // every request goes to the page's own origin with the page's cookie, and every one carries
 // `X-Allmend-Client: web`, without which the server refuses a change the cookie signs in. The
 // answers are checked here, at the boundary; a refusal is an AccountsFailure the UI words.
-import { AccountsFailure, type AccountDevice, type AccountsErrorCode, type ServerVault } from "../platform/accounts";
+import { AccountsFailure, type AccountDevice, type AccountsErrorCode, type ImportedVault, type InviteOutcome, type InviteRefusal, type ServerAccount, type ServerPage, type ServerVault } from "../platform/accounts";
+import { decodeServerInfo, type ServerInfo } from "./hosting";
 
 /** Who this browser is signed in as: the account and this browser's device (R-3.8.4). */
 export interface WebSession {
@@ -36,8 +37,8 @@ export interface WebServer {
   session(): Promise<WebSession | null>;
   /** Signs in by cookie (R-3.8.17): the device token stays in the cookie, which scripts never see. */
   signIn(email: string, password: string, deviceName: string): Promise<WebSession>;
-  /** Creates an account (R-3.8.2), then signs in. */
-  signUp(email: string, password: string, deviceName: string): Promise<WebSession>;
+  /** Creates an account (R-3.8.2; with `invite`, where the invite lets its address in), then signs in. */
+  signUp(email: string, password: string, deviceName: string, invite?: string): Promise<WebSession>;
   /** Signs out (revokes this device, clears the cookie); whether the server was told. */
   signOut(): Promise<boolean>;
   /** The server no longer takes this browser's cookie (a 401 anywhere): signed out here too. */
@@ -48,6 +49,20 @@ export interface WebServer {
   /** Makes a server vault; its id. */
   createVault(name: string): Promise<string>;
   members(vaultId: string): Promise<readonly WebMember[]>;
+  /** What the server offers (`GET /info`, R-3.8.20); null when it doesn't say. */
+  info(): Promise<ServerInfo | null>;
+  /** Accepts an invite with its token (R-3.8.8, R-3.8.22): the vault joined, or why not. */
+  acceptInvite(token: string): Promise<InviteOutcome>;
+  /** The Server page (R-3.6.175): every account for the operator (R-3.8.23), and the vaults this account owns. */
+  serverPage(): Promise<ServerPage>;
+  /**
+   * Where a server vault's history archive (R-3.8.24) is downloaded from, once the server says the
+   * vault is there for this account. The archive is never read into the page: the browser's own
+   * download streams it to disk (it may be as large as the vault and its history).
+   */
+  exportVault(vaultId: string): Promise<string>;
+  /** Imports a history archive as a new vault of this account (R-3.8.24). */
+  importVault(archive: Blob, name?: string): Promise<ImportedVault>;
   /** Sends an internal error to the server (R-3.8.18); never rejects. */
   reportError(report: ClientErrorReport): Promise<void>;
   /** Called with the new session (or null) whenever it changes. */
@@ -98,14 +113,25 @@ function setLogoutPending(pending: boolean): void {
 
 const pageFetch: Fetch = (input, init) => globalThis.fetch(input, init);
 
+/** An invite refusal's server code (R-3.8.8, R-3.8.21) in the UI's terms. */
+const INVITE_REFUSALS: Readonly<Record<string, InviteRefusal>> = {
+  invite_expired: "expired",
+  invite_not_found: "notFound",
+  invite_wrong_account: "wrongAccount",
+  already_member: "alreadyMember",
+  quota_exceeded: "quota",
+};
+
 /** The account API's field names as the UI's (a refused `device_name` is the device name field). */
 const FIELDS: Readonly<Record<string, string>> = { email: "email", password: "password", device_name: "deviceName" };
 
-/** A refusal's code in the UI's terms (R-3.8.11 problem bodies). */
-function refusal(status: number, code: string, field: string | undefined, detail: string): AccountsFailure {
-  const as = (c: AccountsErrorCode, extra: { field?: string } = {}) => new AccountsFailure(c, detail, extra);
+/** A refusal's code in the UI's terms (R-3.8.11 problem bodies); `paths`, the files a refusal names (an archive's missing ones, R-3.8.24). */
+function refusal(status: number, code: string, field: string | undefined, detail: string, paths: readonly string[] = []): AccountsFailure {
+  const as = (c: AccountsErrorCode, extra: { field?: string } = {}) => new AccountsFailure(c, detail, { ...extra, paths, ...(code === "" ? {} : { serverCode: code }) });
   if (code === "invalid_credentials") return as("invalidCredentials");
   if (code === "signup_closed") return as("signupClosed");
+  // A quota of the server (R-3.8.21): refused, about the quota, never "access lost".
+  if (code === "quota_exceeded") return as("refused", { field: "quota" });
   if (status === 401) return as("signedOut");
   if (status === 422) {
     const named = field === undefined ? undefined : FIELDS[field];
@@ -133,6 +159,37 @@ function deviceOf(raw: unknown): AccountDevice {
   return { id, name, createdAt, lastUsedAt: typeof last === "string" ? last : null, current };
 }
 
+/** A JSON answer, or null for none or for one that isn't JSON (a proxy's page: nothing in it is read). */
+function parsed(raw: string): unknown {
+  try {
+    return raw === "" ? null : JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+const strings = (v: unknown): readonly string[] => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : []);
+const count = (v: unknown, key: string): number => {
+  const n = isRecord(v) ? v[key] : undefined;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : malformed(key);
+};
+
+function serverVaultOf(raw: unknown): ServerVault {
+  return { id: text(raw, "id") ?? malformed("vault id"), name: text(raw, "name") ?? malformed("vault name"), role: text(raw, "role") ?? malformed("vault role") };
+}
+
+function accountOf(raw: unknown): ServerAccount {
+  const last = isRecord(raw) ? raw["last_used_at"] : undefined;
+  return {
+    id: text(raw, "id") ?? malformed("account id"),
+    email: text(raw, "email") ?? malformed("account email"),
+    createdAt: text(raw, "created_at") ?? malformed("account created_at"),
+    vaultsOwned: count(raw, "vaults_owned"),
+    devices: count(raw, "devices"),
+    lastUsedAt: typeof last === "string" ? last : null,
+  };
+}
+
 function listOf(raw: unknown, key: string): readonly unknown[] {
   const list = isRecord(raw) ? raw[key] : undefined;
   return Array.isArray(list) ? list : malformed(key);
@@ -149,30 +206,29 @@ export function createWebServer(origin: string = globalThis.location.origin, fet
     for (const listener of listeners) listener(session);
   };
 
-  /** One request; its JSON answer (null for none); a refusal as an AccountsFailure. */
-  const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+  /** One request with a body of `type`; the answer when it succeeds; a refusal as an AccountsFailure. */
+  const send = async (method: string, path: string, body?: { readonly content: BodyInit; readonly type: string }): Promise<Response> => {
     const headers: Record<string, string> = webHeaders();
-    if (body !== undefined) headers["content-type"] = "application/json";
+    if (body !== undefined) headers["content-type"] = body.type;
     let answer: Response;
     try {
-      answer = await fetchFn(path, { method, headers, credentials: "same-origin", cache: "no-store", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      answer = await fetchFn(path, { method, headers, credentials: "same-origin", cache: "no-store", ...(body === undefined ? {} : { body: body.content }) });
     } catch (error) {
       throw new AccountsFailure("unavailable", error instanceof Error ? error.message : String(error));
     }
-    const raw = await answer.text();
-    let parsed: unknown;
-    try {
-      parsed = raw === "" ? null : JSON.parse(raw);
-    } catch {
-      // Not JSON (a proxy's page): nothing in it is read.
-      parsed = null;
-    }
-    if (answer.ok) return parsed;
-    const failure = refusal(answer.status, text(parsed, "code") ?? "", text(parsed, "field"), text(parsed, "detail") ?? `${String(answer.status)} ${path}`);
+    if (answer.ok) return answer;
+    const problem = parsed(await answer.text());
+    const failure = refusal(answer.status, text(problem, "code") ?? "", text(problem, "field"), text(problem, "detail") ?? `${String(answer.status)} ${path}`, strings(isRecord(problem) ? problem["paths"] : undefined));
     // The cookie no longer signs in: signed out here too, everywhere it is asked (R-3.4.32).
     // Only a change is told: signed out already, every listener knows.
     if (failure.code === "signedOut" && current !== null && current !== undefined) tell(null);
     throw failure;
+  };
+
+  /** One request; its JSON answer (null for none); a refusal as an AccountsFailure. */
+  const call = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+    const answer = await send(method, path, body === undefined ? undefined : { content: JSON.stringify(body), type: "application/json" });
+    return parsed(await answer.text());
   };
 
   const ask = async (): Promise<WebSession | null> => {
@@ -235,8 +291,8 @@ export function createWebServer(origin: string = globalThis.location.origin, fet
     origin,
     session,
     signIn,
-    signUp: async (email, password, deviceName) => {
-      await call("POST", "/auth/signup", { email, password });
+    signUp: async (email, password, deviceName, invite) => {
+      await call("POST", "/auth/signup", invite === undefined ? { email, password } : { email, password, invite });
       return signIn(email, password, deviceName);
     },
     signOut: async () => {
@@ -263,12 +319,7 @@ export function createWebServer(origin: string = globalThis.location.origin, fet
     revokeDevice: async (id) => {
       await call("DELETE", `/me/devices/${encodeURIComponent(id)}`);
     },
-    vaults: async () =>
-      listOf(await call("GET", "/vaults"), "vaults").map((v) => ({
-        id: text(v, "id") ?? malformed("vault id"),
-        name: text(v, "name") ?? malformed("vault name"),
-        role: text(v, "role") ?? malformed("vault role"),
-      })),
+    vaults: async () => listOf(await call("GET", "/vaults"), "vaults").map(serverVaultOf),
     createVault: async (name) => {
       const created = await call("POST", "/vaults", { name });
       return text(isRecord(created) ? created["vault"] : undefined, "id") ?? malformed("vault id");
@@ -279,6 +330,38 @@ export function createWebServer(origin: string = globalThis.location.origin, fet
         const handle = text(m, "handle");
         return userId === undefined || handle === undefined ? [] : [{ userId, handle }];
       }),
+    info: async () => decodeServerInfo(await call("GET", "/info")),
+    acceptInvite: async (token) => {
+      try {
+        const joined = await call("POST", "/invites/accept", { token });
+        const vault = isRecord(joined) ? joined["vault"] : undefined;
+        return { joined: { id: text(vault, "id") ?? malformed("vault id"), name: text(vault, "name") ?? malformed("vault name"), role: text(vault, "role") ?? malformed("vault role") } };
+      } catch (error) {
+        const refused = error instanceof AccountsFailure ? INVITE_REFUSALS[error.serverCode ?? ""] : undefined;
+        if (refused !== undefined) return { refused };
+        throw error;
+      }
+    },
+    serverPage: async () => {
+      const me = await call("GET", "/me");
+      const userId = text(isRecord(me) ? me["user"] : undefined, "id") ?? malformed("user id");
+      const operator = isRecord(me) && me["operator"] === true;
+      const listed = listOf(await call("GET", "/vaults"), "vaults");
+      const ownVaults = listed.filter((v) => text(v, "account_owner_id") === userId).map(serverVaultOf);
+      const accounts = operator ? listOf(await call("GET", "/server/accounts"), "accounts").map(accountOf) : [];
+      return { operator, accounts, ownVaults };
+    },
+    exportVault: async (vaultId) => {
+      const vault = `/vaults/${encodeURIComponent(vaultId)}`;
+      // Asked first, so a vault gone or a session ended is said in the page, not in a failed download.
+      await call("GET", vault);
+      return `${vault}/export`;
+    },
+    importVault: async (archive, name) => {
+      const query = name === undefined ? "" : `?name=${encodeURIComponent(name)}`;
+      const answer = parsed(await (await send("POST", `/vaults/import${query}`, { content: archive, type: "application/x-ndjson" })).text());
+      return { vault: serverVaultOf(isRecord(answer) ? answer["vault"] : undefined), head: count(answer, "head"), squashed: count(answer, "squashed") };
+    },
     reportError: async (report) => {
       try {
         // Only while signed in (R-3.12.8); else nowhere.

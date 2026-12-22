@@ -100,6 +100,12 @@ describe("createWebServer (R-3.12.8)", () => {
     expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ email: "sam@example.org", password: "secret" });
   });
 
+  it("signs up with the invite that lets its address in (R-3.8.2, assumed 2026-12-22)", async () => {
+    const { calls, api } = server({ "POST /auth/signup": () => json(201, { user: USER }), "POST /auth/login": () => json(200, { user: USER, device: DEVICE }) });
+    await api.signUp("sam@example.org", "secret", "B", "vlt_inv_abc");
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ email: "sam@example.org", password: "secret", invite: "vlt_inv_abc" });
+  });
+
   it.each([
     [problem(401, "invalid_credentials"), "invalidCredentials", undefined],
     [problem(403, "signup_closed"), "signupClosed", undefined],
@@ -111,6 +117,8 @@ describe("createWebServer (R-3.12.8)", () => {
     [problem(403, "forbidden"), "accessLost", undefined],
     [problem(503, "not_ready"), "unavailable", undefined],
     [problem(429, "rate_limited"), "refused", undefined],
+    // R-3.8.21: a quota is refused about the quota, never "access lost" for its 403.
+    [problem(403, "quota_exceeded"), "refused", "quota"],
     [new Response("<html>proxy</html>", { status: 502 }), "unavailable", undefined],
   ])("words a refusal as the accounts UI reads it: %#", async (answer, code, field) => {
     const api = createWebServer("https://s", () => Promise.resolve(answer));
@@ -236,6 +244,37 @@ describe("createWebServer (R-3.12.8)", () => {
     expect(await api.members("v1")).toEqual([{ userId: "u1", handle: "sam" }]);
   });
 
+  it("R-3.8.20: reads what the server offers, null for an answer that isn't GET /info's", async () => {
+    const info = { name: "Example", url: "https://sync.example.org", signup: "invite", sign_in: ["password"], limits: { vaults_per_account: null, members_per_vault: 5, file_bytes: 1024 } };
+    const { calls, api } = server({ "GET /info": () => json(200, info) });
+    expect(await api.info()).toMatchObject({ name: "Example", signup: "invite", membersPerVault: 5 });
+    expect(calls[0]?.key).toBe("GET /info");
+    const old = server({ "GET /info": () => json(200, { name: "x" }) });
+    expect(await old.api.info()).toBeNull();
+  });
+
+  it("R-3.8.22: accepts an invite, and says why one is refused", async () => {
+    const token = `vlt_inv_${"0a".repeat(32)}`;
+    const { calls, api } = server({ "POST /invites/accept": () => json(200, { vault: { id: "v1", name: "Team", role: "editor" }, member: {} }) });
+    expect(await api.acceptInvite(token)).toEqual({ joined: { id: "v1", name: "Team", role: "editor" } });
+    const sent = calls.find((c) => c.key === "POST /invites/accept");
+    expect(JSON.parse(sent?.init.body as string)).toEqual({ token });
+    expect(new Headers(sent?.init.headers).get("x-allmend-client")).toBe("web");
+    for (const [answer, refused] of [
+      [problem(410, "invite_expired"), "expired"],
+      [problem(404, "invite_not_found"), "notFound"],
+      [problem(403, "invite_wrong_account"), "wrongAccount"],
+      [problem(409, "already_member"), "alreadyMember"],
+      [problem(403, "quota_exceeded"), "quota"],
+    ] as const) {
+      const refusing = server({ "POST /invites/accept": () => answer });
+      expect(await refusing.api.acceptInvite(token)).toEqual({ refused });
+    }
+    // Anything else is a failure as any other request's.
+    const away = server({ "POST /invites/accept": () => problem(503, "not_ready") });
+    await expect(away.api.acceptInvite(token)).rejects.toMatchObject({ code: "unavailable" });
+  });
+
   it("reports a client error as the web app, and never fails for it (R-3.8.18)", async () => {
     // Signed in: reports go to the server (R-3.12.8: "while signed in; else nowhere").
     const { calls, api } = server({ ...signedIn, "POST /client-errors": () => new Response(null, { status: 204 }) });
@@ -244,6 +283,63 @@ describe("createWebServer (R-3.12.8)", () => {
     expect(JSON.parse(sent?.init.body as string)).toEqual({ code: "internal", operation: "syncRound", detail: "broken", app_version: "0.1.6", platform: "web" });
     const refused = server({ ...signedIn });
     await expect(refused.api.reportError({ code: "internal", operation: "x", detail: "", appVersion: "1" })).resolves.toBeUndefined();
+  });
+
+  it("R-3.8.23: reads the Server page: every account for the operator, and the vaults this account owns", async () => {
+    const vaults = [
+      { id: "v1", name: "Mine", role: "owner", account_owner_id: "u1" },
+      { id: "v2", name: "Shared", role: "owner", account_owner_id: "u9" },
+    ];
+    const account = { id: "u1", email: "sam@example.org", created_at: "2026-12-01T10:00:00Z", vaults_owned: 1, devices: 2, last_used_at: null };
+    const operator = server({ "GET /me": () => json(200, { user: USER, operator: true }), "GET /vaults": () => json(200, { vaults }), "GET /server/accounts": () => json(200, { accounts: [account] }) });
+    expect(await operator.api.serverPage()).toEqual({
+      operator: true,
+      accounts: [{ id: "u1", email: "sam@example.org", createdAt: "2026-12-01T10:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: null }],
+      ownVaults: [{ id: "v1", name: "Mine", role: "owner" }],
+    });
+    // Anyone else isn't asked for the accounts at all.
+    const member = server({ "GET /me": () => json(200, { user: USER, operator: false }), "GET /vaults": () => json(200, { vaults }) });
+    expect(await member.api.serverPage()).toEqual({ operator: false, accounts: [], ownVaults: [{ id: "v1", name: "Mine", role: "owner" }] });
+    expect(member.calls.map((c) => c.key)).toEqual(["GET /me", "GET /vaults"]);
+    // An older server says nothing of an operator: not one.
+    const older = server({ "GET /me": () => json(200, { user: USER }), "GET /vaults": () => json(200, { vaults: [] }) });
+    expect((await older.api.serverPage()).operator).toBe(false);
+    const broken = server({ "GET /me": () => json(200, { user: USER, operator: true }), "GET /vaults": () => json(200, { vaults }), "GET /server/accounts": () => json(200, { accounts: [{ ...account, devices: -1 }] }) });
+    await expect(broken.api.serverPage()).rejects.toMatchObject({ code: "internal" });
+  });
+
+  it("R-3.8.24: exports a vault's history archive and imports one as it is, as the web app", async () => {
+    const archive = '{"kind":"header"}\n';
+    const { calls, api } = server({
+      "GET /vaults/v%201": () => json(200, { vault: { id: "v 1", name: "Work", role: "owner" } }),
+      "GET /vaults/gone": () => problem(404, "not_found"),
+      "POST /vaults/import?name=Moved%20here": () => json(201, { vault: { id: "v2", name: "Moved here", role: "owner" }, head: 7, squashed: 2 }),
+      "POST /vaults/import": () => json(201, { vault: { id: "v3", name: "Old", role: "owner" }, head: 1, squashed: 0 }),
+    });
+    // The archive is streamed to disk by the browser's own download, never read into the page
+    // (decision 2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv: neither
+    // side holds more than one content at once): the export answers where to download it from,
+    // once the server has said the vault is there.
+    expect(await api.exportVault("v 1")).toBe("/vaults/v%201/export");
+    await expect(api.exportVault("gone")).rejects.toMatchObject({ code: "notFound" });
+    expect(calls.some((c) => c.key.endsWith("/export"))).toBe(false);
+    const file = new Blob([archive], { type: "application/x-ndjson" });
+    expect(await api.importVault(file, "Moved here")).toEqual({ vault: { id: "v2", name: "Moved here", role: "owner" }, head: 7, squashed: 2 });
+    expect(await api.importVault(file)).toMatchObject({ vault: { id: "v3" }, squashed: 0 });
+    const sent = calls.find((c) => c.key.startsWith("POST /vaults/import"));
+    // The file as it is, never read into the page; with the client header like every change.
+    expect(sent?.init.body).toBe(file);
+    expect(sent?.init.headers).toMatchObject({ "content-type": "application/x-ndjson", "x-allmend-client": "web" });
+  });
+
+  it("R-3.8.24: an import refused for missing files names them; one that isn't an archive says so", async () => {
+    const { api } = server({
+      "POST /vaults/import": () => json(422, { code: "archive_incomplete", detail: "lacks", paths: ["a.md", 3, "b.md"] }),
+      "POST /vaults/import?name=x": () => json(422, { code: "invalid_archive", detail: "line 1", line: 1 }),
+    });
+    const blob = new Blob(["x"]);
+    await expect(api.importVault(blob)).rejects.toMatchObject({ code: "refused", serverCode: "archive_incomplete", paths: ["a.md", "b.md"] });
+    await expect(api.importVault(blob, "x")).rejects.toMatchObject({ code: "refused", serverCode: "invalid_archive", paths: [] });
   });
 
   it("reports nothing while signed out, and tells nobody of it (R-3.12.8)", async () => {

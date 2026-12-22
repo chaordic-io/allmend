@@ -99,19 +99,36 @@ pub(super) async fn create(
 ) -> Result<impl IntoResponse, ApiError> {
     let name = display_name("name", &body.name)?;
     let user = &auth.0.user;
+    // A full account is refused before the store is touched (R-3.8.21); the account record
+    // below counts again under the account's lock, so racing creations never pass the quota.
+    let max_vaults = state.quotas().vaults_per_account;
+    crate::db::Quota::VaultsPerAccount
+        .check(max_vaults, state.db().owned_vault_count(&user.id).await?)?;
     // The store first: if it fails there is no account record, so no half-made vault (R-3.9.1).
     let id = VaultId::random();
     state.sync().create_vault(&id, state.now()).await?;
-    let vault = state
+    let created = state
         .db()
         .create_vault(
             &id,
             &user.id,
             &name,
             &Handle::from_email(&user.email),
+            max_vaults,
             state.now(),
         )
-        .await?;
+        .await;
+    let vault = match created {
+        Ok(vault) => vault,
+        Err(e) => {
+            // No account record (a creation that lost the race for the quota, or a failed
+            // database): the store vault goes too, as nothing would ever point to or purge it.
+            if let Err(purge) = state.sync().purge_vault(&id).await {
+                tracing::error!(vault_id = %id, error = %purge, "a refused vault creation left its store vault");
+            }
+            return Err(e.into());
+        }
+    };
     tracing::info!(vault_id = %vault.id, "vault created");
     Ok((
         StatusCode::CREATED,
@@ -184,7 +201,11 @@ pub(super) async fn restore(
         purge_started: deleted.purge_started,
     };
     let grant = crate::authz::authorize_restore(&facts, &auth.0.user.id, state.now(), keep)?;
-    let vault = state.db().restore_vault(&grant, keep, state.now()).await?;
+    let max_vaults = state.quotas().vaults_per_account;
+    let vault = state
+        .db()
+        .restore_vault(&grant, keep, max_vaults, state.now())
+        .await?;
     tracing::info!(vault_id = %vault.id, "vault restored");
     // The account owner is always an owner of the vault (R-3.8.15).
     Ok(axum::Json(
@@ -264,7 +285,11 @@ pub(super) async fn transfer(
 ) -> Result<impl IntoResponse, ApiError> {
     let grant = caller.authorize(Action::ChangeRole)?;
     let to = UserId::parse(&body.user_id).ok_or(ApiError::NotFound)?;
-    let vault = state.db().transfer_vault(&grant, &to, state.now()).await?;
+    let max_vaults = state.quotas().vaults_per_account;
+    let vault = state
+        .db()
+        .transfer_vault(&grant, &to, max_vaults, state.now())
+        .await?;
     tracing::info!(vault_id = %vault.id, "vault transferred");
     Ok(axum::Json(
         serde_json::json!({ "vault": VaultBody::new(&vault, role_of(&caller.subject)) }),

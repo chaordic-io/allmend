@@ -322,3 +322,62 @@ proptest! {
         prop_assert_eq!(usable(&back), usable(&file));
     }
 }
+
+// R-3.1.82: the member cache, replaced in full from the server's list, is written canonically:
+// each member a person with their role, `as_of` after the list.
+#[test]
+fn r_3_1_82_the_member_cache_is_the_server_s_list() {
+    let file = MembersFile::from_server(
+        [
+            ("sam", Some("editor")),
+            ("ana", Some("owner")),
+            ("lee", None),
+        ],
+        "2026-12-22T10:00:00Z",
+    );
+    assert_eq!(
+        file.to_text(),
+        "{\n  \"version\": 1,\n  \"members\": [\n    {\"handle\": \"ana\", \"kind\": \"person\", \"role\": \"owner\"},\n    {\"handle\": \"lee\", \"kind\": \"person\"},\n    {\"handle\": \"sam\", \"kind\": \"person\", \"role\": \"editor\"}\n  ],\n  \"as_of\": \"2026-12-22T10:00:00Z\"\n}\n"
+    );
+    let read = read_members(Some(&file.to_text()));
+    assert_eq!(read.as_of.as_deref(), Some("2026-12-22T10:00:00Z"));
+    assert_eq!(
+        read.members
+            .iter()
+            .map(|m| (m.handle.as_str(), m.role.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("ana", Some("owner")),
+            ("lee", None),
+            ("sam", Some("editor"))
+        ]
+    );
+    // An empty list is a cache all the same: the server was asked, and no one is a member.
+    let empty = read_members(Some(
+        &MembersFile::from_server([], "2026-12-22T10:00:00Z").to_text(),
+    ));
+    assert!(empty.exists && empty.damaged.is_none() && empty.members.is_empty());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    // R-3.1.82: any member list the server gives (valid handles, unique as the server keeps
+    // them) reads back from the cache as given, and its text round-trips.
+    #[test]
+    fn r_3_1_82_any_server_list_reads_back_from_the_cache(
+        listed in prop::collection::btree_map(
+            "[a-z0-9][a-z0-9_-]{0,31}",
+            prop::option::of(prop_oneof![Just("owner"), Just("editor"), Just("viewer")]),
+            0..12,
+        ),
+    ) {
+        let text = MembersFile::from_server(listed.iter().map(|(h, r)| (h.as_str(), *r)), "2026-12-22T10:00:00Z").to_text();
+        prop_assert_eq!(MembersFile::parse(Some(&text)).unwrap().to_text(), text.clone());
+        let read = read_members(Some(&text));
+        prop_assert!(read.skipped.is_empty());
+        let back: Vec<(String, Option<String>)> = read.members.into_iter().map(|m| (m.handle, m.role)).collect();
+        let given: Vec<(String, Option<String>)> = listed.into_iter().map(|(h, r)| (h, r.map(str::to_owned))).collect();
+        prop_assert_eq!(back, given);
+    }
+}

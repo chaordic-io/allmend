@@ -46,7 +46,7 @@ export function createFakeAccounts(): FakeAccounts {
     }
   };
   const signing = (method: "signIn" | "signUp") => (request: SignInRequest) =>
-    answer(method, { server: request.server, email: request.email, deviceName: request.deviceName ?? "" }, () => {
+    answer(method, { server: request.server, email: request.email, deviceName: request.deviceName ?? "", ...(request.invite === undefined ? {} : { invite: request.invite }) }, () => {
       const problem = fake.certificates.get(request.server);
       if (problem !== undefined) throw new AccountsFailure("certificate", "not trusted", { field: "server", certificate: problem });
       const account = signedIn(request.server, request.email, request.deviceName === undefined || request.deviceName === "" ? "This computer" : request.deviceName);

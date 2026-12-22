@@ -19,6 +19,7 @@ mod attribution;
 mod confirm;
 mod link;
 mod lock;
+mod members;
 
 fn p(s: &str) -> VaultPath {
     VaultPath::new(s).unwrap()

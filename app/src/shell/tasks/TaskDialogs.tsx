@@ -10,6 +10,9 @@ import { matchesWords } from "../commands";
 import { useLoad } from "../useLoad";
 import { useIntl } from "react-intl";
 import { pickableProjects } from "../notes/projectFilter";
+import { formatDayHeading } from "../format";
+import { localDate } from "./dates";
+import { rescheduleDays } from "./swipe";
 
 /**
  * `d`: picks a due date, or clears it (R-3.6.14), in the app's own date picker: the date typed
@@ -87,6 +90,64 @@ export function DueDialog({
           </button>
         </div>
       </form>
+    </Dialog>
+  );
+}
+
+/**
+ * A left swipe on a phone (R-3.6.172, 06 "Mobile specifics"): the task's new day, one tap away:
+ * today, tomorrow or next week (its first day, by the vault's week start), each with the day it
+ * is, or "Choose date", the due-date picker of `d`.
+ */
+export function RescheduleDialog({
+  vault,
+  onPick,
+  onChoose,
+  onClose,
+}: {
+  /** The task's vault, whose `week_start` next week begins on. */
+  readonly vault?: string;
+  readonly onPick: (due: PlainDate) => void;
+  /** "Choose date": the due-date picker instead. */
+  readonly onChoose: () => void;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const intl = useIntl();
+  const titleId = useId();
+  const weekStart = useWeekStart(vault);
+  const days = rescheduleDays(localDate(new Date()), weekStart);
+  const choices = [
+    { label: t("tasks.group.today"), date: days.today },
+    { label: t("tasks.group.tomorrow"), date: days.tomorrow },
+    { label: t("task.rescheduleNextWeek"), date: days.nextWeek },
+  ];
+  return (
+    <Dialog labelledBy={titleId} onClose={onClose} className="dialog--reschedule">
+      <h2 id={titleId} className="dialog__title">
+        {t("task.reschedule")}
+      </h2>
+      <ul className="picker reschedule">
+        {choices.map((choice) => (
+          <li key={choice.label}>
+            <button
+              type="button"
+              className="picker__option reschedule__option"
+              onClick={() => {
+                onPick(choice.date);
+              }}
+            >
+              <span>{choice.label}</span>
+              <span className="reschedule__date">{formatDayHeading(intl, choice.date)}</span>
+            </button>
+          </li>
+        ))}
+        <li>
+          <button type="button" className="picker__option reschedule__option" onClick={onChoose}>
+            <span>{t("date.choose")}</span>
+          </button>
+        </li>
+      </ul>
     </Dialog>
   );
 }

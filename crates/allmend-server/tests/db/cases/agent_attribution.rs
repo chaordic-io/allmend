@@ -11,7 +11,7 @@ use allmend_server::ids::VaultId;
 use serde_json::{Value, json};
 use vault_core::history::{Actor, ChangeFilter};
 use vault_core::paths::VaultPath;
-use vault_core::sync::{HttpTransport, SyncClient, SyncOptions};
+use vault_core::sync::{ActorRefusal, HttpTransport, SyncClient, SyncOptions};
 use vault_core::vault::{Fs as _, MemoryFs, NewContent, Vault, VaultConfig, VaultEnv};
 
 use crate::support::{App, Ctx, put, sha};
@@ -117,15 +117,20 @@ pub async fn a_device_vouches_for_its_agents(ctx: Ctx) {
         .await
         .body
         .clone();
-    for stated in [
-        format!("user:{owner_id}"),
-        "device:someone-elses".to_owned(),
-        "agent:two words".to_owned(),
-        format!("agent:{}", "x".repeat(129)),
+    // The refusal's words are vault-core's, one text per rule.
+    for (stated, why) in [
+        (format!("user:{owner_id}"), ActorRefusal::NotYours),
+        ("device:someone-elses".to_owned(), ActorRefusal::NotYours),
+        ("agent:two words".to_owned(), ActorRefusal::NotAnAgentName),
+        (
+            format!("agent:{}", "x".repeat(129)),
+            ActorRefusal::NotAnAgentName,
+        ),
     ] {
         let r = push_as(&app, &editor, &vault, "refused.md", "no", Some(&stated)).await;
         let r = r.expect_err(422, "validation_failed");
         assert_eq!(r.body["field"], "actor", "{stated}");
+        assert_eq!(r.body["detail"], why.detail(), "{stated}");
     }
     // Not an actor at all: the body is refused.
     let r = push_as(&app, &editor, &vault, "refused.md", "no", Some("claude")).await;

@@ -119,7 +119,7 @@ impl Ctx {
 }
 
 /// Connects the store and serves an app state for `config` on a free port.
-async fn launch(
+pub async fn launch(
     config: &Config,
     db: Db,
     meter: &opentelemetry::metrics::Meter,
@@ -304,6 +304,48 @@ impl App {
             None,
         )
         .await
+    }
+
+    /// A replica whose config `change` alters (an operator who changed `[hosted]`, say).
+    pub async fn replica_with(&self, change: impl FnOnce(&mut Config)) -> App {
+        let mut config = self.config.clone();
+        change(&mut config);
+        launch(
+            &config,
+            self.db.clone(),
+            &opentelemetry::global::meter("allmend-server"),
+            &self.prefix,
+            None,
+        )
+        .await
+    }
+
+    /// The ids of every vault in this app's store (each one's `vault.json`), read behind
+    /// allmend-server's back, sorted.
+    pub async fn store_vault_ids(&self) -> Vec<String> {
+        use futures_util::TryStreamExt as _;
+        use object_store::ObjectStore as _;
+        let s3config = self.config.storage.vaults.s3();
+        let prefix = s3config.prefix.trim_matches('/');
+        let root = (!prefix.is_empty()).then(|| object_store::path::Path::from(prefix));
+        let keys: Vec<String> = raw_s3(s3config)
+            .list(root.as_ref())
+            .map_ok(|m| m.location.to_string())
+            .try_collect()
+            .await
+            .unwrap();
+        let mut ids: Vec<String> = keys
+            .iter()
+            .filter_map(|key| {
+                let rest = key
+                    .strip_prefix(prefix)
+                    .unwrap_or(key)
+                    .trim_start_matches('/');
+                rest.strip_suffix("/vault.json").map(str::to_owned)
+            })
+            .collect();
+        ids.sort();
+        ids
     }
 
     /// Sends a request with a trace id this case owns.
@@ -548,7 +590,7 @@ impl App {
     }
 }
 
-async fn fixture_hash() -> &'static str {
+pub async fn fixture_hash() -> &'static str {
     static HASH: OnceCell<String> = OnceCell::const_new();
     HASH.get_or_init(|| async {
         allmend_server::password::hash(

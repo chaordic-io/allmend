@@ -171,7 +171,7 @@ test("R-3.6.119, R-3.1.90: before there are any, a project's Procedures tab says
   await keep(app, testInfo, "procedures tab before there are any");
   await app.resize(390, 844);
   // At phone width the sidebar is a drawer: shot once it has slid away.
-  await app.waitFor({ role: "button", name: "Open menu" }, 15_000);
+  await app.waitFor({ role: "button", name: "More" }, 15_000);
   await expect.poll(() => app.evaluate<number>('return document.querySelector("#sidebar").getBoundingClientRect().right;'), { timeout: 10_000 }).toBeLessThanOrEqual(0);
   await keep(app, testInfo, "procedures tab before there are any, phone width");
   await app.resize(1280, 800);

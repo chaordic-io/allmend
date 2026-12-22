@@ -15,7 +15,8 @@ use serde::Deserialize;
 
 use super::state::MemberRole;
 use super::transport::{
-    ChangesPage, EventStream, PushOutcome, ServerEvent, SyncTransport, TransportError,
+    ChangesPage, EventStream, ListedMember, MembersAnswer, PushOutcome, ServerEvent, SyncTransport,
+    TransportError,
 };
 use super::wire::{Actor, BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId, VaultPath};
 
@@ -372,6 +373,11 @@ impl SyncTransport for HttpTransport {
         Ok(MemberRole::parse(&body.vault.role))
     }
 
+    fn members(&self) -> Result<Option<Vec<ListedMember>>, TransportError> {
+        let body: MembersAnswer = self.json(self.client.get(format!("{}/members", self.base)))?;
+        Ok(Some(body.listed()))
+    }
+
     fn round_starts(&self) {
         *self.trace.lock().unwrap_or_else(PoisonError::into_inner) = new_trace_id();
     }
@@ -614,6 +620,31 @@ mod tests {
             t.push(&ops, "id-2").unwrap(),
             PushOutcome::BlobsMissing(vec![hash])
         );
+    }
+
+    #[test]
+    fn r_3_1_82_lists_the_members_by_handle_and_role_and_reads_no_id_or_email() {
+        // R-3.1.82: the member cache is filled from `GET /vaults/{id}/members`; a role this
+        // version doesn't know is no role.
+        let (url, heads) = stub_recording(vec![(
+            "200 OK",
+            r#"{"members":[{"user_id":"u1","handle":"ana","role":"owner","joined_at":"2026-12-22T10:00:00Z","email":"ana@example.org"},{"user_id":"u2","handle":"lee","role":"auditor","joined_at":"2026-12-22T10:00:00Z"}]}"#.into(),
+        )]);
+        let t = HttpTransport::new(&url, &"v1".parse().unwrap(), "token").unwrap();
+        assert_eq!(
+            t.members(),
+            Ok(Some(vec![
+                ListedMember {
+                    handle: "ana".into(),
+                    role: Some(MemberRole::Owner)
+                },
+                ListedMember {
+                    handle: "lee".into(),
+                    role: None
+                },
+            ]))
+        );
+        assert!(heads.lock().unwrap()[0].starts_with("get /vaults/v1/members "));
     }
 
     #[test]

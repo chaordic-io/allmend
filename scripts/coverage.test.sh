@@ -21,4 +21,7 @@ expected=$(cargo metadata --no-deps --format-version 1 --locked | node -e '
 [ "$(printf '%s\n' "$runs" | grep -c .)" -eq "$expected" ] || fail "expected $expected runs, got: $runs"
 # The Makefile's coverage target runs it, with the floor.
 grep -q '^	sh scripts/coverage.sh $(COVERAGE_MIN) vault-app$' "$here/../Makefile" || fail "make coverage does not run scripts/coverage.sh"
+# A failing program's output is kept whole in a file, for callers that keep only the log's tail.
+grep -q '>>"$COVERAGE_FAILURES"' "$here/coverage.sh" || fail "a failing program's output is not kept"
+grep -q '^COVERAGE_FAILURES="$(pwd)/target/coverage-failures.log"$' "$here/coverage.sh" || fail "the failures file is not in target/"
 echo "coverage.test: ok"

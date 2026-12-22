@@ -64,6 +64,8 @@ opentelemetry_sdk = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 # A client that sends a stray `Mcp-Session-Id`, a header rmcp's own client refuses to add.
 reqwest.workspace = true
+# The router driven in-process, so a case can drop a request mid-body (R-3.8.24).
+tower = { workspace = true, features = ["util"] }
 tempfile.workspace = true
 test-support.workspace = true
 object_store.workspace = true

@@ -5,7 +5,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import en from "../../i18n/locales/en-US.json";
-import { AccountsFailure, type CertificateProblem } from "../../platform/accounts";
+import type { ServerInfo } from "../../core/hosting";
+import { AccountsFailure, type CertificateProblem, type InviteOutcome } from "../../platform/accounts";
 import { browserDeviceName } from "../../platform/webAccounts";
 import { createDemoCore } from "../../test/demoData";
 import { accountCalls, createFakeAccounts, signedIn, type FakeAccounts } from "../../test/fakeAccounts";
@@ -13,6 +14,15 @@ import { createFakePlatform, renderApp } from "../../test/render";
 
 const SERVER = "https://sync.example.com";
 const FINGERPRINT = "ab".repeat(32);
+const INVITE = `vlt_inv_${"0a".repeat(32)}`;
+const INFO: ServerInfo = { name: "Example", url: SERVER, signup: "invite", signIn: ["password"], vaultsPerAccount: null, membersPerVault: null, fileBytes: 1024 };
+
+/** The accounts of the web app served by SERVER (R-3.12.8). */
+function webAccounts(): FakeAccounts {
+  const accounts = createFakeAccounts();
+  Object.defineProperty(accounts, "fixedServer", { value: SERVER });
+  return accounts;
+}
 
 async function openAccounts(accounts: FakeAccounts = createFakeAccounts()) {
   window.location.hash = "#/settings";
@@ -21,6 +31,35 @@ async function openAccounts(accounts: FakeAccounts = createFakeAccounts()) {
   renderApp({ core: createDemoCore({ conflicts: false }), platform });
   const section = await screen.findByRole("region", { name: en["accounts.title"] });
   return { section, accounts, platform };
+}
+
+/** Accepting the invite joined the vault "Team". */
+const JOINED: InviteOutcome = { joined: { id: "sv1", name: "Team", role: "editor" } };
+
+/** Opens the web app at an invite link (R-3.8.22) and returns its Join dialog. */
+async function openInvite(accounts: FakeAccounts) {
+  window.location.hash = `#/settings?invite=${INVITE}`;
+  const platform = createFakePlatform("desktop");
+  platform.accounts = accounts;
+  const { unmount } = renderApp({ core: createDemoCore({ conflicts: false }), platform });
+  const join = await screen.findByRole("dialog", { name: en["accounts.join.title"] });
+  return { join, unmount };
+}
+
+/** Types the email and password into the web app's sign-in (no address asked) and returns it. */
+async function fillWebSignIn() {
+  const signIn = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
+  await userEvent.type(within(signIn).getByLabelText(en["accounts.email"]), "me@example.com");
+  await userEvent.type(within(signIn).getByLabelText(en["accounts.password"]), "correct horse");
+  return signIn;
+}
+
+/** Joins from the Join dialog shown again once signed in, and checks "Team" was joined. */
+async function joinTeam() {
+  const joining = await screen.findByRole("dialog", { name: en["accounts.join.title"] });
+  await userEvent.click(await within(joining).findByRole("button", { name: en["accounts.join.action"] }));
+  expect(await within(joining).findByRole("status")).toHaveTextContent(en["accounts.join.joined"].replace("{vault}", "Team"));
+  return joining;
 }
 
 /** Fills the sign-in dialog and presses `button`. */
@@ -241,6 +280,148 @@ describe("R-3.6.169: Settings → Accounts", () => {
     await userEvent.click(within(within(section).getByRole("listitem", { name: SERVER })).getByRole("button", { name: en["accounts.signIn"] }));
     const dialog = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
     expect(within(dialog).getByLabelText(en["accounts.server"])).toHaveValue(SERVER);
+  });
+
+  it("R-3.6.173: takes an invite link for the address and signs in to the link's server", async () => {
+    const { section, accounts } = await openAccounts();
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    const dialog = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
+    // Without a hosted server configured there are no doors: the address is asked at once.
+    expect(within(dialog).queryByRole("button", { name: en["accounts.door.own"] })).toBeNull();
+    expect(within(dialog).getByLabelText(en["accounts.server"])).toHaveAccessibleDescription(en["accounts.serverHint"]);
+    await signInWith(en["accounts.signIn"], { server: `${SERVER}/#/settings?invite=${INVITE}` });
+    await waitFor(() => {
+      expect(accountCalls(accounts, "signIn")).toEqual([{ server: SERVER, email: "me@example.com", deviceName: "" }]);
+    });
+  });
+
+  it("R-3.8.20: on the web a server that takes no new accounts offers only signing in, from the start", async () => {
+    const accounts = webAccounts();
+    accounts.info = () => Promise.resolve(INFO);
+    const { section } = await openAccounts(accounts);
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    const dialog = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
+    await waitFor(() => {
+      expect(within(dialog).queryByRole("button", { name: en["accounts.createAccount"] })).toBeNull();
+    });
+    accounts.info = () => Promise.resolve({ ...INFO, signup: "open" });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["accounts.cancel"] }));
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    const again = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
+    expect(await within(again).findByRole("button", { name: en["accounts.createAccount"] })).toBeInTheDocument();
+  });
+
+  it("R-3.6.174: on the web an invite link asks to sign in first, then joins its vault and leaves the address", async () => {
+    const accounts = webAccounts();
+    const accepted: string[] = [];
+    accounts.acceptInvite = (_server, token) => {
+      accepted.push(token);
+      return Promise.resolve(JOINED);
+    };
+    const { join } = await openInvite(accounts);
+    expect(join).toHaveTextContent(en["accounts.join.signInFirst"]);
+    expect(within(join).queryByRole("button", { name: en["accounts.join.action"] })).toBeNull();
+    await userEvent.click(within(join).getByRole("button", { name: en["accounts.signIn"] }));
+    const signIn = await fillWebSignIn();
+    await userEvent.click(within(signIn).getByRole("button", { name: en["accounts.signIn"] }));
+    // Signed in, the same invite is offered again, now to join.
+    const joining = await joinTeam();
+    expect(accepted).toEqual([INVITE]);
+    await userEvent.click(within(joining).getByRole("button", { name: en["accounts.join.close"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: en["accounts.join.title"] })).toBeNull();
+    });
+    // The token is gone from the address, so Back never offers it again.
+    expect(window.location.hash).toBe("#/settings");
+  });
+
+  it("R-3.6.174: says why an invite can't be used", async () => {
+    for (const [refused, key] of [
+      ["expired", "accounts.join.expired"],
+      ["notFound", "accounts.join.notFound"],
+      ["wrongAccount", "accounts.join.wrongAccount"],
+      ["alreadyMember", "accounts.join.alreadyMember"],
+      ["quota", "accounts.join.quota"],
+    ] as const) {
+      const accounts = webAccounts();
+      accounts.accountsData = [signedIn(SERVER)];
+      accounts.acceptInvite = () => Promise.resolve({ refused });
+      const { join, unmount } = await openInvite(accounts);
+      await userEvent.click(within(join).getByRole("button", { name: en["accounts.join.action"] }));
+      expect(await within(join).findByRole("alert")).toHaveTextContent(en[key]);
+      unmount();
+    }
+  });
+
+  it("R-3.6.174: an invite for another address offers Sign out there, and the same invite then joins as the invited address", async () => {
+    const accounts = webAccounts();
+    accounts.accountsData = [signedIn(SERVER, "other@example.com")];
+    const accepted: string[] = [];
+    accounts.acceptInvite = (_server, token) => {
+      accepted.push(token);
+      const invited = accounts.accountsData.some((a) => a.signedIn && a.email === "me@example.com");
+      return Promise.resolve(invited ? JOINED : { refused: "wrongAccount" });
+    };
+    const { join } = await openInvite(accounts);
+    await userEvent.click(within(join).getByRole("button", { name: en["accounts.join.action"] }));
+    expect(await within(join).findByRole("alert")).toHaveTextContent(en["accounts.join.wrongAccount"]);
+    await userEvent.click(within(join).getByRole("button", { name: en["accounts.signOut"] }));
+    expect(accountCalls(accounts, "signOut")).toEqual([{ server: SERVER }]);
+    // Signed out, the same invite asks to sign in; the token stays in the address.
+    const signedOut = await screen.findByRole("dialog", { name: en["accounts.join.title"] });
+    expect(await within(signedOut).findByText(en["accounts.join.signInFirst"])).toBeInTheDocument();
+    expect(window.location.hash).toBe(`#/settings?invite=${INVITE}`);
+    await userEvent.click(within(signedOut).getByRole("button", { name: en["accounts.signIn"] }));
+    const signIn = await fillWebSignIn();
+    await userEvent.click(within(signIn).getByRole("button", { name: en["accounts.signIn"] }));
+    await joinTeam();
+    expect(accepted).toEqual([INVITE, INVITE]);
+  });
+
+  it("R-3.8.2 (assumed 2026-12-22): reached from an invite, the sign-in offers Create account on a server that takes no new accounts, and sends the invite with it", async () => {
+    const accounts = webAccounts();
+    accounts.info = () => Promise.resolve(INFO);
+    accounts.acceptInvite = () => Promise.resolve(JOINED);
+    const { join } = await openInvite(accounts);
+    await userEvent.click(within(join).getByRole("button", { name: en["accounts.signIn"] }));
+    const signIn = await fillWebSignIn();
+    await userEvent.click(await within(signIn).findByRole("button", { name: en["accounts.createAccount"] }));
+    await waitFor(() => {
+      expect(accountCalls(accounts, "signUp")).toEqual([{ server: SERVER, email: "me@example.com", deviceName: "", invite: INVITE }]);
+    });
+    // Signed up and in, the same invite joins.
+    await joinTeam();
+  });
+
+  it("R-3.6.173 (assumed 2026-12-22): signed in with an invite link on the desktop, it says the vault is joined by opening the link in a browser", async () => {
+    const { section, accounts } = await openAccounts();
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    await signInWith(en["accounts.signIn"], { server: `${SERVER}/#/settings?invite=${INVITE}` });
+    const note = await screen.findByText(en["accounts.inviteInBrowser"]);
+    expect(note).toHaveAttribute("role", "status");
+    expect(accountCalls(accounts, "signIn")).toEqual([{ server: SERVER, email: "me@example.com", deviceName: "" }]);
+    const signedInDialog = screen.getByRole("dialog", { name: en["accounts.signInTitle"] });
+    await userEvent.click(within(signedInDialog).getByRole("button", { name: en["accounts.join.close"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: en["accounts.signInTitle"] })).toBeNull();
+    });
+    expect(await within(section).findByRole("listitem", { name: SERVER })).toBeInTheDocument();
+    // A plain address says nothing about invites.
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    await signInWith(en["accounts.signIn"], { server: "https://other.example.com" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: en["accounts.signInTitle"] })).toBeNull();
+    });
+    expect(screen.queryByText(en["accounts.inviteInBrowser"])).toBeNull();
+  });
+
+  it("R-3.6.174: an invite link opens nothing where the app can't join by itself (the desktop app)", async () => {
+    window.location.hash = `#/settings?invite=${INVITE}`;
+    const platform = createFakePlatform("desktop");
+    platform.accounts = createFakeAccounts();
+    renderApp({ core: createDemoCore({ conflicts: false }), platform });
+    await screen.findByRole("region", { name: en["accounts.title"] });
+    expect(screen.queryByRole("dialog", { name: en["accounts.join.title"] })).toBeNull();
   });
 
   it("is not on the web, which says sync comes later (app-sync step 9 brings its own sign-in)", async () => {

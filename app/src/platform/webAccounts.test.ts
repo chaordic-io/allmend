@@ -23,8 +23,8 @@ function setUp(session: WebSession | null = SESSION) {
       current = SESSION;
       return Promise.resolve(SESSION);
     },
-    signUp: (email: string, _password: string, device: string) => {
-      calls.push(`signUp ${email} ${device}`);
+    signUp: (email: string, _password: string, device: string, invite?: string) => {
+      calls.push(`signUp ${email} ${device}${invite === undefined ? "" : ` ${invite}`}`);
       return Promise.resolve(SESSION);
     },
     signOut: () => {
@@ -38,6 +38,20 @@ function setUp(session: WebSession | null = SESSION) {
       return Promise.resolve();
     },
     vaults: () => Promise.resolve([{ id: "sv1", name: "Work", role: "owner" }]),
+    info: () => Promise.resolve(null),
+    serverPage: () => Promise.resolve({ operator: true, accounts: [], ownVaults: [] }),
+    exportVault: (id: string) => {
+      calls.push(`export ${id}`);
+      return Promise.resolve(`/vaults/${id}/export`);
+    },
+    importVault: (_archive: Blob, name?: string) => {
+      calls.push(`import ${String(name)}`);
+      return Promise.resolve({ vault: { id: "sv3", name: "Moved", role: "owner" }, head: 3, squashed: 0 });
+    },
+    acceptInvite: (token: string) => {
+      calls.push(`accept ${token}`);
+      return Promise.resolve({ joined: { id: "sv2", name: "Team", role: "editor" } });
+    },
   } as unknown as WebServer;
   const sync = {
     upload: (vault: string, name?: string) => {
@@ -80,11 +94,40 @@ describe("createWebAccounts (R-3.12.8)", () => {
     expect(calls).toEqual(["signIn sam@example.org Chrome on macOS", "signUp sam@example.org Desk"]);
   });
 
+  it("signs up with the invite that lets its address in (R-3.8.2, assumed 2026-12-22)", async () => {
+    const { api, calls } = setUp(null);
+    await api.signUp({ server: ORIGIN, email: "sam@example.org", password: "p", invite: "vlt_inv_abc" });
+    expect(calls).toEqual(["signUp sam@example.org Chrome on macOS vlt_inv_abc"]);
+  });
+
   it("refuses any other server: the web app syncs only with its own (app-sync §Q2)", async () => {
     const { api, calls } = setUp();
     await expect(api.signIn({ server: "https://elsewhere", email: "a", password: "p" })).rejects.toMatchObject({ code: "invalidAddress" });
     await expect(api.serverVaults("https://elsewhere")).rejects.toMatchObject({ code: "invalidAddress" });
     expect(calls).toEqual([]);
+  });
+
+  it("R-3.8.20, R-3.8.22: asks its own server what it offers and joins by invite there, and no other", async () => {
+    const { calls, api } = setUp();
+    expect(await api.info?.(ORIGIN)).toBeNull();
+    expect(await api.acceptInvite?.(ORIGIN, "vlt_inv_x")).toEqual({ joined: { id: "sv2", name: "Team", role: "editor" } });
+    expect(calls).toEqual(["accept vlt_inv_x"]);
+    await expect(api.acceptInvite?.("https://elsewhere.example", "vlt_inv_x")).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.info?.("https://elsewhere.example")).rejects.toMatchObject({ code: "invalidAddress" });
+  });
+
+  it("R-3.8.23, R-3.8.24: reads its own server's page, exports and imports there, and nowhere else", async () => {
+    const { calls, api } = setUp();
+    expect(await api.serverPage?.(ORIGIN)).toEqual({ operator: true, accounts: [], ownVaults: [] });
+    // Where the browser downloads it from (the archive is never read into the page, R-3.8.24).
+    expect(await api.exportVault?.(ORIGIN, "sv1")).toBe("/vaults/sv1/export");
+    expect(await api.importVault?.(ORIGIN, new Blob(["a"]), "Moved")).toMatchObject({ vault: { id: "sv3" }, head: 3 });
+    expect(calls).toEqual(["export sv1", "import Moved"]);
+    const elsewhere = "https://elsewhere.example";
+    await expect(api.serverPage?.(elsewhere)).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.exportVault?.(elsewhere, "sv1")).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.importVault?.(elsewhere, new Blob(["a"]))).rejects.toMatchObject({ code: "invalidAddress" });
+    expect(calls).toHaveLength(2);
   });
 
   it("revokes another device, and signs out for this browser's own", async () => {

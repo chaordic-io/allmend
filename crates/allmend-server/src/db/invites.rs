@@ -4,7 +4,8 @@
 use super::members::{Member, pick_handle};
 use super::vaults::{Vault, role_from_str, vault_from_row};
 use super::{
-    Db, DbError, StoreError, commit_one, is_unique_violation, lock_and_recheck, lock_vault, require,
+    Db, DbError, StoreError, commit_one, is_unique_violation, lock_and_recheck, lock_vault, quotas,
+    require,
 };
 use crate::authz::{Action, Grant, Role};
 use crate::email::Email;
@@ -31,6 +32,19 @@ pub struct Invite {
     pub expires_at: i64,
     /// Whether it was accepted or revoked.
     pub closed: bool,
+}
+
+impl Invite {
+    /// What decides whether a user may accept it (`authz::authorize_accept`).
+    #[must_use]
+    pub fn facts(&self) -> crate::authz::InviteFacts<'_> {
+        crate::authz::InviteFacts {
+            vault_id: &self.vault_id,
+            email: self.email.as_str(),
+            expires_at: self.expires_at,
+            closed: self.closed,
+        }
+    }
 }
 
 type InviteRow = (String, String, String, String, String, i64, i64, i64);
@@ -65,13 +79,16 @@ impl Db {
     /// # Errors
     /// [`StoreError::AlreadyMember`] when the address belongs to a member;
     /// [`StoreError::InvitePending`]; [`StoreError::NotFound`] if the vault was deleted meanwhile;
-    /// database failures.
+    /// [`StoreError::QuotaExceeded`] when the vault's members and open invites number
+    /// `max_members` already (R-3.8.21); database failures.
+    #[allow(clippy::too_many_arguments)] // one invite's facts, each a column
     pub async fn create_invite(
         &self,
         grant: &Grant,
         email: &Email,
         role: Role,
         created_by: &UserId,
+        max_members: Option<u32>,
         now: i64,
         expires_at: i64,
     ) -> Result<(Secret, Invite), StoreError> {
@@ -98,6 +115,20 @@ impl Db {
         .bind(email.as_str())
         .execute(&mut *tx)
         .await?;
+        // An open invite for the address holds its place already: it is pending, not over the
+        // quota (the unique index below would say the same, but only after the count).
+        let pending: Option<(String,)> = sqlx::query_as(
+            "SELECT id FROM invites WHERE vault_id = $1 AND email = $2 \
+             AND accepted_at IS NULL AND revoked_at IS NULL",
+        )
+        .bind(vault)
+        .bind(email.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if pending.is_some() {
+            return Err(StoreError::InvitePending);
+        }
+        quotas::members_left(&mut tx, vault, max_members, true, now).await?;
         let (secret, hash) = token::generate(TokenKind::Invite);
         let id = InviteId::random();
         let inserted = sqlx::query(
@@ -202,13 +233,15 @@ impl Db {
     /// # Errors
     /// [`StoreError::NotFound`] when the invite was closed or expired meanwhile, or does not belong
     /// to the grant's vault; [`StoreError::AlreadyMember`]; [`StoreError::HandleTaken`] for a
-    /// wanted handle in use; database failures.
+    /// wanted handle in use; [`StoreError::QuotaExceeded`] when the vault has `max_members`
+    /// members already (R-3.8.21: the quota was lowered after the invite); database failures.
     pub async fn accept_invite(
         &self,
         grant: &Grant,
         invite: &Invite,
         user_id: &UserId,
         wanted_handle: Option<&Handle>,
+        max_members: Option<u32>,
         now: i64,
     ) -> Result<(Vault, Member), StoreError> {
         require(grant, &Action::AcceptInvite)?;
@@ -217,6 +250,7 @@ impl Db {
         if !lock_vault(&mut tx, vault, now).await? {
             return Err(StoreError::NotFound);
         }
+        quotas::members_left(&mut tx, vault, max_members, false, now).await?;
         let closed = sqlx::query(
             "UPDATE invites SET accepted_at = $1, accepted_by = $2 WHERE id = $3 AND vault_id = $4 \
              AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > $1",

@@ -22,12 +22,27 @@ use super::wire::{Actor, ActorKind, DeviceId, Op};
 pub enum ActorRefusal {
     /// `agent:<name>` whose name is not an agent's name (R-3.3.8: 1 to 128 bytes, no whitespace
     /// or control characters).
-    #[error("an agent's name is 1 to 128 bytes without whitespace or control characters")]
+    #[error("{}", self.detail())]
     NotAnAgentName,
     /// A `user:` or `device:` actor other than the caller's own, an agent token stating another
     /// agent, or an agent stated by a caller that is not a device.
-    #[error("a push may state only its own actor, or an agent its device vouches for")]
+    #[error("{}", self.detail())]
     NotYours,
+}
+
+impl ActorRefusal {
+    /// The refusal in words, for its message and the API's `detail` (one text per rule).
+    #[must_use]
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::NotAnAgentName => {
+                "an agent's name is 1 to 128 bytes without whitespace or control characters"
+            }
+            Self::NotYours => {
+                "a push may state only its own actor, or an agent its device vouches for"
+            }
+        }
+    }
 }
 
 /// The actor a push is recorded under (R-3.9.8, R-3.9.14): the caller's own (`caller`, with
@@ -235,6 +250,19 @@ mod tests {
 
     fn d(s: &str) -> DeviceId {
         s.parse().unwrap()
+    }
+
+    // R-3.9.14: a refusal's message is its detail, the one text the API sends too.
+    #[test]
+    fn a_refusal_says_its_detail() {
+        for refusal in [ActorRefusal::NotAnAgentName, ActorRefusal::NotYours] {
+            assert_eq!(refusal.to_string(), refusal.detail());
+        }
+        assert!(
+            ActorRefusal::NotAnAgentName
+                .detail()
+                .contains("1 to 128 bytes")
+        );
     }
 
     #[test]

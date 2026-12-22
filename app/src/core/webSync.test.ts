@@ -144,6 +144,11 @@ function fakeServer(session: WebSession | null = SESSION) {
     vaults: () => Promise.resolve([{ id: "sv9", name: "Shared", role: "editor" }]),
     createVault: (name) => Promise.resolve(`new-${name}`),
     members: () => Promise.resolve([{ userId: "u1", handle: "sam" }, { userId: "u2", handle: "mia" }]),
+    info: () => Promise.resolve(null),
+    acceptInvite: () => Promise.resolve({ refused: "notFound" }),
+    serverPage: () => Promise.resolve({ operator: false, accounts: [], ownVaults: [] }),
+    exportVault: () => Promise.resolve("/vaults/v/export"),
+    importVault: () => Promise.reject(new AccountsFailure("refused")),
     reportError: () => Promise.resolve(),
     onChange: (l) => {
       listeners.add(l);

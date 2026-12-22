@@ -539,7 +539,9 @@ describe("R-3.6.107, R-3.6.110: a search in the inactive pane", () => {
 
   it("leaves them when the window is widened from narrow", async () => {
     media.width = 500;
-    await start(layout());
+    // At a phone's width an address that names no place opens Today (R-3.6.2, app-sync §3.19):
+    // the address names the shown tab's place, as a reload's does.
+    await start(layout(), { hash: "#/upcoming" });
     expect(heading()).toEqual([en["nav.upcoming"]]);
     act(() => {
       resizeWindow(1440);
@@ -582,7 +584,8 @@ describe("R-3.6.110: the address and Back", () => {
 describe("R-3.6.111: phones", () => {
   it("draw no strip and no split, and list the open tabs in the empty one field", async () => {
     media.width = 500;
-    await start(L.openBeside(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }), { section: "upcoming" }, true));
+    // The address names the shown tab's place: without one a phone opens Today (R-3.6.2, app-sync §3.19).
+    await start(L.openBeside(L.openTab(L.initialLayout({ section: "today" }), { section: "inbox" }), { section: "upcoming" }, true), { hash: "#/upcoming" });
     expect(screen.queryByRole("tablist", { name: en["tabs.label"] })).toBeNull();
     expect(screen.queryByRole("separator")).toBeNull();
     expect(heading()).toEqual([en["nav.upcoming"]]);

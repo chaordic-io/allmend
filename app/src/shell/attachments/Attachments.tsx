@@ -66,14 +66,22 @@ export function useOpenVaultFile(): (vault: VaultId, path: NotePath) => void {
  */
 export const DOWNLOAD_URL_MS = 40_000;
 
-/** Hands a blob to the browser as a download named `name`. */
-export function download(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
+/**
+ * Hands an address to the browser as a download named `name`: the browser fetches it and writes it
+ * to disk as it arrives (same-origin, with the page's cookie), so the page never holds the file.
+ */
+export function downloadUrl(url: string, name: string): void {
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = name;
   anchor.rel = "noopener";
   anchor.click();
+}
+
+/** Hands a blob to the browser as a download named `name`. */
+export function download(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  downloadUrl(url, name);
   window.setTimeout(() => {
     URL.revokeObjectURL(url);
   }, DOWNLOAD_URL_MS);

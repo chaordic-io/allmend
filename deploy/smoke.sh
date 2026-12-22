@@ -4,7 +4,8 @@
 # sign up → device login → create vault → push a change with a blob → pull it → a second device
 # sees it → an agent token scoped to another vault is refused → the web app served at `/` → a
 # cookie sign-in and one sync round with it → an agent on the server completes a task through
-# `/mcp` → `allmend-server verify` → tear down.
+# `/mcp` → `allmend-server verify` → the vault moved with its history (export, then import) →
+# tear down.
 #
 #   deploy/smoke.sh [image]        # default image: allmend-server:local (build it with `make image`)
 #
@@ -311,6 +312,27 @@ step "an agent on the server completed t-smk1 through /mcp, and the laptop pulls
 
 REPORT=$(compose exec -T allmend-server /usr/local/bin/allmend-server verify "$VAULT" 2>/dev/null) || fail "allmend-server verify: $REPORT"
 step "allmend-server verify: $REPORT"
+
+# --- a vault moved with its history: export, then import (R-3.8.24) ---------------------------
+# The archive any server takes; here it comes back to this one, as a vault moved away and back.
+curl -sS -m 30 -o "$TMP/history.jsonl" -w '%{http_code}' -H "Authorization: Bearer $TOKEN_A" "$BASE/vaults/$VAULT/export" > "$TMP/code"
+expect 200 "export the vault with its history"
+grep -q '^{"kind":"header"' "$TMP/history.jsonl" || fail "the export does not start with its header: $(head -c 300 "$TMP/history.jsonl")"
+curl -sS -m 60 -o "$TMP/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN_A" -H 'Content-Type: application/x-ndjson' \
+  --data-binary "@$TMP/history.jsonl" "$BASE/vaults/import?name=Moved" > "$TMP/code"
+expect 201 "import the archive as a new vault"
+MOVED=$(field id < "$TMP/body")
+[ -n "$MOVED" ] && [ "$MOVED" != "$VAULT" ] || fail "the import made no new vault: $(cat "$TMP/body")"
+grep -q '"squashed":0' "$TMP/body" || fail "the import folded history it had every version of: $(cat "$TMP/body")"
+# Every change as it was (the same account imports it, so every actor stays), and the same files.
+api GET "/vaults/$VAULT/changes?since=0&limit=1000" "$TOKEN_A" > "$TMP/history.before"
+api GET "/vaults/$MOVED/changes?since=0&limit=1000" "$TOKEN_A" > "$TMP/history.after"
+cmp -s "$TMP/history.before" "$TMP/history.after" || fail "the moved vault's history differs: $(cat "$TMP/history.after")"
+api GET "/vaults/$VAULT/manifest" "$TOKEN_A" > "$TMP/files.before"
+api GET "/vaults/$MOVED/manifest" "$TOKEN_A" > "$TMP/files.after"
+cmp -s "$TMP/files.before" "$TMP/files.after" || fail "the moved vault's files differ: $(cat "$TMP/files.after")"
+REPORT=$(compose exec -T allmend-server /usr/local/bin/allmend-server verify "$MOVED" 2>/dev/null) || fail "allmend-server verify (moved): $REPORT"
+step "moved the vault with its history: $(grep -c '"kind":"change"' "$TMP/history.jsonl") changes, the same files, verify: $REPORT"
 
 # E9: the happy path logs no errors.
 if compose logs --no-color allmend-server 2>&1 | grep '"level":"ERROR"' >/dev/null; then fail "allmend-server logged an error"; fi

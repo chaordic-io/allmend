@@ -12,6 +12,7 @@
 
 mod agents;
 mod devices;
+mod imports;
 mod invites;
 mod limits;
 mod local_files;
@@ -19,6 +20,8 @@ pub(crate) use limits::full_after_ms;
 mod mcp;
 mod members;
 mod oauth;
+mod operator;
+mod quotas;
 mod users;
 mod vaults;
 
@@ -28,12 +31,14 @@ use sqlx::any::{AnyConnectOptions, AnyPoolOptions};
 use sqlx::{Any, AnyPool, Transaction};
 
 pub use agents::{AgentPrincipal, AgentToken, NewAgentToken};
-pub use devices::{DeviceSession, DeviceToken};
+pub use devices::{DeviceSession, DeviceToken, LAST_USED_GRANULARITY};
 pub use invites::Invite;
 pub use local_files::{LocalLock, LocalRename};
 pub use mcp::MCP_SESSION_KEEP_SECS;
 pub use members::Member;
 pub use oauth::{Code, CodeRefusal, Consent, OAuthClient, TokenPair};
+pub use operator::AccountSummary;
+pub use quotas::Quota;
 pub use users::{SignupError, SignupPolicy, User};
 pub use vaults::{DeletedVault, Vault, VaultWithRole};
 
@@ -112,6 +117,14 @@ pub enum StoreError {
     /// issued for it (R-3.11.3).
     #[error("code replayed")]
     CodeReplayed,
+    /// A quota of `[hosted]` would be passed (R-3.8.21).
+    #[error("quota {} of {limit} reached", quota.as_str())]
+    QuotaExceeded {
+        /// Which quota.
+        quota: Quota,
+        /// Its limit.
+        limit: u32,
+    },
     /// The caller's role changed since the grant was decided, and no longer allows this.
     #[error("no longer allowed: {0:?}")]
     Denied(crate::authz::Denied),

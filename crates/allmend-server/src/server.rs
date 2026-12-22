@@ -164,6 +164,16 @@ pub async fn gc_once(state: &AppState, config: &GcConfig) {
             span.in_scope(|| tracing::error!(error = %e, "gc: pruning mcp session rows failed"));
         }
     }
+    // So do the store vaults of imports that stopped part-way (R-3.8.24).
+    match crate::moving::purge_stopped_imports(state.database(), state.sync(), state.now_secs())
+        .instrument(span.clone())
+        .await
+    {
+        Ok(purged) => span.in_scope(|| tracing::debug!(purged, "gc: stopped imports purged")),
+        Err(e) => span.in_scope(|| {
+            tracing::error!(error = %e, "gc: purging stopped imports failed; the next pass tries again");
+        }),
+    }
     // Deleted vaults past their restore window go with the same pass (R-3.8.12).
     purge_deleted_vaults(state, config, &mut pass)
         .instrument(span.clone())

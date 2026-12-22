@@ -5,7 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { NotePath } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { coreNewTable, coreParse } from "../../test/coreParse";
@@ -15,6 +15,7 @@ import { freshModel } from "./editorFormat";
 import { ariaShortcut, shortcutLabel } from "./FormatToolbar";
 import { SAVE_DELAY_MS } from "./NoteEditor";
 import { openedEditor } from "../../test/editor";
+import { TOUCH_MEDIA } from "../ui/touch";
 
 const PATH = "notes/Format.md" as NotePath;
 
@@ -257,6 +258,41 @@ describe("R-3.6.50: the formatting toolbar", () => {
     expect(shortcutLabel({ key: "9", shift: true }, "mac", names)).toBe("⌘⇧9");
     expect(shortcutLabel({ key: "1", alt: true }, "mac", names)).toBe("⌘⌥1");
     expect(ariaShortcut({ key: "7", shift: true }, "mac")).toBe("Meta+Shift+7");
+  });
+});
+
+/** A touch screen: the touch rule's query matches, every other query as the test window answers it. */
+const touchScreen = () => {
+  const answer = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) =>
+    query === TOUCH_MEDIA ? ({ media: query, matches: true, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as MediaQueryList) : answer(query),
+  );
+};
+
+/** The heading menu, opened from its button with the cursor on a plain line. */
+async function headingMenu(select: (from: number) => void) {
+  select(6);
+  await userEvent.click(await screen.findByRole("button", { name: en["format.headingMenu"].replace("{current}", en["format.plain"]) }));
+  return screen.getByRole("menu", { name: en["format.heading"] });
+}
+
+describe("R-3.6.50: shortcuts named on a desktop, not on a touch screen", () => {
+  it("names each heading's shortcut in the heading menu on a desktop", async () => {
+    const { select } = await openText("# T\n\ntitle\n");
+    const item = within(await headingMenu(select)).getByRole("menuitemradio", { name: en["format.heading1"] });
+    expect(item).toHaveAttribute("title", "Heading 1 (Ctrl+Alt+1)");
+    expect(item).toHaveAttribute("aria-keyshortcuts", "Control+Alt+1");
+  });
+
+  it("names no shortcut on a touch screen, on the buttons or in the heading menu", async () => {
+    touchScreen();
+    const { button, select } = await openText("# T\n\ntitle\n");
+    expect(button("format.bold")).toHaveAttribute("title", en["format.bold"]);
+    expect(button("format.bold")).not.toHaveAttribute("aria-keyshortcuts");
+    expect(button("format.bullets")).toHaveAttribute("title", en["format.bullets"]);
+    const item = within(await headingMenu(select)).getByRole("menuitemradio", { name: en["format.heading1"] });
+    expect(item).not.toHaveAttribute("title");
+    expect(item).not.toHaveAttribute("aria-keyshortcuts");
   });
 });
 

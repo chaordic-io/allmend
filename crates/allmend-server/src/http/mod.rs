@@ -7,14 +7,18 @@
 //! | Method | Path | Auth |
 //! |---|---|---|
 //! | GET | `/healthz`, `/readyz` | none |
+//! | GET | `/info`, `/.well-known/allmend` | none (R-3.8.20, R-3.8.22) |
 //! | POST | `/auth/signup` | none |
 //! | POST | `/auth/login` | none |
 //! | POST | `/auth/logout` | device |
 //! | GET | `/me` | device |
+//! | GET | `/server/accounts` | device (the operator only, R-3.8.23) |
 //! | GET | `/me/devices` | device |
 //! | DELETE | `/me/devices/{device_id}` | device |
 //! | POST | `/client-errors` | device |
 //! | GET, POST | `/vaults` | device |
+//! | POST | `/vaults/import` | device (body: a history archive, R-3.8.24) |
+//! | GET | `/vaults/{vault_id}/export` | device (R-3.8.24) |
 //! | GET, PATCH, DELETE | `/vaults/{vault_id}` | device |
 //! | GET | `/vaults/{vault_id}/members` | device |
 //! | PATCH, DELETE | `/vaults/{vault_id}/members/{user_id}` | device |
@@ -45,7 +49,9 @@ mod client_errors;
 pub mod error;
 mod extract;
 mod health;
+mod hosting;
 mod invites;
+mod moving;
 mod oauth;
 mod sync;
 mod vaults;
@@ -68,6 +74,8 @@ use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 pub use agent_tokens::valid_name as valid_agent_token_name;
 pub use error::ApiError;
+pub use extract::valid_display_name;
+pub use sync::valid_client_change_id;
 
 use crate::clock::Clock;
 use crate::config::{Config, SignupMode};
@@ -79,6 +87,9 @@ use vault_store::Store;
 
 /// The largest request body accepted (the account API takes small JSON documents).
 pub const BODY_LIMIT: usize = 64 * 1024;
+/// The history imports one process runs at once (R-3.8.24); more wait their turn before their
+/// archive is read.
+pub const IMPORTS_AT_ONCE: usize = 2;
 
 /// What every handler can reach.
 #[derive(Debug, Clone)]
@@ -98,10 +109,19 @@ struct Inner {
     gc_metrics: crate::telemetry::GcMetrics,
     sync: Arc<Sync>,
     max_blob_bytes: usize,
+    /// `[sync] max_import_history_bytes` (R-3.8.24).
+    max_import_history_bytes: usize,
+    /// The history imports this process runs at once (R-3.8.24): each holds up to
+    /// `max_import_history_bytes` of changes, so a few at a time bound the memory they take.
+    imports: Arc<tokio::sync::Semaphore>,
     events_recheck: std::time::Duration,
     public_url: String,
     cors_origins: Vec<String>,
     web_dir: Option<std::path::PathBuf>,
+    /// The name `GET /info` gives (R-3.8.20).
+    name: String,
+    /// The quotas per account (R-3.8.21).
+    quotas: crate::config::HostedConfig,
     mcp: crate::config::McpConfig,
     /// How long a deleted vault can be restored, in seconds (R-3.8.12).
     deleted_vault_keep_secs: i64,
@@ -145,10 +165,14 @@ impl AppState {
                 gc_metrics: crate::telemetry::GcMetrics::new(meter),
                 sync,
                 max_blob_bytes: config.sync.max_blob_bytes,
+                max_import_history_bytes: config.sync.max_import_history_bytes,
+                imports: Arc::new(tokio::sync::Semaphore::new(IMPORTS_AT_ONCE)),
                 events_recheck: std::time::Duration::from_secs(config.sync.events_recheck_secs),
                 public_url: config.public_url.clone(),
                 cors_origins: config.cors.allowed_origins.clone(),
                 web_dir: config.web.dir.clone(),
+                name: config.display_name(),
+                quotas: config.hosted,
                 mcp: config.mcp,
                 deleted_vault_keep_secs: config.gc.deleted_vault_keep_secs(),
             }),
@@ -183,6 +207,16 @@ impl AppState {
     #[must_use]
     pub fn now_secs(&self) -> i64 {
         self.inner.clock.now()
+    }
+
+    /// The quotas per account (R-3.8.21): none without `[hosted]`.
+    fn quotas(&self) -> crate::config::HostedConfig {
+        self.inner.quotas
+    }
+
+    /// The URL clients reach this server at.
+    fn public_url(&self) -> &str {
+        &self.inner.public_url
     }
 
     /// How long a deleted vault can be restored, in seconds (R-3.8.12).
@@ -346,14 +380,23 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
+        .route("/info", get(hosting::info))
+        .route("/.well-known/allmend", get(hosting::well_known))
         .route("/auth/signup", post(accounts::signup))
         .route("/auth/login", post(accounts::login))
         .route("/auth/logout", post(accounts::logout))
         .route("/me", get(accounts::me))
         .route("/me/devices", get(accounts::list_devices))
+        .route("/server/accounts", get(moving::accounts))
         .route("/me/devices/{device_id}", delete(accounts::revoke_device))
         .route("/client-errors", post(client_errors::report))
         .route("/vaults", get(vaults::list).post(vaults::create))
+        // The archive streams in, line by line, each at most a file's size (R-3.8.24).
+        .route(
+            "/vaults/import",
+            post(moving::import).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/vaults/{vault_id}/export", get(moving::export))
         .route(
             "/vaults/{vault_id}",
             get(vaults::show)

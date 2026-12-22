@@ -22,9 +22,16 @@ use crate::vault::{
     ContentHash, NewContent, Stamp, Vault, VaultError, WriteOutcome, is_watch_ignored,
 };
 
-use super::state::{PendingPush, StateError, SyncState, base_blob_path};
+use crate::vault::members::{MEMBERS_CACHE_PATH, MembersFile, read_members};
+
+use super::state::{MemberRole, PendingPush, StateError, SyncState, base_blob_path};
 use super::transport::{AsyncTransport, Blocking, PushOutcome, SyncTransport, TransportError};
 use super::wire::{self, BlobHash, DeviceId, Manifest, Op, Rev};
+
+/// How long a round leaves the device's member cache as it is before it asks the server for
+/// the members again (R-3.1.82): a member who joined, left or changed role is listed within
+/// this and the next round (one every five minutes at least while the app runs).
+pub const MEMBERS_REFRESH: jiff::SignedDuration = jiff::SignedDuration::from_secs(60);
 
 /// How many times one file is re-read and re-decided when it changes during a pull, and how
 /// many push attempts one round makes.
@@ -641,6 +648,7 @@ impl SyncClient {
         let mut report = SyncReport::default();
         self.learn_role().await?;
         self.pull(&mut report).await?;
+        self.learn_members().await?;
         // Conflicts, missing blobs and refused paths use up attempts; a committed batch does
         // not while more ops wait behind it (a first sync of a large vault), nor does leaving
         // out a file the server refused as too large the first time it is refused in the round
@@ -1238,6 +1246,41 @@ impl SyncClient {
             state.role = Some(role);
             state.save(self.vault.fs().as_ref())?;
         }
+        Ok(())
+    }
+
+    /// Replaces the device's member cache from the server's list (R-3.1.82) when it is missing,
+    /// can't be read or was replaced [`MEMBERS_REFRESH`] ago or longer, in a vault with a remote
+    /// (a link's first round writes its remote only after it got through). Asked after the pull,
+    /// so a server out of reach fails the round there first. The cache only names the people
+    /// tasks can be assigned to: a server that refuses the list (an agent token) or can't give it
+    /// leaves the cache as it is, and the round goes on.
+    async fn learn_members(&self) -> Result<(), SyncError> {
+        let fs = self.vault.fs().as_ref();
+        if !matches!(super::Remote::load(fs), Ok(Some(_))) {
+            return Ok(());
+        }
+        let path = VaultPath::new(MEMBERS_CACHE_PATH)
+            .unwrap_or_else(|_| unreachable!("a constant valid path"));
+        let now = self.vault.clock().now();
+        let text = fs.read(&path)?.and_then(|b| String::from_utf8(b).ok());
+        let fresh = read_members(text.as_deref())
+            .as_of
+            .and_then(|at| at.parse::<Timestamp>().ok())
+            .is_some_and(|at| at <= now && now.duration_since(at) < MEMBERS_REFRESH);
+        if fresh {
+            return Ok(());
+        }
+        let Ok(Some(listed)) = self.transport.members().await else {
+            return Ok(());
+        };
+        let file = MembersFile::from_server(
+            listed
+                .iter()
+                .map(|m| (m.handle.as_str(), m.role.map(MemberRole::as_str))),
+            &now.to_string(),
+        );
+        fs.write_atomic(&path, file.to_text().as_bytes())?;
         Ok(())
     }
 

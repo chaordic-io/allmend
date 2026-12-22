@@ -144,6 +144,8 @@ pub async fn no_vault_endpoint_reaches_another_vault(ctx: Ctx) {
             .await,
         app.post(&format!("/vaults/{a}/restore"), Some(bob), json!({}))
             .await,
+        // R-3.8.24: a vault's history archive.
+        app.get(&format!("/vaults/{a}/export"), bob).await,
     ];
     for r in attempts {
         // Not found, exactly as for a vault that does not exist.
@@ -264,7 +266,7 @@ pub async fn repository_calls_are_scoped_by_the_grant(ctx: Ctx) {
     ));
     assert!(matches!(
         app.db
-            .transfer_vault(&grant(Action::ChangeRole), &w.alice.0, now)
+            .transfer_vault(&grant(Action::ChangeRole), &w.alice.0, None, now)
             .await,
         Err(StoreError::NotFound)
     ));
@@ -303,6 +305,7 @@ pub async fn repository_calls_are_scoped_by_the_grant(ctx: Ctx) {
             &email,
             Role::Viewer,
             &w.bob.0,
+            None,
             now,
             now + 60,
         )
@@ -327,7 +330,7 @@ pub async fn repository_calls_are_scoped_by_the_grant(ctx: Ctx) {
     .unwrap();
     assert!(matches!(
         app.db
-            .accept_invite(&grant_b, &invite, &pending, None, now)
+            .accept_invite(&grant_b, &invite, &pending, None, None, now)
             .await,
         Err(StoreError::NotFound)
     ));
@@ -518,7 +521,7 @@ pub async fn restoring_a_deleted_vault_stays_in_its_account(ctx: Ctx) {
     let grant = authz::authorize_restore(&facts_b, &w.bob.0, app.clock.now(), keep).unwrap();
     let restored = app
         .db
-        .restore_vault(&grant, keep, app.clock.now())
+        .restore_vault(&grant, keep, None, app.clock.now())
         .await
         .unwrap();
     assert_eq!(restored.id, w.b);
@@ -526,7 +529,7 @@ pub async fn restoring_a_deleted_vault_stays_in_its_account(ctx: Ctx) {
     // A grant for another action never restores.
     assert!(matches!(
         app.db
-            .restore_vault(&bob_grant(&w, Action::Delete), keep, app.clock.now())
+            .restore_vault(&bob_grant(&w, Action::Delete), keep, None, app.clock.now())
             .await,
         Err(StoreError::Db(DbError::WrongGrant { .. }))
     ));

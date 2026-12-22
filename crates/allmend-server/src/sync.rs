@@ -464,6 +464,28 @@ impl Sync {
         Ok(self.store.vault(store_id(grant.vault_id())?))
     }
 
+    /// The grant's vault in the store, to read its whole history for an export (R-3.8.24).
+    ///
+    /// # Errors
+    /// When the grant is not for reading.
+    pub fn history(&self, grant: &Grant) -> Result<VaultStore, SyncError> {
+        require(grant, &Action::Read)?;
+        Ok(self.vault(grant)?)
+    }
+
+    /// `[sync] snapshot_every` (R-3.9.6).
+    #[must_use]
+    pub const fn snapshot_every(&self) -> u64 {
+        self.config.snapshot_every
+    }
+
+    /// The store, for an import (R-3.8.24), which makes a vault no grant reaches until its
+    /// account record is written, as a creation does (R-3.9.1).
+    #[must_use]
+    pub const fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// Creates a new vault in the store (its `vault.json`). Called before the account record is
     /// written, so a store failure leaves no vault behind (R-3.9.1).
     ///
@@ -713,12 +735,7 @@ impl Sync {
     }
 
     async fn snapshot_if_due(&self, vault: &VaultStore, rev: Rev) {
-        if rev.get().is_multiple_of(self.config.snapshot_every)
-            && let Err(e) = vault.write_snapshot(rev).await
-        {
-            // The push is committed; only the snapshot (a speed-up) is missing.
-            tracing::error!(rev = rev.get(), error = %e, "snapshot failed");
-        }
+        snapshot_if_due(vault, rev, self.config.snapshot_every).await;
     }
 
     /// Runs GC on one vault (R-3.9.9). `Ok(None)` when another process holds its lease.
@@ -827,6 +844,20 @@ async fn refresh(vault: &VaultStore, mut head: Head) -> Result<Head, StoreError>
 /// Every change after `after`, in order.
 async fn read_log(vault: &VaultStore, after: Rev) -> Result<Vec<Change>, StoreError> {
     vault.log_after(after, None).try_collect().await
+}
+
+/// The most ops one change takes (R-3.9.3): a push's, and an imported change's (R-3.8.24).
+pub const MAX_OPS: usize = 1000;
+
+/// Writes the snapshot at `rev` when it is due (every `snapshot_every` revisions, R-3.9.6), after
+/// a push's or an import's commit (R-3.8.24). The change is committed already; only the
+/// snapshot (a speed-up) can be missing, so a failure is logged and not returned.
+pub async fn snapshot_if_due(vault: &VaultStore, rev: Rev, snapshot_every: u64) {
+    if rev.get().is_multiple_of(snapshot_every)
+        && let Err(e) = vault.write_snapshot(rev).await
+    {
+        tracing::error!(rev = rev.get(), error = %e, "snapshot failed");
+    }
 }
 
 /// Checks the paths a change creates against the vault-format rules (R-3.9.5; the one

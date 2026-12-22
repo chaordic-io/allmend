@@ -786,6 +786,11 @@ svg {
   display: none;
 }
 
+/* The phone's bottom bar (R-3.6.171): only below 768 px, below. */
+.phone-bar {
+  display: none;
+}
+
 /* Dialogs: command palette and quick capture. */
 .dialog-backdrop {
   position: fixed;
@@ -809,6 +814,18 @@ svg {
   background: var(--surface);
   box-shadow: var(--shadow);
   overflow: hidden;
+}
+
+/* The days a left swipe offers (R-3.6.172): each with the day it is. */
+.reschedule__option {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+}
+
+.reschedule__date {
+  color: var(--muted);
 }
 
 .dialog__title {
@@ -969,6 +986,49 @@ svg {
   .task-row--sub::before {
     inset-inline-start: calc(var(--task-level, 1) * 14px - 7px);
   }
+}
+
+/* Swiping a task row on a phone (R-3.6.172, ./shell/tasks/swipe.ts): the row follows the finger
+   over what letting go does, said behind it: Complete on the left (a swipe right), Reschedule on
+   the right (a swipe left). A finger moving across a row is the row's, moving down the list's. */
+@media (max-width: 767px) {
+  .task-list [role="treeitem"] {
+    touch-action: pan-y pinch-zoom;
+  }
+}
+
+[data-swipe] {
+  position: relative;
+  overflow: hidden;
+}
+
+[data-swipe]::after {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: 16px;
+  content: attr(data-swipe-label);
+  font-weight: 600;
+}
+
+[data-swipe="complete"]::after {
+  justify-content: flex-start;
+  background: var(--ok);
+  color: var(--bg);
+}
+
+[data-swipe="reschedule"]::after {
+  justify-content: flex-end;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+[data-swipe] > .task {
+  position: relative;
+  z-index: 1;
+  background: var(--bg);
+  transform: translateX(var(--swipe-x, 0));
 }
 
 .task-row--sub .task__check {
@@ -3806,8 +3866,9 @@ svg {
     border-radius: 0;
   }
 
+  /* Above the capture button, which is above the bottom bar (R-3.6.171). */
   .toast-region {
-    bottom: calc(88px + env(safe-area-inset-bottom));
+    bottom: calc(var(--phone-bar-height, 56px) + 88px + env(safe-area-inset-bottom));
   }
 }
 
@@ -3822,18 +3883,24 @@ svg {
   }
 }
 
-/* Phone: the sidebar becomes a drawer; capture is a button within thumb reach (06-ux). */
+/* Phone: the top bar, the page, and the bottom bar of the main places (R-3.6.11, R-3.6.171); the
+   sidebar becomes a drawer opened from the bar; capture is a round button within thumb reach,
+   above the bar's right end (06-ux "Mobile specifics"). Every edge keeps clear of the notch and
+   the home indicator (the safe areas; index.html's viewport-fit=cover). */
 @media (max-width: 767px) {
   .app {
+    --phone-bar-height: 56px;
+
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
   .topbar {
+    grid-row: 1;
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 4px;
+    padding: calc(4px + env(safe-area-inset-top)) max(4px, env(safe-area-inset-right)) 4px max(4px, env(safe-area-inset-left));
     border-bottom: 1px solid var(--border);
     background: var(--surface);
   }
@@ -3841,17 +3908,86 @@ svg {
   .topbar__title {
     flex: 1;
     min-width: 0;
+    padding-inline-start: 12px;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .main {
+    grid-row: 2;
+  }
+
+  .phone-bar {
+    grid-row: 3;
+    position: relative;
+    /* Over the drawer's scrim, below the drawer's foot: Notes and More close what they opened. */
+    z-index: 25;
+    display: block;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .phone-bar__items {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .phone-bar__item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    min-height: var(--phone-bar-height);
+    padding: 4px 2px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.6875rem;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .phone-bar__item[aria-current="page"],
+  .phone-bar__item[aria-expanded="true"] {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .phone-bar__item:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .phone-bar__label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .phone-bar__dots {
+    stroke-width: 3;
+  }
+
+  /* The drawer stops at the bottom bar, so every item of the bar stays in reach while it is open:
+     Notes or More pressed again closes it (R-3.6.171). The bar keeps clear of the home indicator. */
   .sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
+    inset: 0 auto calc(var(--phone-bar-height) + 1px + env(safe-area-inset-bottom)) 0;
     z-index: 30;
     width: min(300px, 85vw);
+    padding-top: calc(16px + env(safe-area-inset-top));
+    padding-bottom: 16px;
+    padding-left: max(12px, env(safe-area-inset-left));
     transform: translateX(-100%);
     visibility: hidden;
     transition: transform 160ms ease, visibility 160ms;
@@ -3884,8 +4020,8 @@ svg {
 
   .fab {
     position: fixed;
-    right: 16px;
-    bottom: calc(16px + env(safe-area-inset-bottom));
+    right: max(16px, calc(8px + env(safe-area-inset-right)));
+    bottom: calc(var(--phone-bar-height) + 16px + env(safe-area-inset-bottom));
     z-index: 10;
     display: inline-flex;
     align-items: center;
@@ -6165,6 +6301,16 @@ svg {
   stroke-linejoin: round;
 }
 
+/* The touch rule (touch.ts TOUCH_MEDIA): on a touch screen the toolbar is how text is formatted
+   (06-ux "Mobile specifics", R-3.6.50), its buttons 44 px. */
+@media (hover: none), (pointer: coarse) {
+  .format-toolbar__button,
+  .format-toolbar__menu-item {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+
 .format-toolbar__level {
   min-width: 0.6em;
   font-size: 0.75rem;
@@ -6455,6 +6601,7 @@ svg {
 
   .sidebar,
   .topbar,
+  .phone-bar,
   .fab,
   .scrim,
   .skip-link,
@@ -8153,4 +8300,15 @@ svg {
 
 .account__devices {
   margin: 8px 0 0 12px;
+}
+
+/* A server's own page under its account (R-3.6.175). */
+.account__server {
+  margin: 8px 0 0 12px;
+}
+
+.account__server h3,
+.account__server h4 {
+  margin: 12px 0 4px;
+  font-size: 0.875rem;
 }

@@ -28,7 +28,9 @@ const isInsightsTab = (tab: string): tab is InsightsTab => (INSIGHTS_TABS as rea
  * is the app's, not the route's, R-3.6.149).
  */
 export type Route =
-  | { readonly section: "inbox" | "today" | "upcoming" | "agents" | "conflicts" | "settings" | "deleted" }
+  | { readonly section: "inbox" | "today" | "upcoming" | "agents" | "conflicts" | "deleted" }
+  /** Settings; with an invite's token when an invite link opened it (R-3.8.22), to join its vault. */
+  | { readonly section: "settings"; readonly invite?: string }
   /** The Changes feed, filtered to one actor when it names one (`agent:claude`, R-3.6.83). */
   | { readonly section: "changes"; readonly actor?: string }
   /** A help page by topic: the Recommended setup for agents (R-3.6.95). */
@@ -45,6 +47,9 @@ export type Route =
    */
   | { readonly section: "notes"; readonly path?: string; readonly line?: number; readonly page?: number; readonly vault?: string }
   | { readonly section: "projects"; readonly key?: string; readonly tab?: ProjectTab; readonly vault?: string };
+
+/** An invite's token as the server makes it (R-3.8.5): `vlt_inv_` and 64 lowercase hex digits. */
+export const INVITE_TOKEN = /^vlt_inv_[0-9a-f]{64}$/;
 
 /** Where the app opens. */
 export const DEFAULT_ROUTE: Route = { section: "today" };
@@ -108,9 +113,15 @@ export function parseHash(hash: string): Route | null {
     case "upcoming":
     case "agents":
     case "conflicts":
-    case "settings":
     case "deleted":
       return rest.length === 0 && params.size === 0 ? { section: head } : null;
+    case "settings": {
+      // An invite link's token (R-3.8.22), and only a well-formed one.
+      const invite = params.get("invite");
+      if (rest.length !== 0 || params.size !== (invite === undefined ? 0 : 1)) return null;
+      if (invite === undefined) return { section: head };
+      return INVITE_TOKEN.test(invite) ? { section: head, invite } : null;
+    }
     case "help":
       return rest.length === 1 && rest[0] === "agents" && params.size === 0 ? { section: head, topic: "agents" } : null;
     case "changes": {
@@ -199,12 +210,13 @@ export function formatHash(route: Route): string {
         ["tab", route.tab],
         ["vault", route.vault],
       ])}`;
+    case "settings":
+      return `${base}${queryOf([["invite", route.invite]])}`;
     case "inbox":
     case "today":
     case "upcoming":
     case "agents":
     case "conflicts":
-    case "settings":
     case "deleted":
       return base;
   }

@@ -14,7 +14,6 @@ use futures_util::{Stream, StreamExt as _};
 use serde::Deserialize;
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
-use vault_core::sync::ActorRefusal;
 use vault_store::{BlobHash, Op, Rev};
 
 use super::extract::{Json, Path, Query, RawBody, SyncCaller};
@@ -27,7 +26,7 @@ pub const MAX_HASHES: usize = 1000;
 /// The largest push or missing-blobs body (1000 hashes fit; clients keep pushes within it).
 pub const PUSH_BODY_LIMIT: usize = vault_core::sync::wire::MAX_PUSH_BODY_BYTES;
 /// The most ops one change takes.
-pub const MAX_OPS: usize = 1000;
+pub use crate::sync::MAX_OPS;
 /// The most changes one pull returns.
 pub const MAX_LIMIT: usize = 1000;
 /// Changes returned when no limit is given.
@@ -275,14 +274,7 @@ pub(super) async fn push(
         vault_core::sync::pushed_actor(&caller.actor, caller.device.as_ref(), body.actor.as_ref())
             .map_err(|e| ApiError::Validation {
                 field: "actor",
-                detail: match e {
-                    ActorRefusal::NotAnAgentName => {
-                        "an agent's name is 1 to 128 bytes without whitespace or control characters"
-                    }
-                    ActorRefusal::NotYours => {
-                        "only the caller's own actor or an agent its device vouches for"
-                    }
-                },
+                detail: e.detail(),
             })?;
     let pushed = state
         .sync()

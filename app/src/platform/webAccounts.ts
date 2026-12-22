@@ -62,7 +62,7 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
     signUp: (request) =>
       failing(async () => {
         own(request.server);
-        return viewOf(origin, await server.signUp(request.email, request.password, named(request)));
+        return viewOf(origin, await server.signUp(request.email, request.password, named(request), request.invite));
       }),
     signOut: (named) =>
       failing(async () => {
@@ -111,6 +111,31 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
         return sync.open(vaultId);
       }),
     disconnect: (vault) => failing(() => sync.disconnect(vault as VaultId)),
+    info: (named) =>
+      failing(async () => {
+        own(named);
+        return server.info();
+      }),
+    acceptInvite: (named, token) =>
+      failing(async () => {
+        own(named);
+        return server.acceptInvite(token);
+      }),
+    serverPage: (named) =>
+      failing(async () => {
+        own(named);
+        return server.serverPage();
+      }),
+    exportVault: (named, vaultId) =>
+      failing(async () => {
+        own(named);
+        return server.exportVault(vaultId);
+      }),
+    importVault: (named, archive, name) =>
+      failing(async () => {
+        own(named);
+        return server.importVault(archive, name);
+      }),
     people: (vault) => sync.people(vault as VaultId),
   };
 }

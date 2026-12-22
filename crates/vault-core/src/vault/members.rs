@@ -361,6 +361,31 @@ impl MembersFile {
         Ok(())
     }
 
+    /// The member cache of a vault on a sync server, replaced in full from the server's list
+    /// (R-3.1.82): each member a person with their handle and, when known, their role; `as_of`
+    /// (RFC 3339) when it was replaced. Nothing else of the server's answer goes in.
+    #[must_use]
+    pub fn from_server<'a>(
+        members: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+        as_of: &str,
+    ) -> Self {
+        let entries = members
+            .into_iter()
+            .map(|(handle, role)| {
+                let mut entry = Map::new();
+                entry.insert("handle".into(), Value::from(handle));
+                entry.insert("kind".into(), Value::from("person"));
+                if let Some(role) = role {
+                    entry.insert("role".into(), Value::from(role));
+                }
+                Value::Object(entry)
+            })
+            .collect();
+        let mut extra = Map::new();
+        extra.insert("as_of".into(), Value::from(as_of));
+        Self { entries, extra }
+    }
+
     /// Whether the file has no entries.
     #[must_use]
     pub fn is_empty(&self) -> bool {

@@ -41,8 +41,9 @@ pub use state::{
     base_blob_path,
 };
 pub use transport::{
-    AsyncTransport, Blocking, ChangesPage, EventStream, MaybeSendSync, MemoryServer,
-    MemoryTransport, PushOutcome, ServerEvent, SyncTransport, TransportError, TransportFuture,
+    AsyncTransport, Blocking, ChangesPage, EventStream, ListedMember, MaybeSendSync, MembersAnswer,
+    MemoryServer, MemoryTransport, PushOutcome, ServerEvent, SyncTransport, TransportError,
+    TransportFuture,
 };
 
 #[cfg(test)]

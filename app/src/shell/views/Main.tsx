@@ -324,7 +324,7 @@ export function Main({ route }: { readonly route: Route }) {
           </section>
         );
       // The notes are the tree in the sidebar (06 "Notes tree"); this place says so, and on a
-      // phone the tree is in the drawer behind the menu button.
+      // phone the tree is in the drawer the bottom bar's Notes opens (R-3.6.171).
       return (
         <section className="section" aria-labelledby={headingId}>
           {heading}

@@ -994,7 +994,13 @@ them)
   only vault-core writes and that travels with the vault (git, Syncthing, a copied folder); a
   vault on a sync server's members in the device cache `.allmend/local/sync/members.json`, never a
   vault file, replaced in full from the server by app sync (it may carry `as_of`, RFC 3339, when it
-  was replaced). A vault is on a sync server when it has a remote, `.allmend/local/remote.json`
+  was replaced): a sync round of a vault with a remote, after its pull, asks `GET
+  /vaults/{id}/members` when the cache is missing, can't be read or its `as_of` is a minute old or
+  more (or ahead of the device's clock), and writes each member's handle, `kind` `person` and role
+  with `as_of` the device's time, never an account id or email; a server that refuses the list (an
+  agent token) leaves the cache as it is, and the round goes on (task app-sync/18; decision
+  docs/decisions/2026-12-22-a-sync-round-replaces-the-device-s-member-cache-from-the-ser.md). The
+  desktop app, the web app and the CLI sync through that round, so all keep the cache. A vault is on a sync server when it has a remote, `.allmend/local/remote.json`
   (R-3.3.62; decision docs/decisions/2026-12-01-person-handles-share-one-case-table-with-the-server-a-remote.md). The shape: `{"version": 1, "members": [{"handle": …, "name": …,
   "kind": "person", "role": …}]}`, `name` optional, `role` (`owner`, `editor`, `viewer`) in the
   cache only. Written canonically: `version`, then `members` with one entry per line in handle
@@ -3354,6 +3360,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   points to the tree (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md, docs/decisions/2026-11-27-the-notes-tree-folders-and-notes-in-the-sidebar-changed-in-p.md).
 - **R-3.6.2** The app opens on Today (or, when two or more tabs were open, on the layout this
   device last showed, R-3.6.108), and an unknown address shows Today in the shown tab (R-3.6.110).
+  Below 768 px wide (a phone, R-3.6.171) it opens on Today whenever the address names no place: in
+  the kept layout's shown tab, its other tabs kept for a wider window (app-sync §3.19, 06 "Mobile
+  specifics"; in the shown tab: assumed 2026-12-22, not confirmed).
 - **R-3.6.3** Shortcuts: `Mod-K` opens the one field, "Search or type a command" (R-3.6.54; in a note's text it makes a link, R-3.6.50; confirmed by the product owner, 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md), whose commands (the command palette) are every place and action
   (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), "Go to heading…" while a note is shown (R-3.6.101), the table's commands while a table cell is edited or focused (R-3.6.65), open folder, the tab and pane commands (R-3.6.107), the three themes), filtered by words, ignoring case and accents;
   `q` opens quick capture; `Mod-Shift-D` opens today's note (R-3.6.103); `Mod-W`, `Ctrl-Tab`,
@@ -3419,9 +3428,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.10** Empty states: with no vault open, the main area says what a vault is and, where the
   platform can pick folders (desktop), offers to open one; each place says what would be listed there.
   Errors from the core are shown in the UI's words for their code, never as raw codes or messages.
-- **R-3.6.11** Below 768 px wide the sidebar is a drawer behind a menu button, with the same Tasks
-  and Notes tabs (R-3.6.1), and quick capture is a round button in thumb reach; no width scrolls
-  sideways (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md). The one field (R-3.6.54) is not in the drawer: the top bar's
+- **R-3.6.11** Below 768 px wide the sidebar is a drawer, with the same Tasks
+  and Notes tabs (R-3.6.1), opened from the bottom bar's Notes and More (R-3.6.171; app-sync
+  §3.19, §Q23: no longer a menu button in the top bar), and quick capture is a round button in thumb reach above the bar's right end; no width scrolls
+  sideways (docs/decisions/2026-11-27-sidebar-tasks-and-notes-tabs.md). The top bar holds the shown place's name and the one field (R-3.6.54), which is not in the drawer: the top bar's
   magnifying glass, named "Search or type a command", opens it over the page as `Mod-K` does, closing the drawer (docs/decisions/2026-11-29-one-search-field-for-search-quick-open-and-commands-the-note.md).
 - **R-3.6.12** The UI reaches vault content only through the core boundary (`app/src/core`, `CoreApi`)
   and has no markdown parser (E12). Only the app's own pages can call the desktop shell's commands.
@@ -3563,8 +3573,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (`GET /me/devices`), an agent's `agent:<name>` by its name; another person's device shows as
   that person, as the server records a device's push as its user (R-3.9.8); an actor the server
   doesn't name shows as recorded. The same names show in a note's history, a conflict card, a
-  task's changes and Insights' actors. The desktop shell asks the server for them when a vault
-  opens and whenever its sync becomes synced again (`sync_people`), and keeps the answer in the
+  task's changes and Insights' actors. The app asks for them (the desktop shell's `sync_people`,
+  the web app's sync) when a vault opens, whenever its sync becomes synced again, and after changes
+  came into the vault from outside the app (a pull, another program, another tab), so a member who
+  joined after the vault was synced is named: at once when the vault was last asked 10 s ago or
+  longer, else once at the end of those 10 s, however many changes came (task app-sync/18; decision
+  docs/decisions/2026-12-22-the-app-asks-who-is-who-again-after-changes-came-in-at-most-.md). The
+  desktop shell keeps the answer in the
   app's config folder beside the accounts (`people/<server vault id>.json`, readable by the user
   only), never in the vault's `.allmend/local/` where agents read; while the server can't be
   reached the kept names answer. Undo of a pulled change is the merge-based undo (R-3.4.16),
@@ -3974,7 +3989,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tab stop with arrow keys, Home and End between its buttons, Outline the last; its labels come from the catalogues and
   each tooltip names the shortcut: Mod+B, Mod+I, Mod+K (link), Mod+Alt+1/2/3 (a heading, or plain
   text when the line already has that level), Mod+Shift+8 (bullets), Mod+Shift+7 (numbers),
-  Mod+Shift+9 (task), Mod+Alt+C (code block); Mod is Cmd on macOS. In the note's text Mod+K makes a link instead of opening the
+  Mod+Shift+9 (task), Mod+Alt+C (code block); Mod is Cmd on macOS. On a touch screen (no hover, or a
+  coarse pointer) the toolbar is how text is formatted (06 "Mobile specifics"): its buttons are 44 px
+  and name no shortcut, in their tooltips or `aria-keyshortcuts` (app-sync §3.19). In the note's text Mod+K makes a link instead of opening the
   command palette (R-3.6.3) (docs/decisions/2026-11-27-a-formatting-toolbar-styling-on-every-edit-and-lists-that-co.md).
   After every action and its shortcut the selection stays on the same text: a line format's marker
   put in at the cursor (an empty line, the line's start) goes in front of it, so typing goes after
@@ -4732,6 +4749,70 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   server signed in to, the dialogs say to sign in under Accounts first. The members of a vault on a
   server are shown read-only under People (R-3.6.123); inviting and roles come later (app-sync
   §Q11).
+- **R-3.6.171** The phone layout (app-sync §3.19, §Q23 (a), §Q26 (a); docs/decisions/2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md):
+  a phone is the width, not the device. Below 768 px wide (a phone, a narrow desktop window) a
+  bottom bar, "Main places", holds Today, Upcoming, Inbox, Notes and More, each an icon over its
+  name, the whole width at the screen's foot. Today, Upcoming and Inbox go to their place in one tap
+  and are marked current while it is shown; Notes opens the drawer (R-3.6.11) on its Notes tab (the
+  notes tree, Recent, bookmarks; assumed 2026-12-22, not confirmed) and is marked current while a note or the Notes place is shown;
+  More opens it on its Tasks tab (projects, views, Agents, with Changes, Insights, the sync status
+  and Settings below both tabs); Notes or More pressed again while the drawer shows its tab closes
+  the drawer, and choosing a place in the drawer closes it. Capture is the round button above the
+  bar's right end; search is the top bar's magnifying glass (R-3.6.11). The bar, the top bar and the
+  drawer keep clear of the notch and the home indicator (the safe areas), and the bar's items are
+  56 px high. From 768 px (tablets, a phone on its side wider than that) the desktop layout: the
+  sidebar beside the page, no bar; a touch screen gets touch-sized targets there too (R-3.6.47,
+  R-3.6.50). There is no tab strip or split below 768 px (R-3.6.111).
+- **R-3.6.172** On a phone (below 768 px) a finger swiping a task row across moves the row with it,
+  over what letting go does: "Complete" behind it on a swipe right, "Reschedule" on a swipe left (06
+  "Mobile specifics"). Let go 72 px or more from where it started, a swipe right completes the task as
+  its checkbox does (an open task only: a done one doesn't move right; assumed 2026-12-22, not
+  confirmed), and a swipe left opens
+  "Reschedule": Today, Tomorrow and Next week (the first day of the next week by the vault's
+  `week_start`, as quick capture reads "next week"; assumed 2026-12-22, not confirmed), each with its day, and "Choose date", the
+  due-date picker of `d` (R-3.6.14); a day picked moves the task there, said with Undo as a drop on
+  another day is (R-3.6.46). Let go short of that, the row slides back and nothing changes. A touch
+  that moves down before it moves across is the list scrolling; a mouse or a pen drags as before
+  (R-3.6.46); the tap that ends a swipe does nothing else (docs/decisions/2026-12-22-the-phone-s-bottom-bar-opens-the-drawer-from-notes-and-more-.md).
+- **R-3.6.173** The sign-in's two doors (docs/proposals/app-sync.md §3.16, §Q17 (a)): with a
+  hosted server in the app's configuration (`CLOUD` in app/src/product.ts, a name and an address),
+  **Sign in to a server** first offers it by its name and **Your own server**; the hosted one goes
+  on with its name shown and no address to type, the other asks for the address as before. The
+  configuration names none while the hosted service doesn't run, so the sign-in asks for an
+  address at once *(assumed 2026-12-22, not confirmed)*; a server's row signing in again and the
+  web app (its own server) have no doors. Both lead to the same sign-in and the same account and
+  vault lists. The address field also takes an invite link (R-3.8.22), and signs in to the
+  link's server; a hint under it says so. Signed in that way on the desktop, it says the vault is
+  joined by opening the invite link in a browser *(assumed 2026-12-22, not confirmed)*. Where the app can ask the server what it offers (the
+  web app, R-3.8.20), a server that takes no new accounts gets no **Create account**.
+- **R-3.6.174** On the web, an invite link (R-3.8.22) opens Settings with **Join a shared vault**:
+  signed out, it asks to sign in with the address the invite is for and offers **Sign in**, then
+  comes back; that sign-in offers **Create account** even where the server takes no new accounts,
+  for the invited address (R-3.8.2) *(assumed 2026-12-22, not confirmed)*. Signed in, **Join vault** accepts the invite and says which vault was joined, to be
+  opened from **Open from server…** under Vaults *(assumed 2026-12-22, not confirmed: not opened
+  at once)*, or why not, each in its own words: expired, used or withdrawn, for another email
+  address, a member already, or the vault at its member quota (R-3.8.21). For another address it
+  also offers **Sign out**, after which the same invite asks to sign in again. Closing it takes the
+  token out of the address, so going back never offers it again. A link with a malformed token
+  is no route. The desktop app, which a link can't open, joins through the web app for now
+  (accepting there makes the vault one of the account's server vaults for every device).
+- **R-3.6.175** The Server page (docs/proposals/app-sync.md §3.16, §Q20 (a), §Q21 (a)): a
+  **Server** button on a signed-in server's row in Settings → Accounts opens it under the row,
+  where the platform can ask its server: the web app now; the desktop app's requests run in its
+  shell, which has no command for it yet *(assumed 2026-12-22, not confirmed: web only for now)*.
+  It says what the server offers (R-3.8.20: its name and address, who may create an account, the
+  vault and member limits it sets); for the operator, every account (R-3.8.23) with the vaults it
+  owns, its devices signed in and when one was last used; and the vaults this account owns there,
+  each with **Export with history**, which has the browser download the vault's history archive
+  (R-3.8.24) from the server straight to disk as `<vault>.allmend-history.jsonl` (the page never
+  holds it), and **Import a vault with history…**, which takes such a file
+  as a new vault of this account and says to open it from **Open from server…** under Vaults
+  *(assumed 2026-12-22, not confirmed: not opened at once)*, telling when its oldest history was
+  folded. A refused import names the files the archive lacks, as a list in the language's own
+  form, the first five named and the rest counted *(assumed 2026-12-22, not confirmed: five)*,
+  says when the file isn't an archive, and words a quota as R-3.6.169 does. While an export or
+  import is under way, the row's **Server** button and **Sign out** wait for it, so its outcome
+  is always shown and an import is never asked twice by not knowing.
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
   window itself (`tauri.conf.json` marks it `create: false`), and if the window or its web view
   can't be created it shows a native message box (GTK, AppKit or the Windows message box), as
@@ -6256,7 +6337,10 @@ OIDC (05 "Identity and auth") comes later.
   and at most 254 bytes. Addresses are not verified.
 - **R-3.8.2** The first account on a fresh server can always sign up. After it, sign-up is closed
   unless the operator sets `[signup] mode = "open"`. Of several
-  simultaneous first sign-ups exactly one succeeds.
+  simultaneous first sign-ups exactly one succeeds. Where sign-up is closed, an open, unexpired
+  invite lets the address it was sent to sign up: the sign-up names its token (`invite`), and any
+  other token, address or a closed invite gets the same `signup_closed` *(assumed 2026-12-22, not
+  confirmed)*.
 - **R-3.8.3** A new local password has at least 12 characters and at most 1024 bytes. It is stored only as an Argon2id hash and never logged.
 - **R-3.8.4** Login with email and password issues a device token for a named device. A wrong
   password, an unknown address and a malformed one get the same answer (`invalid_credentials`),
@@ -6275,8 +6359,8 @@ OIDC (05 "Identity and auth") comes later.
   of any vault in the scope may do it.
 - **R-3.8.8** An owner invites an email address as editor or viewer; owners are made by a role
   change. An invite is valid for 7 days, or 1–30 days as chosen, and can be revoked. A vault has at most one open invite per
-  address; an expired one no longer counts. The inviter receives the invite token once and passes
-  it on; the server sends no email yet. Only a user signed in
+  address; an expired one no longer counts. The inviter receives the invite token once, with the
+  invite link that carries it (R-3.8.22), and passes either on; the server sends no email yet. Only a user signed in
   with the invited address can accept it: an expired invite answers `invite_expired`; a used,
   revoked or unknown one `invite_not_found`; a member `already_member`. When an owner is demoted
   or removed, their open invites to that vault are revoked in the same step, so an invite never
@@ -6382,6 +6466,90 @@ OIDC (05 "Identity and auth") comes later.
   dir` to it, so a self-hosted server serves the web app at `/`; `make smoke` checks it with a
   cookie sign-in and a sync round
   (docs/decisions/2026-12-22-the-server-image-builds-the-web-app-from-the-same-sources-an.md).
+- **R-3.8.20** `GET /info` → `{name, url, signup, sign_in, limits}`, with no sign-in, says what
+  the server offers (docs/proposals/app-sync.md §3.16), so an app reads it from the server rather
+  than from which door it came through: `name`, the config's `name` (1 to 64 characters) or else
+  the public URL's host; `url`, the public URL; `signup`, who may create an account now (`open`
+  with `[signup] mode = "open"`, `first-user` until a first-user server's first account,
+  `invite` after it, R-3.8.2); `sign_in`, the ways to sign in (`["password"]` until OIDC); and
+  `limits`: `vaults_per_account` and `members_per_vault` (R-3.8.21; null for none) and
+  `file_bytes`, the largest file a vault takes (`[sync] max_blob_bytes`). It names no account and
+  no version. The web app reads it to leave **Create account** out where the server takes no new
+  accounts (R-3.6.173).
+- **R-3.8.21** Quotas per account are configuration, one code path for a self-hosted server and
+  a hosted one (docs/proposals/app-sync.md §3.16, §Q18 (a); CLAUDE.md, E4): `[hosted]
+  vaults_per_account` bounds the vaults an account owns (as account owner, R-3.8.15; a deleted
+  vault doesn't count until it is restored), and `[hosted] members_per_vault` bounds a vault's
+  members with its open, unexpired invites counted as members *(assumed 2026-12-22, not
+  confirmed)*. A quota left out is no limit, and a server without `[hosted]` has none; 0 is
+  refused at start. Creating a vault, restoring one and a transfer to an account at its quota,
+  and an invite or an accept past a vault's, are refused with 403 `quota_exceeded`, whose body
+  names the `quota` and its `limit` *(assumed 2026-12-22, not confirmed)*; nothing is changed.
+  The count is taken in the transaction that would pass it, under the account's row lock (vaults)
+  or the vault's (members), so requests racing each other never pass a quota together; a vault
+  creation checks before it touches the vault store too. Storage per account is not limited yet
+  *(assumed 2026-12-22, not confirmed: `[sync] max_blob_bytes` bounds a file)*.
+- **R-3.8.22** An app finds a server without an address typed (docs/proposals/app-sync.md §3.16,
+  §Q19 (a)): an invite's answer carries `link`, the server's public URL followed by
+  `/#/settings?invite=<token>`, which opens the server's web app on Settings with the invite to
+  accept (R-3.6.174) and keeps the token in the fragment, which browsers never send to a server
+  or in a `Referer` *(assumed 2026-12-22, not confirmed)*; and `GET /.well-known/allmend` →
+  `{server}` names the server's public URL, with no sign-in. An organisation publishes the same
+  document on its own domain (a copy, a redirect or a proxy), so an app given an email address or
+  a domain there can find its server; the desktop app does not ask for it yet (it needs a shell
+  command, a later step), and takes an invite link in the address field instead (R-3.6.173).
+- **R-3.8.23** The server's operator is its first account (R-3.8.2): the oldest by creation, then
+  by id *(assumed 2026-12-22, not confirmed: no operator role is stored or configured)*. `GET /me`
+  → `{user, operator}` says whether the caller is it. `GET /server/accounts` → `{accounts: [{id,
+  email, created_at, vaults_owned, devices, last_used_at}]}` lists every account, oldest first,
+  with the vaults it owns as account owner (R-3.8.15, not deleted), its active devices and when
+  one was last used, never a password hash; for the operator's device token or session only,
+  anyone else getting 404 `not_found` as for a route that isn't there. The operator manages
+  nothing else through it yet: sign-up stays `[signup] mode` in the config file, and accounts are
+  neither removed nor disabled from the app *(assumed 2026-12-22, not confirmed)*
+  (docs/proposals/app-sync.md §3.16, §Q20 (a); decision
+  2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv).
+- **R-3.8.24** A vault moves between servers with its history (docs/proposals/app-sync.md §3.16,
+  §Q21 (a); decision 2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv).
+  `GET /vaults/{id}/export` streams its history archive (`application/x-ndjson`, `no-store`, an
+  attachment named after the vault) to any member who can read it (R-3.9.8) *(assumed 2026-12-22,
+  not confirmed: not owners only)*, through a person's device token or session; an agent token
+  gets 403 `user_token_required`, as for the import (decision
+  2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv): JSON Lines, a `header` (`format` 1, `name`, `head`,
+  `exported_at`, `source`, the public URL), a `blob` line per content the store still holds
+  (`hash`, `content` in base64), then a `change` line per revision 1 to `head`, as its log object
+  is (R-3.5.3). `allmend-server export <vault> <dir>` writes the vault's files as they are now under
+  `<dir>/vault/` and the same archive, up to the revision those files are at, as
+  `<dir>/history.jsonl`, into a folder that is new or empty. `POST /vaults/import?name=` (the archive as the body; no size limit but a
+  line's, one file's base64, and what the import holds: below) → 201 `{vault, head, squashed}` makes
+  a new vault of the caller's account, named `name` or as the archive says; `allmend-server import <archive> --owner <email>
+  [--name]` does the same for that account and prints its id. A person imports, never an agent
+  token (`user_token_required`), within `[hosted] vaults_per_account` (R-3.8.21). An import reads
+  the archive as it arrives, stores each content (hash-checked), checks every change as a push
+  would be (R-3.9.3, R-3.9.5: in order, each applying to the files before it), commits them with
+  their snapshots (R-3.9.6) and writes the account record last; anything refused or failed leaves
+  nothing, in the store or the account database. The changes are held in memory until the archive
+  has been read, so an import holds no change past the header's `head` and none with more than
+  1,000 ops (422 `invalid_archive`), and at most `[sync] max_import_history_bytes` of change lines
+  (128 MiB by default; 413 `payload_too_large` beyond), and a process runs two imports at once,
+  the others waiting their turn *(assumed 2026-12-22, not confirmed: the limit, its default and
+  two at once)*. An import that stops part-way (a restart, a dropped request) leaves its store
+  vault only until GC finds the import untouched for an hour and purges it *(assumed 2026-12-22,
+  not confirmed: the hour)*. When the archive lacks versions GC removed at
+  the source (R-3.9.9), the history up to the first revision after them whose files are all there
+  becomes opening revisions, the importer's at that revision's time, putting those files (at most
+  1,000 each), and the changes after it follow as they were; `squashed` names that source
+  revision (0: every change kept). An archive without a file's current content is refused with
+  422 `archive_incomplete` and its `paths`; a malformed one (no header first, a second header, a
+  line that isn't one, a content that isn't its hash's, a change out of order or not applying, a
+  format other than 1, fewer changes than `head`) with 422 `invalid_archive`, naming the `line`
+  when it is about one. Changes keep their actor, device, time and client change id, except that
+  a `user:` or `device:` id that is an account or device token of this server, other than the
+  importer's own, becomes `moved-<id>`, so an archive never names this server's other people
+  *(assumed 2026-12-22, not confirmed)*; the importer's own ids stay theirs (a vault moved away
+  and back), ids this server doesn't know stay as they were, and agents keep their names. Each
+  device then links the moved vault by R-3.4.34's link when no file differs (docs/proposals/app-sync.md
+  §3.2a row 7, §3.20).
 
 ### 3.9 Sync API
 `allmend-server`'s sync API on the vault store (`crates/allmend-server/src/sync.rs`, routes in
@@ -6391,7 +6559,8 @@ use a device token or an agent token.
 - **R-3.9.1** `allmend-server` connects to the vault store at start and refuses to start when the store is
   unreachable or fails the conditional-write probe (R-3.5.8). A new vault is created in the store
   (`vault.json`) before its account record, so a store failure (503 `store_unavailable`) leaves no
-  vault behind.
+  vault behind; when the account record is then refused (a creation that lost the race for the
+  vault quota, R-3.8.21, or a failed database), the store vault is removed again.
 - **R-3.9.2** Blobs are per vault: `PUT /vaults/{id}/blobs/{hash}` stores content whose SHA-256 is
   `hash` (otherwise 422 `blob_hash_mismatch`), is idempotent, and takes at most `[sync]
   max_blob_bytes` (32 MiB by default; 413 `payload_too_large`). `POST /vaults/{id}/blobs/missing`
@@ -7348,7 +7517,9 @@ the storage adapters and a client wrapper
   and takes in those whose content differs (or that are gone): they are recorded as external
   changes and re-indexed, and the changed notes are reported. Empty folders made or removed
   outside the tab are taken in too, reported as `folders_changed` (the client: `foldersChanged`).
-  The app refreshes on focus and on a timer. The listing, the slow part with a large vault, is made
+  The app refreshes on focus and on a timer. A refresh that took in changed files in a vault on a
+  sync server tells its sync, as the desktop's watcher does: signed out the waiting count follows,
+  signed in a round runs after the debounce (R-3.4.26; task app-sync/18). The listing, the slow part with a large vault, is made
   beside the client's queue (`listFolder`), so reads and writes asked meanwhile don't wait for it
   (R-3.6.154); it is taken in, in the queue, only if this tab flushed nothing and took in no other
   listing since it began, else the storage is listed again there (`refreshFrom`), so a note this

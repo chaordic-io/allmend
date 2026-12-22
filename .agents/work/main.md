@@ -75,10 +75,11 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-round 3 committed 2026-12-22 (02, 05, 06, 07; 08 partial, waits on 18). Resuming the build loop.
+round 4 committed 2026-12-22 (09, 11, 12, 18 + coverage log keeping); tasks 19 extended, 20 added. Resuming the build loop.
 build loop wf_42c45cca-4df running (after b9ea1c4): as of 10:57 2026-12-22 app-sync/02, 05 done and 06, 14 built (uncommitted, review pending); 07-12, 15-17, review-answers/09 to go. Progress `discipline tasks list`. Commit at verified points.
 build loop wf_e287373c-761 (maxTasks 24) running since 2026-12-22 for the remaining 22 tasks; 01, 03, 04 committed. Progress `discipline tasks list`. Commit at verified points.
 Review fix 2026-12-22: the sidebar's sync indicator now keeps each vault's state and shows the most urgent (R-3.4.35); still for app-sync step 6: Signed out and Access lost shown as their own states (today plain "Offline · N waiting").
+Review fixes (vaultd, vaultd-db, vaultd-http, app-ui) done 2026-12-22; assumed, not confirmed: an open invite lets its address sign up where sign-up is closed (R-3.8.2, R-3.6.174); the desktop says an invite link is joined in a browser after signing in with it (R-3.6.173).
 Review fixes for step 16 done 2026-12-22 (assumed, not confirmed: client error detail at debug only, client error codes other than `internal` counted as `other`; R-3.8.18).
 
 ## State

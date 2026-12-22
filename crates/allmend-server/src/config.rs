@@ -4,6 +4,7 @@
 //! ```toml
 //! listen = "0.0.0.0:8080"
 //! public_url = "https://vault.example.com"
+//! name = "Example sync"  # optional: the name GET /info gives; the public URL's host by default
 //!
 //! [log]
 //! format = "json"        # "json" (default) | "pretty"
@@ -41,6 +42,7 @@
 //! snapshot_every = 100          # a snapshot at every 100th revision
 //! max_blob_bytes = 33554432     # 32 MiB
 //! events_recheck_secs = 60      # an open event stream re-checks the caller's access this often
+//! max_import_history_bytes = 134217728  # 128 MiB of changes one history import holds (R-3.8.24)
 //!
 //! [gc]                          # background blob GC under the store's lease, and the purge
 //! enabled = true
@@ -52,6 +54,10 @@
 //!
 //! [web]                  # optional: the web app, served at / (a build of app/)
 //! dir = "/usr/share/allmend-server/web"
+//!
+//! [hosted]               # optional: quotas per account, as a hosted service sets them (R-3.8.21)
+//! vaults_per_account = 3        # vaults an account owns (R-3.8.15); no limit when left out
+//! members_per_vault = 10        # members and open invites of a vault; no limit when left out
 //!
 //! [telemetry]            # OpenTelemetry export over OTLP/HTTP (protobuf); off without an endpoint
 //! otlp_endpoint = "http://otel-collector:4318"   # /v1/traces and /v1/metrics are appended
@@ -80,6 +86,9 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The URL clients reach this server at (links, OAuth issuer).
     pub public_url: String,
+    /// The server's name as `GET /info` gives it (R-3.8.20); the public URL's host when absent.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Logging.
     #[serde(default)]
     pub log: LogConfig,
@@ -112,6 +121,38 @@ pub struct Config {
     /// The web app's files.
     #[serde(default)]
     pub web: WebConfig,
+    /// Quotas per account (R-3.8.21).
+    #[serde(default)]
+    pub hosted: HostedConfig,
+}
+
+/// `[hosted]`: the quotas a hosted service sets per account (R-3.8.21; docs/proposals/app-sync.md
+/// §3.16). One code path: every server checks them, and a quota left out is no limit, which is
+/// what a self-hosted server without the section has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostedConfig {
+    /// The most vaults an account owns (its account-owner vaults that are not deleted, R-3.8.15).
+    #[serde(default)]
+    pub vaults_per_account: Option<u32>,
+    /// The most members of a vault, its open invites counted as members.
+    #[serde(default)]
+    pub members_per_vault: Option<u32>,
+}
+
+impl Config {
+    /// The server's name for `GET /info` (R-3.8.20): `name`, else the public URL's host.
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        self.name.clone().unwrap_or_else(|| {
+            let rest = self
+                .public_url
+                .split_once("://")
+                .map_or(self.public_url.as_str(), |(_, rest)| rest);
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+            authority.to_owned()
+        })
+    }
 }
 
 /// `[web]`: the web app, served at `/` from this folder (R-3.8.19): a build of `app/`, with its
@@ -300,6 +341,10 @@ pub struct SyncConfig {
     /// the access is gone (R-3.9.7).
     #[serde(default = "default_events_recheck_secs")]
     pub events_recheck_secs: u64,
+    /// The most bytes of change lines one history-archive import holds while it reads the
+    /// archive (R-3.8.24); a larger history is refused with 413.
+    #[serde(default = "default_max_import_history_bytes")]
+    pub max_import_history_bytes: usize,
 }
 
 impl Default for SyncConfig {
@@ -308,6 +353,7 @@ impl Default for SyncConfig {
             snapshot_every: default_snapshot_every(),
             max_blob_bytes: default_max_blob_bytes(),
             events_recheck_secs: default_events_recheck_secs(),
+            max_import_history_bytes: default_max_import_history_bytes(),
         }
     }
 }
@@ -321,6 +367,9 @@ const fn default_snapshot_every() -> u64 {
 }
 const fn default_max_blob_bytes() -> usize {
     32 * 1024 * 1024
+}
+const fn default_max_import_history_bytes() -> usize {
+    128 * 1024 * 1024
 }
 
 /// `[gc]`: the background blob GC (R-3.5.9, R-3.9.9) and the purge of deleted vaults (R-3.8.12).
@@ -567,6 +616,19 @@ impl Config {
         if !is_http_url(&self.public_url) {
             return Err(ConfigError::Invalid("public_url must be an http(s) URL"));
         }
+        if self.name.as_deref().is_some_and(|n| {
+            n.trim().is_empty() || n.chars().count() > 64 || n.chars().any(char::is_control)
+        }) {
+            return Err(ConfigError::Invalid(
+                "name must be 1 to 64 characters without control characters",
+            ));
+        }
+        // A quota of 0 would refuse everything: leave the key out for no limit.
+        if self.hosted.vaults_per_account == Some(0) || self.hosted.members_per_vault == Some(0) {
+            return Err(ConfigError::Invalid(
+                "hosted quotas must be at least 1; leave a quota out for no limit",
+            ));
+        }
         if self
             .telemetry
             .otlp_endpoint
@@ -688,6 +750,43 @@ mod tests {
         assert!(Config::parse(&with_web("[web]\nfolder = \"x\"")).is_err());
     }
 
+    // R-3.8.20, R-3.8.21: the name and the quotas; without [hosted], no quota at all.
+    #[test]
+    fn the_name_and_hosted_quotas() {
+        let plain = Config::parse(MINIMAL).unwrap();
+        assert_eq!(plain.hosted, HostedConfig::default());
+        assert_eq!(plain.hosted.vaults_per_account, None);
+        assert_eq!(plain.display_name(), "vault.example.com");
+        let hosted = Config::parse(&format!(
+            "name = \"Example Cloud\"\n{MINIMAL}\n[hosted]\nvaults_per_account = 3\nmembers_per_vault = 10"
+        ))
+        .unwrap();
+        assert_eq!(hosted.display_name(), "Example Cloud");
+        assert_eq!(
+            hosted.hosted,
+            HostedConfig {
+                vaults_per_account: Some(3),
+                members_per_vault: Some(10)
+            }
+        );
+        let port = MINIMAL.replace("https://vault.example.com", "http://localhost:8080/sync/");
+        assert_eq!(
+            Config::parse(&port).unwrap().display_name(),
+            "localhost:8080"
+        );
+        for bad in [
+            format!("{MINIMAL}\n[hosted]\nvaults_per_account = 0"),
+            format!("{MINIMAL}\n[hosted]\nmembers_per_vault = 0"),
+            format!("{MINIMAL}\n[hosted]\nstorage = 1"),
+            format!("{MINIMAL}\n[hosted]\nvaults_per_account = -1"),
+            format!("name = \"  \"\n{MINIMAL}"),
+            format!("name = \"a\\u0007b\"\n{MINIMAL}"),
+            format!("name = \"{}\"\n{MINIMAL}", "x".repeat(65)),
+        ] {
+            assert!(Config::parse(&bad).is_err(), "{bad}");
+        }
+    }
+
     const MINIMAL: &str = r#"
         listen = "127.0.0.1:8080"
         public_url = "https://vault.example.com"
@@ -727,6 +826,7 @@ mod tests {
         assert_eq!(s3.region, "us-east-1");
         assert_eq!(c.sync.snapshot_every, 100);
         assert_eq!(c.sync.events_recheck_secs, 60);
+        assert_eq!(c.sync.max_import_history_bytes, 128 * 1024 * 1024);
         assert_eq!(c.gc.retention_days, 30);
         assert!(c.gc.enabled);
         // R-3.8.12: deleted vaults are purged 30 days after the deletion.

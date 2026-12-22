@@ -15,7 +15,7 @@ import { AddSubtaskRow, subtaskDefaults } from "./AddSubtaskRow";
 import { dayHeading, EMPTY_DAYS_STEP, emptyDays, groupHeading, groupKey, headingDate, headingsFor, type GroupHeading } from "./groups";
 import { useHeadingText } from "./headingText";
 import { TaskDetailPanel } from "./TaskDetailPanel";
-import { DueDialog, ProjectDialog } from "./TaskDialogs";
+import { DueDialog, ProjectDialog, RescheduleDialog } from "./TaskDialogs";
 import { GiveDialog } from "../give/GiveDialog";
 import { LinkNoteDialog, useTaskNotes } from "./TaskNotes";
 import { pickedNoteOps } from "./TaskBox";
@@ -38,7 +38,7 @@ import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToas
 import { asksForMenu } from "../ui/contextMenu";
 import type { Point } from "../ui/AnchoredPopover";
 
-type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "triage" | "give" | "linkNote"; readonly row: TaskRow };
+type Overlay = { readonly kind: "none" } | { readonly kind: "due" | "reschedule" | "rescheduleDue" | "triage" | "give" | "linkNote"; readonly row: TaskRow };
 
 const navigate = (hash: string) => {
   window.location.hash = hash;
@@ -526,9 +526,7 @@ export function TaskList({
     setDragging(null);
     const date = rescheduleTo(target.group);
     if (date !== undefined) {
-      void apply(moved, [{ kind: "set_due", task: refOf(moved), due: date }]).then((result) => {
-        if (result !== null) undoToast(moved.vault, result, date === null ? t("task.dueCleared") : t("task.rescheduled", { date: formatDayHeading(intl, date) }));
-      });
+      dueSaid(moved, date);
       return;
     }
     if (target.row !== null && canMove(target.row)) void apply(moved, [{ kind: "move", task: refOf(moved), before: refOf(target.row), note: target.row.path }]);
@@ -542,6 +540,20 @@ export function TaskList({
   const closeOverlay = () => {
     setOverlay({ kind: "none" });
     list.current?.focus();
+  };
+  /** Sets the row's due date and says the new day (or that it has none), with Undo (R-3.6.46). */
+  const dueSaid = (row: TaskRow, due: PlainDate | null) => {
+    void apply(row, [{ kind: "set_due", task: refOf(row), due }]).then((result) => {
+      if (result !== null) undoToast(row.vault, result, due === null ? t("task.dueCleared") : t("task.rescheduled", { date: formatDayHeading(intl, due) }));
+    });
+  };
+  /**
+   * A day picked after a left swipe (R-3.6.172), a preset or one from "Choose date": said with Undo
+   * as a drop on another day is; the day the task already has writes nothing.
+   */
+  const swipeReschedule = (row: TaskRow, due: PlainDate | null) => {
+    closeOverlay();
+    if (due !== row.due) dueSaid(row, due);
   };
 
   // The rows' handlers (./TaskListRow.tsx, R-3.6.154): one object every row gets, set to this
@@ -632,6 +644,10 @@ export function TaskList({
       date: (row, i) => {
         setSelected(i);
         setOverlay({ kind: "due", row });
+      },
+      reschedule: (row, i) => {
+        setSelected(i);
+        setOverlay({ kind: "reschedule", row });
       },
       status: (row, i, pick) => {
         setSelected(i);
@@ -923,6 +939,29 @@ export function TaskList({
             onPick={(due) => {
               closeOverlay();
               void apply(overlay.row, [{ kind: "set_due", task: refOf(overlay.row), due }]);
+            }}
+          />
+        )}
+        {overlay.kind === "reschedule" && (
+          <RescheduleDialog
+            vault={overlay.row.vault}
+            onClose={closeOverlay}
+            onChoose={() => {
+              // The picker of `d`, but a day picked in it is said with Undo as the preset days are (R-3.6.172).
+              setOverlay({ kind: "rescheduleDue", row: overlay.row });
+            }}
+            onPick={(due) => {
+              swipeReschedule(overlay.row, due);
+            }}
+          />
+        )}
+        {overlay.kind === "rescheduleDue" && (
+          <DueDialog
+            initial={overlay.row.due}
+            vault={overlay.row.vault}
+            onClose={closeOverlay}
+            onPick={(due) => {
+              swipeReschedule(overlay.row, due);
             }}
           />
         )}

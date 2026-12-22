@@ -18,7 +18,8 @@ export interface ShortcutLabel {
   readonly aria: string;
 }
 
-function Icon({ item }: { readonly item: SidebarItem | "changes" | "insights" }) {
+/** A place's line icon, as the sidebar and the phone's bottom bar (R-3.6.171) draw it. */
+export function PlaceIcon({ item }: { readonly item: SidebarItem | "changes" | "insights" }) {
   // The agent mark is the one drawn everywhere (R-3.6.68).
   if (item === "agents") return <AgentGlyph className="nav__icon" />;
   // Simple line icons, drawn inline so nothing is fetched from elsewhere (E7).
@@ -187,7 +188,7 @@ export function Sidebar({
                 item === "capture" ? (
                   <li key={item}>
                     <button type="button" className="nav__item nav__item--capture" aria-keyshortcuts={captureShortcut.aria} onClick={onCapture}>
-                      <Icon item={item} />
+                      <PlaceIcon item={item} />
                       <span>{t(SIDEBAR_LABELS[item])}</span>
                       <kbd className="kbd kbd--quiet" aria-hidden="true">
                         {captureShortcut.label}
@@ -196,7 +197,7 @@ export function Sidebar({
                   </li>
                 ) : item === "projects" ? (
                   // Projects with its "+" beside it and the project folders below (06 "Projects").
-                  <li key={item}>{<SidebarProjects route={route} onNavigate={onNavigate} icon={<Icon item={item} />} />}</li>
+                  <li key={item}>{<SidebarProjects route={route} onNavigate={onNavigate} icon={<PlaceIcon item={item} />} />}</li>
                 ) : (
                   <li key={item}>
                     <a
@@ -206,7 +207,7 @@ export function Sidebar({
                       onClick={onNavigate}
                       {...place({ section: item }, t(SIDEBAR_LABELS[item]))}
                     >
-                      <Icon item={item} />
+                      <PlaceIcon item={item} />
                       <span>{t(SIDEBAR_LABELS[item])}</span>
                       {item === "agents" && waiting > 0 && (
                         <span className="badge badge--count" aria-label={t("agentsPage.waitingBadge", { count: waiting })}>
@@ -231,7 +232,7 @@ export function Sidebar({
           onClick={onNavigate}
           {...place({ section: "changes" }, t(SIDEBAR_LABELS.changes))}
         >
-          <Icon item="changes" />
+          <PlaceIcon item="changes" />
           <span>{t(SIDEBAR_LABELS.changes)}</span>
           {unreviewed > 0 && (
             <span className="badge badge--count" aria-label={t("changes.unreviewedCount", { count: unreviewed })}>
@@ -247,7 +248,7 @@ export function Sidebar({
           onClick={onNavigate}
           {...place({ section: "insights" }, t(SIDEBAR_LABELS.insights))}
         >
-          <Icon item="insights" />
+          <PlaceIcon item="insights" />
           <span>{t(SIDEBAR_LABELS.insights)}</span>
         </a>
         <SyncStatusIndicator vaults={vaults ?? null} onNavigate={onNavigate} />

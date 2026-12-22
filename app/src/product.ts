@@ -19,3 +19,18 @@ export const SYNC_HELP_URL = "https://github.com/chaordic-io/allmend/blob/main/d
  * About box names (R-3.6.145; AGPL-3.0 §5(d) and §13). A test keeps the three the same.
  */
 export const REPOSITORY_URL = "https://github.com/chaordic-io/allmend";
+
+/** A hosted sync server the app offers by name (docs/proposals/app-sync.md §3.16). */
+export interface HostedServer {
+  /** Its name on the sign-in's first door: a name, the same in every locale. */
+  readonly name: string;
+  /** Its address. */
+  readonly server: string;
+}
+
+/**
+ * The hosted server the sign-in offers beside "Your own server" (R-3.6.173; app-sync §3.16,
+ * §Q17 (a)): configuration, never a second code path. None yet: the hosted service does not run,
+ * so the sign-in asks for an address only, as it would with this unset in any build.
+ */
+export const CLOUD: HostedServer | null = null;

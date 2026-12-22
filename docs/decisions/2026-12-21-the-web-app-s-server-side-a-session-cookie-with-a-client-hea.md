@@ -59,3 +59,12 @@ sync server on the same domain it is running on") and started the build on 2026-
 - The cookie is `Secure` always: browsers accept it on `http://localhost`, and the web app needs a
   secure context anyway (service worker, OPFS; proposal §3.20).
 - The web image (deploy) and the smoke run's served web build come with step 10.
+
+## Notes
+
+- **2026-12-22 (task app-sync/18; found by task app-sync/08):** the convention above is wrong for
+  WebKit. Playwright's WebKit keeps no `Secure` cookie from `http://127.0.0.1`, and Safari keeps none
+  over plain `http://`, not even from `localhost`: every web journey on WebKit failed at the first
+  request after sign-in. Chromium does keep it. The cookie stays `Secure` always; the web app is
+  served over HTTPS wherever it is used, the journeys with a self-signed certificate for 127.0.0.1
+  (decision 2026-12-22-app-sync-s-journeys-are-one-set-for-the-desktop-and-the-web-; deploy/README.md).

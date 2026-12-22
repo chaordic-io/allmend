@@ -16,6 +16,8 @@ import type { TaskEdit } from "./TaskEditBox";
 import { TaskRowView, type RowActions, type RowFold } from "./TaskRowView";
 import { rowKey, type TreeRow } from "./tree";
 import type { Point } from "../ui/AnchoredPopover";
+import { useT } from "../../i18n/useT";
+import { useRowSwipe } from "./swipe";
 
 /** What a row's events do, given the row and its index among the shown rows. */
 export interface RowHandlers {
@@ -36,6 +38,8 @@ export interface RowHandlers {
   readonly moreOpenChange: (row: TaskRow, open: boolean, at?: Point) => void;
   readonly statusOpenChange: (row: TaskRow, open: boolean) => void;
   readonly date: (row: TaskRow, index: number) => void;
+  /** A left swipe on a phone (R-3.6.172): today, tomorrow, next week or a picked day. */
+  readonly reschedule: (row: TaskRow, index: number) => void;
   readonly status: (row: TaskRow, index: number, pick: StatusPick) => void;
   readonly priority: (row: TaskRow, priority: Priority | null) => void;
   readonly project: (row: TaskRow, index: number) => void;
@@ -120,6 +124,17 @@ export const TaskListRow = memo(function TaskListRow({
     },
     [handlers],
   );
+  const t = useT();
+  // On a phone a finger swipes the row: right completes it, left reschedules it (R-3.6.172).
+  const swipe = useRowSwipe({
+    enabled: !editing,
+    canComplete: row.status === "open",
+    labels: { complete: t("task.swipeComplete"), reschedule: t("task.reschedule") },
+    onSwipe: (action) => {
+      if (action === "complete") h().toggle(row);
+      else h().reschedule(row, i);
+    },
+  });
   const fold: RowFold | undefined = !anyParent
     ? undefined
     : place.children === 0
@@ -212,6 +227,7 @@ export const TaskListRow = memo(function TaskListRow({
       onDrop={(event) => {
         h().drop(row, i, event);
       }}
+      {...swipe}
     >
       <TaskRowView
         row={row}

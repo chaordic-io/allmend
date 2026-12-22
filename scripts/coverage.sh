@@ -70,6 +70,11 @@ if ! cmp -s "$work/expected" "$work/built-names"; then
   diff "$work/expected" "$work/built-names" >&2 || true
   exit 1
 fi
+# A failing program's whole output is also kept in target/coverage-failures.log: a caller that keeps
+# only the log's tail (`discipline tasks built`) lost which program failed (twice on 2026-12-22).
+COVERAGE_FAILURES="$(pwd)/target/coverage-failures.log"
+export COVERAGE_FAILURES
+rm -f "$COVERAGE_FAILURES"
 # Each program's output is printed whole when it ends, so the log reads program by program; any
 # failure fails the target once every program has ended.
 # shellcheck disable=SC2016 # expanded by the inner shell
@@ -78,6 +83,9 @@ tr '\t\n' '\034\000' <"$work/built" | xargs -0 -P "${COVERAGE_JOBS:-$(sh "$(dirn
   IFS=$(printf "\034"); set -f; set -- $1
   out=$(cd "$1" && "$2" 2>&1); status=$?
   printf "=== %s\n%s\n" "$3" "$out"
-  [ $status -eq 0 ] || echo "coverage: $3 failed (exit $status)"
+  if [ $status -ne 0 ]; then
+    echo "coverage: $3 failed (exit $status); its output is kept in $COVERAGE_FAILURES"
+    printf "=== %s (exit %s)\n%s\n" "$3" "$status" "$out" >>"$COVERAGE_FAILURES"
+  fi
   exit $status' sh
 cargo llvm-cov report --fail-under-lines "$floor"

@@ -67,6 +67,11 @@ export interface LaunchOptions {
   /** Web only: the browser's viewport, for a journey at a phone's width (R-3.6.47). */
   readonly viewport?: { readonly width: number; readonly height: number };
   /**
+   * Web only: a touch screen, as a phone's or a tablet's browser is (no hover, a coarse pointer;
+   * Playwright's `hasTouch` and `isMobile`), for the phone and tablet journeys (R-3.6.171).
+   */
+  readonly touch?: boolean;
+  /**
    * Desktop only: the app's home folder (HOME and ALLMEND_TEST_HOME), for a journey that lets Connect edit another
    * app's config file there (R-3.6.75), never the developer's own.
    */
@@ -288,14 +293,14 @@ function localeEnv(tag: string): NodeJS.ProcessEnv {
   return { LOCPATH: localeRoot, LANG: name, LANGUAGE: tag.replace("-", "_"), LC_ALL: name };
 }
 
-/** Below this width the sidebar is a drawer behind the menu button (SPEC R-3.6.11, styles.css). */
+/** Below this width the sidebar is a drawer opened from the bottom bar (SPEC R-3.6.11, R-3.6.171, styles.css). */
 const DRAWER_BELOW = 768;
 
-/** The app's name for the menu button that opens the drawer, in the language `locale` resolves to. */
+/** The app's name for the bottom bar's More, which opens the drawer, in the language `locale` resolves to. */
 function openMenuName(locale: string): string {
   const catalogue = JSON.parse(readFileSync(join(appRoot, "src", "i18n", "locales", `${resolveLocale([locale])}.json`), "utf8")) as Record<string, string>;
-  const name = catalogue["nav.openMenu"];
-  if (name === undefined) throw new Error(`the ${locale} catalogue has no nav.openMenu`);
+  const name = catalogue["nav.more"];
+  if (name === undefined) throw new Error(`the ${locale} catalogue has no nav.more`);
   return name;
 }
 
@@ -304,7 +309,7 @@ function openMenuName(locale: string): string {
  * vault to be mounted: the sidebar names it. Both targets have a real core, so a vault that
  * doesn't mount (R-3.6.28's command-line folder, the web build's OPFS vault) is a failure.
  * At a phone's width the sidebar's navigation is in the closed drawer, not shown (R-3.6.11), so
- * the shell is there when the menu button that opens it is.
+ * the shell is there when the bottom bar's More, which opens it, is (R-3.6.171).
  */
 async function ready(app: AppDriver, vaultless: boolean, drawerMenu: string | null): Promise<void> {
   await app.waitFor(drawerMenu === null ? { role: "navigation", name: /.+/ } : { role: "button", name: drawerMenu }, 30_000);
@@ -370,6 +375,7 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
           locale: options.locale ?? "en-US",
           ...(options.origin === undefined ? (baseURL === undefined ? {} : { baseURL }) : { baseURL: options.origin, ignoreHTTPSErrors: true }),
           ...(options.viewport === undefined ? {} : { viewport: { ...options.viewport } }),
+          ...(options.touch === true ? { hasTouch: true, isMobile: true } : {}),
         };
         let context: BrowserContext;
         if (options.privateWindow === true) {

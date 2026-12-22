@@ -33,6 +33,10 @@ describe("accountsErrorKey", () => {
     );
   });
 
+  it("R-3.8.21: a server's quota is worded as a limit of the account, never as trying again", () => {
+    expect(accountsErrorKey(new AccountsFailure("refused", "m", { field: "quota" }))).toBe("accounts.error.quota");
+  });
+
   it("regression (review app-ui-core#1): the vault's own files failing is never worded as the sign-in in the keychain", () => {
     const vaultFiles = en[accountsErrorKey(new AccountsFailure("vaultIo"))];
     expect(vaultFiles).not.toBe(en["accounts.error.io"]);

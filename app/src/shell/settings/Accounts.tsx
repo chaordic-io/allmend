@@ -2,17 +2,24 @@
 // Settings → Accounts (R-3.6.169; app-sync §3.1, §3.11): the servers this computer has a sign-in
 // or an accepted certificate for, signing in, up and out, the account's devices with Revoke, the
 // self-signed certificate warning and the accepted fingerprint with Forget. Every request runs in
-// the desktop shell (R-3.4.32, R-3.4.33); the password crosses to it once per sign-in.
+// the desktop shell (R-3.4.32, R-3.4.33); the password crosses to it once per sign-in. The sign-in
+// offers a hosted server and "Your own server" as two doors, takes an invite link for an address
+// (R-3.6.173), and on the web an invite link opens a dialog that joins its vault (R-3.6.174).
 import { useCallback, useId, useState, type SyntheticEvent } from "react";
 import { useIntl } from "react-intl";
 import { useDateFormat } from "../../i18n/I18nProvider";
 import { useT } from "../../i18n/useT";
-import { acceptable, toAccountsFailure, type AccountDevice, type AccountsApi, type AccountsFailure, type AccountView, type CertificateProblem } from "../../platform/accounts";
+import { parseInviteLink, serverAddress, takesAccounts } from "../../core/hosting";
+import type { MessageKey } from "../../i18n/messages";
+import { acceptable, toAccountsFailure, type AccountDevice, type AccountsApi, type AccountsFailure, type AccountView, type CertificateProblem, type InviteOutcome, type InviteRefusal } from "../../platform/accounts";
 import { usePlatform } from "../../platform/PlatformProvider";
+import { CLOUD, type HostedServer } from "../../product";
+import { replaceRoute, useRoute } from "../../routing/useRoute";
 import { Dialog } from "../Dialog";
 import { formatInstant, GLYPHS } from "../format";
 import { useLoad } from "../useLoad";
 import { accountsErrorKey } from "./accountErrors";
+import { ServerPanel } from "./ServerPanel";
 
 /** A refusal in the UI's words, as an alert. */
 export function AccountsErrorMessage({ failure }: { readonly failure: AccountsFailure }) {
@@ -41,6 +48,9 @@ function Accounts({ api }: { readonly api: AccountsApi }) {
   const accounts = useLoad(() => api.list(), [api, revision], toAccountsFailure);
   // The server the sign-in dialog is for: "" for a new one, null while it is closed.
   const [signingIn, setSigningIn] = useState<string | null>(null);
+  // An invite link opened the app here (R-3.8.22): its token, joined where the platform can.
+  const { route } = useRoute();
+  const invite = route.section === "settings" && api.acceptInvite !== undefined && api.fixedServer !== undefined ? route.invite : undefined;
   return (
     <section className="settings__section" aria-labelledby={headingId}>
       <h2 id={headingId}>{t("accounts.title")}</h2>
@@ -78,12 +88,29 @@ function Accounts({ api }: { readonly api: AccountsApi }) {
         <SignInDialog
           api={api}
           server={signingIn}
+          invite={invite}
           onClose={() => {
             setSigningIn(null);
           }}
           onSignedIn={() => {
             setSigningIn(null);
             reload();
+          }}
+        />
+      )}
+      {invite !== undefined && api.fixedServer !== undefined && signingIn === null && accounts.status === "ready" && (
+        <JoinDialog
+          api={api}
+          server={api.fixedServer}
+          token={invite}
+          signedIn={accounts.value.some((a) => a.server === api.fixedServer && a.signedIn)}
+          onSignIn={() => {
+            setSigningIn(api.fixedServer ?? "");
+          }}
+          onSignedOut={reload}
+          onClose={() => {
+            // The token leaves the address, so going back never offers it again.
+            replaceRoute({ section: "settings" });
           }}
         />
       )}
@@ -95,6 +122,10 @@ function Accounts({ api }: { readonly api: AccountsApi }) {
 function AccountRow({ api, account, onChanged, onSignIn }: { readonly api: AccountsApi; readonly account: AccountView; readonly onChanged: () => void; readonly onSignIn: () => void }) {
   const t = useT();
   const [devicesShown, setDevicesShown] = useState(false);
+  // The server's own page (R-3.6.175), where the platform can ask its server.
+  const [serverShown, setServerShown] = useState(false);
+  /** An export or import under way in the Server panel: it stays open, and signed in, until it ends. */
+  const [serverBusy, setServerBusy] = useState(false);
   const [failure, setFailure] = useState<AccountsFailure | null>(null);
   const [notTold, setNotTold] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -143,7 +174,20 @@ function AccountRow({ api, account, onChanged, onSignIn }: { readonly api: Accou
             >
               {t("accounts.devices")}
             </button>
-            <button type="button" className="button" disabled={busy} onClick={signOut}>
+            {api.serverPage !== undefined && (
+              <button
+                type="button"
+                className="button"
+                aria-expanded={serverShown}
+                disabled={serverBusy}
+                onClick={() => {
+                  setServerShown((now) => !now);
+                }}
+              >
+                {t("server.title")}
+              </button>
+            )}
+            <button type="button" className="button" disabled={busy || serverBusy} onClick={signOut}>
               {t("accounts.signOut")}
             </button>
           </>
@@ -174,6 +218,7 @@ function AccountRow({ api, account, onChanged, onSignIn }: { readonly api: Accou
       {notTold && <p className="dialog__note">{t(api.fixedServer === undefined ? "accounts.signedOutNotTold" : "accounts.signedOutNotToldBrowser")}</p>}
       {failure !== null && <AccountsErrorMessage failure={failure} />}
       {devicesShown && account.signedIn && <Devices api={api} server={account.server} onSignedOut={onChanged} />}
+      {serverShown && account.signedIn && <ServerPanel api={api} server={account.server} onBusy={setServerBusy} />}
     </li>
   );
 }
@@ -246,11 +291,33 @@ interface Asked {
  * Signing in (or creating an account) on a server: its address, the email, the password and this
  * device's name (the computer's name when left empty). A self-signed or changed certificate is
  * shown with its fingerprint to compare, and nothing is sent until the user accepts it (R-3.4.33).
+ * With a hosted server configured, a new sign-in first offers it and "Your own server" (R-3.6.173);
+ * the address field also takes an invite link, whose server it signs in to, and then says the vault
+ * is joined by opening the link in a browser (assumed 2026-12-22, not confirmed). Reached from an
+ * invite (`invite`), it offers Create account for the invited address even where the server takes
+ * no new accounts (R-3.8.2, assumed 2026-12-22, not confirmed).
  */
-export function SignInDialog({ api, server: given, onClose, onSignedIn }: { readonly api: AccountsApi; readonly server: string; readonly onClose: () => void; readonly onSignedIn: (account: AccountView) => void }) {
+export function SignInDialog({
+  api,
+  server: given,
+  invite,
+  onClose,
+  onSignedIn,
+  cloud = CLOUD,
+}: {
+  readonly api: AccountsApi;
+  readonly server: string;
+  /** The invite token the sign-in was opened for (the web app's Join dialog). */
+  readonly invite?: string | undefined;
+  readonly onClose: () => void;
+  readonly onSignedIn: (account: AccountView) => void;
+  /** The hosted server offered as the first door; the product's configuration by default. */
+  readonly cloud?: HostedServer | null;
+}) {
   const t = useT();
   const titleId = useId();
   const serverId = useId();
+  const serverHintId = useId();
   const emailId = useId();
   const passwordId = useId();
   const deviceId = useId();
@@ -262,15 +329,25 @@ export function SignInDialog({ api, server: given, onClose, onSignedIn }: { read
   const [failure, setFailure] = useState<AccountsFailure | null>(null);
   const [signupClosed, setSignupClosed] = useState(false);
   const [asked, setAsked] = useState<Asked | null>(null);
+  // Signed in with an invite link in the address field, where the app can't join by itself.
+  const [joinInBrowser, setJoinInBrowser] = useState<AccountView | null>(null);
+  // The doors: shown only for a new sign-in where a hosted server is configured (R-3.6.173).
+  const [door, setDoor] = useState<"choose" | "cloud" | "own">(api.fixedServer === undefined && given === "" && cloud !== null ? "choose" : "own");
+  // What the server offers, where the platform can ask (R-3.8.20): no Create account where it
+  // takes none. Not known, everything is offered and the server's refusal says the rest.
+  const known = api.fixedServer ?? (given === "" ? null : given);
+  const info = useLoad(() => (api.info === undefined || known === null ? Promise.resolve(null) : api.info(known)), [api, known], toAccountsFailure);
+  const noAccounts = signupClosed || (invite === undefined && info.status === "ready" && info.value !== null && !takesAccounts(info.value));
 
   const attempt = (signUp: boolean) => {
     setBusy(true);
     setFailure(null);
-    const request = { server: server.trim(), email: email.trim(), password, deviceName };
-    (signUp ? api.signUp(request) : api.signIn(request)).then(
+    const request = { server: serverAddress(server), email: email.trim(), password, deviceName };
+    (signUp ? api.signUp(invite === undefined ? request : { ...request, invite }) : api.signIn(request)).then(
       (account) => {
         setBusy(false);
-        onSignedIn(account);
+        if (api.acceptInvite === undefined && parseInviteLink(server) !== null) setJoinInBrowser(account);
+        else onSignedIn(account);
       },
       (raw: unknown) => {
         setBusy(false);
@@ -305,6 +382,60 @@ export function SignInDialog({ api, server: given, onClose, onSignedIn }: { read
     attempt(false);
   };
   const ready = server.trim() !== "" && email.trim() !== "" && password !== "";
+
+  if (door === "choose" && cloud !== null) {
+    return (
+      <Dialog labelledBy={titleId} onClose={onClose}>
+        <h2 id={titleId} className="dialog__title">
+          {t("accounts.signInTitle")}
+        </h2>
+        <p>{t("accounts.door.choose")}</p>
+        <div className="dialog__actions">
+          <button
+            type="button"
+            className="button button--primary"
+            onClick={() => {
+              setServer(cloud.server);
+              setDoor("cloud");
+            }}
+          >
+            {cloud.name}
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              setDoor("own");
+            }}
+          >
+            {t("accounts.door.own")}
+          </button>
+          <button type="button" className="button" onClick={onClose}>
+            {t("accounts.cancel")}
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  if (joinInBrowser !== null) {
+    const done = () => {
+      onSignedIn(joinInBrowser);
+    };
+    return (
+      <Dialog labelledBy={titleId} onClose={done}>
+        <h2 id={titleId} className="dialog__title">
+          {t("accounts.signInTitle")}
+        </h2>
+        <p role="status">{t("accounts.inviteInBrowser")}</p>
+        <div className="dialog__actions">
+          <button type="button" className="button button--primary" onClick={done}>
+            {t("accounts.join.close")}
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
 
   if (asked !== null) {
     return (
@@ -350,8 +481,10 @@ export function SignInDialog({ api, server: given, onClose, onSignedIn }: { read
           {t("accounts.signInTitle")}
         </h2>
         <div className="field-stack">
+          {/* The hosted door names its server; its address is the configuration's (R-3.6.173). */}
+          {door === "cloud" && cloud !== null && <p className="dialog__note">{t("sync.server", { server: cloud.name })}</p>}
           {/* The web app signs in only to the server that serves it (R-3.12.8): no address to give. */}
-          {api.fixedServer === undefined && (
+          {api.fixedServer === undefined && door === "own" && (
             <>
               <label htmlFor={serverId}>{t("accounts.server")}</label>
               <input
@@ -363,12 +496,16 @@ export function SignInDialog({ api, server: given, onClose, onSignedIn }: { read
                 spellCheck={false}
                 value={server}
                 aria-invalid={failure?.field === "server"}
+                aria-describedby={serverHintId}
                 onChange={(event) => {
                   setServer(event.target.value);
                   setFailure(null);
                   setSignupClosed(false);
                 }}
               />
+              <p id={serverHintId} className="dialog__note">
+                {t("accounts.serverHint")}
+              </p>
             </>
           )}
           <label htmlFor={emailId}>{t("accounts.email")}</label>
@@ -417,8 +554,8 @@ export function SignInDialog({ api, server: given, onClose, onSignedIn }: { read
           <button type="button" className="button" onClick={onClose}>
             {t("accounts.cancel")}
           </button>
-          {/* A server that takes no more accounts offers only signing in (R-3.4.32). */}
-          {!signupClosed && (
+          {/* A server that takes no more accounts offers only signing in (R-3.4.32, R-3.8.20). */}
+          {!noAccounts && (
             <button
               type="button"
               className="button"
@@ -435,6 +572,116 @@ export function SignInDialog({ api, server: given, onClose, onSignedIn }: { read
           </button>
         </div>
       </form>
+    </Dialog>
+  );
+}
+
+/** An invite refusal in the UI's words. */
+const INVITE_REFUSED: Readonly<Record<InviteRefusal, MessageKey>> = {
+  expired: "accounts.join.expired",
+  notFound: "accounts.join.notFound",
+  wrongAccount: "accounts.join.wrongAccount",
+  alreadyMember: "accounts.join.alreadyMember",
+  quota: "accounts.join.quota",
+};
+
+/**
+ * Joining the vault an invite link is for (R-3.6.174, R-3.8.22): signed in, **Join vault**
+ * accepts the invite; signed out, the dialog asks to sign in with the invited address first.
+ * What happened is said in the dialog: the vault joined (opened, as any server vault, from
+ * Open from server) or why not.
+ */
+export function JoinDialog({
+  api,
+  server,
+  token,
+  signedIn,
+  onSignIn,
+  onSignedOut,
+  onClose,
+}: {
+  readonly api: AccountsApi;
+  readonly server: string;
+  readonly token: string;
+  readonly signedIn: boolean;
+  readonly onSignIn: () => void;
+  /** Signed out from here (the invite is for another address): the same invite stays open. */
+  readonly onSignedOut: () => void;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const titleId = useId();
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
+  const [failure, setFailure] = useState<AccountsFailure | null>(null);
+  const join = () => {
+    if (api.acceptInvite === undefined) return;
+    setBusy(true);
+    setFailure(null);
+    api.acceptInvite(server, token).then(
+      (result) => {
+        setBusy(false);
+        setOutcome(result);
+      },
+      (raw: unknown) => {
+        setBusy(false);
+        setFailure(toAccountsFailure(raw));
+      },
+    );
+  };
+  // For another address: signing out here keeps the invite, which then asks to sign in again.
+  const signOut = () => {
+    setBusy(true);
+    setFailure(null);
+    api.signOut(server).then(
+      () => {
+        setBusy(false);
+        setOutcome(null);
+        onSignedOut();
+      },
+      (raw: unknown) => {
+        setBusy(false);
+        setFailure(toAccountsFailure(raw));
+      },
+    );
+  };
+  const wrongAccount = outcome !== null && "refused" in outcome && outcome.refused === "wrongAccount";
+  return (
+    <Dialog labelledBy={titleId} onClose={onClose}>
+      <h2 id={titleId} className="dialog__title">
+        {t("accounts.join.title")}
+      </h2>
+      {outcome === null && <p>{t("accounts.join.ask", { server })}</p>}
+      {outcome === null && !signedIn && <p className="dialog__note">{t("accounts.join.signInFirst")}</p>}
+      {outcome !== null && "joined" in outcome && (
+        <p role="status">{t("accounts.join.joined", { vault: outcome.joined.name })}</p>
+      )}
+      {outcome !== null && "refused" in outcome && (
+        <p className="section__status section__status--error" role="alert">
+          {t(INVITE_REFUSED[outcome.refused])}
+        </p>
+      )}
+      {failure !== null && <AccountsErrorMessage failure={failure} />}
+      <div className="dialog__actions">
+        <button type="button" className="button" onClick={onClose}>
+          {t(outcome === null ? "accounts.cancel" : "accounts.join.close")}
+        </button>
+        {outcome === null && !signedIn && (
+          <button type="button" className="button button--primary" onClick={onSignIn}>
+            {t("accounts.signIn")}
+          </button>
+        )}
+        {outcome === null && signedIn && (
+          <button type="button" className="button button--primary" disabled={busy} onClick={join}>
+            {t("accounts.join.action")}
+          </button>
+        )}
+        {wrongAccount && (
+          <button type="button" className="button button--primary" disabled={busy} onClick={signOut}>
+            {t("accounts.signOut")}
+          </button>
+        )}
+      </div>
     </Dialog>
   );
 }

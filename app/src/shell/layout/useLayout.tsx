@@ -96,11 +96,13 @@ const addressRoute = () => parseHash(window.location.hash) ?? DEFAULT_ROUTE;
 /**
  * The layout at start: the stored one, its active tab showing the address when the address names a
  * place (R-3.6.108, R-3.6.110). One tab alone is not restored: the app opens on Today, or on the
- * place the address names, as it always has (R-3.6.2).
+ * place the address names, as it always has (R-3.6.2). On a phone (`phone`, below 768 px) an
+ * address that names no place is Today's: the phone opens on Today, in the kept layout's active
+ * tab, its other tabs kept (R-3.6.2, R-3.6.171).
  */
-export function startLayout(stored: string | null, hash: string, tab: string | null): { readonly layout: L.Layout; readonly restored: boolean } {
+export function startLayout(stored: string | null, hash: string, tab: string | null, phone = false): { readonly layout: L.Layout; readonly restored: boolean } {
   const restored = L.parseLayout(stored);
-  const named = parseHash(hash);
+  const named = parseHash(hash) ?? (phone ? DEFAULT_ROUTE : null);
   if (restored === null || L.allTabs(restored).length < 2) return { layout: L.initialLayout(named ?? DEFAULT_ROUTE), restored: false };
   return { layout: named === null ? restored : L.fromAddress(restored, named, tab), restored: true };
 }
@@ -142,7 +144,7 @@ export interface LayoutModel {
 
 /** The app's layout: in the shell, once. */
 export function useLayoutModel({ core, vaults, platform }: { readonly core: CoreApi; readonly vaults: readonly VaultSummary[] | null; readonly platform: Platform }): LayoutModel {
-  const [start] = useState(() => startLayout(readDeviceSetting(LAYOUT_KEY), window.location.hash, historyTab()));
+  const [start] = useState(() => startLayout(readDeviceSetting(LAYOUT_KEY), window.location.hash, historyTab(), window.matchMedia(NARROW_QUERY).matches));
   const [layout, setLayout] = useState(start.layout);
   const narrow = useMedia(NARROW_QUERY);
   const room = useMedia(SPLIT_QUERY) && !narrow;

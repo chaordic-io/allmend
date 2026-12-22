@@ -312,6 +312,9 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         try {
           const outside = await vault.client.refresh();
           changed(vault, outside.changed);
+          // Another program's edit in a picked folder, or another tab's: counted while signed
+          // out, pushed by a round after the debounce, as the desktop's watcher does (R-3.12.1).
+          if (outside.changed.length > 0) sync?.localChanged(vault.summary.id);
           // Folders made or removed in another tab change no note, but the notes tree lists them
           // (R-3.10.15): a change with no paths has every view re-list.
           if (outside.foldersChanged && outside.changed.length === 0) emit({ kind: "vaultChanged", vault: vault.summary.id, paths: [] });
@@ -482,8 +485,13 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     if (already !== undefined) return already.summary.id;
     const storage = await m.openOpfs(opfsOf(vaultId));
     const files = storage as VaultStorage;
-    // Downloaded before, on this browser: opened as it is, and its sync catches up.
-    if ((await files.read(VAULT_REMOTE)) !== null) return (await openStorage(key)).id;
+    // Downloaded before, on this browser: opened as it is, and its sync catches up. Its remote is
+    // the download's last write, so a mark a download left (one whose opening failed after it)
+    // goes: a later disconnect must never read it as a download to clear and fetch again.
+    if ((await files.read(VAULT_REMOTE)) !== null) {
+      markDownload(vaultId, false);
+      return (await openStorage(key)).id;
+    }
     // A download marked as started and never finished (a full storage, a closed tab) left only
     // what it fetched from the server: that is fetched again whole. A folder with a config and no
     // remote that no download left is a vault disconnected here (R-3.12.12): its notes may exist
@@ -494,9 +502,9 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     if (unfinished) for (const file of await files.list()) await files.remove(file.path);
     markDownload(vaultId, true);
     const vault = await m.openFromServer(key, storage, http, sync.server.origin, vaultId, name, session.deviceId, session.deviceName);
-    const summary = await mount(m, key, key, vault);
+    // Finished once its remote is written, whether or not opening it then works.
     markDownload(vaultId, false);
-    return summary.id;
+    return (await mount(m, key, key, vault)).id;
   };
   sync?.bind({ emit, report }, { openFromServer: openServerVault });
 

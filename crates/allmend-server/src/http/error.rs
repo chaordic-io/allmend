@@ -52,6 +52,17 @@ pub enum ApiError {
     /// The body is not the JSON this endpoint takes.
     #[error("invalid body: {0}")]
     InvalidBody(String),
+    /// A history archive is malformed (R-3.8.24): what, and the line when it is about one.
+    #[error("invalid archive: {detail}")]
+    InvalidArchive {
+        /// The line (1-based), if the problem is in one.
+        line: Option<u64>,
+        /// What is wrong, in English.
+        detail: String,
+    },
+    /// A history archive lacks the current content of these files (R-3.8.24).
+    #[error("archive incomplete: {} file(s)", .0.len())]
+    ArchiveIncomplete(Vec<String>),
     /// Sign-up is closed on this server.
     #[error("sign-up closed")]
     SignupClosed,
@@ -88,6 +99,9 @@ pub enum ApiError {
     /// The invite is for another email address.
     #[error("invite for another account")]
     InviteWrongAccount,
+    /// A quota of `[hosted]` would be passed (R-3.8.21): which, and its limit.
+    #[error("quota exceeded")]
+    QuotaExceeded(crate::db::Quota, u32),
     /// Too many requests; retry after the duration.
     #[error("rate limited")]
     RateLimited(Duration),
@@ -135,10 +149,10 @@ impl ApiError {
             | Self::ClientHeaderRequired
             | Self::Forbidden
             | Self::SignupClosed
-            | Self::InviteWrongAccount => StatusCode::FORBIDDEN,
+            | Self::InviteWrongAccount
+            | Self::QuotaExceeded(..) => StatusCode::FORBIDDEN,
             Self::NotFound | Self::InviteNotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
-            Self::Validation { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::InvalidBody(_) => StatusCode::BAD_REQUEST,
             Self::EmailTaken
             | Self::HandleTaken
@@ -152,9 +166,12 @@ impl ApiError {
             Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
 
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::BlobsMissing(_) | Self::BlobHashMismatch | Self::InvalidPath { .. } => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            Self::Validation { .. }
+            | Self::InvalidArchive { .. }
+            | Self::ArchiveIncomplete(_)
+            | Self::BlobsMissing(_)
+            | Self::BlobHashMismatch
+            | Self::InvalidPath { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotReady | Self::StoreUnavailable(_) | Self::StoreContended => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -174,6 +191,8 @@ impl ApiError {
             Self::MethodNotAllowed => "method_not_allowed",
             Self::Validation { .. } => "validation_failed",
             Self::InvalidBody(_) => "invalid_body",
+            Self::InvalidArchive { .. } => "invalid_archive",
+            Self::ArchiveIncomplete(_) => "archive_incomplete",
             Self::SignupClosed => "signup_closed",
             Self::EmailTaken => "email_taken",
             Self::InvalidCredentials => "invalid_credentials",
@@ -186,6 +205,7 @@ impl ApiError {
             Self::InviteNotFound => "invite_not_found",
             Self::InviteExpired => "invite_expired",
             Self::InviteWrongAccount => "invite_wrong_account",
+            Self::QuotaExceeded(..) => "quota_exceeded",
             Self::RateLimited(_) => "rate_limited",
             Self::NotReady => "not_ready",
             Self::CasConflict(_) => "cas_conflict",
@@ -211,6 +231,10 @@ impl ApiError {
             Self::MethodNotAllowed => "Method not allowed.",
             Self::Validation { .. } => "A field is invalid.",
             Self::InvalidBody(_) => "The request body is not valid JSON for this endpoint.",
+            Self::InvalidArchive { .. } => "This is not a history archive this server reads.",
+            Self::ArchiveIncomplete(_) => {
+                "The archive lacks the current content of some files; export it again."
+            }
             Self::SignupClosed => "Sign-up is closed on this server.",
             Self::EmailTaken => "An account with this email exists.",
             Self::InvalidCredentials => "Wrong email or password.",
@@ -225,6 +249,7 @@ impl ApiError {
             Self::InviteNotFound => "This invite does not exist, was used or was revoked.",
             Self::InviteExpired => "This invite has expired.",
             Self::InviteWrongAccount => "This invite is for another email address.",
+            Self::QuotaExceeded(..) => "This would pass a quota of this server.",
             Self::RateLimited(_) => "Too many requests.",
             Self::NotReady => "Not ready.",
             Self::PayloadTooLarge => "The body is too large.",
@@ -270,7 +295,9 @@ impl IntoResponse for ApiError {
         }
         let (detail, field) = match &self {
             Self::Validation { field, detail } => (Some((*detail).to_owned()), Some(*field)),
-            Self::InvalidBody(detail) => (Some(detail.clone()), None),
+            Self::InvalidBody(detail) | Self::InvalidArchive { detail, .. } => {
+                (Some(detail.clone()), None)
+            }
             Self::InvalidPath { reason, .. } => (Some(reason.clone()), None),
             _ => (None, None),
         };
@@ -333,6 +360,19 @@ impl ApiError {
             }
             Self::InvalidPath { path, .. } => {
                 extra.insert("path".to_owned(), serde_json::Value::String(path.clone()));
+            }
+            Self::InvalidArchive {
+                line: Some(line), ..
+            } => {
+                extra.insert("line".to_owned(), (*line).into());
+            }
+            Self::ArchiveIncomplete(paths) => {
+                let list = paths.iter().map(|p| p.as_str().into()).collect();
+                extra.insert("paths".to_owned(), serde_json::Value::Array(list));
+            }
+            Self::QuotaExceeded(quota, limit) => {
+                extra.insert("quota".to_owned(), quota.as_str().into());
+                extra.insert("limit".to_owned(), (*limit).into());
             }
             _ => {}
         }
@@ -429,6 +469,7 @@ impl From<StoreError> for ApiError {
             },
             StoreError::AlreadyMember => Self::AlreadyMember,
             StoreError::InvitePending => Self::InvitePending,
+            StoreError::QuotaExceeded { quota, limit } => Self::QuotaExceeded(quota, limit),
             StoreError::Denied(d) => d.into(),
             StoreError::Db(e) => e.into(),
         }
@@ -467,6 +508,7 @@ mod tests {
             ApiError::InviteNotFound,
             ApiError::InviteExpired,
             ApiError::InviteWrongAccount,
+            ApiError::QuotaExceeded(crate::db::Quota::MembersPerVault, 1),
             ApiError::RateLimited(Duration::from_millis(1500)),
             ApiError::CasConflict(Vec::new()),
             ApiError::BlobsMissing(Vec::new()),
@@ -529,6 +571,13 @@ mod tests {
             (StoreError::NotAnOwner, "validation_failed"),
             (StoreError::AlreadyMember, "already_member"),
             (StoreError::InvitePending, "invite_pending"),
+            (
+                StoreError::QuotaExceeded {
+                    quota: crate::db::Quota::VaultsPerAccount,
+                    limit: 2,
+                },
+                "quota_exceeded",
+            ),
             (StoreError::Denied(Denied::Forbidden), "forbidden"),
             (StoreError::Db(DbError::Corrupt("x")), "internal"),
         ] {

@@ -12,9 +12,10 @@ import en from "../i18n/locales/en-US.json";
 import { createDemoCore } from "../test/demoData";
 import { createFakeAccounts } from "../test/fakeAccounts";
 import { VAULT } from "../test/fakeCore";
+import type { NotePath } from "../core/types";
 import { createFakePlatform, present, renderApp } from "../test/render";
 import { errorReason } from "./errors";
-import { meOver, namesFrom } from "./syncPeople";
+import { ASK_GAP_MS, meOver, namesFrom } from "./syncPeople";
 
 const SAM_DEVICE = "device:0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f";
 
@@ -220,6 +221,99 @@ describe("app-sync §3.7: who is who in a vault on a server", () => {
     await waitFor(() => {
       expect(asked()).toBe(3);
     });
+  });
+});
+
+describe("app-sync §3.7: a member who joined after the vault was synced", () => {
+  // The clock moves only inside act (never `shouldAdvanceTime`): a fake clock that followed the
+  // real one fired the app's timers (the lists' 100 ms coalescing, useVaultState.ts, and the
+  // sidebar's and notices' reloads) between two acts on a loaded machine, an act warning the gate
+  // saw twice on 2026-12-22. So nothing waits by polling: each step lets time pass in act, then looks.
+  const settle = async (ms = 500) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
+  const changed = async (core: ReturnType<typeof createDemoCore>) => {
+    await act(async () => {
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["Inbox.md" as NotePath] });
+      await vi.advanceTimersByTimeAsync(150);
+    });
+  };
+
+  it("R-3.6.23: is named in Changes once changes come in, while the vault stays synced", async () => {
+    // Regression (task app-sync/08's journey 1, 2026-12-22): names were asked again only when the
+    // sync became synced after another state, so a member who joined later showed as their id.
+    vi.useFakeTimers();
+    try {
+      const { core, accounts, platform } = onDesktop("#/changes", { me: "bo", names: {} });
+      const base = present(core.data.history[0]);
+      core.data.history = [{ ...base, id: "c-lee", actor: "user:u-lee", at: "2026-12-22T10:00:00Z" }];
+      renderApp({ core, platform });
+      await settle();
+      const feed = screen.getByRole("main");
+      expect(within(feed).getByRole("heading", { name: /^u-lee/ })).toBeInTheDocument();
+      act(() => {
+        core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "synced" } });
+      });
+      // Lee joins and completes a task; the vault's next round pulls it and stays synced.
+      accounts.peopleData.set(VAULT.id, { me: "bo", names: { "user:u-lee": "lee" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ASK_GAP_MS);
+      });
+      act(() => {
+        core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "syncing" } });
+      });
+      await changed(core);
+      act(() => {
+        core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "synced" } });
+      });
+      await settle();
+      expect(within(feed).getByRole("heading", { name: /^lee/ })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a busy vault asks at most once per gap, the changes of the gap at its end", async () => {
+    vi.useFakeTimers();
+    try {
+      const { core, accounts, platform } = onDesktop("#/inbox");
+      renderApp({ core, platform });
+      const asked = () => accounts.calls.filter((c) => c.method === "people").length;
+      await settle();
+      expect(asked()).toBe(1);
+      // Changes come in right after the first ask, round after round: one ask, at the gap's end.
+      for (let round = 0; round < 5; round += 1) await changed(core);
+      expect(asked()).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ASK_GAP_MS - 3_000);
+      });
+      await changed(core);
+      expect(asked()).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      expect(asked()).toBe(2);
+      // A change long after the last ask is asked about at once.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ASK_GAP_MS);
+      });
+      expect(asked()).toBe(2);
+      await changed(core);
+      expect(asked()).toBe(3);
+      // A change of another vault, or one that names no file, asks nothing.
+      act(() => {
+        core.emit({ kind: "vaultChanged", vault: "v-other" as VaultId, paths: ["Inbox.md" as NotePath] });
+        core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: [] });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ASK_GAP_MS);
+      });
+      expect(asked()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

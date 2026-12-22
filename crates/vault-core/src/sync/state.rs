@@ -74,6 +74,16 @@ impl MemberRole {
         }
     }
 
+    /// The role's name as the server writes it (`viewer`, `editor`, `owner`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Editor => "editor",
+            Self::Owner => "owner",
+        }
+    }
+
     /// Whether the role may write files (editors and owners, R-2.2).
     #[must_use]
     pub const fn can_write(self) -> bool {

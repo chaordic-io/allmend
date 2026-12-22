@@ -11,6 +11,7 @@ import type { MessageKey } from "../../i18n/messages";
 import type { Heading } from "../../core/types";
 import type { Platform } from "../../shortcuts/keymap";
 import { usePressOutside } from "../usePressOutside";
+import { useTouch } from "../ui/touch";
 import { Outline } from "./Outline";
 import type { FormatAction } from "./editorFormat";
 import type { FormatState } from "./formatting";
@@ -118,7 +119,18 @@ export function FormatToolbar({
 }) {
   const t = useT();
   const names = { mod: t("shortcut.mod"), alt: t("shortcut.alt"), shift: t("shortcut.shift") };
-  const tip = (label: string, keys?: Keys) => (keys === undefined ? label : t("format.withShortcut", { label, shortcut: shortcutLabel(keys, platform, names) }));
+  // On a touch screen the toolbar is how text is formatted (06 "Mobile specifics"): its buttons
+  // name no shortcut there, in their tooltips or to assistive technology (R-3.6.50).
+  const touch = useTouch();
+  const shortcutOf = (keys?: Keys): Keys | undefined => (touch ? undefined : keys);
+  const tip = (label: string, keys?: Keys) => {
+    const shown = shortcutOf(keys);
+    return shown === undefined ? label : t("format.withShortcut", { label, shortcut: shortcutLabel(shown, platform, names) });
+  };
+  const ariaKeys = (keys?: Keys) => {
+    const shown = shortcutOf(keys);
+    return shown === undefined ? {} : { "aria-keyshortcuts": ariaShortcut(shown, platform) };
+  };
   const bar = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -261,7 +273,8 @@ export function FormatToolbar({
               className={`format-toolbar__menu-item format-toolbar__menu-item--h${String(entry.level)}`}
               tabIndex={-1}
               onMouseDown={keepSelection}
-              {...(entry.keys === undefined ? {} : { "aria-keyshortcuts": ariaShortcut(entry.keys, platform), title: tip(t(entry.label), entry.keys) })}
+              {...ariaKeys(entry.keys)}
+              {...(shortcutOf(entry.keys) === undefined ? {} : { title: tip(t(entry.label), entry.keys) })}
               onClick={() => {
                 closeMenu(false);
                 onAction({ kind: "heading", level: entry.level });
@@ -281,7 +294,7 @@ export function FormatToolbar({
           {...(button.pressed === undefined ? {} : { "aria-pressed": button.pressed(state) })}
           aria-label={t(button.label)}
           title={tip(t(button.label), button.keys)}
-          {...(button.keys === undefined ? {} : { "aria-keyshortcuts": ariaShortcut(button.keys, platform) })}
+          {...ariaKeys(button.keys)}
           onMouseDown={keepSelection}
           onFocus={() => {
             setActive(index + 1);

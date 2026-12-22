@@ -73,7 +73,8 @@ path = "/var/lib/allmend-server/accounts.db"
   by a periodic mark-and-sweep under a lease. The lease is itself an object created with a
   conditional write.
 - **Backups:** the vault store is self-describing. Back up the account database for accounts and
-  access. `allmend-server export <vault>` writes a plain folder of markdown plus a history archive.
+  access. `allmend-server export <vault> <dir>` writes the vault's files as they are now
+  (`<dir>/vault/`) plus its history archive (`<dir>/history.jsonl`, R-3.8.24).
 
 ## Deployment
 
@@ -93,6 +94,34 @@ path = "/var/lib/allmend-server/accounts.db"
   account, and its members can come from any account. That account is its creator's until an
   explicit transfer to another owner; until then its account owner can be neither demoted nor
   removed, so quotas never silently follow a user who left (R-3.8.15).
+- **One code path for both** (docs/proposals/app-sync.md §3.16): what differs by host is
+  configuration, never a branch in the code. `[signup] mode` says who may sign up (R-3.8.2), and
+  `[hosted]` sets the quotas per account (R-3.8.21); every server checks them, and one without
+  `[hosted]` has no limit. Anything only the hosted service needs (billing, plans) lives in a
+  separate service of ours that calls the server's API, so self-hosters carry no SaaS code
+  (§Q18 (a)).
+
+  ```toml
+  name = "Example Cloud"       # GET /info's name; the public URL's host by default
+  [signup]
+  mode = "open"
+  [hosted]
+  vaults_per_account = 3       # the vaults an account owns; no limit when left out
+  members_per_vault = 10       # a vault's members and open invites; no limit when left out
+  ```
+- **Moving a vault between servers** (docs/proposals/app-sync.md §3.16, §Q21 (a)), SaaS to
+  self-hosted and back, so there is no lock-in: export its history archive from one server (the
+  app's Server page, `GET /vaults/{id}/export`, or `allmend-server export`) and import it into the
+  other (the Server page, `POST /vaults/import`, or `allmend-server import <archive> --owner
+  <email>`). The new vault has the same files and every change with its author and time; versions
+  the old server's GC had removed fold its oldest history into opening revisions, and the other
+  server's people are never named as this one's (R-3.8.24). `make smoke` moves a vault this way.
+- **Administration:** the server's first account is its operator, who sees every account on the
+  app's Server page (R-3.8.23); everything else an operator sets is the config file and the
+  command line.
+- **What an app reads from a server:** `GET /info` gives its name, URL, who may sign up, the ways
+  to sign in and the limits (R-3.8.20), and `/.well-known/allmend` names the server, for an
+  organisation to publish on its own domain (R-3.8.22).
 
 ## Identity and auth
 
@@ -119,7 +148,9 @@ path = "/var/lib/allmend-server/accounts.db"
   different vault.
 - **Handles:** each member has a vault-local handle (`sam`) used by `@assign(sam)`.
   The server maps handles to users. In local-only vaults handles are just text.
-- **Invites:** by email or link, with a role, expiry and revocation.
+- **Invites:** by email or link, with a role, expiry and revocation. The link carries the
+  server's address with the invite, and opens the server's web app to join (R-3.8.22,
+  R-3.6.174), so joining a vault on a self-hosted server needs no address typed.
 - **Multiple vaults per client:** a typical setup is a personal vault plus several
   shared ones. The client mounts all of them, and aggregate views (Today, Upcoming,
   Assigned to me) span vaults (06-ux.md).

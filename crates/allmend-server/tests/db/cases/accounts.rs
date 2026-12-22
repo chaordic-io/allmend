@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Sign-up, login, devices, authentication errors, rate limits.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::support::{Ctx, PASSWORD};
@@ -478,4 +478,56 @@ pub async fn token_creation_is_rate_limited(ctx: Ctx) {
     app.agent_token(&other, "one", "viewer", &[&theirs])
         .await
         .expect(201);
+}
+
+// R-3.8.2 (assumed 2026-12-22, not confirmed): where sign-up is closed, an open invite lets the
+// address it was sent to sign up; any other token, address or a withdrawn invite does not, and the
+// refusal is the same `signup_closed` whatever was wrong.
+pub async fn an_invite_lets_its_address_sign_up_where_signup_is_closed(ctx: Ctx) {
+    let app = ctx
+        .app("[limits]\nsignup = { burst = 100, per_minute = 100 }")
+        .await;
+    let (_, owner) = app.user("owner@example.com").await;
+    let team = app.vault(&owner, "Team").await;
+    let invite = |email: &str| {
+        let path = format!("/vaults/{team}/invites");
+        let body = json!({ "email": email, "role": "editor" });
+        let (app, owner) = (&app, owner.as_str());
+        async move { app.post(&path, Some(owner), body).await.expect(201) }
+    };
+    let for_b = invite("b@example.com").await;
+    let for_c = invite("c@example.com").await;
+    let signup = |email: &str, token: Value| {
+        let body = json!({ "email": email, "password": PASSWORD, "invite": token });
+        let app = &app;
+        async move { app.post("/auth/signup", None, body).await }
+    };
+    let b_token = for_b.body["token"].clone();
+    for (email, token) in [
+        ("b@example.com", Value::Null),
+        ("b@example.com", for_c.body["token"].clone()),
+        ("b@example.com", json!("vlt_inv_not-a-token")),
+        (
+            "b@example.com",
+            json!(format!("vlt_inv_{}", "0".repeat(64))),
+        ),
+        ("someone@example.com", b_token.clone()),
+    ] {
+        signup(email, token).await.expect_err(403, "signup_closed");
+    }
+    // A withdrawn invite lets no one in.
+    let c_id = for_c.body["invite"]["id"].as_str().unwrap();
+    app.delete(&format!("/vaults/{team}/invites/{c_id}"), &owner)
+        .await
+        .expect(204);
+    signup("c@example.com", for_c.body["token"].clone())
+        .await
+        .expect_err(403, "signup_closed");
+    // The invited address signs up (in any letter case), then joins with the same invite.
+    let made = signup("B@Example.com", b_token.clone()).await.expect(201);
+    assert_eq!(made.body["user"]["email"], "b@example.com");
+    let (_, b) = app.user_token_for("b@example.com").await;
+    app.post("/invites/accept", Some(&b), json!({ "token": b_token }))
+        .await
+        .expect(200);
 }

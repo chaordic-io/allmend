@@ -75,7 +75,10 @@ task owns `crates/vault-wasm`, `app/src` and the docs; not `crates/vault-core`, 
 - A folder whose remote names another origin starts no sync: the transport's paths are
   same-origin, so its rounds would ask this server for another server's vault id.
 - A server vault's browser folder counts as downloaded by its remote (`.allmend/local/remote.json`,
-  which the download writes last), not by its config: a folder without it is cleared and
-  downloaded again.
+  which the download writes last), not by its config. Only a download marked as started and not
+  finished (`web-server-downloads` in the page's storage) is cleared and fetched again; the mark
+  goes once the remote is written (even when opening the vault then fails) or seen in the folder.
+  A folder with a config and no remote (a vault disconnected here) opens as it is and is never
+  cleared (R-3.12.12, E13).
 - Every account request and the `/healthz` probe carry `X-Allmend-Client: web` and a random
   W3C `traceparent` (`webHeaders` in `app/src/core/webServer.ts`), as the transport's do.

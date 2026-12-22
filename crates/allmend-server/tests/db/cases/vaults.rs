@@ -533,7 +533,7 @@ pub async fn a_restore_granted_before_a_purge_restores_nothing(ctx: Ctx) {
     let grant_a = grant(&deleted_a, now);
     assert!(app.db.begin_vault_purge(&a, now, now).await.unwrap());
     assert!(matches!(
-        app.db.restore_vault(&grant_a, keep, now).await,
+        app.db.restore_vault(&grant_a, keep, None, now).await,
         Err(allmend_server::db::StoreError::NotFound)
     ));
     let still = app.db.deleted_vault(&a).await.unwrap().unwrap();
@@ -543,7 +543,7 @@ pub async fn a_restore_granted_before_a_purge_restores_nothing(ctx: Ctx) {
     let closes = deleted_b.deleted_at + keep;
     let grant_b = grant(&deleted_b, closes - 1);
     assert!(matches!(
-        app.db.restore_vault(&grant_b, keep, closes).await,
+        app.db.restore_vault(&grant_b, keep, None, closes).await,
         Err(allmend_server::db::StoreError::NotFound)
     ));
     let still = app.db.deleted_vault(&b).await.unwrap().unwrap();
@@ -551,7 +551,7 @@ pub async fn a_restore_granted_before_a_purge_restores_nothing(ctx: Ctx) {
     // Inside the window the same grant restores B.
     let restored = app
         .db
-        .restore_vault(&grant_b, keep, closes - 1)
+        .restore_vault(&grant_b, keep, None, closes - 1)
         .await
         .unwrap();
     assert_eq!(restored.id, b);
