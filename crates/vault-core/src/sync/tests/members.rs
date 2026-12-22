@@ -134,3 +134,24 @@ fn r_3_1_82_no_cache_without_a_remote_or_a_list() {
     assert_eq!(report.rev, quiet.snapshot().0);
     assert_eq!(cache(&d), None);
 }
+
+#[test]
+fn r_3_1_82_a_cache_that_cannot_be_read_is_replaced() {
+    // A damaged cache counts as missing: the round asks the server and writes it anew.
+    let server = MemoryServer::new();
+    server.set_members(listed(&[("ana", Some(MemberRole::Owner))]));
+    let d = linked(&server);
+    let mut asked = 0;
+    for damaged in [
+        "{not json",
+        "{\n  \"version\": 1,\n  \"members\": []\n}\n",
+        "{\n  \"version\": 1,\n  \"members\": [],\n  \"as_of\": \"yesterday\"\n}\n",
+    ] {
+        d.fs.write_atomic(&p(MEMBERS_CACHE_PATH), damaged.as_bytes())
+            .unwrap();
+        d.sync();
+        asked += 1;
+        assert_eq!(server.members_asked(), asked, "{damaged}");
+        assert_eq!(cached_handles(&d), ["ana"], "{damaged}");
+    }
+}

@@ -153,6 +153,18 @@ describe("R-3.6.170: a vault's sync in Settings → Vaults", () => {
     });
   });
 
+  it("R-3.8.21: an Upload past the server's vault quota is said as the quota, never as access lost, and the dialog stays", async () => {
+    const state = setUp();
+    // As the shell refuses it (app/src-tauri/tests/hosting.rs): the server's 403 quota_exceeded.
+    state.accounts.upload = () => Promise.reject(new AccountsFailure("refused", "quota", { field: "quota", serverCode: "quota_exceeded" }));
+    const { group } = await openVaults(state);
+    await userEvent.click(within(group).getByRole("button", { name: en["vaultSync.upload"] }));
+    const dialog = await screen.findByRole("dialog", { name: `Upload ${VAULT.name} to a server` });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["vaultSync.uploadAction"] }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["accounts.error.quota"]);
+    expect(dialog).not.toHaveTextContent(en["accounts.error.accessLost"]);
+  });
+
   it("says to sign in first when no server is signed in to", async () => {
     const state = setUp();
     state.accounts.accountsData = [];

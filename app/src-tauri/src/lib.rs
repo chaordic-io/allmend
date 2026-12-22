@@ -61,6 +61,7 @@ fn with_state<R: Runtime>(base: Builder<R>) -> Builder<R> {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Updates::default())
         .manage(accounts::Accounts::default())
+        .manage(accounts::server::ArchiveFiles::default())
         .manage(core::Vaults::default())
         .manage(core::ZoneWatch::default())
         .manage(attach::FileOpener::default())
@@ -202,6 +203,12 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         accounts::accounts_check_certificate,
         accounts::accounts_accept_certificate,
         accounts::accounts_forget_certificate,
+        accounts::server::accounts_find_server,
+        accounts::server::accounts_info,
+        accounts::server::accounts_accept_invite,
+        accounts::server::accounts_server_page,
+        accounts::server::accounts_export_vault,
+        accounts::server::accounts_import_vault,
         sync::sync_server_vaults,
         sync::sync_upload,
         sync::sync_link,

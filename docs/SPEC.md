@@ -4730,7 +4730,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   changed since it was accepted (both fingerprints shown), is shown with the server's address and
   its SHA-256 fingerprint to compare with the server's, and nothing is sent until **Accept and
   continue**, which accepts it and goes on with the sign-in or sign-up; a certificate that can't be
-  accepted says what is wrong. Every refusal is worded by its code (and field) (R-3.6.10). The
+  accepted says what is wrong. Every refusal is worded by its code (and field) (R-3.6.10); one for
+  a quota of the server (403 `quota_exceeded`, R-3.8.21), on Upload, an import or anywhere else,
+  is said as that limit of the account, never as access lost or as a refusal to try again later
+  (task app-sync/20: the desktop's Upload said the latter). The
   password goes to the shell with the request and is not kept by the page once the dialog closes.
   The web app served by an `allmend-server` has Accounts for that server only, signed in by cookie
   with no address asked for and no certificate of its own to accept (R-3.12.8); a web build no
@@ -4782,9 +4785,18 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   address at once *(assumed 2026-12-22, not confirmed)*; a server's row signing in again and the
   web app (its own server) have no doors. Both lead to the same sign-in and the same account and
   vault lists. The address field also takes an invite link (R-3.8.22), and signs in to the
-  link's server; a hint under it says so. Signed in that way on the desktop, it says the vault is
-  joined by opening the invite link in a browser *(assumed 2026-12-22, not confirmed)*. Where the app can ask the server what it offers (the
-  web app, R-3.8.20), a server that takes no new accounts gets no **Create account**.
+  link's server; a hint under it says so. Signed in that way, **Join a shared vault** opens for
+  the link's invite as R-3.6.174 says (Create account from such a link sends the invite with it,
+  R-3.8.2); a platform that can't accept an invite says instead that the vault is joined by
+  opening the invite link in a browser *(assumed 2026-12-22, not confirmed)*. In the desktop app
+  the address field also takes an email address or a domain: on **Sign in** or **Create
+  account** the shell finds the server that domain publishes (R-3.8.22), the field then shows
+  the server's address, and the sign-in goes on there; a domain that names none is refused as
+  an address that won't do, and one out of reach as a server out of reach *(assumed 2026-12-22,
+  not confirmed: looked up when the sign-in is sent, not while typing; the hint under the field
+  names only the invite link until its catalogue text is changed)*. Where the app can ask the
+  server what it offers (the web app, R-3.8.20; the desktop app for a server it has a row for), a
+  server that takes no new accounts gets no **Create account**.
 - **R-3.6.174** On the web, an invite link (R-3.8.22) opens Settings with **Join a shared vault**:
   signed out, it asks to sign in with the address the invite is for and offers **Sign in**, then
   comes back; that sign-in offers **Create account** even where the server takes no new accounts,
@@ -4794,18 +4806,24 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   address, a member already, or the vault at its member quota (R-3.8.21). For another address it
   also offers **Sign out**, after which the same invite asks to sign in again. Closing it takes the
   token out of the address, so going back never offers it again. A link with a malformed token
-  is no route. The desktop app, which a link can't open, joins through the web app for now
-  (accepting there makes the vault one of the account's server vaults for every device).
+  is no route. The desktop app, which a link can't open, takes the link in **Sign in to a server**
+  (R-3.6.173): once signed in to its server, the same **Join a shared vault** opens there, with
+  the same outcomes and **Sign out** for another address, after which **Sign in** asks for the
+  link's server again and comes back to the invite; **Close** forgets it. Joined on either, the
+  vault is one of the account's server vaults for every device.
 - **R-3.6.175** The Server page (docs/proposals/app-sync.md §3.16, §Q20 (a), §Q21 (a)): a
   **Server** button on a signed-in server's row in Settings → Accounts opens it under the row,
-  where the platform can ask its server: the web app now; the desktop app's requests run in its
-  shell, which has no command for it yet *(assumed 2026-12-22, not confirmed: web only for now)*.
+  in the web app and in the desktop app, whose requests run in its shell.
   It says what the server offers (R-3.8.20: its name and address, who may create an account, the
   vault and member limits it sets); for the operator, every account (R-3.8.23) with the vaults it
   owns, its devices signed in and when one was last used; and the vaults this account owns there,
   each with **Export with history**, which has the browser download the vault's history archive
   (R-3.8.24) from the server straight to disk as `<vault>.allmend-history.jsonl` (the page never
-  holds it), and **Import a vault with history…**, which takes such a file
+  holds it); in the desktop app the system's save dialog asks where, that name suggested, and the
+  shell streams the archive there, into a new file renamed over the chosen one only once all of it
+  has come, so an export cut short leaves no file (cancelled, nothing is said). **Import a vault
+  with history…** takes such a file (the web app's file picker; the desktop app's open dialog,
+  the shell streaming the file to the server and waiting up to an hour for the import's answer)
   as a new vault of this account and says to open it from **Open from server…** under Vaults
   *(assumed 2026-12-22, not confirmed: not opened at once)*, telling when its oldest history was
   folded. A refused import names the files the archive lacks, as a list in the language's own
@@ -6496,8 +6514,17 @@ OIDC (05 "Identity and auth") comes later.
   or in a `Referer` *(assumed 2026-12-22, not confirmed)*; and `GET /.well-known/allmend` →
   `{server}` names the server's public URL, with no sign-in. An organisation publishes the same
   document on its own domain (a copy, a redirect or a proxy), so an app given an email address or
-  a domain there can find its server; the desktop app does not ask for it yet (it needs a shell
-  command, a later step), and takes an invite link in the address field instead (R-3.6.173).
+  a domain there can find its server. The desktop app asks for it (R-3.6.173): for an email
+  address its domain (after the last `@`), for a domain itself (a port kept; international names
+  in their ASCII form), `https://<domain>/.well-known/allmend`, over `http` only when the domain
+  is this computer (`localhost`, `127.0.0.1`, `[::1]`; R-3.4.33); text with `://` is an address
+  and asks nothing. It follows up to 5 redirects, never from `https` to `http`, trusts only
+  certificates the system trusts (a domain's self-signed certificate is never accepted, only a
+  server's, R-3.4.33), reads at most 64 KiB, and takes `server` from the document as an address
+  typed would be (`plainHttp` for plain `http` to another computer). A domain that answers with
+  no document, or one naming no `http(s)` server, names no server; one that can't be reached, or
+  answers 5xx, is out of reach. The lookup is `vault_core::sync::account::find_server`, there
+  for the CLI as well, whose `allmend login` does not ask it yet.
 - **R-3.8.23** The server's operator is its first account (R-3.8.2): the oldest by creation, then
   by id *(assumed 2026-12-22, not confirmed: no operator role is stored or configured)*. `GET /me`
   → `{user, operator}` says whether the caller is it. `GET /server/accounts` → `{accounts: [{id,
@@ -6535,7 +6562,8 @@ OIDC (05 "Identity and auth") comes later.
   the others waiting their turn *(assumed 2026-12-22, not confirmed: the limit, its default and
   two at once)*. An import that stops part-way (a restart, a dropped request) leaves its store
   vault only until GC finds the import untouched for an hour and purges it *(assumed 2026-12-22,
-  not confirmed: the hour)*. When the archive lacks versions GC removed at
+  not confirmed: the hour)*; a purge the store fails is tried again on the next pass. When the
+  archive lacks versions GC removed at
   the source (R-3.9.9), the history up to the first revision after them whose files are all there
   becomes opening revisions, the importer's at that revision's time, putting those files (at most
   1,000 each), and the changes after it follow as they were; `squashed` names that source

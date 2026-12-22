@@ -154,6 +154,29 @@ export async function startStore(): Promise<Store> {
   }
 }
 
+/** Variables a run may carry that change what rustc builds (`BUILD_VARS_LEFT_OUT` in crates/test-support/src/server.rs). */
+const BUILD_VARS_LEFT_OUT = [
+  "RUSTFLAGS",
+  "CARGO_ENCODED_RUSTFLAGS",
+  "LLVM_PROFILE_FILE",
+  "RUSTC_WRAPPER",
+  "RUSTC_WORKSPACE_WRAPPER",
+];
+
+/**
+ * `env` without what changes the server's build: the coverage run's flags, its rustc wrapper and
+ * cargo-llvm-cov's own variables, as `crates/test-support` and `make e2e-programs` leave them out.
+ * Cargo does not count the wrapper in its fingerprint, so a server built under it into the shared
+ * folder stays instrumented for every later build there (task app-sync/19).
+ */
+export function serverBuildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([name]) => !BUILD_VARS_LEFT_OUT.includes(name) && !name.includes("CARGO_LLVM_COV"),
+    ),
+  );
+}
+
 /**
  * The `allmend-server` binary: `E2E_SERVER`, else built as `crates/test-support` builds it, into
  * `target/allmend-server-e2e` (once per run; nothing to do when it is current: `make
@@ -172,13 +195,7 @@ function serverBinary(): string {
     {
       cwd: root,
       stdio: "inherit",
-      env: {
-        ...process.env,
-        CARGO_TARGET_DIR: target,
-        RUSTFLAGS: "",
-        CARGO_ENCODED_RUSTFLAGS: "",
-        LLVM_PROFILE_FILE: "",
-      },
+      env: { ...serverBuildEnv(process.env), CARGO_TARGET_DIR: target },
     },
   );
   built = join(target, "debug", "allmend-server");

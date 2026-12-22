@@ -24,4 +24,10 @@ grep -q '^	sh scripts/coverage.sh $(COVERAGE_MIN) vault-app$' "$here/../Makefile
 # A failing program's output is kept whole in a file, for callers that keep only the log's tail.
 grep -q '>>"$COVERAGE_FAILURES"' "$here/coverage.sh" || fail "a failing program's output is not kept"
 grep -q '^COVERAGE_FAILURES="$(pwd)/target/coverage-failures.log"$' "$here/coverage.sh" || fail "the failures file is not in target/"
+# Its own target folder: in target/ it shared its test programs with every other cargo run, whose
+# builds and its own `clean` replaced or deleted them mid-run (task app-sync/19).
+grep -q '^CARGO_TARGET_DIR="$(pwd)/target/coverage"$' "$here/coverage.sh" || fail "the run does not build into target/coverage"
+grep -q '^export CARGO_TARGET_DIR$' "$here/coverage.sh" || fail "the run's target folder is not exported"
+[ "$(grep -n '^export CARGO_TARGET_DIR$' "$here/coverage.sh" | cut -d: -f1)" -lt "$(grep -n '^eval "$(cargo llvm-cov show-env' "$here/coverage.sh" | cut -d: -f1)" ] ||
+  fail "the target folder is set after cargo llvm-cov show-env, which reads it"
 echo "coverage.test: ok"

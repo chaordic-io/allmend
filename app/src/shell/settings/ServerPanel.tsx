@@ -3,7 +3,8 @@
 // §Q21 (a)), under its row in Settings → Accounts: what the server offers (R-3.8.20); for its
 // operator, every account on it (R-3.8.23); and the vaults this account owns there, each with
 // Export with history, and Import a vault with history (R-3.8.24), which together move a vault
-// between servers. Where the platform can ask its server (the web app).
+// between servers. Where the platform can ask its server: the web app downloads and uploads through
+// the browser, the desktop app through the system's file dialogs, its shell streaming the file.
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { ServerInfo } from "../../core/hosting";
@@ -88,8 +89,8 @@ export function ServerPanel({ api, server, onBusy }: { readonly api: AccountsApi
     },
     [],
   );
-  const canExport = api.exportVault !== undefined;
-  const canImport = api.importVault !== undefined;
+  const canExport = api.exportVault !== undefined || api.exportVaultFile !== undefined;
+  const canImport = api.importVault !== undefined || api.importVaultFile !== undefined;
   /** Where the platform can't, the button isn't there: never reached. */
   const unsupported = () => Promise.reject(new AccountsFailure("internal", "not on this platform"));
   const run = <T,>(work: () => Promise<T>, after: (value: T) => void) => {
@@ -108,21 +109,36 @@ export function ServerPanel({ api, server, onBusy }: { readonly api: AccountsApi
     );
   };
   const exportOne = (vault: ServerVault) => {
+    const name = archiveFileName(vault.name);
+    // The desktop app saves where the user picks (nothing to say once saved, as for a download).
+    if (api.exportVaultFile !== undefined) {
+      const save = api.exportVaultFile.bind(api);
+      run(() => save(server, vault.id, name), () => undefined);
+      return;
+    }
     run(
       () => api.exportVault?.(server, vault.id) ?? unsupported(),
       (url) => {
-        downloadUrl(url, archiveFileName(vault.name));
+        downloadUrl(url, name);
       },
     );
   };
+  const done = (vault: ImportedVault | null) => {
+    if (vault === null) return; // Cancelled in the dialog: nothing asked.
+    setImported(vault);
+    setRevision((n) => n + 1);
+  };
   const importOne = (file: File) => {
-    run(
-      () => api.importVault?.(server, file) ?? unsupported(),
-      (done) => {
-        setImported(done);
-        setRevision((n) => n + 1);
-      },
-    );
+    run(() => api.importVault?.(server, file) ?? unsupported(), done);
+  };
+  /** The desktop app's dialog picks the archive; the web app's file input. */
+  const importPicked = () => {
+    if (api.importVaultFile !== undefined) {
+      const pick = api.importVaultFile.bind(api);
+      run(() => pick(server), done);
+      return;
+    }
+    picker.current?.click();
   };
   const about = info.status === "ready" ? info.value : null;
   return (
@@ -189,24 +205,24 @@ export function ServerPanel({ api, server, onBusy }: { readonly api: AccountsApi
                 type="button"
                 className="button"
                 disabled={busy}
-                onClick={() => {
-                  picker.current?.click();
-                }}
+                onClick={importPicked}
               >
                 {t("server.import")}
               </button>
-              <input
-                ref={picker}
-                type="file"
-                hidden
-                accept=".jsonl,application/x-ndjson"
-                data-testid="server-import-input"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (file !== undefined) importOne(file);
-                }}
-              />
+              {api.importVaultFile === undefined && (
+                <input
+                  ref={picker}
+                  type="file"
+                  hidden
+                  accept=".jsonl,application/x-ndjson"
+                  data-testid="server-import-input"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
+                    if (file !== undefined) importOne(file);
+                  }}
+                />
+              )}
             </>
           )}
         </>

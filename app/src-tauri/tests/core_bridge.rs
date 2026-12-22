@@ -1654,8 +1654,9 @@ fn quoted_in(source: &str, file: &str, name: &str, open: &str, close: &str) -> V
 
 /// The shell's account and sync commands' sources, without their tests: where every
 /// `AccountsError` is made.
-const ACCOUNTS_SOURCES: [&str; 4] = [
+const ACCOUNTS_SOURCES: [&str; 5] = [
     include_str!("../src/accounts/mod.rs"),
+    include_str!("../src/accounts/server.rs"),
     include_str!("../src/accounts/tls.rs"),
     include_str!("../src/sync/mod.rs"),
     include_str!("../src/sync/status.rs"),
@@ -1701,8 +1702,10 @@ fn accounts_codes_made() -> std::collections::BTreeSet<String> {
 fn every_account_command_the_ui_calls_is_registered_and_its_codes_known() {
     let accounts_ts = include_str!("../../src/platform/accounts.ts");
     let names = quoted_in(accounts_ts, "accounts.ts", "ACCOUNT_COMMANDS", "{", "}");
-    // 15 with `sync_people` (app sync step 7, R-3.6.23: who is who in a vault on a server).
-    assert_eq!(names.len(), 15, "{names:?}");
+    // 15 with `sync_people` (app sync step 7, R-3.6.23: who is who in a vault on a server); 21
+    // with the hosting commands (task app-sync/20: finding a server, its info, accepting an
+    // invite, the Server page and a vault's history archive; R-3.8.22, R-3.6.174, R-3.6.175).
+    assert_eq!(names.len(), 21, "{names:?}");
     for name in &names {
         assert!(
             name.starts_with("accounts_") || name.starts_with("sync_"),

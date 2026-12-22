@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { passTime } from "../../test/settle";
 import { CoreError } from "../../core/errors";
 import en from "../../i18n/locales/en-US.json";
 import type { AppInfo } from "../../platform/api";
@@ -171,41 +172,41 @@ describe("R-3.6.168: Settings → Updates", () => {
 });
 
 describe("R-3.6.168: the automatic check", () => {
+  // The clock moves only through passTime (src/test/settle.ts, task app-sync/19). Once the offer
+  // is open the test is on the real clock again (userEvent waits on a timer of its own), as every
+  // test that needs no fake clock.
+
   /** The app started with fake timers, its updates answering `answer`. */
   async function started(answer: () => Promise<UpdateCheck>) {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const updates = fakeUpdates(answer);
     renderApp({ core: createDemoCore({ conflicts: false }), platform: platformWith(updates) });
-    await ready();
+    await passTime(500);
+    expect(screen.getByRole("heading", { level: 1 })).toBeInTheDocument();
     return updates;
-  }
-
-  async function advance(ms: number) {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
   }
 
   /** The offer of a version without notes, opened by the first automatic check. */
   async function offeredWithoutNotes() {
     await started(() => Promise.resolve({ ...AVAILABLE, notes: null }));
-    await advance(FIRST_CHECK_MS);
+    await passTime(FIRST_CHECK_MS);
     const name = fill(en["update.title"], { product: "Allmend", version: "0.1.1" });
-    return { name, dialog: await screen.findByRole("dialog", { name }) };
+    const dialog = screen.getByRole("dialog", { name });
+    vi.useRealTimers();
+    return { name, dialog };
   }
 
   it("runs once the start is over, offering a newer version", async () => {
     const updates = await started(() => Promise.resolve(AVAILABLE));
     expect(updates.calls).toEqual([]);
-    await advance(FIRST_CHECK_MS);
-    const dialog = await screen.findByRole("dialog", { name: fill(en["update.title"], { product: "Allmend", version: "0.1.1" }) });
+    await passTime(FIRST_CHECK_MS);
+    const dialog = screen.getByRole("dialog", { name: fill(en["update.title"], { product: "Allmend", version: "0.1.1" }) });
     // The notes drawn as a note reads, from the core's parse: a heading without its `##`, a bullet
     // (product owner, 2026-12-14, decision
     // 2026-12-14-the-update-offer-draws-its-release-notes-as-a-note-reads-not; they were plain text).
     const notes = within(dialog).getByLabelText(en["update.notes"]);
-    await waitFor(() => {
-      expect(within(notes).getByText("Fixes")).toHaveClass("cm-heading-2");
-    });
+    await passTime(500);
+    expect(within(notes).getByText("Fixes")).toHaveClass("cm-heading-2");
     expect(notes).not.toHaveTextContent("##");
     expect(notes.querySelector(".cm-bullet")).not.toBeNull();
     expect(notes).toHaveTextContent("Faster start");
@@ -216,9 +217,10 @@ describe("R-3.6.168: the automatic check", () => {
     // The owner, 2026-12-13: "It should show until accepted or dismissed." An offer that opened on
     // its own while the user was working was closed (as Later) by a click meant for the app.
     await started(() => Promise.resolve(AVAILABLE));
-    await advance(FIRST_CHECK_MS);
+    await passTime(FIRST_CHECK_MS);
     const name = fill(en["update.title"], { product: "Allmend", version: "0.1.1" });
-    const dialog = await screen.findByRole("dialog", { name });
+    const dialog = screen.getByRole("dialog", { name });
+    vi.useRealTimers();
     fireEvent.mouseDown(present(dialog.parentElement ?? undefined));
     await userEvent.keyboard("{Escape}");
     expect(screen.getByRole("dialog", { name })).toBe(dialog);
@@ -251,23 +253,23 @@ describe("R-3.6.168: the automatic check", () => {
 
   it("runs again every day while the app runs", async () => {
     const updates = await started(() => Promise.resolve({ kind: "upToDate", version: "0.1.0" }));
-    await advance(FIRST_CHECK_MS);
+    await passTime(FIRST_CHECK_MS);
     expect(updates.calls).toEqual(["check"]);
-    await advance(CHECK_EVERY_MS);
+    await passTime(CHECK_EVERY_MS);
     expect(updates.calls).toEqual(["check", "check"]);
   });
 
   it("doesn't run with the tick box off", async () => {
     window.localStorage.setItem("allmend.updates.auto", "off");
     const updates = await started(() => Promise.resolve(AVAILABLE));
-    await advance(FIRST_CHECK_MS * 2);
+    await passTime(FIRST_CHECK_MS * 2);
     expect(updates.calls).toEqual([]);
   });
 
   it("doesn't offer a skipped version, which Check now still shows", async () => {
     window.localStorage.setItem("allmend.updates.skip", "0.1.1");
     const updates = await started(() => Promise.resolve(AVAILABLE));
-    await advance(FIRST_CHECK_MS);
+    await passTime(FIRST_CHECK_MS);
     expect(updates.calls).toEqual(["check"]);
     expect(screen.queryByRole("dialog")).toBeNull();
     vi.useRealTimers();
@@ -466,19 +468,18 @@ describe("R-3.6.168: the offer's release notes, drawn as a note reads", () => {
   });
 
   it("draws bold and code, and opens links in the browser, relative ones from the notes as tagged", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The clock moves only through passTime, as in "the automatic check" above (task
+    // app-sync/19), and the real one runs again once the offer is drawn.
+    vi.useFakeTimers();
     const notes = "# Allmend 0.1.1\n\nSee [0.1.0](0.1.0.md), [`LICENSE`](../../LICENSE) and [the site](https://allmend.app).\n\n- **Faster** start, `code` kept\n- [odd](javascript:alert(1))\n";
     const platform = platformWith(fakeUpdates(() => Promise.resolve({ ...AVAILABLE, notes })));
     renderApp({ core: createDemoCore({ conflicts: false }), platform });
-    await ready();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(FIRST_CHECK_MS);
-    });
-    const dialog = await screen.findByRole("dialog", { name: fill(en["update.title"], { product: "Allmend", version: "0.1.1" }) });
+    await passTime(FIRST_CHECK_MS);
+    const dialog = screen.getByRole("dialog", { name: fill(en["update.title"], { product: "Allmend", version: "0.1.1" }) });
     const box = within(dialog).getByLabelText(en["update.notes"]);
-    await waitFor(() => {
-      expect(within(box).getByText("Faster")).toHaveClass("cm-strong");
-    });
+    await passTime(500);
+    expect(within(box).getByText("Faster")).toHaveClass("cm-strong");
+    vi.useRealTimers();
     expect(box).not.toHaveTextContent("**");
     const link = (name: string) => within(box).getByRole("link", { name: new RegExp(name) });
     await userEvent.click(link("0\\.1\\.0"));

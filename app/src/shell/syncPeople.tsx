@@ -142,6 +142,9 @@ export function SyncPeopleProvider({
     const asked = new Map<VaultId, number>();
     const waiting = new Map<VaultId, ReturnType<typeof setTimeout>>();
     const ask = (vault: VaultId) => {
+      // An ask covers the changes a waiting one was for: one ask per gap (review finding app-ui#1).
+      clearTimeout(waiting.get(vault));
+      waiting.delete(vault);
       asked.set(vault, Date.now());
       load(vault);
     };

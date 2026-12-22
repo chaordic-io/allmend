@@ -3,7 +3,7 @@
 // §3.1, §3.2): what the desktop shell's account and sync commands answer
 // (app/src-tauri/src/accounts/, app/src-tauri/src/sync/), checked at the boundary. Every server
 // request runs in the shell; the page only asks it.
-import type { ServerInfo } from "../core/hosting";
+import { decodeServerInfo, type ServerInfo } from "../core/hosting";
 
 /** Where a sign-in's token is kept (accounts `TokenPlace`): the file earns a warning in Accounts. */
 export type TokenPlace = "keychain" | "file";
@@ -196,13 +196,20 @@ export interface AccountsApi {
   /** Who is who in an open vault on a server: the server's answer, else the names last kept (never refused for being offline). */
   people(vault: string): Promise<SyncPeople>;
   /**
+   * The server what was typed names (R-3.8.22), where the platform can look it up (the desktop
+   * app): a server's address as it is, else the server an email address's or a domain's
+   * `/.well-known/allmend` names. Absent: what was typed is the address.
+   */
+  findServer?(text: string): Promise<string>;
+  /**
    * What a server offers (`GET /info`, R-3.8.20), where the platform can ask (the web app, its
-   * own server); null when the server doesn't say. Absent: the sign-in offers everything.
+   * own server; the desktop app, any); null when the server doesn't say. Absent: the sign-in
+   * offers everything.
    */
   info?(server: string): Promise<ServerInfo | null>;
-  /** Accepts an invite on a server signed in to (R-3.8.22), where the platform can (the web app). */
+  /** Accepts an invite on a server signed in to (R-3.8.22), where the platform can (the web and desktop apps). */
   acceptInvite?(server: string, token: string): Promise<InviteOutcome>;
-  /** The Server page of a server signed in to (R-3.6.175, R-3.8.23), where the platform can (the web app). */
+  /** The Server page of a server signed in to (R-3.6.175, R-3.8.23), where the platform can (the web and desktop apps). */
   serverPage?(server: string): Promise<ServerPage>;
   /**
    * Where a server vault's history archive (R-3.8.24) is downloaded from, where the platform can
@@ -210,8 +217,19 @@ export interface AccountsApi {
    * streams the archive to disk itself, so the page never holds it.
    */
   exportVault?(server: string, vaultId: string): Promise<string>;
+  /**
+   * Saves a server vault's history archive (R-3.8.24) where the user picks in the system's dialog,
+   * `fileName` suggested, streamed there from the server (the desktop app); false when the user
+   * cancelled.
+   */
+  exportVaultFile?(server: string, vaultId: string, fileName: string): Promise<boolean>;
   /** Imports a history archive as a new vault of this account (R-3.8.24), named as the archive says unless `name`. */
   importVault?(server: string, archive: Blob, name?: string): Promise<ImportedVault>;
+  /**
+   * Imports a history archive the user picks in the system's dialog as a new vault of this account
+   * (R-3.8.24), streamed from the file (the desktop app); null when the user cancelled.
+   */
+  importVaultFile?(server: string): Promise<ImportedVault | null>;
 }
 
 export interface SignInRequest {
@@ -222,7 +240,7 @@ export interface SignInRequest {
   readonly deviceName?: string;
   /**
    * For a sign-up: the invite token that lets its invited address create an account where the
-   * server takes no new ones (R-3.8.2, assumed 2026-12-22, not confirmed). The web app only.
+   * server takes no new ones (R-3.8.2, assumed 2026-12-22, not confirmed).
    */
   readonly invite?: string;
 }
@@ -244,6 +262,12 @@ export const ACCOUNT_COMMANDS = {
   open: "sync_open",
   disconnect: "sync_disconnect",
   people: "sync_people",
+  findServer: "accounts_find_server",
+  info: "accounts_info",
+  acceptInvite: "accounts_accept_invite",
+  serverPage: "accounts_server_page",
+  exportVaultFile: "accounts_export_vault",
+  importVaultFile: "accounts_import_vault",
 } as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -287,12 +311,64 @@ export function decodeDevices(raw: unknown): readonly AccountDevice[] {
 export function decodeServerVaults(raw: unknown): readonly ServerVault[] {
   const command = ACCOUNT_COMMANDS.serverVaults;
   if (!Array.isArray(raw)) fail(command, "not a list");
-  return raw.map((item: unknown) => {
-    if (!isRecord(item)) fail(command, "not an object");
-    const { id, name, role } = item;
-    if (typeof id !== "string" || typeof name !== "string" || typeof role !== "string") fail(command, "id, name or role");
-    return { id, name, role };
-  });
+  return raw.map((item: unknown) => decodeServerVault(command, item));
+}
+
+function decodeServerVault(command: string, item: unknown): ServerVault {
+  if (!isRecord(item)) fail(command, "not an object");
+  const { id, name, role } = item;
+  if (typeof id !== "string" || typeof name !== "string" || typeof role !== "string") fail(command, "id, name or role");
+  return { id, name, role };
+}
+
+/** A count the shell sends: a whole number from 0. */
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** Checks `GET /info`'s answer as the shell passes it on, in the server's own shape (R-3.8.20): null when the server doesn't say. */
+export function decodeInfo(raw: unknown): ServerInfo | null {
+  if (raw === null || raw === undefined) return null;
+  return decodeServerInfo(raw) ?? fail(ACCOUNT_COMMANDS.info, "not a server's info");
+}
+
+/** Checks the shell's Server page (accounts::server `ServerPage`, R-3.6.175). */
+export function decodeServerPage(raw: unknown): ServerPage {
+  const command = ACCOUNT_COMMANDS.serverPage;
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { operator, accounts, ownVaults } = raw;
+  if (typeof operator !== "boolean" || !Array.isArray(accounts) || !Array.isArray(ownVaults)) fail(command, "operator, accounts or ownVaults");
+  return {
+    operator,
+    accounts: accounts.map((item: unknown) => {
+      if (!isRecord(item)) fail(command, "not an account");
+      const { id, email, createdAt, vaultsOwned, devices, lastUsedAt } = item;
+      if (typeof id !== "string" || typeof email !== "string" || typeof createdAt !== "string" || !optionalString(lastUsedAt)) fail(command, "an account's id, email or dates");
+      if (!isCount(vaultsOwned) || !isCount(devices)) fail(command, "an account's counts");
+      return { id, email, createdAt, vaultsOwned, devices, lastUsedAt: lastUsedAt ?? null };
+    }),
+    ownVaults: ownVaults.map((item: unknown) => decodeServerVault(command, item)),
+  };
+}
+
+/** Checks an import's outcome (accounts::server `ImportedVault`, R-3.8.24): null when the user cancelled. */
+export function decodeImported(raw: unknown): ImportedVault | null {
+  const command = ACCOUNT_COMMANDS.importVaultFile;
+  if (raw === null || raw === undefined) return null;
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { vault, head, squashed } = raw;
+  if (!isCount(head) || !isCount(squashed)) fail(command, "head or squashed");
+  return { vault: decodeServerVault(command, vault), head, squashed };
+}
+
+const INVITE_REFUSALS: readonly InviteRefusal[] = ["expired", "notFound", "wrongAccount", "alreadyMember", "quota"];
+
+/** Checks an invite's outcome (vault_core `InviteOutcome`: `{joined}` or `{refused}`). */
+export function decodeInviteOutcome(raw: unknown): InviteOutcome {
+  const command = ACCOUNT_COMMANDS.acceptInvite;
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { joined, refused } = raw;
+  if (joined !== undefined) return { joined: decodeServerVault(command, joined) };
+  const refusal = INVITE_REFUSALS.find((r) => r === refused);
+  return refusal === undefined ? fail(command, "joined or refused") : { refused: refusal };
 }
 
 /** Checks one `SyncPeople`. */
@@ -349,12 +425,18 @@ export function toAccountsFailure(raw: unknown): AccountsFailure {
   if (raw instanceof AccountsFailure) return raw;
   const code = isRecord(raw) ? raw["code"] : undefined;
   if (isRecord(raw) && isCode(code)) {
-    const { message: said, field: about, certificate: problem, paths: files } = raw;
+    const { message: said, field: about, certificate: problem, paths: files, serverCode: theirs } = raw;
     const message = typeof said === "string" ? said : undefined;
     const field = typeof about === "string" ? about : undefined;
     const certificate = certificateIn(problem);
     const paths = isStrings(files) ? files : undefined;
-    return new AccountsFailure(code, message, { ...(field === undefined ? {} : { field }), ...(certificate === undefined ? {} : { certificate }), ...(paths === undefined ? {} : { paths }) });
+    const serverCode = typeof theirs === "string" ? theirs : undefined;
+    return new AccountsFailure(code, message, {
+      ...(field === undefined ? {} : { field }),
+      ...(certificate === undefined ? {} : { certificate }),
+      ...(paths === undefined ? {} : { paths }),
+      ...(serverCode === undefined ? {} : { serverCode }),
+    });
   }
   if (raw instanceof Error) return new AccountsFailure("internal", raw.message);
   return new AccountsFailure("internal", typeof raw === "string" ? raw : undefined);

@@ -9,6 +9,10 @@ import {
   decodeAccounts,
   decodeCertificateCheck,
   decodeDevices,
+  decodeImported,
+  decodeInfo,
+  decodeInviteOutcome,
+  decodeServerPage,
   decodeServerVaults,
   decodeSyncPeople,
   decodeVaultSync,
@@ -172,7 +176,26 @@ export function createTauriAccounts(report: PlatformApi["reportError"]): Account
   };
   const nothing = () => undefined;
   const signIn = (command: string) => (request: Parameters<AccountsApi["signIn"]>[0]) =>
-    call(command, { server: request.server, email: request.email, password: request.password, deviceName: request.deviceName === undefined || request.deviceName.trim() === "" ? null : request.deviceName }, (raw) => decodeAccount(raw, command));
+    call(
+      command,
+      {
+        server: request.server,
+        email: request.email,
+        password: request.password,
+        deviceName: request.deviceName === undefined || request.deviceName.trim() === "" ? null : request.deviceName,
+        // Only a sign-up names an invite (R-3.8.2).
+        ...(request.invite === undefined ? {} : { invite: request.invite }),
+      },
+      (raw) => decodeAccount(raw, command),
+    );
+  const text = (command: string) => (raw: unknown) => {
+    if (typeof raw !== "string") throw new TypeError(`${command}: not a string`);
+    return raw;
+  };
+  const flag = (command: string) => (raw: unknown) => {
+    if (typeof raw !== "boolean") throw new TypeError(`${command}: not a boolean`);
+    return raw;
+  };
   const c = ACCOUNT_COMMANDS;
   return {
     list: () => call(c.list, undefined, decodeAccounts),
@@ -184,11 +207,7 @@ export function createTauriAccounts(report: PlatformApi["reportError"]): Account
         return { serverTold: (raw as { serverTold: boolean }).serverTold };
       }),
     devices: (server) => call(c.devices, { server }, decodeDevices),
-    revokeDevice: (server, deviceId) =>
-      call(c.revokeDevice, { server, deviceId }, (raw) => {
-        if (typeof raw !== "boolean") throw new TypeError(`${c.revokeDevice}: not a boolean`);
-        return raw;
-      }),
+    revokeDevice: (server, deviceId) => call(c.revokeDevice, { server, deviceId }, flag(c.revokeDevice)),
     checkCertificate: (server) => call(c.checkCertificate, { server }, decodeCertificateCheck),
     acceptCertificate: (server, fingerprint) =>
       call(c.acceptCertificate, { server, fingerprint }, (raw) => {
@@ -202,6 +221,12 @@ export function createTauriAccounts(report: PlatformApi["reportError"]): Account
     open: (server, vaultId, folder) => call(c.open, { server, vaultId, folder }, decodeVaultSync(c.open)),
     disconnect: (vault) => call(c.disconnect, { vault }, nothing),
     people: (vault) => call(c.people, { vault }, decodeSyncPeople),
+    findServer: (given) => call(c.findServer, { text: given }, text(c.findServer)),
+    info: (server) => call(c.info, { server }, decodeInfo),
+    acceptInvite: (server, token) => call(c.acceptInvite, { server, token }, decodeInviteOutcome),
+    serverPage: (server) => call(c.serverPage, { server }, decodeServerPage),
+    exportVaultFile: (server, vaultId, fileName) => call(c.exportVaultFile, { server, vaultId, fileName }, flag(c.exportVaultFile)),
+    importVaultFile: (server) => call(c.importVaultFile, { server }, decodeImported),
   };
 }
 

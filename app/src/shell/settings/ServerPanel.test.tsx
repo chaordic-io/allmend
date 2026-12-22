@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.175: the Server page under a signed-in server in Settings → Accounts, where the platform
-// can ask its server (the web app): what the server offers, every account for its operator
-// (R-3.8.23), and the vaults this account owns there with Export with history, and Import a vault
-// with history (R-3.8.24).
+// can ask its server (the web app, and the desktop app through its shell): what the server offers,
+// every account for its operator (R-3.8.23), and the vaults this account owns there with Export
+// with history, and Import a vault with history (R-3.8.24), the desktop app's through the system's
+// file dialogs.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
@@ -37,9 +38,11 @@ interface Setup {
   page?: ServerPage;
   importing?: () => Promise<ImportedVault>;
   exporting?: (id: string) => Promise<string>;
+  /** The desktop app: the archive goes through the system's file dialogs, answered by these. */
+  desktop?: { readonly saved: (fileName: string) => Promise<boolean>; readonly picked: () => Promise<ImportedVault | null> };
 }
 
-async function openServer({ page = OPERATOR, importing, exporting }: Setup = {}) {
+async function openServer({ page = OPERATOR, importing, exporting, desktop }: Setup = {}) {
   window.location.hash = "#/settings";
   const accounts = createFakeAccounts();
   accounts.accountsData = [signedIn(SERVER, "op@example.org", "Firefox on Linux")];
@@ -57,7 +60,18 @@ async function openServer({ page = OPERATOR, importing, exporting }: Setup = {})
       return importing?.() ?? Promise.resolve({ vault: { id: "sv9", name: "Moved", role: "owner" }, head: 4, squashed: 0 });
     },
   });
-  const platform = createFakePlatform("web");
+  if (desktop !== undefined) {
+    Object.assign(accounts, {
+      exportVault: undefined,
+      importVault: undefined,
+      exportVaultFile: (_server: string, id: string, fileName: string) => {
+        exports.push(id);
+        return desktop.saved(fileName);
+      },
+      importVaultFile: () => desktop.picked(),
+    });
+  }
+  const platform = createFakePlatform(desktop === undefined ? "web" : "desktop");
   platform.accounts = accounts;
   renderApp({ core: createDemoCore({ conflicts: false }), platform });
   const section = await screen.findByRole("region", { name: en["accounts.title"] });
@@ -72,7 +86,9 @@ function pick(panel: HTMLElement, file: File) {
 }
 
 describe("R-3.6.175: the Server page", () => {
-  it("is not offered where the platform can't ask its server (the desktop app, for now)", async () => {
+  // Was "(the desktop app, for now)": the desktop app asks through its shell since task
+  // app-sync/20 (R-3.6.175); a platform without the Server page still offers none.
+  it("is not offered where the platform can't ask its server", async () => {
     window.location.hash = "#/settings";
     const accounts = createFakeAccounts();
     accounts.accountsData = [signedIn(SERVER, "op@example.org", "Laptop")];
@@ -191,6 +207,61 @@ describe("R-3.6.175: the Server page", () => {
     await waitFor(() => {
       expect(within(panel).getByRole("alert")).toHaveTextContent(en["accounts.error.quota"]);
     });
+  });
+});
+
+describe("R-3.6.175: the Server page in the desktop app", () => {
+  it("R-3.8.24: exports through the save dialog, the vault's file name suggested, and nothing is downloaded", async () => {
+    saved.calls.length = 0;
+    const names: string[] = [];
+    let answer = false;
+    const { panel, exports } = await openServer({
+      desktop: {
+        saved: (fileName) => {
+          names.push(fileName);
+          return Promise.resolve(answer);
+        },
+        picked: () => Promise.resolve(null),
+      },
+    });
+    const exportButton = await within(panel).findByRole("button", { name: "Export Work with its history" });
+    // Cancelled in the dialog: nothing is said.
+    await userEvent.click(exportButton);
+    await waitFor(() => {
+      expect(exportButton).toBeEnabled();
+    });
+    answer = true;
+    await userEvent.click(exportButton);
+    await waitFor(() => {
+      expect(names).toEqual(["Work.allmend-history.jsonl", "Work.allmend-history.jsonl"]);
+    });
+    expect(exports).toEqual(["sv1", "sv1"]);
+    expect(saved.calls).toEqual([]);
+    expect(within(panel).queryByRole("alert")).toBeNull();
+  });
+
+  it("R-3.8.24: imports the archive the open dialog picks, says how to open it here, and says nothing when cancelled", async () => {
+    let picked: ImportedVault | null = null;
+    const { panel } = await openServer({ desktop: { saved: () => Promise.resolve(true), picked: () => Promise.resolve(picked) } });
+    // No file input: the shell's dialog picks the file and streams it to the server.
+    expect(within(panel).queryByTestId("server-import-input")).toBeNull();
+    const importButton = await within(panel).findByRole("button", { name: en["server.import"] });
+    await userEvent.click(importButton);
+    await waitFor(() => {
+      expect(importButton).toBeEnabled();
+    });
+    expect(within(panel).queryByRole("status")).toBeNull();
+    picked = { vault: { id: "sv9", name: "Moved", role: "owner" }, head: 4, squashed: 0 };
+    await userEvent.click(importButton);
+    expect(await within(panel).findByRole("status")).toHaveTextContent(en["server.imported"].replace("{vault}", "Moved"));
+  });
+
+  it("R-3.8.21: an import past the server's vault quota is said as the quota", async () => {
+    const { panel } = await openServer({
+      desktop: { saved: () => Promise.resolve(true), picked: () => Promise.reject(new AccountsFailure("refused", "quota", { field: "quota", serverCode: "quota_exceeded" })) },
+    });
+    await userEvent.click(await within(panel).findByRole("button", { name: en["server.import"] }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(en["accounts.error.quota"]);
   });
 });
 

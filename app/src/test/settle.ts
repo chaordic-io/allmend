@@ -34,3 +34,16 @@ export async function settle(): Promise<void> {
   // Said here, where the cause is, not later as an act warning or an unrelated failure.
   if (quiet < QUIET_ROUNDS) throw new Error(`settle(): React was still committing after ${String(MAX_ROUNDS)} rounds: an update that never ends`);
 }
+
+/**
+ * Lets `ms` pass on the fake clock, inside act: the one way a test on a fake clock moves it.
+ * Never `shouldAdvanceTime` (task app-sync/19): a fake clock that followed the real one let the
+ * app's timers (the lists' 100 ms coalescing, the sidebar's and notices' reloads) fire between two
+ * acts on a loaded machine, an act warning the gate saw on 2026-12-22. So a test on the fake clock
+ * waits by no polling (findBy*, waitFor, settle()): each step lets time pass here, then looks.
+ */
+export async function passTime(ms = 500): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}

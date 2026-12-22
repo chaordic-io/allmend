@@ -4,7 +4,23 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
-import { ACCOUNT_COMMANDS, ACCOUNTS_ERROR_CODES, AccountsFailure, acceptable, certificateIn, decodeAccounts, decodeCertificateCheck, decodeDevices, decodeServerVaults, decodeSyncPeople, toAccountsFailure } from "./accounts";
+import {
+  ACCOUNT_COMMANDS,
+  ACCOUNTS_ERROR_CODES,
+  AccountsFailure,
+  acceptable,
+  certificateIn,
+  decodeAccounts,
+  decodeCertificateCheck,
+  decodeDevices,
+  decodeImported,
+  decodeInfo,
+  decodeInviteOutcome,
+  decodeServerPage,
+  decodeServerVaults,
+  decodeSyncPeople,
+  toAccountsFailure,
+} from "./accounts";
 import { createTauriAccounts } from "./tauri";
 
 afterEach(() => {
@@ -49,6 +65,34 @@ describe("the account replies", () => {
     expect(() => decodeCertificateCheck({ kind: "nope" })).toThrow(TypeError);
   });
 
+  it("R-3.8.20: decodes a server's info in the server's own shape, null when it doesn't say", () => {
+    const info = { name: "Home", url: SERVER, signup: "invite", sign_in: ["password"], limits: { vaults_per_account: 2, members_per_vault: null, file_bytes: 1024 } };
+    expect(decodeInfo(info)).toEqual({ name: "Home", url: SERVER, signup: "invite", signIn: ["password"], vaultsPerAccount: 2, membersPerVault: null, fileBytes: 1024 });
+    expect(decodeInfo(null)).toBeNull();
+    expect(() => decodeInfo({ name: "Home" })).toThrow(TypeError);
+  });
+
+  it("R-3.6.175: decodes the Server page, and refuses an account without its counts", () => {
+    const account = { id: "u1", email: "me@example.com", createdAt: "2026-12-22T08:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: null };
+    const page = { operator: true, accounts: [account], ownVaults: [{ id: "v", name: "Team", role: "owner" }] };
+    expect(decodeServerPage(page)).toEqual(page);
+    expect(decodeServerPage({ operator: false, accounts: [], ownVaults: [] })).toEqual({ operator: false, accounts: [], ownVaults: [] });
+    expect(() => decodeServerPage({ ...page, accounts: [{ ...account, devices: -1 }] })).toThrow(TypeError);
+    expect(() => decodeServerPage({ ...page, ownVaults: [{ id: "v" }] })).toThrow(TypeError);
+    expect(() => decodeServerPage({ operator: "yes", accounts: [], ownVaults: [] })).toThrow(TypeError);
+  });
+
+  it("R-3.8.24, R-3.8.8: decodes an import (null: cancelled) and an invite's outcome", () => {
+    const vault = { id: "v", name: "Team", role: "owner" };
+    expect(decodeImported({ vault, head: 4, squashed: 0 })).toEqual({ vault, head: 4, squashed: 0 });
+    expect(decodeImported(null)).toBeNull();
+    expect(() => decodeImported({ vault, head: 1.5, squashed: 0 })).toThrow(TypeError);
+    expect(decodeInviteOutcome({ joined: vault })).toEqual({ joined: vault });
+    for (const refused of ["expired", "notFound", "wrongAccount", "alreadyMember", "quota"] as const) expect(decodeInviteOutcome({ refused })).toEqual({ refused });
+    expect(() => decodeInviteOutcome({ refused: "nope" })).toThrow(TypeError);
+    expect(() => decodeInviteOutcome({})).toThrow(TypeError);
+  });
+
   it("R-3.4.33: only a self-signed certificate or a changed one's new fingerprint can be accepted", () => {
     expect(acceptable({ kind: "selfSigned", fingerprint: "a" })).toBe("a");
     expect(acceptable({ kind: "changed", pinned: "a", presented: "b" })).toBe("b");
@@ -67,6 +111,12 @@ describe("toAccountsFailure", () => {
         expect(failure.paths).toEqual(paths);
       }),
     );
+  });
+
+  it("keeps the server's own code a refusal came with (R-3.8.11), and none for anything else", () => {
+    expect(toAccountsFailure({ code: "refused", serverCode: "invalid_archive" }).serverCode).toBe("invalid_archive");
+    expect(toAccountsFailure({ code: "refused", serverCode: 7 }).serverCode).toBeUndefined();
+    expect(toAccountsFailure({ code: "refused" }).serverCode).toBeUndefined();
   });
 
   it("makes anything else internal", () => {
@@ -91,6 +141,10 @@ describe("the Tauri accounts adapter", () => {
       if (cmd === ACCOUNT_COMMANDS.list || cmd === ACCOUNT_COMMANDS.devices || cmd === ACCOUNT_COMMANDS.serverVaults) return [];
       if (cmd === ACCOUNT_COMMANDS.acceptCertificate) return "ab";
       if (cmd === ACCOUNT_COMMANDS.people) return { me: "bo", names: { "user:u1": "ana" } };
+      if (cmd === ACCOUNT_COMMANDS.findServer) return SERVER;
+      if (cmd === ACCOUNT_COMMANDS.acceptInvite) return { refused: "expired" };
+      if (cmd === ACCOUNT_COMMANDS.serverPage) return { operator: false, accounts: [], ownVaults: [] };
+      if (cmd === ACCOUNT_COMMANDS.exportVaultFile) return true;
       return null;
     });
     const api = createTauriAccounts(() => undefined);
@@ -110,6 +164,14 @@ describe("the Tauri accounts adapter", () => {
     await api.upload("v1", SERVER, "Team");
     await api.disconnect("v1");
     expect(await api.people("v1")).toEqual({ me: "bo", names: { "user:u1": "ana" } });
+    expect(await api.findServer?.("me@example.com")).toBe(SERVER);
+    expect(await api.info?.(SERVER)).toBeNull();
+    expect(await api.acceptInvite?.(SERVER, "vlt_inv_1")).toEqual({ refused: "expired" });
+    expect(await api.serverPage?.(SERVER)).toEqual({ operator: false, accounts: [], ownVaults: [] });
+    expect(await api.exportVaultFile?.(SERVER, "sv-1", "Team.allmend-history.jsonl")).toBe(true);
+    expect(await api.importVaultFile?.(SERVER)).toBeNull();
+    // A sign-up from an invite names it (R-3.8.2).
+    await api.signUp({ server: SERVER, email: "me@example.com", password: "pw", invite: "vlt_inv_1" });
     expect(calls).toEqual([
       // An empty device name is left to the shell, which takes the host name.
       { cmd: ACCOUNT_COMMANDS.signIn, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null } },
@@ -128,6 +190,13 @@ describe("the Tauri accounts adapter", () => {
       { cmd: ACCOUNT_COMMANDS.upload, args: { vault: "v1", server: SERVER, name: "Team" } },
       { cmd: ACCOUNT_COMMANDS.disconnect, args: { vault: "v1" } },
       { cmd: ACCOUNT_COMMANDS.people, args: { vault: "v1" } },
+      { cmd: ACCOUNT_COMMANDS.findServer, args: { text: "me@example.com" } },
+      { cmd: ACCOUNT_COMMANDS.info, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.acceptInvite, args: { server: SERVER, token: "vlt_inv_1" } },
+      { cmd: ACCOUNT_COMMANDS.serverPage, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.exportVaultFile, args: { server: SERVER, vaultId: "sv-1", fileName: "Team.allmend-history.jsonl" } },
+      { cmd: ACCOUNT_COMMANDS.importVaultFile, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.signUp, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null, invite: "vlt_inv_1" } },
     ]);
     // Every command the adapter has, once at least.
     expect(new Set(calls.map((c) => c.cmd))).toEqual(new Set(Object.values(ACCOUNT_COMMANDS)));

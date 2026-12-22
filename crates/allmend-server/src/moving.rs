@@ -711,6 +711,7 @@ where
                     tracing::debug!(vault_id = %id, error = %e, "a refused import's row stays for GC");
                 }
             }
+            // Its row stays (finish_import ends it only with the account record), so GC purges it.
             Err(purge) => {
                 tracing::error!(vault_id = %id, error = %purge, "a refused import left its store vault; GC removes it later");
             }
@@ -720,9 +721,10 @@ where
 }
 
 /// Purges the store vaults of imports that stopped part-way: their rows untouched for
-/// [`IMPORT_STALE_SECS`] at `now`. A row is taken before its store vault is purged, so an
-/// import that comes back to life finds it gone and stops ([`ImportError::Abandoned`]); a
-/// vault with an account record is never purged. Returns how many were purged.
+/// [`IMPORT_STALE_SECS`] at `now`. A row is claimed before its store vault is purged, so an
+/// import that comes back to life finds it claimed and stops ([`ImportError::Abandoned`]), and
+/// deleted only once the purge succeeded, so a purge that fails is tried again on the next pass;
+/// a vault with an account record is never purged. Returns how many were purged.
 ///
 /// # Errors
 /// The first failure; the rest are tried again on the next pass.
@@ -734,12 +736,15 @@ pub async fn purge_stopped_imports(
     let cutoff = now.saturating_sub(IMPORT_STALE_SECS);
     let mut purged = 0;
     for id in db.stale_imports(cutoff).await? {
-        if !db.take_stale_import(&id, cutoff).await? || db.vault_recorded(&id).await? {
+        if !db.take_stale_import(&id, cutoff).await? {
             continue;
         }
-        let removed = sync.purge_vault(&id).await?;
-        tracing::info!(vault_id = %id, removed, "a stopped import's store vault purged");
-        purged += 1;
+        if !db.vault_recorded(&id).await? {
+            let removed = sync.purge_vault(&id).await?;
+            tracing::info!(vault_id = %id, removed, "a stopped import's store vault purged");
+            purged += 1;
+        }
+        db.finish_stale_import(&id).await?;
     }
     Ok(purged)
 }
@@ -810,15 +815,16 @@ where
         crate::sync::snapshot_if_due(vault, change.rev, limits.snapshot_every).await;
         into.progress().await?;
     }
-    // The row goes first: once it is gone GC never takes the store vault, and a row GC took
-    // already means the store vault is being purged.
-    if !db.end_import(id).await? {
-        return Err(ImportError::Abandoned);
-    }
+    // The row goes with the account record, in one transaction: once both are in GC never takes
+    // the store vault, a row GC claimed already means the store vault is being purged, and a
+    // failure leaves the row for GC (review finding open#1).
     let now = into.clock.now();
-    let record = db
-        .create_vault(id, &who.user, &name, &who.handle, limits.max_vaults, now)
-        .await?;
+    let Some(record) = db
+        .finish_import(id, &who.user, &name, &who.handle, limits.max_vaults, now)
+        .await?
+    else {
+        return Err(ImportError::Abandoned);
+    };
     tracing::info!(vault_id = %id, head = head.get(), squashed = plan.squashed.get(), "vault imported");
     Ok(Imported {
         vault: record,

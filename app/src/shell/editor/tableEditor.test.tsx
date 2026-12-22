@@ -154,6 +154,109 @@ describe("R-3.6.65: tables in the note editor", () => {
   });
 });
 
+describe("R-3.6.65: a grid grown by a row and a column", () => {
+  // Reported 2026-12-21 (docs/tasks/review-answers-2026-12-21/09): after a row and a column were
+  // added, a press on the new last row or column opened no cell, the grid's listener still reading
+  // the size it was first drawn at.
+  const SQUARE = "# Prices\n\n| A | B | C |\n| - | - | - |\n| a | b | c |\n| d | e | f |\n\nEnd.\n";
+  const grown = (doc: string) => {
+    const rows = doc.split("\n").filter((line) => line.startsWith("|"));
+    return { rows: rows.length - 1, cols: (rows[0]?.split("|").length ?? 2) - 2 };
+  };
+
+  const escape = (target: Element) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+
+  /** Leaves the table as the keyboard does (Escape stops editing, Escape again leaves): the cursor in the text after it. */
+  async function leaveTable(root: ParentNode) {
+    const open = root.querySelector<HTMLElement>(".cm-table__cell-editor");
+    if (open !== null) {
+      act(() => {
+        escape(present(EditorView.findFromDOM(open)).contentDOM);
+      });
+      await waitFor(() => {
+        expect(root.querySelector(".cm-table__cell-editor")).toBeNull();
+      });
+    }
+    const current = root.querySelector<HTMLElement>(".cm-table__cell--current");
+    if (current !== null) {
+      act(() => {
+        escape(current);
+      });
+    }
+    await waitFor(() => {
+      expect(root.querySelector(".cm-table__cell--current")).toBeNull();
+    });
+  }
+
+  /** Presses the cell at (row, col) and expects its own editor to open. */
+  async function pressOpens(t: Awaited<ReturnType<typeof openTable>>, row: number, col: number) {
+    act(() => {
+      t.cell(row, col).dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      fireEvent.mouseDown(t.cell(row, col));
+    });
+    await waitFor(() => {
+      const dom = t.root.querySelector<HTMLElement>(".cm-table__cell-editor");
+      const td = dom?.closest<HTMLElement>("td, th");
+      expect([td?.dataset["row"], td?.dataset["cell"]]).toEqual([String(row), String(col)]);
+    });
+    await leaveTable(t.root);
+  }
+
+  interface Size {
+    readonly rows: number;
+    readonly cols: number;
+  }
+
+  /** Runs `add`, waits for the grid to grow to `want`, then presses the new last row's and last column's cells, the cursor outside the table. */
+  async function grows(t: Awaited<ReturnType<typeof openTable>>, add: () => Promise<void>, want: Size) {
+    await add();
+    await waitFor(() => {
+      expect(grown(t.editor.state.doc.toString())).toEqual(want);
+    });
+    // The focus follows to a cell of what was added, as the action leaves it.
+    await waitFor(() => {
+      const current = t.root.querySelector<HTMLElement>(".cm-table__cell--current");
+      expect(current?.dataset["row"] === String(want.rows - 1) || current?.dataset["cell"] === String(want.cols - 1)).toBe(true);
+    });
+    await leaveTable(t.root);
+    await pressOpens(t, want.rows - 1, 0);
+    await pressOpens(t, 1, want.cols - 1);
+    await pressOpens(t, want.rows - 1, want.cols - 1);
+  }
+
+  /** Clicks a handle or a menu's item, letting what it starts settle. */
+  const press = async (target: HTMLElement) => {
+    await act(async () => {
+      target.click();
+      await Promise.resolve();
+    });
+  };
+
+  it("opens a cell of the new last row and column after the edge handles added them", async () => {
+    const t = await openTable(SQUARE);
+    const edge = (name: string) => press(present(t.root.querySelector<HTMLElement>(`.cm-table .${name}`)));
+    await grows(t, () => edge("cm-table__add-row"), { rows: 4, cols: 3 });
+    await grows(t, () => edge("cm-table__add-column"), { rows: 4, cols: 4 });
+    await grows(t, () => edge("cm-table__add-column"), { rows: 4, cols: 5 });
+    await grows(t, () => edge("cm-table__add-row"), { rows: 5, cols: 5 });
+  });
+
+  it("opens a cell of the new last row and column after the menus added them", async () => {
+    const t = await openTable(SQUARE);
+    /** Opens the handle's menu and chooses its item. */
+    const choose = async (handle: HTMLElement, menu: string, item: string) => {
+      await press(handle);
+      await press(within(screen.getByRole("menu", { name: menu })).getByRole("menuitem", { name: item }));
+    };
+    const rowBelow = (row: number) => choose(present(t.cell(row, 0).querySelector<HTMLElement>(".cm-table__row-menu")), en["table.rowMenu"], en["table.insertRowBelow"]);
+    const columnRight = (col: number) => choose(present(t.cell(0, col).querySelector<HTMLElement>(".cm-table__column-menu")), en["table.columnMenu"], en["table.insertColumnRight"]);
+    await grows(t, () => rowBelow(2), { rows: 4, cols: 3 });
+    await grows(t, () => columnRight(2), { rows: 4, cols: 4 });
+    await grows(t, () => columnRight(3), { rows: 4, cols: 5 });
+    await grows(t, () => rowBelow(3), { rows: 5, cols: 5 });
+  });
+});
+
 describe("R-3.6.65: an empty row is as tall as a row of text", () => {
   // jsdom lays nothing out, so this pins the declarations; the e2e test in tables.e2e.ts measures.
   it("gives a cell's content one line of the editor's line height, with a fallback of the same height", () => {

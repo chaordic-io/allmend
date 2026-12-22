@@ -16,6 +16,8 @@
 
 #[cfg(feature = "http")]
 mod api;
+#[cfg(feature = "http")]
+mod hosting;
 mod owner_only;
 
 use std::collections::BTreeMap;
@@ -27,7 +29,12 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "http")]
 pub use api::{
     ACCOUNT_TIMEOUT, AccountApi, ApiFailure, ClientErrorReport, Device, ServerVault, SignInError,
-    SignedIn, send_json, sign_in, sign_out, sign_up,
+    SignedIn, send_json, sign_in, sign_out, sign_up, sign_up_invited,
+};
+#[cfg(feature = "http")]
+pub use hosting::{
+    FindError, IMPORT_TIMEOUT, ImportedVault, InviteOutcome, InviteRefusal, Limits, ServerAccount,
+    ServerInfo, ServerPage, SignupMode, WELL_KNOWN_PATH, discovery_url, find_server,
 };
 pub use owner_only::write_owner_only;
 

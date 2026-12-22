@@ -1010,3 +1010,135 @@ pub async fn an_export_up_to_a_revision_stops_there(ctx: Ctx) {
     // Only the contents the archive's changes put.
     assert_eq!(parsed.iter().filter(|l| l["kind"] == "blob").count(), 1);
 }
+
+/// An import of me@example.com's, on a server whose store is reached through a proxy the case
+/// can make fail, fed the archive's opening and waiting for the rest: the server, the proxy, the
+/// store vaults before it, the import's body sender and task, the importer, their token and the
+/// archive's rest.
+struct FedImport {
+    app: App,
+    fault: test_support::Proxy,
+    stores: Vec<String>,
+    tx: tokio::sync::mpsc::UnboundedSender<axum::body::Bytes>,
+    running: tokio::task::JoinHandle<
+        Result<allmend_server::moving::Imported, allmend_server::moving::ImportError>,
+    >,
+    me: allmend_server::ids::UserId,
+    mine: String,
+    rest: axum::body::Bytes,
+}
+
+async fn fed_import_via_proxy(ctx: &Ctx) -> FedImport {
+    let b = ctx.app("").await;
+    let (owner, vault) = source(&b, &["a"]).await;
+    let (opening, rest) = opening_and_rest(&export(&b, &owner, &vault).await);
+    let fault = test_support::Proxy::start(&ctx.seaweed.endpoint, &[]).await;
+    let app = ctx.app_via("", &fault.endpoint).await;
+    let (me, mine) = app.user("me@example.com").await;
+    let stores = app.store_vault_ids().await;
+    let (tx, body) = fed_body();
+    let running = start_import(&app, &me, body);
+    tx.send(opening).unwrap();
+    store_vaults_reach(&app, stores.len() + 1).await;
+    FedImport {
+        app,
+        fault,
+        stores,
+        tx,
+        running,
+        me,
+        mine,
+        rest,
+    }
+}
+
+/// Lets the import go stale and runs one GC pass whose purge the store fails: the store vault
+/// and its claimed row stay, and the one error log is taken.
+async fn stale_and_failing_gc(a: &App, fault: &test_support::Proxy, stores: &[String]) {
+    a.clock
+        .advance(allmend_server::moving::IMPORT_STALE_SECS + 1);
+    fault.set_failing(true);
+    gc(a).await;
+    fault.set_failing(false);
+    let errors =
+        crate::support::logs::take_where(|c| c.text.contains("purging stopped imports failed"));
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(a.store_vault_ids().await.len(), stores.len() + 1);
+    assert_eq!(a.db.stale_imports(i64::MAX).await.unwrap().len(), 1);
+}
+
+// Review finding open#1 (R-3.8.24, R-3.9.1): GC deleted a stopped import's row before purging
+// its store vault, so a purge the store failed was never tried again and the store vault stayed
+// for good. The row now stays claimed until the purge succeeded: the next pass finishes it, and
+// the failure is logged once.
+pub async fn a_failed_purge_of_a_stopped_import_is_finished_by_the_next_pass(ctx: Ctx) {
+    let FedImport {
+        app: a,
+        fault,
+        stores,
+        running,
+        ..
+    } = fed_import_via_proxy(&ctx).await;
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+    stale_and_failing_gc(&a, &fault, &stores).await;
+
+    gc(&a).await;
+    assert_eq!(a.store_vault_ids().await, stores);
+    assert_eq!(a.db.stale_imports(i64::MAX).await.unwrap(), vec![]);
+}
+
+// Review finding delta1#1 (R-3.8.24, R-3.9.1): while GC holds a stopped import's row claimed (its
+// purge failed and is tried again), the import coming back to life neither touches the row (which
+// would un-claim it) nor finishes it (which would give its owner a vault GC is purging): it stops
+// with nothing recorded.
+pub async fn an_import_coming_back_while_gc_holds_its_row_stops(ctx: Ctx) {
+    let FedImport {
+        app: a,
+        fault,
+        stores,
+        tx,
+        running,
+        me,
+        mine,
+        rest,
+    } = fed_import_via_proxy(&ctx).await;
+    stale_and_failing_gc(&a, &fault, &stores).await;
+    let id = a.db.stale_imports(i64::MAX).await.unwrap().remove(0);
+
+    // The claimed row refuses both a touch and a finish, and stays claimed.
+    let now = a.clock.now();
+    assert!(!a.db.touch_import(&id, now).await.unwrap());
+    let handle = allmend_server::handle::Handle::from_email(
+        &allmend_server::email::Email::parse("me@example.com").unwrap(),
+    );
+    assert!(
+        a.db.finish_import(&id, &me, "Late", &handle, None, now)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(!a.db.vault_recorded(&id).await.unwrap());
+    assert_eq!(
+        a.db.stale_imports(i64::MIN + 1).await.unwrap(),
+        vec![id.clone()]
+    );
+
+    // The import itself, given the rest of its archive, stops and records nothing.
+    tx.send(rest).unwrap();
+    drop(tx);
+    assert!(matches!(
+        running.await.unwrap(),
+        Err(allmend_server::moving::ImportError::Abandoned)
+    ));
+    assert!(!a.db.vault_recorded(&id).await.unwrap());
+    assert_eq!(
+        a.get("/vaults", &mine).await.expect(200).body["vaults"],
+        json!([])
+    );
+
+    // Whatever is left of its store vault is gone after the next pass.
+    gc(&a).await;
+    assert_eq!(a.store_vault_ids().await, stores);
+    assert_eq!(a.db.stale_imports(i64::MAX).await.unwrap(), vec![]);
+}

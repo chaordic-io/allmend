@@ -46,6 +46,16 @@ trap 'rm -rf "$work"' EXIT
 programs "$@" >"$work/expected"
 [ -s "$work/expected" ] || { echo "coverage: no test programs found" >&2; exit 1; }
 
+# Its own target folder, target/coverage (task app-sync/19; decision
+# 2026-12-22-the-coverage-run-builds-into-its-own-target-folder): in target/ it shared its test
+# programs with every other cargo run in the tree. Its `clean` deleted the programs a `cargo test`
+# beside it was running, and a build beside it (another change's tests: the file-lock waits) could
+# rebuild, at the same paths, the programs this run was running, from other sources and without
+# instrumentation: a program missing or not the one built here fails the run ("a test program
+# failed", Error 123). And cargo does not count the coverage wrapper in its fingerprint, so a
+# `cargo test` after this run ran the instrumented programs it left in target/debug.
+CARGO_TARGET_DIR="$(pwd)/target/coverage"
+export CARGO_TARGET_DIR
 eval "$(cargo llvm-cov show-env --sh)"
 cargo llvm-cov clean --workspace
 # shellcheck disable=SC2086 # the excludes are words

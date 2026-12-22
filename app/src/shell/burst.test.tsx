@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotePath } from "../core/types";
 import { createFakeCore, VAULT } from "../test/fakeCore";
 import { ready, renderApp } from "../test/render";
-import { settle } from "../test/settle";
+import { passTime, settle } from "../test/settle";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -29,39 +29,34 @@ async function start() {
       for (let i = 0; i < n; i += 1) core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: [`Agent ${String(i)}.md` as NotePath] });
     });
   };
-  const advance = async (ms: number) => {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-  };
-  await advance(0);
-  return { core, view, asked: () => spy.mock.calls.length, burst, advance };
+  await passTime(0);
+  return { core, view, asked: () => spy.mock.calls.length, burst };
 }
 
 describe("R-3.6.154: a burst of outside changes", () => {
   it("reloads a list once at once and once more at the end of the 100 ms window", async () => {
-    const { asked, burst, advance } = await start();
+    const { asked, burst } = await start();
     const before = asked();
     expect(before).toBeGreaterThan(0);
     burst(20);
-    await advance(0);
+    await passTime(0);
     expect(asked()).toBe(before + 1);
-    await advance(99);
+    await passTime(99);
     expect(asked()).toBe(before + 1);
-    await advance(1);
+    await passTime(1);
     expect(asked()).toBe(before + 2);
     // A quiet window after it: nothing more, and the next change is taken in at once again.
-    await advance(200);
+    await passTime(200);
     expect(asked()).toBe(before + 2);
     burst(1);
-    await advance(0);
+    await passTime(0);
     expect(asked()).toBe(before + 3);
   });
 
   it("leaves nothing waiting once the app is gone", async () => {
-    const { view, burst, advance } = await start();
+    const { view, burst } = await start();
     burst(5);
-    await advance(0);
+    await passTime(0);
     view.unmount();
     expect(vi.getTimerCount()).toBe(0);
   });

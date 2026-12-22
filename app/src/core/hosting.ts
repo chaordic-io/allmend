@@ -39,11 +39,6 @@ export function parseInviteLink(text: string): InviteLink | null {
   return { server, token };
 }
 
-/** The server address a sign-in takes from what was typed or pasted: an invite link's server, else the text itself. */
-export function serverAddress(text: string): string {
-  return parseInviteLink(text)?.server ?? text.trim();
-}
-
 /** Who may create an account on a server now (R-3.8.20). */
 export type SignupMode = "open" | "first-user" | "invite";
 

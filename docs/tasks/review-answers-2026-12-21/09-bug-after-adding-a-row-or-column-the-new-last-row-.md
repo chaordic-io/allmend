@@ -1,13 +1,19 @@
 ---
 title: 'Bug: after adding a row or column, the new last row and column of a table can''t be clicked into'
 proposal: docs/proposals/review-answers-2026-12-21.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src/shell/editor, app/src/test/e2e, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: []                     # the docs/SPEC.md section(s)
 acceptance: [app/src/shell/editor/tableEditor.test.tsx] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-22T20:29:33.905Z'
+base: a79095f85948fc157abd6a5c7ec788dfd7a6a44b
+built: '2026-12-22T20:51:05.985Z'
+built-tree: 1c23268ecd9fcbe83fb0ac930b0be54b0063e9a7
+units: [app-ui, app-ui-editor]
+blocked-by:
 ---
 
 ## Brief
@@ -44,3 +50,18 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+Cause confirmed: the grid's `mousedown` listener, attached once in `TableWidget.toDOM`, called the
+widget that first drew the container; after a parse that reused the DOM (`updateDOM`), that widget's
+spec still had the old size, so `spec.rows[r]?.[c]` was undefined for a new last row or column and
+the press only moved the main cursor. The listener now calls the widget last drawn in the container
+(`drawnWidgets`, the WeakMap `fill` already kept for redraws). The other closures made once in
+`toDOM` or by `handles` read only the view, the controller and the cell's `data-` attributes, which
+`fill` keeps current, so none of them read a stale spec. No behaviour in the spec changed.
+
+Tests: `tableEditor.test.tsx` "a grid grown by a row and a column" (edge handles, and the row and
+column menus: after each add, the cursor outside the table, a press on the new last row and last
+column opens that cell's editor; both fail without the fix); `tables.e2e.ts` "a row and a column
+added by handle and by menu can be clicked into from outside the table" (fails without the fix at
+the first click on the new row; passes on web Chromium and WebKit with it).
+

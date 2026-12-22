@@ -1,13 +1,19 @@
 ---
 title: 'Find the intermittent failures: allmend-server exiting before ready in syncclient, and a coverage run''s failing test program'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src/shell/attachments/Attachments.test.tsx, app/src/shell/tasks/TaskList.test.tsx, app/src/shell/search/PdfSearch.test.tsx, app/src/shell/updates/Updates.test.tsx, scripts/coverage.sh, scripts/coverage.test.sh, crates/test-support, crates/vault-core/tests/syncclient, Makefile, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.4.28]             # the docs/SPEC.md section(s)
 acceptance: [crates/test-support/src/server.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-22T18:18:57.571Z'
+base: cc78b5ddf8810dc594811970a532ee3700550604
+built: '2026-12-22T19:02:02.341Z'
+built-tree: 24b6fa0dbf17c144c0286edeb48870ab332954b3
+units: [app-ui, app-ui-tasks, infra, test-support]
+blocked-by:
 ---
 
 ## Brief
@@ -49,3 +55,23 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+Decision 2026-12-22-the-coverage-run-builds-into-its-own-target-folder records the causes found and
+what was tried.
+
+- Coverage: `scripts/coverage.sh` built in `target/debug`, shared with every other cargo run in
+  the tree; its `clean` deleted a concurrent `cargo test`'s programs (reproduced) and a concurrent
+  build could replace or remove the programs it ran (the "Error 123"). It now builds in
+  `target/coverage` (pinned by `scripts/coverage.test.sh`); a coverage run beside three syncclient
+  loops then passed, and the loops too (they all failed before).
+- syncclient: not reproduced (24 suite runs under CPU load, 12 beside a coverage run, 3 combined
+  vault-core + vault-wasm runs beside a cold build, 1421 binary starts during 5 rebuilds). Found
+  on the way: the coverage wrapper reached the e2e server's build and left it instrumented; now
+  removed (test `the_server_is_built_without_the_test_runs_build_settings`). An exit before ready
+  now leaves a report in `target/allmend-server-failures/` naming the test, the program, whether
+  the binary was replaced since this process built it, the config and the log (test
+  `an_exit_before_ready_is_kept_in_a_file_that_names_it`).
+- Act warnings: the four files' fake clocks no longer follow the real one; time passes only inside
+  act. Where a test then needs userEvent (which waits on a timer of its own), it returns to the real
+  clock once the fake one has done its part (Updates); TaskList's toast test takes the fake clock
+  only after the app is open.

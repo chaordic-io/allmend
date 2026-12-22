@@ -5,6 +5,7 @@ use super::{Db, DbError, StoreError, lock_and_recheck, quotas, require};
 use crate::authz::{Action, Grant, Role};
 use crate::handle::Handle;
 use crate::ids::{UserId, VaultId};
+use sqlx::{Any, Transaction};
 
 /// A vault's account record (its content lives in the vault store).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,32 +74,10 @@ impl Db {
         max_vaults: Option<u32>,
         now: i64,
     ) -> Result<Vault, StoreError> {
-        let id = id.clone();
         let mut tx = self.pool.begin().await?;
-        quotas::vaults_left(&mut tx, owner, max_vaults).await?;
-        sqlx::query("INSERT INTO vaults (id, name, owner_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)")
-            .bind(id.as_str())
-            .bind(name)
-            .bind(owner.as_str())
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "INSERT INTO memberships (vault_id, user_id, role, handle, created_at) VALUES ($1, $2, 'owner', $3, $4)",
-        )
-        .bind(id.as_str())
-        .bind(owner.as_str())
-        .bind(handle.as_str())
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
+        let vault = insert_vault(&mut tx, id, owner, name, handle, max_vaults, now).await?;
         tx.commit().await?;
-        Ok(Vault {
-            id,
-            name: name.to_owned(),
-            owner_id: owner.clone(),
-            created_at: now,
-        })
+        Ok(vault)
     }
 
     /// Every vault that is not deleted (for system jobs such as GC, never for a request).
@@ -436,4 +415,42 @@ impl Db {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Inserts a vault's account record and its creator's ownership in `tx`, unless the creator owns
+/// `max_vaults` vaults already ([`Db::create_vault`]).
+pub(super) async fn insert_vault(
+    tx: &mut Transaction<'_, Any>,
+    id: &VaultId,
+    owner: &UserId,
+    name: &str,
+    handle: &Handle,
+    max_vaults: Option<u32>,
+    now: i64,
+) -> Result<Vault, StoreError> {
+    quotas::vaults_left(tx, owner, max_vaults).await?;
+    sqlx::query(
+        "INSERT INTO vaults (id, name, owner_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)",
+    )
+    .bind(id.as_str())
+    .bind(name)
+    .bind(owner.as_str())
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO memberships (vault_id, user_id, role, handle, created_at) VALUES ($1, $2, 'owner', $3, $4)",
+    )
+    .bind(id.as_str())
+    .bind(owner.as_str())
+    .bind(handle.as_str())
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(Vault {
+        id: id.clone(),
+        name: name.to_owned(),
+        owner_id: owner.clone(),
+        created_at: now,
+    })
 }

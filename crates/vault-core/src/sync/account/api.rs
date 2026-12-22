@@ -32,6 +32,8 @@ pub enum ApiFailure {
         message: String,
         /// The request field the problem is about, if any.
         field: Option<String>,
+        /// The files the problem names (an archive's missing ones, R-3.8.24); empty for most.
+        paths: Vec<String>,
     },
     /// The server answered success with something that is not the expected answer.
     #[error("the server's answer is not understood: {0}")]
@@ -126,14 +128,33 @@ pub fn send_json(
     if let Some(b) = body {
         request = request.json(b);
     }
+    let response = sent(request)?;
+    Ok(response.json().unwrap_or(Value::Null))
+}
+
+/// Sends `request` and returns the answer when it is a success; an error status is
+/// [`ApiFailure::Refused`] with the problem's code, message, field and paths.
+///
+/// # Errors
+/// [`ApiFailure::Offline`] when the request gets no answer, [`ApiFailure::Refused`] for an
+/// error status.
+pub(super) fn sent(
+    request: reqwest::blocking::RequestBuilder,
+) -> Result<reqwest::blocking::Response, ApiFailure> {
     let response = request
         .send()
         .map_err(|e| ApiFailure::Offline(error_chain(&e)))?;
     let status = response.status();
-    let body: Value = response.json().unwrap_or(Value::Null);
     if status.is_success() {
-        return Ok(body);
+        return Ok(response);
     }
+    let body: Value = response.json().unwrap_or(Value::Null);
+    Err(refusal(status, &body))
+}
+
+/// An error status and its problem body (`allmend-server` answers problem+json, R-3.8.11) as
+/// [`ApiFailure::Refused`].
+fn refusal(status: reqwest::StatusCode, body: &Value) -> ApiFailure {
     let text = |key: &str| body[key].as_str().map(str::to_owned);
     let message = match (text("title"), text("detail")) {
         (Some(title), Some(detail)) => format!("{title} ({detail})"),
@@ -141,17 +162,23 @@ pub fn send_json(
         (None, Some(detail)) => detail,
         (None, None) => status.canonical_reason().unwrap_or("").to_owned(),
     };
-    Err(ApiFailure::Refused {
+    let paths = body["paths"].as_array().map_or_else(Vec::new, |list| {
+        list.iter()
+            .filter_map(|p| p.as_str().map(str::to_owned))
+            .collect()
+    });
+    ApiFailure::Refused {
         status: status.as_u16(),
         code: text("code").unwrap_or_default(),
         message,
         field: text("field"),
-    })
+        paths,
+    }
 }
 
 /// An error with its sources, as reqwest's own message leaves out why (a refused certificate
 /// is three sources down).
-fn error_chain(e: &dyn std::error::Error) -> String {
+pub(super) fn error_chain(e: &dyn std::error::Error) -> String {
     let mut text = e.to_string();
     let mut source = e.source();
     while let Some(s) = source {
@@ -206,7 +233,7 @@ impl AccountApi {
         &self.client
     }
 
-    fn send(
+    pub(super) fn send(
         &self,
         method: Method,
         path: &str,
@@ -228,7 +255,25 @@ impl AccountApi {
     /// # Errors
     /// As [`send_json`].
     pub fn sign_up(&self, email: &str, password: &str) -> Result<(), ApiFailure> {
-        let body = json!({ "email": email, "password": password });
+        self.sign_up_invited(email, password, None)
+    }
+
+    /// `POST /auth/signup` with an invite's token (R-3.8.2): the address the open invite was
+    /// sent to may create its account where sign-up is closed; anything else is refused as
+    /// [`AccountApi::sign_up`] is.
+    ///
+    /// # Errors
+    /// As [`send_json`].
+    pub fn sign_up_invited(
+        &self,
+        email: &str,
+        password: &str,
+        invite: Option<&str>,
+    ) -> Result<(), ApiFailure> {
+        let body = match invite {
+            Some(invite) => json!({ "email": email, "password": password, "invite": invite }),
+            None => json!({ "email": email, "password": password }),
+        };
         self.send(Method::POST, "/auth/signup", None, Some(&body))
             .map(drop)
     }
@@ -322,18 +367,7 @@ impl AccountApi {
     /// As [`send_json`].
     pub fn revoke_device(&self, token: &str, id: &str) -> Result<(), ApiFailure> {
         // Only an id the server could have made reaches the path.
-        if id.is_empty()
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        {
-            return Err(ApiFailure::Refused {
-                status: 404,
-                code: "not_found".to_owned(),
-                message: "no such device".to_owned(),
-                field: None,
-            });
-        }
+        super::hosting::path_segment(id, "device")?;
         self.send(
             Method::DELETE,
             &format!("/me/devices/{id}"),
@@ -463,6 +497,21 @@ pub fn sign_up(
     password: &str,
     device_name: &str,
 ) -> Result<SignedIn, SignInError> {
-    api.sign_up(email, password)?;
+    sign_up_invited(store, api, email, password, None, device_name)
+}
+
+/// [`sign_up`] with an invite's token (R-3.8.2): see [`AccountApi::sign_up_invited`].
+///
+/// # Errors
+/// As [`sign_up`].
+pub fn sign_up_invited(
+    store: &AccountStore,
+    api: &AccountApi,
+    email: &str,
+    password: &str,
+    invite: Option<&str>,
+    device_name: &str,
+) -> Result<SignedIn, SignInError> {
+    api.sign_up_invited(email, password, invite)?;
     sign_in(store, api, email, password, device_name)
 }

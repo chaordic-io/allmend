@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A TLS server in front of an `allmend-server` whose certificate a test changes (R-3.4.33),
-//! shared by `tests/accounts.rs` and `tests/vaults_sync.rs`.
+//! shared by `tests/accounts.rs`, `tests/vaults_sync.rs` and the unit tests of
+//! `src/accounts` (a domain's certificate, R-3.8.22).
 //!
 //! The certificates in `fixtures/tls` (EC P-256) were made with `openssl req -x509` for
 //! `localhost` and `127.0.0.1` (valid for 100 years; `self-signed`, `renewed`), for

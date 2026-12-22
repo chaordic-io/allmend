@@ -242,8 +242,11 @@ export class TableWidget extends WidgetType {
       for (const cell of container.querySelectorAll<HTMLElement>("td, th")) dropCell(cell);
     });
     this.fill(container, view);
+    // The widget drawn in the container now, not this one: a new parse reuses the DOM (`updateDOM`),
+    // and this one's spec keeps the size it was first drawn at, so a press on a row or column added
+    // since would find no cell (docs/tasks/review-answers-2026-12-21/09).
     container.addEventListener("mousedown", (event) => {
-      this.onMouseDown(view, container, event);
+      (drawnWidgets.get(container) ?? this).onMouseDown(view, container, event);
     });
     if (table !== undefined) {
       frame.prepend(

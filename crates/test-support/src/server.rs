@@ -7,9 +7,86 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::seaweed::Seaweed;
+
+/// The workspace's root folder.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Variables a test run may carry that change what rustc builds, left out of the server's build:
+/// the coverage run's flags and its rustc wrapper (`cargo llvm-cov show-env` sets
+/// `RUSTC_WRAPPER`, which instruments every workspace crate and which cargo does not count in its
+/// fingerprint: a server built under it stayed instrumented for every later run, task app-sync/19).
+/// `make e2e-programs` and `app/src/test/e2e/syncServer.ts` build into the same folder and leave
+/// out the same variables; a change here is made there too.
+const BUILD_VARS_LEFT_OUT: [&str; 5] = [
+    "RUSTFLAGS",
+    "CARGO_ENCODED_RUSTFLAGS",
+    "LLVM_PROFILE_FILE",
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+];
+
+/// The `cargo build` of `allmend-server` into `target`, from `root`, with nothing of the test run's
+/// build settings ([`BUILD_VARS_LEFT_OUT`] and cargo-llvm-cov's own variables in `vars`).
+fn server_build(
+    root: &Path,
+    target: &Path,
+    vars: impl Iterator<Item = std::ffi::OsString>,
+) -> Command {
+    let mut build = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    build
+        .args([
+            "build",
+            "-p",
+            "allmend-server",
+            "--bin",
+            "allmend-server",
+            "--locked",
+        ])
+        .env("CARGO_TARGET_DIR", target)
+        .current_dir(root);
+    for var in BUILD_VARS_LEFT_OUT {
+        build.env_remove(var);
+    }
+    for var in vars.filter(|v| v.to_string_lossy().contains("CARGO_LLVM_COV")) {
+        build.env_remove(var);
+    }
+    build
+}
+
+/// The binary this test process built, and its size and modification time then: an exit before
+/// it was ready says whether another build has replaced it since.
+#[derive(Debug)]
+struct Built {
+    path: PathBuf,
+    stamp: Option<(u64, SystemTime)>,
+}
+
+fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+fn built() -> &'static Built {
+    static BUILT: OnceLock<Built> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let root = root();
+        let target = root.join("target/allmend-server-e2e");
+        let status = server_build(&root, &target, std::env::vars_os().map(|(k, _)| k))
+            .status()
+            .unwrap_or_else(|e| panic!("could not run cargo: {e}"));
+        assert!(status.success(), "building allmend-server failed");
+        let path = target.join("debug").join("allmend-server");
+        Built {
+            stamp: stamp(&path),
+            path,
+        }
+    })
+}
 
 /// Builds `allmend-server` into its own target folder (`target/allmend-server-e2e`, so the build never waits for
 /// the lock of the running test build, and without coverage instrumentation) and returns the
@@ -19,31 +96,15 @@ use crate::seaweed::Seaweed;
 /// When the build fails.
 #[must_use]
 pub fn server_binary() -> PathBuf {
-    static BINARY: OnceLock<PathBuf> = OnceLock::new();
-    BINARY
-        .get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let target = root.join("target/allmend-server-e2e");
-            let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-                .args([
-                    "build",
-                    "-p",
-                    "allmend-server",
-                    "--bin",
-                    "allmend-server",
-                    "--locked",
-                ])
-                .env("CARGO_TARGET_DIR", &target)
-                .env_remove("RUSTFLAGS")
-                .env_remove("CARGO_ENCODED_RUSTFLAGS")
-                .env_remove("LLVM_PROFILE_FILE")
-                .current_dir(&root)
-                .status()
-                .unwrap_or_else(|e| panic!("could not run cargo: {e}"));
-            assert!(status.success(), "building allmend-server failed");
-            target.join("debug").join("allmend-server")
-        })
-        .clone()
+    built().path.clone()
+}
+
+/// Where [`Server::start_with`] keeps the report of an `allmend-server` that exited before it was
+/// ready or never became ready: one file per failure, so the next one names itself even when the
+/// test's output was not kept (task app-sync/19).
+#[must_use]
+pub fn failures_dir() -> PathBuf {
+    root().join("target/allmend-server-failures")
 }
 
 /// A running `allmend-server` on a free local port; killed on drop. Its log (stderr) goes to a file
@@ -177,18 +238,56 @@ impl Server {
                 // Read again: it may have logged its last lines and exited after the read above,
                 // and now that it has exited its log is complete (review finding test-support#1).
                 let log = fs::read_to_string(&server.log).unwrap_or_default();
-                return Err(exited(&status.to_string(), log));
+                let mut status = status.to_string();
+                if !port_taken(&log) {
+                    let kept = server.keep_failure(&format!("exited ({status})"), &log);
+                    status = format!("{status}; {kept}");
+                }
+                return Err(exited(&status, log));
             }
             if log.contains("allmend-server listening") && ready(&server.url) {
                 break;
             }
-            assert!(
-                Instant::now() < deadline,
-                "allmend-server did not become ready: {log}"
-            );
+            if Instant::now() >= deadline {
+                let kept = server.keep_failure("did not become ready in 60 s", &log);
+                panic!("allmend-server did not become ready ({kept}): {log}");
+            }
             std::thread::sleep(Duration::from_millis(200));
         }
         Ok(server)
+    }
+
+    /// Writes a report of this server's failure to start (`what`, its `log`) into a new file in
+    /// [`failures_dir`] and says where ([`keep`]): the test that started it, the test program, whether
+    /// another build replaced the binary since this process built it, the config, stdout and log.
+    fn keep_failure(&self, what: &str, log: &str) -> String {
+        let read = |name: &str| fs::read_to_string(self.dir().join(name)).unwrap_or_default();
+        let binary = built();
+        let now = stamp(&binary.path);
+        let replaced = if now == binary.stamp {
+            "as this test process built it"
+        } else {
+            "REPLACED by another build since this test process built it"
+        };
+        let report = format!(
+            "allmend-server {what}\ntest: {}\ntest program: {}\nbinary: {} ({replaced}: {:?}, now {now:?})\n\
+             --- config\n{}\n--- stdout\n{}\n--- log\n{log}\n",
+            std::thread::current().name().unwrap_or("?"),
+            std::env::args().next().unwrap_or_default(),
+            binary.path.display(),
+            binary.stamp,
+            read("allmend-server.toml"),
+            read("stdout.log"),
+        );
+        let dir = failures_dir();
+        let since = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let port = self.url.rsplit(':').next().unwrap_or("0");
+        keep(
+            &dir.join(format!("{since}-{}-{port}.log", std::process::id())),
+            &report,
+        )
     }
 
     /// The server's temporary folder (config, logs, SQLite).
@@ -222,22 +321,45 @@ impl Server {
     }
 }
 
+/// Writes `report` to `file` (creating its folder) and says where: `kept in <file>`, or `not kept
+/// in <file>: <error>` when it cannot be written (a read-only target, a full disk). Never panics:
+/// the caller's message, with the server's status and log, must still reach the test's output
+/// (review finding test-support#3).
+fn keep(file: &Path, report: &str) -> String {
+    let written = file
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(file, report));
+    match written {
+        Ok(()) => format!("kept in {}", file.display()),
+        Err(e) => format!("not kept in {}: {e}", file.display()),
+    }
+}
+
 /// What `allmend-server`'s exit before it was ready means, from its complete log: `log` back when
 /// its port was taken, so it is started on another one.
 ///
 /// # Panics
 /// On any other exit, showing `status` and the log.
 fn exited(status: &str, log: String) -> String {
-    // Binding is the only way to fail with "cannot serve on" before "listening".
-    if log.contains("cannot serve on") && !log.contains("allmend-server listening") {
+    if port_taken(&log) {
         return log;
     }
     panic!("allmend-server exited ({status}) before it was ready: {log}");
 }
 
+/// Whether `log`, of a server that exited before it was ready, says its port was taken.
+fn port_taken(log: &str) -> bool {
+    // Binding is the only way to fail with "cannot serve on" before "listening".
+    log.contains("cannot serve on") && !log.contains("allmend-server listening")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Path, Seaweed, Server, TcpListener, exited, free_port, ready};
+    use super::{
+        BUILD_VARS_LEFT_OUT, Path, Seaweed, Server, TcpListener, exited, failures_dir, free_port,
+        keep, ready, server_build,
+    };
 
     // Regression: a port chosen free and taken by another process before allmend-server bound it
     // failed the case ("exited before it was ready"); it is now started on another port.
@@ -291,6 +413,96 @@ mod tests {
         let _ = exited(
             "exit status: 1",
             "allmend-server listening\ncannot serve on 127.0.0.1:1".to_owned(),
+        );
+    }
+
+    // Regression (task app-sync/19): the coverage run's rustc wrapper (`RUSTC_WRAPPER`, with
+    // cargo-llvm-cov's own variables) reached the server's build, which then came out instrumented
+    // and stayed so for every later run (cargo does not count the wrapper in its fingerprint).
+    #[test]
+    fn the_server_is_built_without_the_test_runs_build_settings() {
+        let coverage = [
+            "__CARGO_LLVM_COV_RUSTC_WRAPPER",
+            "__CARGO_LLVM_COV_RUSTC_WRAPPER_RUSTFLAGS",
+            "CARGO_LLVM_COV_TARGET_DIR",
+        ];
+        let vars = coverage
+            .iter()
+            .chain(&["PATH"])
+            .map(std::ffi::OsString::from);
+        let build = server_build(Path::new("."), Path::new("e2e"), vars);
+        let removed: Vec<String> = build
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect();
+        for var in BUILD_VARS_LEFT_OUT.iter().chain(&coverage) {
+            assert!(
+                removed.iter().any(|r| r == var),
+                "{var} reaches the build: {removed:?}"
+            );
+        }
+        assert!(removed.contains(&"RUSTC_WRAPPER".to_owned()));
+        assert!(!removed.contains(&"PATH".to_owned()));
+        let target = build
+            .get_envs()
+            .find(|(key, _)| *key == "CARGO_TARGET_DIR")
+            .and_then(|(_, value)| value);
+        assert_eq!(target, Some(std::ffi::OsStr::new("e2e")));
+    }
+
+    // Task app-sync/19: an exit before it was ready failed a case once and its log was lost with
+    // the test's output. The report is now kept in a file of its own, named in the panic, with
+    // the test, the status, whether the binary was replaced, the config and the log.
+    #[test]
+    fn an_exit_before_ready_is_kept_in_a_file_that_names_it() {
+        // A config without `[storage]`: allmend-server refuses it and exits at once.
+        let port = free_port();
+        let Err(caught) = std::panic::catch_unwind(|| Server::try_start(&|_| String::new(), port))
+        else {
+            panic!("a server without storage exited, and that fails the case");
+        };
+        let message = caught.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(message.contains("before it was ready"), "{message}");
+        let kept = message
+            .split_once("kept in ")
+            .and_then(|(_, rest)| rest.split_once(") before"))
+            .map_or_else(
+                || panic!("no file named: {message}"),
+                |(path, _)| std::path::PathBuf::from(path),
+            );
+        assert!(kept.starts_with(failures_dir()), "{}", kept.display());
+        let report = std::fs::read_to_string(&kept).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::remove_file(&kept).unwrap_or_else(|e| panic!("{e}"));
+        for part in [
+            "allmend-server exited (exit status: 2)",
+            "test: server::tests::an_exit_before_ready_is_kept_in_a_file_that_names_it",
+            "as this test process built it",
+            &format!("listen = \"127.0.0.1:{port}\""),
+            "missing field `storage`",
+        ] {
+            assert!(report.contains(part), "{part} missing from: {report}");
+        }
+    }
+
+    // Review finding test-support#3: a report that cannot be written said only that, in a panic
+    // of its own, and the server's status and log never reached the test's output. It is now a
+    // note in the message that carries them.
+    #[test]
+    fn a_report_that_cannot_be_written_is_a_note_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let blocker = dir.path().join("a-file");
+        std::fs::write(&blocker, "").unwrap_or_else(|e| panic!("{e}"));
+        let note = keep(&blocker.join("failures/report.log"), "the log");
+        assert!(note.starts_with("not kept in "), "{note}");
+        let file = dir.path().join("failures/report.log");
+        assert_eq!(
+            keep(&file, "the log"),
+            format!("kept in {}", file.display())
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}")),
+            "the log"
         );
     }
 }

@@ -106,6 +106,8 @@ pub fn all() -> Vec<(String, CaseFn)> {
         vault_move::the_operator_lists_the_accounts,
         vault_move::the_command_line_exports_a_folder_and_imports_it,
         vault_move::an_import_stopped_part_way_is_removed_by_gc,
+        vault_move::a_failed_purge_of_a_stopped_import_is_finished_by_the_next_pass,
+        vault_move::an_import_coming_back_while_gc_holds_its_row_stops,
         vault_move::an_import_whose_request_goes_away_removes_what_it_made,
         vault_move::imports_run_a_few_at_a_time,
         vault_move::an_import_writes_its_snapshots,

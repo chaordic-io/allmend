@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Accounts on sync servers in the desktop shell (R-3.4.32, R-3.4.33; docs/proposals/app-sync.md
 //! §3.1, §3.11): signing in, up and out, the account's devices and revoking them, and the
-//! certificate the user accepted for a self-signed server.
+//! certificate the user accepted for a self-signed server; and in [`server`], finding a server
+//! from an email address or a domain, what it offers, accepting an invite and the Server page.
 //!
 //! The sign-ins are the CLI's (`vault_core::sync::account`; decision
 //! 2026-12-19-app-sync-sign-in-shared-with-the-cli-…): the token in the OS keychain under the
@@ -10,6 +11,7 @@
 //! in Rust ([`tls`]); the webview never reaches a server, and the password crosses the bridge once
 //! per sign-in and is never kept or logged (R-3.8.3).
 
+pub mod server;
 pub mod tls;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -31,8 +33,9 @@ use tls::{AddressProblem, Seen};
 #[serde(rename_all = "camelCase")]
 pub struct AccountsError {
     /// `invalidAddress`, `plainHttp`, `certificate`, `unavailable`, `invalidCredentials`,
-    /// `signupClosed`, `signedOut`, `notSignedIn`, `refused`, `io` (the sign-in couldn't be
-    /// read or kept) or `internal`; for a vault's sync (R-3.4.34) also `filesDiffer`,
+    /// `signupClosed`, `signedOut`, `notSignedIn`, `refused` (with field `quota` for a quota of
+    /// the server, R-3.8.21), `io` (the sign-in couldn't be read or kept) or `internal`; for a
+    /// vault's sync (R-3.4.34) also `filesDiffer`,
     /// `accessLost`, `connected`, `notConnected`, `notEmpty`, `notFound`, `invalid` and
     /// `vaultIo` (the vault's own files couldn't be read or written).
     pub code: &'static str,
@@ -49,6 +52,10 @@ pub struct AccountsError {
     /// `filesDiffer` (R-3.4.34).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paths: Option<Vec<String>>,
+    /// The server's own problem code (R-3.8.11), when the refusal is the server's answer
+    /// (`invalid_archive`, `archive_incomplete`, …).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_code: Option<String>,
 }
 
 impl AccountsError {
@@ -59,6 +66,7 @@ impl AccountsError {
             field: None,
             certificate: None,
             paths: None,
+            server_code: None,
         }
     }
 
@@ -143,19 +151,27 @@ pub(crate) fn address(
     Ok((server, pinned))
 }
 
-/// What a refusal of the server means to the UI.
+/// What a refusal of the server means to the UI. The server's own code goes with it, and the
+/// files it names (an archive's missing ones, R-3.8.24); a quota of the server is said as the
+/// quota it is (`refused`, field `quota`, R-3.8.21), never as access lost.
 fn api_error(e: ApiFailure) -> AccountsError {
     let message = e.to_string();
-    match e {
-        ApiFailure::Offline(_) => AccountsError::new("unavailable", message),
-        ApiFailure::Protocol(_) => AccountsError::new("internal", message),
-        ApiFailure::Refused { code, .. } if code == "invalid_credentials" => {
-            AccountsError::new("invalidCredentials", message)
-        }
-        ApiFailure::Refused { code, .. } if code == "signup_closed" => {
-            AccountsError::new("signupClosed", message)
-        }
-        ApiFailure::Refused { field, .. } => {
+    let ApiFailure::Refused {
+        code, field, paths, ..
+    } = e
+    else {
+        let code = if matches!(e, ApiFailure::Offline(_)) {
+            "unavailable"
+        } else {
+            "internal"
+        };
+        return AccountsError::new(code, message);
+    };
+    let mut error = match code.as_str() {
+        "invalid_credentials" => AccountsError::new("invalidCredentials", message),
+        "signup_closed" => AccountsError::new("signupClosed", message),
+        "quota_exceeded" => AccountsError::new("refused", message).on("quota"),
+        _ => {
             let mut error = AccountsError::new("refused", message);
             error.field = field.map(|f| {
                 if f == "device_name" {
@@ -166,7 +182,12 @@ fn api_error(e: ApiFailure) -> AccountsError {
             });
             error
         }
+    };
+    if !paths.is_empty() {
+        error.paths = Some(paths);
     }
+    error.server_code = Some(code).filter(|c| !c.is_empty());
+    error
 }
 
 /// The OS keychain through `keyring`, at the CLI's entry (R-3.3.61).
@@ -373,11 +394,31 @@ struct Given {
     email: String,
     password: String,
     device_name: Option<String>,
+    /// For a sign-up: the invite that lets its address in where sign-up is closed (R-3.8.2).
+    invite: Option<String>,
 }
 
-/// [`account::sign_in`] or [`account::sign_up`].
-type Sign =
-    fn(&AccountStore, &AccountApi, &str, &str, &str) -> Result<account::SignedIn, SignInError>;
+/// Signing in ([`account::sign_in`]) or up ([`account::sign_up_invited`]) with what is given.
+type Sign = fn(&AccountStore, &AccountApi, &Given, &str) -> Result<account::SignedIn, SignInError>;
+
+fn sign_in(
+    store: &AccountStore,
+    api: &AccountApi,
+    given: &Given,
+    name: &str,
+) -> Result<account::SignedIn, SignInError> {
+    account::sign_in(store, api, &given.email, &given.password, name)
+}
+
+fn sign_up(
+    store: &AccountStore,
+    api: &AccountApi,
+    given: &Given,
+    name: &str,
+) -> Result<account::SignedIn, SignInError> {
+    let invite = given.invite.as_deref().filter(|i| !i.is_empty());
+    account::sign_up_invited(store, api, &given.email, &given.password, invite, name)
+}
 
 /// Signs in with `sign` (in, or up then in), which lets go of a token this computer held for the
 /// server before: one account per server per device (§Q9), and no device left behind. The open
@@ -392,15 +433,9 @@ fn signing_in<R: Runtime>(
     let server = given.server.clone();
     let result = blocking(move || {
         let connection = Connection::open(store, &given.server)?;
-        let name = device_name(given.device_name);
-        sign(
-            &connection.store,
-            &connection.api,
-            &given.email,
-            &given.password,
-            &name,
-        )
-        .map_err(|e| connection.sign_in_error(e))?;
+        let name = device_name(given.device_name.clone());
+        sign(&connection.store, &connection.api, &given, &name)
+            .map_err(|e| connection.sign_in_error(e))?;
         view(&connection.store, connection.server())
     });
     then_sync(app, &server, true, result)
@@ -491,12 +526,15 @@ pub fn accounts_sign_in<R: Runtime>(
         email,
         password,
         device_name,
+        invite: None,
     };
-    signing_in(&app, &accounts, account::sign_in, given)
+    signing_in(&app, &accounts, sign_in, given)
 }
 
 /// Creates an account on `server` and signs in to it (R-3.8.2). A server that takes no more
-/// accounts says so (`signupClosed`): the UI then offers only signing in.
+/// accounts says so (`signupClosed`): the UI then offers only signing in. With `invite`, the
+/// token of an open invite for `email`, the account is made where sign-up is closed (R-3.8.2,
+/// assumed 2026-12-22, not confirmed).
 ///
 /// # Errors
 /// As [`accounts_sign_in`]; `signupClosed`; `refused` with field `email` or `password` for one
@@ -510,14 +548,16 @@ pub fn accounts_sign_up<R: Runtime>(
     server: String,
     email: String,
     password: String,
+    invite: Option<String>,
 ) -> Result<AccountView, AccountsError> {
     let given = Given {
         server,
         email,
         password,
         device_name,
+        invite,
     };
-    signing_in(&app, &accounts, account::sign_up, given)
+    signing_in(&app, &accounts, sign_up, given)
 }
 
 /// What signing out did.
@@ -709,6 +749,14 @@ pub fn accounts_forget_certificate<R: Runtime>(
     then_sync(&app, &server, true, result)
 }
 
+/// The TLS server the integration tests put in front of a server, shared with the unit tests of
+/// [`tls`] and [`server`], which present its certificates as a domain's (R-3.8.22).
+#[cfg(test)]
+#[path = "../../tests/support/tls_proxy.rs"]
+#[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+#[allow(dead_code)] // Shared with tests/: the unit tests don't change the certificate presented.
+mod tls_proxy;
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
@@ -721,6 +769,7 @@ mod tests {
             code: code.to_owned(),
             message: "m".to_owned(),
             field: field.map(str::to_owned),
+            paths: Vec::new(),
         };
         assert_eq!(
             api_error(refused(401, "invalid_credentials", None)).code,
@@ -745,6 +794,41 @@ mod tests {
             api_error(ApiFailure::Protocol("x".to_owned())).code,
             "internal"
         );
+        // The server's code goes with the refusal; none for a refusal without one.
+        assert_eq!(bad.server_code.as_deref(), Some("validation"));
+        assert_eq!(api_error(refused(429, "", None)).server_code, None);
+    }
+
+    /// R-3.8.21 (regression: an Upload past the vault quota was said as a refusal to try again
+    /// later): a quota of the server is a refusal about the quota, never access lost.
+    #[test]
+    fn r_3_8_21_a_quota_refusal_is_said_as_the_quota() {
+        let quota = api_error(ApiFailure::Refused {
+            status: 403,
+            code: "quota_exceeded".to_owned(),
+            message: "m".to_owned(),
+            field: None,
+            paths: Vec::new(),
+        });
+        assert_eq!(
+            (
+                quota.code,
+                quota.field.as_deref(),
+                quota.server_code.as_deref()
+            ),
+            ("refused", Some("quota"), Some("quota_exceeded"))
+        );
+        // An archive's missing files cross with its refusal (R-3.8.24).
+        let incomplete = api_error(ApiFailure::Refused {
+            status: 422,
+            code: "archive_incomplete".to_owned(),
+            message: "m".to_owned(),
+            field: None,
+            paths: vec!["a.md".to_owned()],
+        });
+        let json = serde_json::to_value(&incomplete).unwrap();
+        assert_eq!(json["serverCode"], "archive_incomplete");
+        assert_eq!(json["paths"], serde_json::json!(["a.md"]));
     }
 
     fn signed_in(store: &AccountStore, server: &str, token: &str) {

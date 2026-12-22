@@ -10,7 +10,7 @@ import { createDemoCore } from "../../test/demoData";
 import { okResult, task, vaultSummary } from "../../test/fakeCore";
 import { resizeWindow, scrolledIntoView } from "../../test/setup";
 import { renderedDuring } from "../../test/reactCommits";
-import { settle } from "../../test/settle";
+import { passTime, settle } from "../../test/settle";
 import { dragData, expectNoMove } from "../../test/drag";
 import { LINK_DRAG } from "../links/copyLink";
 import { createFakePlatform, present, renderApp, rowOf } from "../../test/render";
@@ -506,15 +506,17 @@ describe("R-3.6.15: completing", () => {
   });
 
   it("says why when the core refuses, and the toast goes away by itself", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { core } = await openToday();
+    await settle();
+    vi.useFakeTimers();
     try {
-      const { core } = await openToday();
       core.failNext("applyOps", new CoreError("conflict"));
-      await userEvent.click(screen.getByRole("checkbox", { name: "Complete “Water the plants”" }));
-      expect(await screen.findByText(en["error.conflict"])).toBeInTheDocument();
-      act(() => {
-        vi.advanceTimersByTime(TOAST_MS + 10);
-      });
+      fireEvent.click(screen.getByRole("checkbox", { name: "Complete “Water the plants”" }));
+      await passTime(0);
+      expect(screen.getByText(en["error.conflict"])).toBeInTheDocument();
+      await passTime(TOAST_MS - 10);
+      expect(screen.getByText(en["error.conflict"])).toBeInTheDocument();
+      await passTime(20);
       expect(screen.queryByText(en["error.conflict"])).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -995,7 +997,7 @@ describe("R-3.6.154: memoised rows and a new day", () => {
   // Regression: a row worked out today itself, so a memoised row kept yesterday's due chip and
   // "Done today" under headings that had moved on to the new day.
   it("the next list render after midnight shows each row's due chip and closed day for the new day", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date(2026, 10, 27, 23, 50));
       const day = "2026-11-27" as PlainDate;
@@ -1008,10 +1010,11 @@ describe("R-3.6.154: memoised rows and a new day", () => {
         task("Ticked on the day", { line: 4, status: "done", done: day, done_time: "10:00" }),
       ];
       renderApp({ core });
-      await userEvent.click(within(await screen.findByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
-      const list = await screen.findByRole("tree", { name: en["nav.today"] });
-      await within(list).findByText("Ticked on the day");
-      await settle();
+      await passTime();
+      fireEvent.click(within(screen.getByRole("radiogroup", { name: en["tasks.status.label"] })).getByRole("radio", { name: en["tasks.status.all"] }));
+      await passTime();
+      const list = screen.getByRole("tree", { name: en["nav.today"] });
+      expect(within(list).getByText("Ticked on the day")).toBeInTheDocument();
       const dueChip = () => present(rowOf(list, "Due on the day").querySelector(".chip--due"));
       expect(dueChip()).toHaveClass("chip--today");
       expect(within(rowOf(list, "Ticked on the day")).getByText(/^Done today/)).toBeInTheDocument();
@@ -1020,7 +1023,7 @@ describe("R-3.6.154: memoised rows and a new day", () => {
         list.focus();
       });
       fireEvent.keyDown(list, { key: "ArrowDown" });
-      await settle();
+      await passTime();
       expect(rowOf(list, "Second")).toHaveAttribute("aria-selected", "true");
       expect(dueChip()).toHaveClass("chip--overdue");
       expect(within(rowOf(list, "Ticked on the day")).getByText(/^Done yesterday/)).toBeInTheDocument();

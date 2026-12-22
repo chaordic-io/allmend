@@ -3,7 +3,7 @@
 // checked at the boundary (docs/proposals/app-sync.md §3.16).
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { decodeServerInfo, inviteLink, parseInviteLink, serverAddress, takesAccounts } from "./hosting";
+import { decodeServerInfo, inviteLink, parseInviteLink, takesAccounts } from "./hosting";
 
 const token = fc.stringMatching(/^[0-9a-f]{64}$/).map((hex) => `vlt_inv_${hex}`);
 const host = fc.domain();
@@ -48,12 +48,6 @@ describe("invite links (R-3.8.22)", () => {
         if (link !== null) expect(text.trim()).toBe(inviteLink(link.server, link.token));
       }),
     );
-  });
-
-  it("gives a sign-in the link's server, and any other text as typed", () => {
-    expect(serverAddress(`https://sync.example.com/#/settings?invite=${TOKEN}`)).toBe("https://sync.example.com");
-    expect(serverAddress("  https://sync.example.com ")).toBe("https://sync.example.com");
-    expect(serverAddress("sync.example.com")).toBe("sync.example.com");
   });
 });
 

@@ -155,3 +155,65 @@ test("R-3.6.65: rows and columns by handle, menu and palette; paste from a sprea
   await app.waitFor(grid, 10_000);
   await app.waitFor(text("Prices"), 5_000);
 });
+
+test("R-3.6.65: a row and a column added by handle and by menu can be clicked into from outside the table", async ({ launch }) => {
+  // Reported 2026-12-21 (docs/tasks/review-answers-2026-12-21/09): after a 3 × 3 table grew by a row
+  // and a column, a click on the new last row or column, the cursor outside the table, opened no cell.
+  const { app, vault } = await launch();
+  await vault.write("Square.md", "# Square\n\n| A | B | C |\n| - | - | - |\n| a | b | c |\n| d | e | f |\n\nEnd.\n");
+  await openNote(app, "Square");
+  const grid = { role: "grid", name: "Table 1 in Square" } as const;
+  await app.waitFor(grid, 15_000);
+  /** Escape stops editing, Escape again leaves the table; the cursor ends in the text after it. */
+  const leave = async () => {
+    await app.press("Escape");
+    await app.press("Escape");
+    await app.press(`${MOD}+End`);
+  };
+  /** A click on the cell, the cursor outside the table, opens its own editor. */
+  const clickOpens = async (label: string) => {
+    await app.click({ role: "gridcell", name: label });
+    await app.waitFor(cell(label), 10_000);
+    await leave();
+  };
+  const size = async () => {
+    const lines = tableLines(await vault.read("Square.md"));
+    return [lines.length - 1, (lines[0] ?? "||").split("|").length - 2];
+  };
+
+  // By the edge handles.
+  await app.hover(grid);
+  await app.click({ role: "button", name: "Add row" });
+  await app.waitFor(cell("Row 4 of 4, A"), 10_000);
+  await leave();
+  await clickOpens("Row 4 of 4, A");
+  await clickOpens("Row 4 of 4, C");
+  await app.hover(grid);
+  await app.click({ role: "button", name: "Add column" });
+  await app.waitFor(cell("Row 1 of 4, Column 4"), 10_000);
+  await expect.poll(size, { timeout: 10_000 }).toEqual([4, 4]);
+  await leave();
+  await clickOpens("Row 4 of 4, A");
+  await clickOpens("Row 2 of 4, Column 4");
+  await clickOpens("Row 4 of 4, Column 4");
+
+  // By the row and column menus, from the new last cell.
+  await app.click({ role: "gridcell", name: "Row 4 of 4, Column 4" });
+  await app.press("Escape");
+  await app.press("Alt+m");
+  await app.click({ role: "menuitem", name: "Insert row below" });
+  await expect.poll(size, { timeout: 10_000 }).toEqual([5, 4]);
+  await app.waitFor({ role: "gridcell", name: "Row 5 of 5, Column 4" }, 10_000);
+  await leave();
+  await clickOpens("Row 5 of 5, A");
+  await app.click({ role: "gridcell", name: "Row 5 of 5, Column 4" });
+  await app.press("Escape");
+  await app.press("Alt+Shift+M");
+  await app.click({ role: "menuitem", name: "Insert column right" });
+  await expect.poll(size, { timeout: 10_000 }).toEqual([5, 5]);
+  await app.waitFor({ role: "gridcell", name: "Row 5 of 5, Column 5" }, 10_000);
+  await leave();
+  await clickOpens("Row 5 of 5, A");
+  await clickOpens("Row 2 of 5, Column 5");
+  await clickOpens("Row 5 of 5, Column 5");
+});

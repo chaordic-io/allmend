@@ -125,7 +125,8 @@ test:
 	cargo test --workspace --locked
 
 # Runs the tests under coverage instrumentation and fails below the floor: the workspace's test
-# programs side by side (scripts/coverage.sh), then the shell's.
+# programs side by side (scripts/coverage.sh, built in target/coverage so no other cargo run in the
+# tree replaces or deletes a program while it runs), then the shell's.
 # The shell's run has its own target dir: cargo-llvm-cov reports on every instrumented binary in
 # its target dir, so a shared one lets stale vault-app binaries (built against an older vault-core)
 # count every vault-core function a second time, never executed.
@@ -273,12 +274,17 @@ $(TAURI_DRIVER):
 # another person's computer in the app-sync journeys, and the PDF helper the desktop app runs from
 # beside its program (R-3.2.48, pdfSearch.e2e.ts): both in target/debug. The sync server the
 # app-sync journeys start (src/test/e2e/syncServer.ts; desktop and web), built here into its own
-# target folder with the same flags, so a cold build never runs inside a journey's time limit (the
-# journey's own build is then up to date at once).
+# target folder, so a cold build never runs inside a journey's time limit (the journey's own build
+# is then up to date at once). All three builds into that folder (here, syncServer.ts and
+# crates/test-support/src/server.rs, BUILD_VARS_LEFT_OUT) leave out the same variables: the
+# coverage run's flags, its rustc wrapper and cargo-llvm-cov's own variables. Cargo does not count
+# the wrapper in its fingerprint, so one build under it leaves an instrumented server that the
+# others take as up to date (task app-sync/19).
 e2e-programs:
 	cargo build -p vault-cli --locked
-	CARGO_TARGET_DIR=target/allmend-server-e2e RUSTFLAGS= CARGO_ENCODED_RUSTFLAGS= LLVM_PROFILE_FILE= \
-		cargo build -p allmend-server --bin allmend-server --locked
+	unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS LLVM_PROFILE_FILE RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER \
+		$$(env | sed -n 's/^\([A-Za-z0-9_]*CARGO_LLVM_COV[A-Za-z0-9_]*\)=.*/\1/p'); \
+		CARGO_TARGET_DIR=target/allmend-server-e2e cargo build -p allmend-server --bin allmend-server --locked
 
 app-e2e-desktop: $(APP_DEPS) $(TAURI_DRIVER) wasm e2e-programs
 	cd app && npx tauri build --debug --no-bundle

@@ -522,6 +522,7 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] (c) Offer to open the invite link in the browser after signing in
   - [ ] Other:
   <!-- review: {"file": "app/src/shell/settings/Accounts.tsx", "lens": "behaviour", "title": "After signing in on the desktop with a pasted invite link, the token is dropped without a word, so the user thinks they joined", "unit": "app-ui"} -->
+  Note (task app-sync/20, 2026-12-22): the desktop app now joins the invite itself after that sign-in (Join a shared vault, R-3.6.174); the browser note is left only for a platform that can't accept an invite.
 
 - [ ] **A80. Who is the server's operator?** — built (task app-sync/12 · crates/allmend-server/src/db/operator.rs; docs/SPEC.md R-3.8.23)
   §Q20 (a) asks for an operator Server page but doesn't say how the operator is known.
@@ -561,6 +562,7 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [x] Only in the web app for now; the desktop app needs shell commands in app/src-tauri, which is outside this task _(recommended, built)_
   - [ ] In both the desktop and web apps
   - [ ] Other:
+  Note (task app-sync/20, 2026-12-22): built for the desktop app too, as that task's brief asks (its shell's commands; R-3.6.175).
 
 - [ ] **A86. Is an imported vault opened straight away?** — built (task app-sync/12 · app/src/shell/settings/ServerPanel.tsx; docs/SPEC.md R-3.6.175)
   This follows how R-3.6.174 handles joining a vault by invite.
@@ -624,6 +626,56 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [x] At once if the vault was last asked 10 s ago or more, else once at the end of those 10 s (at most six asks a minute per vault) _(recommended, built)_
   - [ ] Only when a shown name is an unknown `user:` id
   - [ ] A longer gap, such as 30 s, asking only at the end of the gap
+  - [ ] Other:
+
+- [ ] **A95. Where should the coverage run build its instrumented test programs?** — built (task app-sync/19 · scripts/coverage.sh (before `eval "$(cargo llvm-cov show-env --sh)"`), pinned by scripts/coverage.test.sh; decision docs/decisions/2026-12-22-the-coverage-run-builds-into-its-own-target-folder.md)
+  The cost is one more debug build of the workspace on disk, and the first coverage run after this change builds from cold. Keeping target/debug would still leave coverage exposed to builds made outside the gate.
+  - [x] Its own folder, target/coverage (set and exported in scripts/coverage.sh before cargo llvm-cov show-env) _(recommended, built)_
+  - [ ] Keep target/debug and run the gate's checks or the coverage programs one at a time
+  - [ ] Other:
+
+- [ ] **A96. How should the next unexplained allmend-server start failure be recorded?** — built (task app-sync/19 · crates/test-support/src/server.rs (Server::keep_failure, failures_dir))
+  The syncclient failure could not be reproduced. The brief asks for the next one to name itself even when the test output is not kept. The report gives the test name, the test program, whether the binary was replaced since it was built, the config, stdout and the log.
+  - [x] A report file per failure in target/allmend-server-failures/, named in the panic _(recommended, built)_
+  - [ ] Only the panic message, as before
+  - [ ] Other:
+
+- [ ] **A97. When does the desktop sign-in look up the server for an email address or a domain?** — built (task app-sync/20 · app/src/shell/settings/Accounts.tsx (SignInDialog target/attempt); docs/SPEC.md R-3.6.173 (marked assumed))
+  The password goes to whatever server the domain names over https. The field shows that server afterwards, so a retry asks the server and not the domain again.
+  - [x] When Sign in or Create account is pressed; the field then shows the server's address and the sign-in goes on in one step _(recommended, built)_
+  - [ ] As the user types or leaves the field, showing the server before anything is sent
+  - [ ] Only on a separate 'Find server' button
+  - [ ] Other:
+
+- [ ] **A98. What does the address field's hint say now that it also takes an email or a domain?** — built (task app-sync/20 · app/src/i18n/locales/*.json accounts.serverHint (outside this task's paths); docs/SPEC.md R-3.6.173 (marked assumed))
+  The catalogues aren't in this task's owned paths, so no copy could change. The hint claims less than is built, never more.
+  - [x] Unchanged ('You can also paste an invite link here.'): the lookup works but the hint doesn't mention it _(recommended, built)_
+  - [ ] New hint text in all twelve catalogues naming email and domain too
+  - [ ] Other:
+
+- [ ] **A99. After signing in on the desktop with a pasted invite link, is the invite accepted at once?** — built (task app-sync/20 · app/src/shell/settings/Accounts.tsx (Accounts: pasted invite, JoinDialog); docs/SPEC.md R-3.6.174)
+  This reuses the web's dialog and its outcomes: wrong account with Sign out, expired, already a member, member quota. Close forgets the invite.
+  - [x] The Join a shared vault dialog opens and the user presses Join vault, as on the web _(recommended, built)_
+  - [ ] Accept the invite automatically right after the sign-in
+  - [ ] Other:
+
+- [ ] **A100. How does the desktop app say that no server was found for a domain?** — built (task app-sync/20 · app/src-tauri/src/accounts/server.rs (find); docs/SPEC.md R-3.6.173, R-3.8.22)
+  A new message would need catalogue changes outside this task's paths. A domain's self-signed certificate is never offered for acceptance; only a server's is (R-3.4.33).
+  - [x] Reuse invalidAddress ('That isn't a server address. Enter one like https://…'); an unreachable domain uses unavailable; a domain certificate the system refuses uses certificate, with nothing to accept _(recommended, built)_
+  - [ ] Add a new code and message 'No Allmend server is published for this domain'
+  - [ ] Other:
+
+- [ ] **A101. Does a desktop export say anything once saved, or when the save dialog is cancelled?** — built (task app-sync/20 · app/src/shell/settings/ServerPanel.tsx (exportOne); docs/SPEC.md R-3.6.175)
+  No catalogue text exists for 'saved', and the user picked the location themselves in the dialog.
+  - [x] Nothing in either case, as with a browser download _(recommended, built)_
+  - [ ] Show a 'Saved to …' status after saving
+  - [ ] Other:
+
+- [ ] **A102. How long may a desktop import take before it is given up?** — built (task app-sync/20 · crates/vault-core/src/sync/account/hosting.rs IMPORT_TIMEOUT; decision 2026-12-22-the-desktop-finds-a-server-through-its-shell-streams-history)
+  reqwest's blocking timeout covers sending the body and waiting for the answer together, and the server answers only once the whole archive is stored. Recorded as a technical decision, not marked in the spec.
+  - [x] One hour from the first byte sent to the server's answer (IMPORT_TIMEOUT); exports have no total limit, only a 30-second wait per read _(recommended, built)_
+  - [ ] Use the account client's 30-second limit
+  - [ ] No limit at all
   - [ ] Other:
 
 ## Settled

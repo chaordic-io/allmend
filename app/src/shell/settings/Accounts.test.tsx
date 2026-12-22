@@ -62,6 +62,14 @@ async function joinTeam() {
   return joining;
 }
 
+/** Closes the Join dialog and waits for it to go. */
+async function closeJoin(joining: HTMLElement) {
+  await userEvent.click(within(joining).getByRole("button", { name: en["accounts.join.close"] }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: en["accounts.join.title"] })).toBeNull();
+  });
+}
+
 /** Fills the sign-in dialog and presses `button`. */
 async function signInWith(button: string, { server = SERVER, device = "" } = {}) {
   const dialog = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
@@ -393,7 +401,108 @@ describe("R-3.6.169: Settings → Accounts", () => {
     await joinTeam();
   });
 
-  it("R-3.6.173 (assumed 2026-12-22): signed in with an invite link on the desktop, it says the vault is joined by opening the link in a browser", async () => {
+  it("R-3.8.22: on the desktop an email address or a domain finds its server, and signs in there; a domain that names none is said", async () => {
+    const { section, accounts } = await openAccounts();
+    const looked: string[] = [];
+    accounts.findServer = (text) => {
+      looked.push(text);
+      return text === "nobody.example" ? Promise.reject(new AccountsFailure("invalidAddress", "no server", { field: "server" })) : Promise.resolve(SERVER);
+    };
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    // A domain that names no server is said as an address that won't do, and nothing is signed in.
+    const dialog = await signInWith(en["accounts.signIn"], { server: "nobody.example" });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["accounts.error.invalidAddress"]);
+    const address = within(dialog).getByLabelText(en["accounts.server"]);
+    expect(address).toHaveAttribute("aria-invalid", "true");
+    expect(address).toHaveValue("nobody.example");
+    expect(accountCalls(accounts, "signIn")).toEqual([]);
+    await userEvent.clear(address);
+    await userEvent.type(address, " ann@example.com ");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(looked).toEqual(["nobody.example", "ann@example.com"]);
+    });
+    expect(await within(section).findByRole("listitem", { name: SERVER })).toBeInTheDocument();
+    expect(accountCalls(accounts, "signIn")).toEqual([{ server: SERVER, email: "me@example.com", deviceName: "" }]);
+  });
+
+  it("R-3.8.22: an address is signed in to as it is, never looked up", async () => {
+    const { section, accounts } = await openAccounts();
+    const looked: string[] = [];
+    accounts.findServer = (text) => {
+      looked.push(text);
+      return Promise.resolve(SERVER);
+    };
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    await signInWith(en["accounts.signIn"], { server: SERVER });
+    expect(await within(section).findByRole("listitem", { name: SERVER })).toBeInTheDocument();
+    expect(looked).toEqual([]);
+  });
+
+  it("R-3.8.22: a server found from an email address is shown in the field, so trying again asks it, not the domain", async () => {
+    const { section, accounts } = await openAccounts();
+    accounts.findServer = () => Promise.resolve(SERVER);
+    accounts.signIn = () => Promise.reject(new AccountsFailure("invalidCredentials"));
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    const dialog = await signInWith(en["accounts.signIn"], { server: "ann@example.com" });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["accounts.error.invalidCredentials"]);
+    expect(within(dialog).getByLabelText(en["accounts.server"])).toHaveValue(SERVER);
+  });
+
+  it("R-3.6.174: on the desktop an invite link for the address signs in to its server, then joins its vault there", async () => {
+    const { section, accounts } = await openAccounts();
+    const accepted: string[][] = [];
+    accounts.acceptInvite = (server, token) => {
+      accepted.push([server, token]);
+      return Promise.resolve(JOINED);
+    };
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    await signInWith(en["accounts.signIn"], { server: `${SERVER}/#/settings?invite=${INVITE}` });
+    await closeJoin(await joinTeam());
+    expect(accepted).toEqual([[SERVER, INVITE]]);
+    expect(accountCalls(accounts, "signIn")).toEqual([{ server: SERVER, email: "me@example.com", deviceName: "" }]);
+    expect(screen.queryByText(en["accounts.inviteInBrowser"])).toBeNull();
+  });
+
+  it("R-3.8.2 (assumed 2026-12-22): on the desktop Create account with an invite link sends its invite, and the vault is joined", async () => {
+    const { section, accounts } = await openAccounts();
+    accounts.acceptInvite = () => Promise.resolve(JOINED);
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    await signInWith(en["accounts.createAccount"], { server: `${SERVER}/#/settings?invite=${INVITE}` });
+    await waitFor(() => {
+      expect(accountCalls(accounts, "signUp")).toEqual([{ server: SERVER, email: "me@example.com", deviceName: "", invite: INVITE }]);
+    });
+    await joinTeam();
+  });
+
+  it("R-3.6.174: on the desktop an invite for another address offers Sign out, and Sign in again comes back to the same invite", async () => {
+    const { section, accounts } = await openAccounts();
+    const accepted: string[] = [];
+    accounts.acceptInvite = (_server, token) => {
+      accepted.push(token);
+      return Promise.resolve(accepted.length === 1 ? { refused: "wrongAccount" } : JOINED);
+    };
+    await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
+    await signInWith(en["accounts.signIn"], { server: `${SERVER}/#/settings?invite=${INVITE}` });
+    const join = await screen.findByRole("dialog", { name: en["accounts.join.title"] });
+    await userEvent.click(await within(join).findByRole("button", { name: en["accounts.join.action"] }));
+    expect(await within(join).findByRole("alert")).toHaveTextContent(en["accounts.join.wrongAccount"]);
+    await userEvent.click(within(join).getByRole("button", { name: en["accounts.signOut"] }));
+    const signedOut = await screen.findByRole("dialog", { name: en["accounts.join.title"] });
+    await userEvent.click(await within(signedOut).findByRole("button", { name: en["accounts.signIn"] }));
+    // The sign-in is for the invite's server, its address given.
+    const signIn = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
+    expect(within(signIn).getByLabelText(en["accounts.server"])).toHaveValue(SERVER);
+    await userEvent.type(within(signIn).getByLabelText(en["accounts.email"]), "me@example.com");
+    await userEvent.type(within(signIn).getByLabelText(en["accounts.password"]), "correct horse");
+    await userEvent.click(within(signIn).getByRole("button", { name: en["accounts.signIn"] }));
+    await joinTeam();
+    expect(accepted).toEqual([INVITE, INVITE]);
+  });
+
+  // Was "on the desktop": the desktop app joins by itself since task app-sync/20 (R-3.6.173,
+  // R-3.6.174); a platform that can't still says to open the link in a browser.
+  it("R-3.6.173 (assumed 2026-12-22): signed in with an invite link where the app can't join by itself, it says the vault is joined by opening the link in a browser", async () => {
     const { section, accounts } = await openAccounts();
     await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
     await signInWith(en["accounts.signIn"], { server: `${SERVER}/#/settings?invite=${INVITE}` });

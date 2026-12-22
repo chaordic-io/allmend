@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { passTime } from "../../test/settle";
 import { CoreError } from "../../core/errors";
 import type { NotePath, PdfNotRead, PdfStatus, RankedHit, SearchIndexStatus, VaultId, VaultScope } from "../../core/types";
 import { PDF_PROGRESS_MS, pdfsPending, pdfsRead } from "../views/SearchSetting";
@@ -99,7 +100,7 @@ describe("R-3.2.48, R-3.6.55: an open search takes in PDFs as they are read", ()
   // Regression: the search ran again only on a change to the notes, so a search opened while a
   // PDF was still being read never showed its pages, though the line said all were read.
   it("searches again when more PDFs are read, so a page read after the search opened is found", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     at("#/search?q=zebra");
     const core = createFakeCore({ vaults: [VAULT], ranked: { zebra: [] } });
     const answers = [status({ total: 1, pending: 1 }, true), status({ total: 1, done: 1, pages: 3 })];
@@ -112,13 +113,11 @@ describe("R-3.2.48, R-3.6.55: an open search takes in PDFs as they are read", ()
       return Promise.resolve([answer]);
     };
     renderApp({ core });
-    await ready();
-    await screen.findByRole("link", { name: "Still reading PDFs (0 of 1): some may be missing." });
+    await passTime();
+    expect(screen.getByRole("link", { name: "Still reading PDFs (0 of 1): some may be missing." })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: en["search.kind.files"] })).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(PDF_PROGRESS_MS);
-    });
-    const files = await screen.findByRole("region", { name: en["search.kind.files"] });
+    await passTime(PDF_PROGRESS_MS);
+    const files = screen.getByRole("region", { name: en["search.kind.files"] });
     expect(within(files).getByRole("link", { name: /contract\.pdf/ })).toHaveAttribute("href", "#/notes/Docs/contract.pdf?page=3");
     expect(screen.queryByText(/Still reading PDFs/)).toBeNull();
   });
@@ -155,17 +154,14 @@ describe("R-3.2.48, R-3.6.55: an open search takes in PDFs as they are read", ()
   });
 
   it("does not search again while the PDFs' progress stays the same", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     at("#/search?q=zebra");
     const core = createFakeCore({ vaults: [VAULT], ranked: { zebra: [] }, searchStatus: { [VAULT.id]: status({ total: 2, done: 1, pending: 1 }, true) } });
     renderApp({ core });
-    await ready();
-    await screen.findByRole("link", { name: "Still reading PDFs (1 of 2): some may be missing." });
+    await passTime();
+    expect(screen.getByRole("link", { name: "Still reading PDFs (1 of 2): some may be missing." })).toBeInTheDocument();
     const before = core.searched.length;
-    for (let i = 0; i < 3; i += 1)
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(PDF_PROGRESS_MS);
-      });
+    for (let i = 0; i < 3; i += 1) await passTime(PDF_PROGRESS_MS);
     expect(core.searched.length).toBe(before);
   });
 });
@@ -245,7 +241,7 @@ describe("R-3.6.135: the status read again while PDFs are read", () => {
 
   /** Settings open on a core whose searchStatus answers `answers` in turn (the last one again); `fail` rejects. */
   async function polled(answers: readonly (SearchIndexStatus | "fail")[]) {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     at("#/settings");
     const core = createFakeCore({ vaults: [VAULT] });
     let calls = 0;
@@ -255,15 +251,13 @@ describe("R-3.6.135: the status read again while PDFs are read", () => {
       return answer === "fail" ? Promise.reject(new Error("busy")) : Promise.resolve([answer ?? status()]);
     };
     const view = renderApp({ core });
-    await ready();
-    await screen.findByRole("region", { name: en["settings.search"] });
+    await passTime();
+    expect(screen.getByRole("region", { name: en["settings.search"] })).toBeInTheDocument();
     return { calls: () => calls, view };
   }
 
   const advance = async () => {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(PDF_PROGRESS_MS);
-    });
+    await passTime(PDF_PROGRESS_MS);
   };
 
   it("asks again every 2 seconds while PDFs are pending, updates the progress, and stops once all are read", async () => {
@@ -273,9 +267,9 @@ describe("R-3.6.135: the status read again while PDFs are read", () => {
     const first = calls();
     await advance();
     expect(calls()).toBe(first + 1);
-    expect(await within(section).findByText("PDFs: 3 of 4 read")).toBeInTheDocument();
+    expect(within(section).getByText("PDFs: 3 of 4 read")).toBeInTheDocument();
     await advance();
-    expect(await within(section).findByText("All 4 PDFs read.")).toBeInTheDocument();
+    expect(within(section).getByText("All 4 PDFs read.")).toBeInTheDocument();
     const done = calls();
     await advance();
     await advance();
@@ -299,7 +293,7 @@ describe("R-3.6.135: the status read again while PDFs are read", () => {
     expect(calls()).toBe(first + 1);
     await advance();
     expect(calls()).toBe(first + 2);
-    expect(await within(section).findByText("PDFs: 2 of 4 read")).toBeInTheDocument();
+    expect(within(section).getByText("PDFs: 2 of 4 read")).toBeInTheDocument();
   });
 });
 

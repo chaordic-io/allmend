@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import en from "../../i18n/locales/en-US.json";
 import { createDemoCore } from "../../test/demoData";
 import { okResult, VAULT } from "../../test/fakeCore";
 import { present, renderApp } from "../../test/render";
-import { settle } from "../../test/settle";
+import { passTime, settle } from "../../test/settle";
 import { registerEditor } from "../editor/openEditor";
 import { defaultPlace, givenInputs, proceduresFolderIn, refusedInput, targetOf } from "./procedures";
 import { nestSteps, PREVIEW_PAUSE_MS } from "./RunPreview";
@@ -313,13 +313,9 @@ describe("R-3.6.118, R-3.10.54: the run preview in Start procedure", () => {
       // Each key as its own change (user-event waits on a timer of its own, which would not run).
       const field = within(dialog).getByRole("textbox", { name: "client" });
       for (const value of ["A", "Ac", "Acm", "Acme"]) fireEvent.change(field, { target: { value } });
-      const advance = (ms: number) =>
-        act(async () => {
-          await vi.advanceTimersByTimeAsync(ms);
-        });
-      await advance(PREVIEW_PAUSE_MS - 1);
+      await passTime(PREVIEW_PAUSE_MS - 1);
       expect(core.runPreviews).toHaveLength(1);
-      await advance(1);
+      await passTime(1);
     } finally {
       vi.useRealTimers();
     }

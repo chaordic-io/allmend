@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { passTime } from "../../test/settle";
 import { CoreProvider } from "../../core/CoreProvider";
 import type { NotePath, VaultId } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
@@ -148,30 +149,29 @@ describe("R-3.6.36: file cards", () => {
   });
 
   it("downloads the file on the web", async () => {
-    // Timers the test moves on (and that run on by themselves meanwhile), for the URL's wait.
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { wrap } = setup("web", { "attachments/data.csv": new Uint8Array([1, 2, 3]) });
-    const clicked: { href: string; download: string }[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-      clicked.push({ href: this.href, download: this.download });
-    });
-    render(wrap(<FileCard vault={vault} path={"attachments/data.csv" as NotePath} />));
-    await userEvent.click(screen.getByRole("button", { name: "Open data.csv" }));
-    await waitFor(() => {
-      expect(clicked).toHaveLength(1);
-    });
-    expect(clicked[0]?.download).toBe("data.csv");
-    const url = clicked[0]?.href ?? "";
-    // The URL is revoked, but only once a browser that fetches it after the click has had it.
-    expect(blobUrls.revoked.has(url)).toBe(false);
+    // The clock moves only through passTime (src/test/settle.ts, task app-sync/19).
+    vi.useFakeTimers();
     try {
-      vi.advanceTimersByTime(DOWNLOAD_URL_MS);
+      const { wrap } = setup("web", { "attachments/data.csv": new Uint8Array([1, 2, 3]) });
+      const clicked: { href: string; download: string }[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push({ href: this.href, download: this.download });
+      });
+      render(wrap(<FileCard vault={vault} path={"attachments/data.csv" as NotePath} />));
+      await passTime(0);
+      fireEvent.click(screen.getByRole("button", { name: "Open data.csv" }));
+      await passTime(0);
+      expect(clicked).toHaveLength(1);
+      expect(clicked[0]?.download).toBe("data.csv");
+      const url = clicked[0]?.href ?? "";
+      // The URL is revoked, but only once a browser that fetches it after the click has had it.
+      await passTime(DOWNLOAD_URL_MS - 1);
+      expect(blobUrls.revoked.has(url)).toBe(false);
+      await passTime(1);
+      expect(blobUrls.revoked.has(url)).toBe(true);
     } finally {
       vi.useRealTimers();
     }
-    await waitFor(() => {
-      expect(blobUrls.revoked.has(url)).toBe(true);
-    });
   });
 
   it("says why a file couldn't be opened", async () => {

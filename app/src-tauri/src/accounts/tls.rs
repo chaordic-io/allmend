@@ -5,7 +5,7 @@
 //! SHA-256 fingerprint, which is then the only certificate that server is trusted with. Anything
 //! else is refused with what is wrong; there is no "ignore certificate errors".
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use reqwest::Url;
@@ -342,6 +342,47 @@ pub fn client(
     pinned: Option<String>,
     timeout: std::time::Duration,
 ) -> Result<(Client, Seen), String> {
+    build(
+        pinned,
+        server.starts_with("https://"),
+        reqwest::redirect::Policy::none(),
+        timeout,
+        None,
+    )
+}
+
+/// The most redirects a discovery document is followed through (R-3.8.22).
+const DISCOVERY_REDIRECTS: usize = 5;
+
+/// An HTTP client for a domain's discovery document (R-3.8.22): certificates the OS trusts only
+/// (a domain is not a server, and no fingerprint is accepted for one), up to
+/// [`DISCOVERY_REDIRECTS`] redirects, as a domain may publish its document as one, and `https`
+/// only, unless the document is on this device (`https` false). The check's refusal lands in
+/// the returned [`Seen`]. `resolve` takes a domain to be at an address of its own rather than
+/// where DNS says (`None` in the app; a test's local server for a domain).
+///
+/// # Errors
+/// The TLS setup or the client cannot be built.
+pub fn discovery_client(
+    https: bool,
+    timeout: std::time::Duration,
+    resolve: Option<(&str, SocketAddr)>,
+) -> Result<(Client, Seen), String> {
+    build(None, https, discovery_redirects(), timeout, resolve)
+}
+
+/// How a discovery document's redirects are followed: up to [`DISCOVERY_REDIRECTS`].
+fn discovery_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::limited(DISCOVERY_REDIRECTS)
+}
+
+fn build(
+    pinned: Option<String>,
+    https: bool,
+    redirect: reqwest::redirect::Policy,
+    timeout: std::time::Duration,
+    resolve: Option<(&str, SocketAddr)>,
+) -> Result<(Client, Seen), String> {
     let provider = provider();
     let seen = Seen::default();
     let verifier = Verifier {
@@ -357,11 +398,14 @@ pub fn client(
         .dangerous() // Not dangerous: the verifier is stricter than the default (R-3.4.33).
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    let https = server.starts_with("https://");
-    let client = Client::builder()
+    let mut builder = Client::builder();
+    if let Some((domain, at)) = resolve {
+        builder = builder.resolve(domain, at);
+    }
+    let client = builder
         .tls_backend_preconfigured(tls)
         .https_only(https)
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(redirect)
         // A server out of reach is told within this, not the system's minutes-long default.
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(timeout)
@@ -476,5 +520,56 @@ mod tests {
             json,
             serde_json::json!({"kind": "wrongName", "fingerprint": "a"})
         );
+    }
+
+    /// A plain `http` server on this computer that answers every request with `reply`: its
+    /// address and how many requests it was sent.
+    fn answering(reply: String) -> (SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut head = [0; 4096];
+                let _ = stream.read(&mut head); // The request is never looked at.
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        (at, asked)
+    }
+
+    /// R-3.8.22, R-3.4.33: a domain's discovery document is asked over `https` only: a plain
+    /// `http` address is never asked, nor one a domain redirects to; only `https` false (the
+    /// document on this device) follows it.
+    #[test]
+    fn r_3_8_22_a_domain_is_never_followed_to_plain_http() {
+        let timeout = std::time::Duration::from_secs(10);
+        let document = "{\"server\": \"https://sync.example.org\"}";
+        let (plain, asked) = answering(format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{document}",
+            document.len()
+        ));
+        let (discovery, _) = discovery_client(true, timeout, None).unwrap();
+        assert!(discovery.get(format!("http://{plain}/")).send().is_err());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // A domain over `https` (its test certificate pinned here, as the OS trusts no test
+        // certificate) that redirects to plain `http` on another host.
+        let (redirect, _) = answering(format!(
+            "HTTP/1.1 302 Found\r\nlocation: http://{plain}/.well-known/allmend\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        ));
+        let proxy = super::super::tls_proxy::TlsProxy::start(&redirect.to_string(), "self-signed");
+        let domain = format!("https://localhost:{}/.well-known/allmend", proxy.port);
+        let pinned = || Some(super::super::tls_proxy::fingerprint_of("self-signed"));
+        let (https_only, _) = build(pinned(), true, discovery_redirects(), timeout, None).unwrap();
+        assert!(https_only.get(&domain).send().is_err());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // The same redirect is followed when `http` is allowed: the refusal is the `https` rule's.
+        let (any, _) = build(pinned(), false, discovery_redirects(), timeout, None).unwrap();
+        assert_eq!(any.get(&domain).send().unwrap().text().unwrap(), document);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
