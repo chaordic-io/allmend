@@ -203,6 +203,47 @@ fn r_3_3_81_a_writer_removing_its_own_text_keeps_the_other_s_change_unflagged() 
 }
 
 #[test]
+fn r_3_10_32_restore_leaves_the_writer_s_own_text_out_when_the_edits_cannot_be_told_apart() {
+    // R-3.3.81, R-3.10.32 (review question Q15,
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): the person
+    // adds B and a note `Plan A.`; the agent adds its own item Y, then edits the person's note;
+    // the person rewrites that note; the agent writes the file back to before B. The person's
+    // second edit is on the line the agent edited, so the person's edits cannot be merged apart
+    // and the whole range is used, without the agent's own Y: Restore must not bring Y back.
+    // The agent's edit the person built on cannot be taken out, and stays in the person's form.
+    let v0 = "# Plan\n- [ ] A @id(t-aaa1)\n";
+    let notes = |y: &str, note: &str| {
+        format!("# Plan\n- [ ] A @id(t-aaa1)\n- [ ] B @id(t-bbb1)\n{y}\n## Notes\n\n{note}\n")
+    };
+    let (mut s, fs, clock) = on_clock(VaultConfig::new("Personal", "UTC"));
+    write(&mut s, v0, &APP);
+    clock.advance(jiff::SignedDuration::from_mins(11));
+    write(&mut s, &notes("", "Plan A."), &APP);
+    for text in [
+        notes("- Y\n", "Plan A."),
+        notes("- Y\n", "Plan A, checked."),
+    ] {
+        clock.advance(jiff::SignedDuration::from_mins(1));
+        outside(&mut s, &fs, Some(&text));
+    }
+    clock.advance(jiff::SignedDuration::from_mins(1));
+    write(&mut s, &notes("- Y\n", "Plan B."), &APP);
+    clock.advance(jiff::SignedDuration::from_mins(1));
+    outside(&mut s, &fs, Some(v0));
+    let entry = newest(&s);
+    let flag = entry.overwrote.clone().unwrap();
+    assert_eq!(flag.changes.len(), 2);
+    assert!(!flag.restored);
+    let r = s.restore(entry.id.as_str(), &APP).unwrap();
+    assert_eq!(r.merges, []);
+    assert_eq!(
+        s.read_note(&vp("Plan.md")).unwrap().text,
+        notes("", "Plan B.")
+    );
+    assert!(entry_now(&s, &entry.id).overwrote.unwrap().restored);
+}
+
+#[test]
 fn r_3_10_32_a_removed_note_is_restored_with_what_it_had() {
     // R-3.10.32: the agent deleted the note right after the person's edit; Restore writes the
     // version the delete replaced.
@@ -485,9 +526,10 @@ fn restores_onto_the_moved_note(op: Op, to: &str) {
 
 #[test]
 fn r_3_10_32_restore_after_a_rename_merges_onto_the_renamed_note() {
-    // R-3.10.32 (assumed 2026-11-29, not confirmed), review question vault-core-session#13:
-    // the person renamed the note after the agent's stale write; Restore follows the note to
-    // its new name instead of writing a second note at the old one.
+    // R-3.10.32, review question Q13 (vault-core-session#13,
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): the person renamed
+    // the note after the agent's stale write; Restore follows the note to its new name instead
+    // of writing a second note at the old one, and the feed marks the entry restored after.
     restores_onto_the_moved_note(
         Op::RenameNote {
             path: vp("Plan.md"),
@@ -499,7 +541,7 @@ fn r_3_10_32_restore_after_a_rename_merges_onto_the_renamed_note() {
 
 #[test]
 fn r_3_10_32_restore_after_a_move_merges_onto_the_moved_note() {
-    // R-3.10.32 (assumed 2026-11-29, not confirmed): likewise for a move into a folder, and
+    // R-3.10.32 (review question Q13): likewise for a move into a folder, and
     // across both a move and a rename.
     restores_onto_the_moved_note(
         Op::MoveNote {
@@ -538,7 +580,7 @@ fn r_3_10_32_restore_after_a_move_merges_onto_the_moved_note() {
 
 #[test]
 fn r_3_10_32_restore_after_the_note_was_deleted_is_a_conflict() {
-    // R-3.10.32 (assumed 2026-11-29, not confirmed): the note was renamed and then deleted
+    // R-3.10.32 (review question Q13): the note was renamed and then deleted
     // since the write; Restore is `conflict` and writes nothing, and the feed offers no
     // Restore for the entry.
     let (mut s, fs, _) = on_clock(VaultConfig::new("Personal", "UTC"));

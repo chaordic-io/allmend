@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! `unknown-blocker` and `blocker-cycle` (R-3.1.70): a `@blocked-by` id no task has, and the
-//! tasks whose blockers lead back to them. Cycles are found with an iterative Tarjan over the
+//! tasks whose blockers lead back to them, on open tasks only: a done or cancelled task's
+//! blockers affect nothing (R-3.2.34), so they neither warn nor make a cycle (review question
+//! Q6, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md). Cycles are found with an iterative Tarjan over the
 //! resolved edges, linear in tasks plus edges and without recursion, so no chain of blockers,
 //! however long or looped, can overflow or loop.
 
@@ -8,7 +10,7 @@ use std::collections::HashMap;
 
 use super::{Code, Diagnostic, diag};
 use crate::ids::TaskId;
-use crate::model::KnownKey;
+use crate::model::{KnownKey, TaskStatus};
 use crate::ops::NoteSet;
 
 /// A task: its note's position in the set and its position in the note.
@@ -29,7 +31,8 @@ pub(super) fn lint_blockers(set: &NoteSet<'_>, out: &mut Vec<Diagnostic>) {
     for (ni, n) in all.iter().enumerate() {
         for (ti, t) in n.tasks.iter().enumerate() {
             let values = t.blocked_by();
-            if values.is_empty() {
+            // A closed task has no edges, so every task on a cycle is open.
+            if values.is_empty() || t.status != TaskStatus::Open {
                 continue;
             }
             let from = node((ni, ti), &mut nodes, &mut edges);

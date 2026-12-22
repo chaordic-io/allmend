@@ -608,9 +608,8 @@ export function NotesTree({
     setMenu({ target, folder, anchor });
   };
 
-  // A note or file row is no drop target (review question app-ui#8; confirmed 2026-12-08, R-3.6.42):
-  // a row or files dropped there do nothing, and the drag says it can't drop there,
-  // rather than falling through to the top level the row is not shown in.
+  // What a drop a folder can't take does: nothing, and the drag says it can't drop there, rather
+  // than falling through to the tree's top level (R-3.6.42).
   const noDropProps = {
     onDragOver: (event: React.DragEvent) => {
       event.preventDefault();
@@ -627,7 +626,9 @@ export function NotesTree({
   };
 
   // A row dragged onto a folder moves there; files dragged from the file manager are added to it
-  // (R-3.6.42, R-3.6.62, R-3.6.64).
+  // (R-3.6.42, R-3.6.62, R-3.6.64). A note or file row takes a drop for the folder it is shown in
+  // (`row.parent ?? root`), as its indentation shows (review answer Q2,
+  // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   const draggedRow = rows.find((r) => r.path === dragged);
   const dropProps = (folder: string) => ({
     onDragOver: (event: React.DragEvent) => {
@@ -829,7 +830,7 @@ export function NotesTree({
                   setDragged(null);
                   setDropTarget(null);
                 }}
-                {...(row.kind === "folder" ? dropProps(row.path) : noDropProps)}
+                {...dropProps(row.kind === "folder" ? row.path : (row.parent ?? root))}
               >
                 {row.kind === "folder" ? (
                   <Chevron

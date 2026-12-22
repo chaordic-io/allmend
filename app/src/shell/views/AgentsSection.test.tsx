@@ -145,13 +145,15 @@ describe("R-3.6.78: the connected agents", () => {
   });
 
   it("says a row this build doesn't have can't be disconnected here, offers only Forget, and Forget drops it", async () => {
-    // Review question app-shell#4: the shell lists it as "unknown" and refuses its Disconnect.
+    // Review question app-shell#4: the shell lists it as "unknown" and refuses its Disconnect. The
+    // wording says to remove it in that app or with a newer version (Q21, decision
+    // 2026-12-21-the-owner-answers-the-21-open-review-questions, which replaced the earlier text).
     const platform = createFakePlatform("desktop");
     const agents = present(platform.agents);
     agents.connectionsData = [...agents.connectionsData, { ...present(agents.connectionsData[0]), id: "c-9", target: "vscode", targetName: "vscode", state: "unknown", canUndo: false }];
     const { section } = await openSettings(platform);
     const row = await rowOf(section, "vscode");
-    expect(row).toHaveTextContent("This version of Allmend can’t disconnect vscode. Update Allmend, or remove the connection from this list with Forget; vscode’s setup stays as it is.");
+    expect(row).toHaveTextContent("vscode may still have this connection, and this version of Allmend can’t remove it. Remove it in vscode itself, or with a newer version of Allmend. Forget only takes it off this list; vscode’s setup stays as it is.");
     expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([en["agents.forget"]]);
     await userEvent.click(within(row).getByRole("button", { name: en["agents.forget"] }));
     expect(callsOf(agents, "forget")).toEqual([{ id: "c-9" }]);

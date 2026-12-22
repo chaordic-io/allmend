@@ -128,12 +128,27 @@ pub trait SyncTransport: Send + Sync {
     /// Transport errors.
     fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<(), TransportError>;
 
-    /// Pushes one change. `change_id` is the client's id for it, the same on every retry of
-    /// the same change, so a server that knows it can recognise a retry (R-3.4.25).
+    /// Pushes one change as the caller's own ([`SyncTransport::push_as`] with no actor).
     ///
     /// # Errors
     /// Transport errors.
-    fn push(&self, ops: &[Op], change_id: &str) -> Result<PushOutcome, TransportError>;
+    fn push(&self, ops: &[Op], change_id: &str) -> Result<PushOutcome, TransportError> {
+        self.push_as(ops, change_id, None)
+    }
+
+    /// Pushes one change. `change_id` is the client's id for it, the same on every retry of
+    /// the same change, so a server that knows it can recognise a retry (R-3.4.25). `actor` is
+    /// the agent the device vouches for when the change is that agent's work, `None` for the
+    /// caller's own (R-3.9.14).
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn push_as(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+        actor: Option<&Actor>,
+    ) -> Result<PushOutcome, TransportError>;
 
     /// Subscribes to the event stream.
     ///
@@ -194,7 +209,16 @@ pub trait AsyncTransport: MaybeSendSync {
     /// [`SyncTransport::put_blob`].
     fn put_blob<'a>(&'a self, hash: &'a BlobHash, content: &'a [u8]) -> TransportFuture<'a, ()>;
     /// [`SyncTransport::push`].
-    fn push<'a>(&'a self, ops: &'a [Op], change_id: &'a str) -> TransportFuture<'a, PushOutcome>;
+    fn push<'a>(&'a self, ops: &'a [Op], change_id: &'a str) -> TransportFuture<'a, PushOutcome> {
+        self.push_as(ops, change_id, None)
+    }
+    /// [`SyncTransport::push_as`].
+    fn push_as<'a>(
+        &'a self,
+        ops: &'a [Op],
+        change_id: &'a str,
+        actor: Option<&'a Actor>,
+    ) -> TransportFuture<'a, PushOutcome>;
     /// [`SyncTransport::role`].
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>>;
     /// [`SyncTransport::round_starts`]; the default does nothing.
@@ -236,8 +260,13 @@ impl AsyncTransport for Blocking {
     fn put_blob<'a>(&'a self, hash: &'a BlobHash, content: &'a [u8]) -> TransportFuture<'a, ()> {
         ready(self.0.put_blob(hash, content))
     }
-    fn push<'a>(&'a self, ops: &'a [Op], change_id: &'a str) -> TransportFuture<'a, PushOutcome> {
-        ready(self.0.push(ops, change_id))
+    fn push_as<'a>(
+        &'a self,
+        ops: &'a [Op],
+        change_id: &'a str,
+        actor: Option<&'a Actor>,
+    ) -> TransportFuture<'a, PushOutcome> {
+        ready(self.0.push_as(ops, change_id, actor))
     }
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
         ready(self.0.role())
@@ -253,7 +282,7 @@ struct ServerState {
     manifest: Manifest,
     blobs: HashMap<BlobHash, Vec<u8>>,
     subscribers: Vec<Sender<Result<ServerEvent, TransportError>>>,
-    seen_change_ids: HashMap<String, (Rev, Vec<Op>)>,
+    seen_change_ids: HashMap<String, (Rev, Vec<Op>, Actor)>,
     /// The largest blob accepted (allmend-server's `max_blob_bytes`, R-3.9.2); `None`: no limit.
     max_blob_bytes: Option<usize>,
 }
@@ -336,7 +365,7 @@ impl MemoryServer {
             let _ = manifest.apply(&change.ops);
         }
         state.manifest = manifest;
-        state.seen_change_ids.retain(|_, (rev, _)| *rev <= head);
+        state.seen_change_ids.retain(|_, (rev, _, _)| *rev <= head);
     }
 }
 
@@ -385,27 +414,34 @@ impl MemoryTransport {
         ops: &[Op],
         change_id: &str,
     ) -> Result<PushOutcome, TransportError> {
-        self.commit(ops, change_id, false)
+        self.commit(ops, change_id, None, false)
     }
 
     fn commit(
         &self,
         ops: &[Op],
         change_id: &str,
+        stated: Option<&Actor>,
         check_paths: bool,
     ) -> Result<PushOutcome, TransportError> {
         let mut state = self.check()?;
         // allmend-server's body limit (decision 2026-11-25-vaultd-sync-api-in-memory-head-cache-…).
-        if super::wire::push_body_len(ops, change_id) > super::wire::MAX_PUSH_BODY_BYTES {
+        if super::wire::push_body(ops, change_id, stated).len() > super::wire::MAX_PUSH_BODY_BYTES {
             return Err(TransportError::Server {
                 status: 413,
                 code: "payload_too_large".into(),
             });
         }
-        // A retry of a committed change (same id, same ops) is answered with its revision; the
-        // same id with other ops is refused, as allmend-server does (R-3.9.13).
-        if let Some((rev, seen)) = state.seen_change_ids.get(change_id) {
-            if seen == ops {
+        // The actor it is recorded under, as allmend-server decides it (R-3.9.14).
+        let actor = super::attribution::pushed_actor(&self.actor, self.device.as_ref(), stated)
+            .map_err(|_| TransportError::Server {
+                status: 422,
+                code: "validation_failed".into(),
+            })?;
+        // A retry of a committed change (same id, same actor and ops) is answered with its
+        // revision; the same id with other ops is refused, as allmend-server does (R-3.9.13).
+        if let Some((rev, seen, by)) = state.seen_change_ids.get(change_id) {
+            if seen == ops && *by == actor {
                 return Ok(PushOutcome::Committed(*rev));
             }
             return Err(TransportError::Server {
@@ -458,7 +494,7 @@ impl MemoryTransport {
         state.log.push(Change {
             rev,
             parent,
-            actor: self.actor.clone(),
+            actor: actor.clone(),
             device: self.device.clone(),
             timestamp,
             ops: ops.to_vec(),
@@ -467,7 +503,7 @@ impl MemoryTransport {
         state.manifest = next;
         state
             .seen_change_ids
-            .insert(change_id.to_owned(), (rev, ops.to_vec()));
+            .insert(change_id.to_owned(), (rev, ops.to_vec(), actor));
         state
             .subscribers
             .retain(|tx| tx.send(Ok(ServerEvent::Rev(rev))).is_ok());
@@ -561,9 +597,14 @@ impl SyncTransport for MemoryTransport {
         Ok(())
     }
 
-    fn push(&self, ops: &[Op], change_id: &str) -> Result<PushOutcome, TransportError> {
+    fn push_as(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+        actor: Option<&Actor>,
+    ) -> Result<PushOutcome, TransportError> {
         self.writable()?;
-        self.commit(ops, change_id, true)
+        self.commit(ops, change_id, actor, true)
     }
 
     fn events(&self) -> Result<EventStream, TransportError> {

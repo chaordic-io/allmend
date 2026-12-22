@@ -52,6 +52,15 @@ None yet.
 
 None yet. Planned: testcontainers-rs for Postgres and SeaweedFS (`chrislusf/seaweedfs`, `server -s3`) in `allmend-server` tests.
 
+**Agent CLIs for the Connect tests** (`app/src-tauri/tests/connect_cli.rs`): CI's gate job installs
+Claude Code and Copilot CLI at the versions in `.github/workflows/check.yml` and runs with
+`CONNECT_CLIS=required`, so their tests fail there when a CLI is missing (decision
+2026-12-22-the-agent-clis-are-installed-pinned-in-ci-only). Here, a test whose CLI isn't on `PATH`
+skips. On 2026-12-22 this container had `claude` (in `~/.local/bin`, the user's own) and `gemini`,
+but no `copilot`. To run them as CI does, install the same versions into a scratch folder with the
+workflow's `npm install --global --prefix <folder> ...` line, put `<folder>/bin` first on `PATH`
+and set `CONNECT_CLIS=required`. Never install them into the repo (no `package.json` may name them).
+
 ## Deployment
 
 Nothing deployed. `allmend-server` will ship as a container image; desktop apps as signed packages per OS;

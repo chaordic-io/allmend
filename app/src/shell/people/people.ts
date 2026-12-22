@@ -5,7 +5,7 @@
 import type { Person } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { foldText, matchesWords } from "../commands";
-import { shownName } from "../tasks/assignees";
+import { isAgent, shownName } from "../tasks/assignees";
 
 type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
 
@@ -21,6 +21,17 @@ export function personLabel(t: Translate, person: Pick<Person, "handle" | "name"
   if (person.kind === "agent") return t("people.option.agent", { name: person.name ?? shownName(person.handle) });
   if (person.former) return t("people.option.former", { handle: at(person.handle) });
   return person.name ?? at(person.handle);
+}
+
+/**
+ * How "Assigned to" names an assignee's handle (R-3.6.68): by the people list's label when it has
+ * one, an agent as "<name> (agent)", else the handle as written.
+ */
+export function assigneeLabel(t: Translate, people: readonly Person[], handle: string): string {
+  const person = people.find((p) => p.handle.toLowerCase() === handle.toLowerCase());
+  // A person with no display name shows by handle, as written (R-3.6.68).
+  if (person !== undefined && (person.kind === "agent" || person.former || person.name !== null)) return personLabel(t, { ...person, handle });
+  return isAgent(handle) ? t("tasks.assign.agent", { name: shownName(handle) }) : handle;
 }
 
 /** Whether the label already names the handle, so it isn't shown again beside it. */

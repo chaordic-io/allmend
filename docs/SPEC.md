@@ -460,8 +460,8 @@ them)
   `invalid-project-key`, `path-not-nfc`, `conflict-callout`, `single-note-project` (a note with
   `type: project` that is no project under R-3.1.36), `unknown-status` (an open task's `@status`
   naming no status of the vault, R-3.1.65), `invalid-project-status` (a project's `status:` other
-  than R-3.1.67's), `unknown-blocker` (a `@blocked-by` id no task of the vault has, R-3.1.70),
-  `blocker-cycle` (a task whose blockers lead back to it, R-3.1.70), `daily-note-pattern` (on
+  than R-3.1.67's), `unknown-blocker` (an open task's `@blocked-by` id no task of the vault has, R-3.1.70),
+  `blocker-cycle` (an open task whose blockers lead back to it, R-3.1.70), `daily-note-pattern` (on
   `.allmend/config.toml`: its `daily_note` names no note, R-3.1.74), `procedure-unknown-input`,
   `procedure-invalid-inputs`, `unknown-procedure`, `procedure-branch-pending` and `procedure-loop`
   (R-3.1.80), `git-tracks-local-state` (on `.allmend/local`: the git repository the vault is in
@@ -481,8 +481,8 @@ them)
   or collide by case; lines starting with `> [!conflict]` (any case); task lines not in canonical
   form; `@start`, `@due` and `@remind` times without a zone (R-3.1.62); `@status` names the vault
   does not define on open tasks, and any `@status` on closed ones (R-3.1.65); project `status:`
-  values R-3.1.67 does not know; `@blocked-by` ids no task of the vault has, and every task in a
-  cycle of blockers (R-3.1.70). Links to files are checked by R-3.1.59's resolution against the list of files; without a
+  values R-3.1.67 does not know; open tasks' `@blocked-by` ids no task of the vault has, and every open task in a
+  cycle of open tasks' blockers (R-3.1.70). Links to files are checked by R-3.1.59's resolution against the list of files; without a
   list, links to attachments (a target with an extension other than `.md`) are not checked.
 - **R-3.1.56** `lint --fix` repairs duplicate ids (R-3.1.30), generates missing next instances
   (R-3.1.51), and rewrites every task line in canonical form (R-3.1.26), each task line at most
@@ -696,6 +696,8 @@ them)
   A missing blocker blocks nothing, lint warns `unknown-blocker` and the app shows it as missing (confirmed 2026-12-08).
   Nothing walks a chain of blockers, so a cycle (A blocked by B and B by A, or a task by itself) can never loop.
   In a cycle each open task with an open blocker is blocked, lint warns `blocker-cycle` on each, and the ops still write one (confirmed 2026-12-08).
+  Lint warns only on open tasks: a done or cancelled task's blockers affect nothing (R-3.2.34), so its missing blocker warns no `unknown-blocker`, and `blocker-cycle` warns only on the open tasks of a cycle, a cycle of closed tasks warning nothing (review question Q6, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
+  A closed task's `@blocked-by` makes no cycle either, so a cycle that only a closed task's blocker closes (A open and blocked by B, B done and blocked by A) warns nothing until that task is reopened (assumed 2026-12-22, not confirmed).
 - **R-3.1.71** A task's Outcome (docs/proposals/agent-collaboration.md "Summary" 5, step 4; 01 "Structure"):
   the answer written when a task others wait on is completed. It is a description line
   (R-3.1.20) whose text, after the task's content indentation and at most three more spaces,
@@ -712,8 +714,8 @@ them)
   that Outcome of that task with every task's title and parent unchanged, else `invalid`. A
   blank text, or the Outcome the task has, writes nothing.
   When the line above is in a list item of the description (the last bullet of a `Comments:`, `Log:` or `Context:` list, R-3.1.89, R-3.1.72), a blank line goes before the new Outcome, which is then at least at the checkbox column, so other editors don't show it inside that bullet (confirmed 2026-12-08).
-  When the line above is in a table or block quote (the parse's `blocks`, R-3.1.64) that starts in the description, a blank line goes before the new Outcome, which is then at least at the checkbox column, so it stays in the task's item (R-3.1.20) and is no table row or lazy quote line in any editor (confirmed 2026-12-08).
-  The read-back check also needs the blocks (kind and lines, moved only by the edit) and every task's other description lines unchanged, else `invalid`. A non-blank line outside the item right below, which the new line would take in as its lazy continuation (after a table, a rule or a closing fence), gets a blank line after the Outcome, so the Outcome is written and the completion goes through (only when needed: a sibling, a heading or a blank line below gets none); still refused, with the completion, are a text that would make the line a table's header row, a line that would be code (a fence left open above), a line that would not be in the item (at the column 0 of a first description line written lazily, under a closed fence or a rule), and a line below that even the blank line does not keep out (confirmed 2026-12-08).
+  When the line above is in a table or block quote (the parse's `blocks`, R-3.1.64) that starts in the description, a blank line goes before the new Outcome, which is then at least at the checkbox column, so it stays in the task's item (R-3.1.20) and is no table row or lazy quote line in any editor (confirmed 2026-12-08; decision 2026-12-21-the-owner-answers-the-21-open-review-questions, Q14).
+  The read-back check also needs the blocks (kind and lines, moved only by the edit) and every task's other description lines unchanged, else `invalid`. A non-blank line outside the item right below, which the new line would take in as its lazy continuation (after a table, a rule or a closing fence), gets a blank line after the Outcome, so the Outcome is written and the completion goes through (only when needed: a sibling, a heading or a blank line below gets none); still refused, with the completion, are a text that would make the line a table's header row, a line that would be code (a fence left open above), a line that would not be in the item (at the column 0 of a first description line written lazily, under a closed fence or a rule), and a line below that even the blank line does not keep out (confirmed 2026-12-08; decision 2026-12-21-the-owner-answers-the-21-open-review-questions: Q14 the blocks unchanged apart from the new line, Q16 the blank line after it rather than refusing the completion).
   A task has one Outcome: completing it again with another text replaces it, and completing it without one keeps it (confirmed 2026-12-08).
 - **R-3.1.72** A task's `Context:` list (docs/proposals/context-packs.md §3.3, step 5; 01 "Structure";
   decision 2026-11-30-context-packs-are-assembled-by-fixed-rules-and-the-chosen-co, decision 2026-11-30-a-context-pack-is-text-and-links-the-agent-follows-the-links): the notes and tasks attached to a task, and notes in
@@ -2274,7 +2276,7 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   already on the task is kept once, an id no task of the vault has is `not_found` and the task's
   own id `invalid_input`, nothing being written; a removed id goes whether it resolves or not.
   An added id more than one task has (lint's `duplicate-id`, R-3.1.30) is `invalid_input`, naming the id and `allmend lint --fix`, nothing written, since which task was meant cannot be told (confirmed 2026-12-08).
-  Blockers change only this way, so `update_task`'s `fields` naming `blocked-by` (keys are case-sensitive, R-3.1.13) is `invalid_input`, naming `add_blocked_by` and `remove_blocked_by`, and `allmend edit`'s `--set` or `--unset` of `blocked-by` is exit code 1, naming `--blocked-by` and `--unblock`, nothing written either way (review question vault-mcp#5; confirmed 2026-12-08).
+  Blockers change only this way, so `update_task`'s `fields` naming `blocked-by` (keys are case-sensitive, R-3.1.13) is `invalid_input`, naming `add_blocked_by` and `remove_blocked_by`, and `allmend edit`'s `--set` or `--unset` of `blocked-by` is exit code 1, naming `--blocked-by` and `--unblock`, nothing written either way (review question vault-mcp#5; confirmed 2026-12-08; review question Q7, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   `query_tasks` reads `is:blocked` (R-3.2.34), and its hits and `agenda`'s carry `blocked` and
   `blocked_by`. `get_task` adds `blocked`, `blocked_by` (each `{id, state, path?, line?, title?}`,
   `state` one of `open`, `done`, `cancelled`, `missing`) and `blocks` (each `{id, path, line,
@@ -2295,8 +2297,8 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   a *standing* claim: the task's latest claim note is a claim, and every later version of its note
   keeps the task open, in the claim status and with the claimant assigned (a person's edit in
   between ends it).
-  "Its note" is the note across renames and moves of it as a whole (into a project folder too), so the claim stands under the new path with its instance, since and what the claim added; a task moved to another note leaves its claim behind (confirmed 2026-12-08).
-  Without a claim status (`statuses = []`), a standing claim without a claimant (a person without a handle, which then writes nothing to the line) ends at any change to the task's line or description; with a claim status, the status on the line shows it and it stands like any claim (confirmed 2026-12-08).
+  "Its note" is the note across renames and moves of it as a whole (into a project folder too), so the claim stands under the new path with its instance, since and what the claim added, and its claim notes are looked up by task id across the note's former paths; a task moved to another note leaves its claim behind (confirmed 2026-12-08; review question Q8, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
+  Without a claim status (`statuses = []`), a standing claim without a claimant (a person without a handle, which then writes nothing to the line) ends at any change to the task's line or description; with a claim status, the status on the line shows it and it stands like any claim (confirmed 2026-12-08; review questions Q9 and Q10, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   The holder is the standing claim's identity and instance, else the task's
   assignees (a status set by hand); a device that got the claim through sync names the holder
   without its instance, which only the claiming device's history keeps. A claim is decided under
@@ -2426,7 +2428,7 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   merging the replaced changes' edit back (R-3.10.32) onto the write's after-version would change
   it, so a write that kept their change in another form (a task they added, edited in place) is
   none.
-  That edit is the replaced changes' own edits only: a run of them with nothing in between is its first before- to its last after-version, a later run is merged onto it without the changes in between (the writer's own above all), so a writer removing its own text never confirms a flag; where that merge would have to choose (a callout or a winner rule), the whole range (the earliest one's before-version to the write's before-version) is used instead (confirmed 2026-12-08). Detection reads only versions history keeps (R-3.3.9) and makes a few linear passes over
+  That edit is the replaced changes' own edits only: a run of them with nothing in between is its first before- to its last after-version, a later run is merged onto it without the changes in between (the writer's own above all), so a writer removing its own text never confirms a flag; where that merge would have to choose (a callout or a winner rule), the whole range (the earliest one's before-version to the write's before-version) is used instead, with the writer's own changes in between taken out of it, each undone with the 3-way merge, newest first (confirmed 2026-12-08; review question Q15, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md). A change of the writer's that a replaced change built on (undoing it would have to choose) stays in, so nothing of theirs is lost (assumed 2026-12-22, not confirmed). Detection reads only versions history keeps (R-3.3.9) and makes a few linear passes over
   each version's lines; the merge runs only for a write the line count flagged. A version no
   longer kept (compacted, R-3.3.12) flags nothing.
   The window is `overwrite_minutes` in config.toml, 10 by default, 0 flagging nothing (confirmed 2026-12-08).
@@ -2438,21 +2440,21 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   before the server starts, since what speaks MCP to it is an agent. Every setup the app's Connect
   writes passes it, so agents are named as the user named them.
 - **R-3.3.112** An MCP agent states its model (docs/proposals/agent-models.md §3.2, §Q2 (a)
-  (confirmed 2026-12-08)): `set_model { model }` (read-only: it writes no file; it takes no
-  `vault`) holds for the rest of the MCP session (stdio: the process; `allmend-server`: the MCP
-  session) and answers `{model, client, client_version}`; an empty model is `invalid_input` with
-  `data.field` `model`. A request without an MCP session (`allmend-server` serves protocol
-  2026-07-28 statelessly) has `allmend-server` keep the model per agent token, in memory, for that
-  token's later requests without a session, until its next `set_model` without one; another
-  token never sees it, and a session keeps its own (confirmed 2026-12-08; review
-  question vault-mcp#1). A request's `_meta` key `app.allmend/model` (a string, cleaned as in
-  R-3.3.111; anything else counts as absent) is the model for that request only and wins over
-  `set_model` (confirmed 2026-12-08; review question vault-mcp#1). Until either is
-  given, `allmend mcp --model <model>` (or `ALLMEND_MODEL`, R-3.3.113) is the model; both win
-  over it. Every write of an agent caller records the
-  client's `clientInfo` name and version, as this request names them (each request in revision
-  2026-07-28, the handshake before), and the model (R-3.3.111). The guide (version 21) and the
-  server's instructions ask the agent to call it once at the start.
+  (confirmed 2026-12-08)): `set_model { model }` (read-only: it writes no file; it takes no `vault`)
+  holds for the rest of the MCP session (stdio: the process; `allmend-server`: the MCP session, on
+  whichever replica serves it, R-3.13.9) and answers `{model, client, client_version}`; an empty
+  model is `invalid_input` with `data.field` `model`. A request without an MCP session
+  (`allmend-server` serves protocol 2026-07-28 statelessly) has `allmend-server` keep the model per
+  agent token, in its account database (every replica's, R-3.13.9), for that token's later requests
+  without a session, until its next `set_model` without one; another token never sees it, and a
+  session keeps its own (confirmed 2026-12-08; review question vault-mcp#1). A request's `_meta` key
+  `app.allmend/model` (a string, cleaned as in R-3.3.111; anything else counts as absent) is the
+  model for that request only and wins over `set_model` (confirmed 2026-12-08; review question
+  vault-mcp#1). Until either is given, `allmend mcp --model <model>` (or `ALLMEND_MODEL`, R-3.3.113)
+  is the model; both win over it. Every write of an agent caller records the client's `clientInfo`
+  name and version, as this request names them (each request in revision 2026-07-28, the handshake
+  before), and the model (R-3.3.111). The guide (version 21) and the server's instructions ask the
+  agent to call it once at the start.
 - **R-3.3.83** Presence (docs/proposals/agents-in-the-app.md §3.1 and §Q12 (a)): `allmend mcp`
   writes `.allmend/local/agents/<stem>.json`, `{name, last_seen, client, read_only, instance}`
   (`client` the client's `clientInfo.name` made a valid actor name, R-3.3.41), when the client
@@ -3100,7 +3102,15 @@ tests, and a runner thread for native clients.
 - **R-3.4.27** Wire actors are `user:`, `device:` and `agent:`; local history adds `app`, `cli`,
   `system` and `external`. Pulled changes are recorded locally as their wire actor; the local-only
   kinds map to the pushing device, `device:<id>`, matching how the server records a device token's
-  push as its user and device (R-3.9.8).
+  push as its user and device (R-3.9.8). A local agent's work is pushed as that agent, which the
+  device vouches for (R-3.9.14; docs/proposals/app-sync.md §3.17, §Q22 (a)): a file goes as
+  `agent:<name>` when every local write history recorded from its base to what is pushed (across
+  renames) was that one agent's, its name's letter case folded (R-3.3.88), under the newest
+  write's spelling; a file a person, the app, the CLI, an outside program or a second agent also
+  changed since its base, and a file history cannot account for, goes as the device's own, never
+  as an agent's (assumed 2026-12-22, not confirmed). Each push carries one actor: a round groups its ops by actor (renames, then
+  deletes, then puts, each by actor in the order they first appear) and pushes each group on its
+  own; a confirmed write (R-3.4.30) pushes its one file as its agent the same way.
 - **R-3.4.28** The transport is one interface (head, changes, manifest, blobs, missing blobs, push,
   events) with the semantics of R-3.9.2 to R-3.9.12; over HTTP it sends the device or agent token as
   `Authorization: Bearer` and maps 401 to unauthorized, 403 and 404 to forbidden, 409
@@ -3133,7 +3143,8 @@ tests, and a runner thread for native clients.
   server unreachable, before or after the write: the change is put back and the claim refused
   (MCP `offline`, "can't claim while offline"; CLI exit 6); a remote without a usable login refuses
   claims too (`sync_error`), never claiming locally. A release with a server is confirmed the same way, and refused offline (confirmed 2026-12-08).
-  With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (confirmed 2026-12-08).
+  With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (confirmed 2026-12-08; release: review question Q12, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
+  A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. The refusal above keeps such claims from being made with a server (assumed 2026-12-22, not confirmed: the owner's 2026-12-21 answer documents the limit rather than refusing, and the refusal confirmed on 2026-12-08 is kept), so the limit is a claim made without one: it stands on the device that made it, the server and other devices never see it, and another device's claim that changes the file (a person assigning themselves) wins there too. The confirmed write's push says it had nothing to push rather than counting it as committed.
   Without a server, claims are reliable in the one folder (R-3.3.79). The desktop app has no sync
   yet: its "Take this" is a local claim until app sync comes.
 - **R-3.4.32** Accounts in the desktop app (docs/proposals/app-sync.md §3.1; decisions
@@ -3193,10 +3204,14 @@ tests, and a runner thread for native clients.
   one already (`connected`):
   - **Upload** (§3.2a row 1): `POST /vaults` makes a server vault named as the vault (or the name
     given), and every file is pushed. The vault keeps its own id; `remote.json` carries the
-    server's.
+    server's, and is written right after `POST /vaults`, before the first round, so a first round
+    that fails (even before it reached the server) leaves the vault linked and its runner
+    finishes the upload, with no server vault left behind unlinked *(assumed 2026-12-22, not
+    confirmed; review app-shell#12)*.
   - **Open from server** (§3.2a rows 2 and 6): lists the account's vaults (`GET /vaults`, with
     name and role) and downloads one into a folder the user picked that is empty (`notEmpty`
-    otherwise, field `folder`), as `allmend clone` does (R-3.3.63) without copying any sign-in:
+    otherwise, field `folder`) and neither inside a vault nor holding one (R-3.6.28; `invalid`,
+    field `folder`), as `allmend clone` does (R-3.3.63) without copying any sign-in:
     the server's `config.toml` first (a new one named as the server vault when it has none), then
     the first sync, then the vault opens. A failure before the first sync is done leaves the
     folder as it was: only the `.allmend` it made is removed, and only when the folder holds
@@ -3207,8 +3222,16 @@ tests, and a runner thread for native clients.
     (`filesDiffer`, with the sorted `paths`), and nothing is written on either side.
   All three are one first sync (`SyncClient::link`): under the sync lock it compares the server's
   files with the folder's, refuses when any differs, drops any sync state the folder still holds
-  from an earlier server (so nothing is deleted on the new one), and runs a round; `remote.json`
-  is written once that round reached the server. **Disconnect** stops the vault's sync, removes
+  from an earlier server (so nothing is deleted on the new one; the check does not read that
+  state, so one that cannot be read never stops a link), and runs a round; for Link and Open from
+  server `remote.json` is written once that round reached the server (its pull got the server's files). Until a round of
+  the link has finished, every pull repeats the check for the files that have no base yet and
+  refuses, writing nothing, rather than merge one against an empty base: a file that came to
+  differ after the check (another device's push, an edit while the first round failed) stops the
+  link's rounds with the files that differ, shown as the round's error *(assumed 2026-12-22, not
+  confirmed)*. A round whose push the server refuses as read-only (a viewer, R-2.2) can never
+  finish, so it ends the link with the pull that came before the refusal, and later pulls merge
+  as any other does *(assumed 2026-12-22, not confirmed; review open#1)*. **Disconnect** stops the vault's sync, removes
   `remote.json`, the sync state and its saved bases, and keeps every file; the server vault is
   untouched, and the vault is on this device only (`notConnected` for one with no server).
 - **R-3.4.35** The sync of open vaults in the desktop app (app-sync §3.3, §3.4, §3.8, §3.9, §3.12).
@@ -3757,7 +3780,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (`rename_note_as`); it never rewrites the heading, which a new note gets once, when it is made
   (docs/decisions/2026-11-27-file-names-and-headings-change-independently.md, superseding the
   heading rewrite of docs/decisions/2026-11-27-renames-keep-project-keys-and-note-titles-new-projects-write.md). A new note opens in the editor; a new folder is stored with its
-  `index.md`, which the tree shows as a note in it ("index"), headed with the folder's name, and is shown open. Dragging a note or a folder onto a folder, or onto the tree outside any folder (the top level), moves it there, a folder with everything in it (`rename_folder`; moving a project's folder renames the project and keeps its key, R-3.10.16); while a row is over a folder that takes it, that folder is highlighted. A folder dropped onto itself or a folder in it, or any row dropped onto the folder it is already in, moves nothing, and the drag shows it can't drop there, as on a note or file row, which is no drop target (R-3.6.62, R-3.6.64) (confirmed 2026-12-08). A drag moves rows only within its own tree (the sidebar's or a project's Notes tab), and the folder that receives a drop is not opened (confirmed 2026-12-09). Move to… lists every other folder of that tree (a folder not into itself or a folder in it) and is the way to move by keyboard. A move, by drag or Move to…, shows a toast with Undo; Delete asks first ("Delete “<name>”?",
+  `index.md`, which the tree shows as a note in it ("index"), headed with the folder's name, and is shown open. Dragging a note or a folder onto a folder, or onto the tree outside any folder (the top level), moves it there, a folder with everything in it (`rename_folder`; moving a project's folder renames the project and keeps its key, R-3.10.16); while a row is over a folder that takes it, that folder is highlighted. A drop onto a note or file row goes to the folder that row is shown in (the top level for a row there), as its indentation shows, and that folder is highlighted (review answer Q2, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md). A folder dropped onto itself or a folder in it, or any row dropped onto the folder it is already in (or onto a row in it), moves nothing, and the drag shows it can't drop there (R-3.6.62, R-3.6.64). A drag moves rows only within its own tree (the sidebar's or a project's Notes tab), and the folder that receives a drop is not opened (confirmed 2026-12-09). Move to… lists every other folder of that tree (a folder not into itself or a folder in it) and is the way to move by keyboard. A move, by drag or Move to…, shows a toast with Undo; Delete asks first ("Delete “<name>”?",
   saying a folder goes with every note in it and that Undo and Changes can bring it back), then shows
   a toast with Undo. Undo of a change that wrote several files undoes each of the core's changes,
   newest first; when the change moved or renamed the note open in the editor, its unsaved text is
@@ -3940,7 +3963,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   Windows was not built). While the dialog is open the page's title is the print's, which names the
   PDF. What prints is a print view of its own, never on screen: a header with the note's title or
   the list's name, the vault (the open vaults for an "All vaults" list), a list's status choice (To
-  do, Done or All, unless its query fixes it) and "Printed" with the date in the user's date format
+  do, Done or All, unless its query fixes it), its "Assigned to" choice while one narrows it
+  ("Assigned to sam", "Assigned to me", "Unassigned"; R-3.6.68, review answer Q4, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md) and "Printed" with the date in the user's date format
   (R-3.6.7); then a note as it reads in the normal view (from the core's parse of its text as it is
   now, unsaved edits included: headings, lists, tasks as checkboxes, tokens as chips, `@id` hidden,
   markup hidden, a note or task link as its chip's text (a task link with a checkbox glyph for its state), a web link with text followed by its address in brackets (R-3.6.96), images and other embeds, note embeds framed as on screen without their buttons, a cut one ending in "…" (R-3.6.106),
@@ -4140,7 +4164,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.64** Adding files to a folder (docs/decisions/2026-11-28-files-are-first-class-in-the-notes-tree-attachments-mirror-t.md): "Add file…"
   in a folder's menu and in the tree's "+" menu (the top level) opens the file picker (several files
   at once), and files dropped from the file manager onto a folder row, or onto the tree outside any
-  folder (the top level), go there; files dropped onto a note or file row write nothing, and the drag shows they can't be dropped there (confirmed 2026-12-08). Each goes to the core on its own (`addFile`, R-3.10.26). A file
+  folder (the top level), go there; files dropped onto a note or file row go to the folder that row is shown in (R-3.6.42; review answer Q2, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md). Each goes to the core on its own (`addFile`, R-3.10.26). A file
   over 32 MiB is refused before the core is called with "<name> is too large to add. Files can be up
   to 32 MB."; the core's refusals say "<name> is a note, so it can’t be added as a file." (`invalid`,
   field `file_name`), the same too-large message (field `bytes`), and otherwise "Couldn’t add <name>:
@@ -4387,7 +4411,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   It is remembered per list on the device as the status choice is (storage that refuses means
   Anyone). "Me" is the caller's handle (R-3.2.13): the local app has none, so it offers no "Me"
   until sharing gives the device one (confirmed 2026-12-08). The select shows only
-  once anyone in the vault is assigned, or while a choice narrows the list (confirmed 2026-12-08). A task added
+  once anyone in the vault is assigned, or while a choice narrows the list (confirmed 2026-12-08). A
+  list a choice narrows says so: its print names the choice next to the status (R-3.6.52), and
+  while it shows no task its empty state is one of its own ("No tasks for this choice", naming the
+  choice and saying "Anyone" shows them all) in place of the list's own empty text (review answer
+  Q4, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md). A task added
   while the list is narrowed to an assignee is not assigned to them (confirmed 2026-12-08). An
   agent's avatar on a row (R-3.6.13) is an agent mark, not initials, named "Assigned to the agent
   <name>". Search has no "Assigned to": its filter is its query text (`assign:sam`, R-3.2.29).
@@ -4907,7 +4935,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   as `mcp --vault <vault folder> --as agent:<name>`, plus `--read-only` when the user chose "Can
   only read" (§Q6 (a): "Can edit" is the default). A build that carries no CLI points at the
   `allmend` beside the app's program, and with neither Connect offers Copy setup only. No setup
-  holds a secret: stdio MCP needs none.
+  holds a secret: stdio MCP needs none. The rows are tested against the real programs, never a
+  stand-in (E5; `app/src-tauri/tests/connect_cli.rs`). A test whose CLI isn't installed skips,
+  saying so. CI's gate job installs Claude Code and Copilot CLI at exact versions, in the workflow
+  only and never in a `package.json`; both are proprietary, noted in `deny.toml` as CI-only tools.
+  It runs with `CONNECT_CLIS=required`, so their tests fail there instead of skipping (review
+  question Q19, decision 2026-12-21-the-owner-answers-the-21-open-review-questions; versions and
+  supply chain: decision 2026-12-22-the-agent-clis-are-installed-pinned-in-ci-only).
 - **R-3.6.76** A connection is planned before anything changes (§3.2 step 3): for a config file,
   its path and a line diff of the file as it is and as it would be; for a command, the exact
   command and the folder it runs in; and the server line and config block for Copy setup. A file
@@ -4924,7 +4958,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   shown. Connecting a vault again on the same row replaces our entry (a command row removes ours
   first, since its command refuses a name it has; when that remove worked and the add then
   fails, the old record is dropped, since our entry is gone from the other app). Either way the outcome is an expected one, logged as a warning at most, never an error.
-  A config file that is a symbolic link (GNU stow, yadm, home-manager, a dotfiles repository) is written through: the chain is followed to its end, that file is replaced atomically in its own folder with the backup beside it, and the link stays a link (Connect, Disconnect and Undo alike); a chain that loops is refused (`unreadable`), and a target that is read-only (or, on Unix, in a read-only folder, such as the Nix store) is never written: Copy setup with reason `readOnly` (confirmed 2026-12-08).
+  A config file that is a symbolic link (GNU stow, yadm, home-manager, a dotfiles repository) is written through: the chain is followed to its end, that file is replaced atomically in its own folder with the backup beside it, and the link stays a link (Connect, Disconnect and Undo alike); a chain that loops is refused (`unreadable`), and a target that is read-only (or, on Unix, in a read-only folder, such as the Nix store) is never written: Copy setup with reason `readOnly` (confirmed 2026-12-08; review question Q18 of docs/proposals/review-answers-2026-12-21.md, decision 2026-12-21-the-owner-answers-the-21-open-review-questions).
 - **R-3.6.77** What Connect changed is recorded in `connections.json` in the app's config folder
   on this device, never in a vault: per connection the row, the vault folder and name, the agent's
   name, its access, the server name, how it was connected (command or file), the file and the
@@ -4938,9 +4972,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the entry we wrote; a key changed by hand is shown as such and left alone, and a key already
   gone only drops the record. A command connection runs the row's remove command. **Forget**
   drops a record without touching the other app.
-  A record of a row this build doesn't have (written by a newer version or by hand) is listed as "can't be disconnected by this version" with Forget only, and its Disconnect is refused (`unknown`) with nothing done and the record kept, so only Forget drops it (review question app-shell#4) (confirmed 2026-12-08).
+  A record of a row this build doesn't have (written by a newer version or by hand) is checked against the other app before anything else ("check, keep if unsure"; review questions app-shell#4 and Q21, decision 2026-12-21-the-owner-answers-the-21-open-review-questions): without the row this build knows neither the file's format nor where the entry sits, so it only looks. When the recorded file is gone (a missing file, not a link whose end is missing) or no longer mentions the server's name anywhere (a name of letters, digits, `-` and `_` only), the other app no longer has the connection: the record is listed as gone and its Disconnect drops it (`gone`), the other app's file untouched. Otherwise (a command connection, a file that still mentions the name, can't be read or is a dangling link, a name that could be written escaped) the record is kept: it is listed with Forget only, saying the other app may still have the connection and it must be removed in that app or with a newer version of the app, and its Disconnect is refused (`unknown`) with nothing done, so only Forget drops it.
   For a symbolic link the record also keeps the file written at its end (`link_target`), and Undo applies only while the link still leads there; Undo of a file Connect created through a dangling link removes that file and leaves the link (confirmed 2026-12-08).
-  `connections.json` is never saved over what it can't read (review question app-shell#8): a file that isn't JSON of this shape is moved aside to `connections.json.damaged-<UTC time>` (never deleted) before anything is saved, and Settings → Agents says so once; while it can't be read (any error but "not found") or a newer version wrote it (`version` above the one this build writes), Connect, Disconnect, Undo and Forget refuse with the reason ("Can't change connections now: …"), shown in Settings → Agents, and nothing is written; a save keeps the fields this build doesn't know, at the top and in each record (confirmed 2026-12-08).
+  `connections.json` is never saved over what it can't read (review question app-shell#8): a file that isn't JSON of this shape is moved aside to `connections.json.damaged-<UTC time>` (never deleted) before anything is saved, and Settings → Agents says so once; while it can't be read (any error but "not found") or a newer version wrote it (`version` above the one this build writes), Connect, Disconnect, Undo and Forget refuse with the reason ("Can't change connections now: …"), shown in Settings → Agents, and nothing is written; a save keeps the fields this build doesn't know, at the top and in each record (confirmed 2026-12-08; review question Q20 of docs/proposals/review-answers-2026-12-21.md, decision 2026-12-21-the-owner-answers-the-21-open-review-questions).
 - **R-3.6.78** Settings → Agents (docs/proposals/agents-in-the-app.md §3.2, step 3), after the
   vaults, and Settings → People after it (R-3.6.123): the connected agents (row, agent name, vault, access, how, the file or "through its own
   command", last seen from presence R-3.3.83; Disconnect, Undo while it applies, Forget once
@@ -4972,7 +5006,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   its command or config block, with `allmend mcp --vault /vault --as agent:<name>` (Claude Code at
   user scope there, since the sandbox's folder is its own). Then "Check connection" checks the
   sandbox (R-3.6.88), and its "Next" goes on to the live check (R-3.6.79).
-  The choice's line says only what the steps set up ("Shows the steps to run the agent in your own sandbox with only this vault mounted."), never that the agent sees nothing else: the sandbox is the user's, the app doesn't enforce it (confirmed 2026-12-08).
+  The choice's line says only what the steps set up ("Shows the steps to run the agent in your own sandbox with only this vault mounted."), never that the agent sees nothing else: the sandbox is the user's, the app doesn't enforce it (confirmed 2026-12-08; review answer Q17, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
 - **R-3.6.81** "Use `allmend` in my terminal" (§Q9 (a)): when `allmend` is already on `PATH`
   (the deb and rpm install it, R-3.6.74) it says where; else it shows the change and makes it on
   request: on Linux and macOS a marked block (`# >>> allmend >>>` … `# <<< allmend <<<`) adding the
@@ -4982,7 +5016,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   and written in the registry as stored (`%VARS%` unexpanded, its value kind kept), and the
   setting says a folder is added to the user's Path rather than lines to a file. Undo removes
   exactly that block or that entry. It applies to terminals opened afterwards.
-  A shell file that is a symbolic link is written through to its target, the backup beside the target, and the link stays (Undo too); when the target is read-only (home-manager's Nix store), the link loops or the file can't be read, nothing is written: the setting shows the lines to add by hand, without a button, saying which applies (a file that can't be read is said as such, state `unreadable`) (confirmed 2026-12-08).
+  A shell file that is a symbolic link is written through to its target, the backup beside the target, and the link stays (Undo too); when the target is read-only (home-manager's Nix store), the link loops or the file can't be read, nothing is written: the setting shows the lines to add by hand, without a button, saying which applies (a file that can't be read is said as such, state `unreadable`) (confirmed 2026-12-08; review question Q18, decision 2026-12-21-the-owner-answers-the-21-open-review-questions).
 - **R-3.6.82** The Agents page (docs/proposals/agents-in-the-app.md §3.3, §Q3 (a), §Q11 (a), step 4):
   **Agents** in the sidebar's Tasks tab after Projects (`#/agents`), its badge the number of
   decisions waiting on a person, each once however many agents' tasks it holds up (its
@@ -5024,7 +5058,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.83** The Changes feed by agent (R-3.6.23, R-3.10.7): "Changes by" lists, after the actor
   kinds, "One agent" with each agent known in the scope by its display name ("Claude (agent)"); one
   chosen asks the core for that actor's changes only (`actor`).
-  An option shows the agent's handle after its text ("Claude (agent) · agent:bot", as the Agents page shows a handle a display name hides) only when another option shows the same text (letter case aside), and the options are sorted by their text with the UI locale's collation (`Intl.Collator`) (review question app-ui-editor#5; confirmed 2026-12-08).
+  An option shows the agent's handle after its text ("Claude (agent) · agent:bot", as the Agents page shows a handle a display name hides) only when another option shows the same text (letter case aside), and the options are sorted by their text with the UI locale's collation (`Intl.Collator`) (review question app-ui-editor#5; confirmed 2026-12-08; review answer Q22, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   An agent's changes are one group whatever the case of its name, and `actor=` in another case selects its option (vault-core-session#2; confirmed 2026-12-08). `#/changes?actor=agent:<name>`
   opens the feed filtered to it, an agent the scope doesn't know included. A group of an agent's
   changes is headed by its mark on its colour and its display name.
@@ -6116,7 +6150,11 @@ OIDC (05 "Identity and auth") comes later.
 - **R-3.8.9** A handle is 1–32 of `a-z 0-9 - _`, starts with a letter or digit, and is unique in its
   vault. The default is the email's local part reduced to those characters (`.` and `+` become `-`),
   with `-2`, `-3`, … when taken; a handle chosen when accepting an invite must be valid and free.
-- **R-3.8.10** Rate limits, per process, as token buckets: login per client address and per email
+- **R-3.8.10** Rate limits as token buckets, which every replica shares with Postgres (a row per
+  kind of request and key, taken from and refilled in one statement, so N replicas allow the limit
+  once and a restart forgets nothing; docs/proposals/app-sync.md §3.18) and which the one process
+  keeps in memory with SQLite. A key (an address, an email, an id) is stored only as its SHA-256,
+  and buckets full again are deleted by the GC pass (R-3.9.9). Login per client address and per email
   (burst 10, then 5 a minute), sign-up per client address (5, then 2 a minute), creating agent
   tokens and invites per user (20, then 10 a minute), OAuth token requests (code exchanges and
   refreshes, `oauth_token`) per client address (60, then 30 a minute) and OAuth client
@@ -6166,7 +6204,7 @@ OIDC (05 "Identity and auth") comes later.
 - **R-3.8.16** `allmend-server serve` installs its SIGTERM and Ctrl-C (SIGINT) handlers before it
   starts anything, then logs `allmend-server starting`. From that line on, either signal stops it
   gracefully, during startup too: it finishes starting (store probe, database, migrations; a
-  migration is never cut off), ends event streams, finishes the requests in flight, logs `shutting
+  migration is never cut off), ends event streams and MCP streams, finishes the requests in flight, logs `shutting
   down` and `allmend-server stopped`, and exits 0. A second signal stops it at once, at any point,
   logging `a second stop signal: stopping at once` and exiting 130, so an operator is never stuck
   while startup waits on an unreachable store's or database's retries (review question vaultd#1,
@@ -6180,7 +6218,9 @@ OIDC (05 "Identity and auth") comes later.
   holding any other token is unauthenticated. A request the cookie signs in that changes anything
   (any method but GET, HEAD and OPTIONS) also needs `X-Allmend-Client: web`, or it is refused with
   403 `client_header_required` before anything happens. A bearer token wins over a cookie and
-  needs no header. `POST /auth/logout` revokes the device and clears the cookie.
+  needs no header. `POST /auth/logout` revokes the device and clears the cookie. The cookie holds
+  only the token, which the account database checks on every request, so the session lives on no
+  replica: any one serves it, and a logout on one holds on all (docs/proposals/app-sync.md §3.18).
 - **R-3.8.18** `POST /client-errors {code, operation, detail, app_version, platform}` takes an
   app's internal errors (decision 2026-11-27-internal-client-errors-are-reported-through-a-platform-port),
   signed in as a device (token or cookie; agent tokens get `user_token_required`). `code`,
@@ -6188,7 +6228,10 @@ OIDC (05 "Identity and auth") comes later.
   linux, macos, windows, web, ios, android; `detail` loses control characters other than newline
   and tab and is cut to 2,000 characters. Limited per device (`[limits] client_errors`, burst 20,
   then 10 a minute). Each report is logged once at error level with the request's trace id and
-  counted in `allmend_server.client_errors` by `platform` and `code` only (R-3.8.14). Answers 204.
+  counted in `allmend_server.client_errors` by `platform` and `code` only (R-3.8.14). The error line
+  carries code, operation, platform, app version, device and trace id; `detail`, which can name the
+  user's notes, goes to a debug line only, and `code` is counted as itself for the codes the app
+  sends (`internal`) and as `other` for any other (assumed 2026-12-22, not confirmed). Answers 204.
   The desktop app's `reportError` (R-3.6.35) sends its `internal` errors here, to the server of
   the first open vault on a server this computer is signed in to, on a thread of its own; with no
   such vault, or when the server cannot take it, the error goes to the shell's log as before
@@ -6215,7 +6258,7 @@ use a device token or an agent token.
   max_blob_bytes` (32 MiB by default; 413 `payload_too_large`). `POST /vaults/{id}/blobs/missing`
   names which of up to 1000 hashes still need uploading. `GET /vaults/{id}/blobs/{hash}` streams the
   content through `allmend-server` (no presigned URLs).
-- **R-3.9.3** `POST /vaults/{id}/changes` `{ops}` (1 to 1000 put, delete and rename ops, each with its
+- **R-3.9.3** `POST /vaults/{id}/changes` `{ops, client_change_id?, actor?}` (1 to 1000 put, delete and rename ops, each with its
   base hash; an empty or a longer list is refused with 422 `validation_failed` on `ops`) is committed only if every op's base hash matches the head (per-file compare-and-swap);
   otherwise nothing is committed and 409 `cas_conflict` lists each conflicting path with the
   expected and the found hash. A change that writes a blob not uploaded to this vault is refused
@@ -6247,7 +6290,8 @@ use a device token or an agent token.
 - **R-3.9.8** Viewers (and viewer agent tokens) read: head, manifest, changes, blobs, events.
   Editors (and editor agent tokens, within R-2.6) also upload blobs and push. A change made with a
   device token is recorded as `user:<user id>` with the device token's id as its device; one made
-  with an agent token as `agent:<token name>` with no device.
+  with an agent token as `agent:<token name>` with no device; one a device vouches for an agent
+  in as that agent with the device (R-3.9.14).
 - **R-3.9.9** A background job runs blob GC (R-3.5.9) on every vault under the store's lease,
   every `[gc] interval_secs` (a day), keeping every change's blobs for `retention_days` (30, per
   docs/decisions/2026-11-25-merge-winner-rules-and-history-retention.md) and never trashing blobs
@@ -6270,6 +6314,21 @@ use a device token or an agent token.
   whose id belongs to one of the vault's last 1000 changes, with the same actor and ops, is not
   applied again: it answers 200 with the original revision and `replayed: true`, on any replica.
   The same id with other ops is refused (422).
+- **R-3.9.14** A device vouches for its agents (docs/proposals/app-sync.md §3.17, §Q22 (a);
+  docs/decisions/2026-12-22-a-device-vouches-for-its-agents-in-a-push-with-no-new-field-.md):
+  a push may state the actor it is recorded under (`actor`). With a device token (or the web
+  app's session, R-3.8.17), `agent:<name>` with an agent's name (R-3.3.8: 1 to 128 bytes without
+  whitespace or control characters) is recorded as that agent with the device token's id as its
+  device, so the change names the agent and, through the device, the user who vouched for it
+  ("agent:claude, on Sam's laptop"); the caller's own `user:<id>` and `device:<device id>` are
+  recorded as with no actor. With an agent token, only its own name, in any letter case
+  (R-3.3.88), which is recorded under the token's name with no device. Anything else (another
+  person or device, another agent for an agent token, a name no agent has) is refused with 422
+  `validation_failed` on `actor`, committing nothing. Stating an actor grants nothing: the push
+  needs R-3.9.8's role as any other (a viewer's device and a viewer agent token are refused with
+  403), and reaches only the path's vault (R-3.9.12). A retried push (R-3.9.13) is a replay only
+  with the same recorded actor. Without (b) of §Q22, the server cannot hold a local agent to
+  read-only: the local MCP enforces the agent's role on its device (R-3.3.42).
 
 ### 3.10 Session
 `crates/vault-core/src/session/` is one open vault as every client uses it: the desktop and mobile
@@ -6298,7 +6357,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `unavailable` or `internal`, an English message for logs, and, when the error is about one
   request field, that `field` (left out otherwise), and, for a refusal the app words itself,
   `refusal`, a language-neutral `kind` with the names its message needs (left out otherwise;
-  `danglingLink`, R-3.10.25; `duplicateBlockerId` with `id`, R-3.10.29); the web client passes them as `{ code, message, field?, refusal? }`
+  `linkTakenOver` with `note` and `link`, R-3.10.25; `duplicateBlockerId` with `id`, R-3.10.29); the web client passes them as `{ code, message, field?, refusal? }`
   objects. A changed note is `conflict`; an operation's refusal is `invalid` or
   `notFound`; a storage failure is `io`.
 - **R-3.10.4** Every write is the calling actor's. An operation that changes one note runs again
@@ -6545,7 +6604,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   is checked afterwards: one the rewrite couldn't carry over (a reference-style link, a destination
   with a title, a name the parse reads otherwise beside another link, such as `_.png` twice on a
   line) makes the op `invalid`, naming the note, and what was written is undone (product owner, 2026-11-28).
-  So does a link that pointed nowhere (R-3.1.68) and would point at the file at its new path, the link left as written: the op is `invalid` with `refusal` `{ kind: "danglingLink", note, link }` (the note's path, the link's target as written), said only when no link was lost (confirmed 2026-12-08). The folder a
+  A link that pointed nowhere (R-3.1.68) and points at the file at its new path is kept, the link left as written: renaming or moving a file onto the name a dangling link uses repairs that link, as a note rename does (review answer Q1, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md, replacing the `danglingLink` refusal confirmed 2026-12-08). A link that pointed at another file and would point at the file at its new path (a wiki link by file name the rewrite can't give its file's path, such as one in a folder whose name holds `#`) makes the op `invalid` with `refusal` `{ kind: "linkTakenOver", note, link }` (the note's path, the link's target as written), said only when no link was lost, and what was written is undone (review answer Q3, same decision). The folder a
   move leaves follows R-3.3.1, as a moved note's does. `delete_file { path }` removes it through
   history; links to it are left as written (R-3.1.68). Every op returns its history changes in
   `changes`, so Undo, newest first, restores the file and its links. A new name that ends in `.md`
@@ -6588,7 +6647,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `@blocked-by`, else at the token's canonical place (R-3.1.27), with the task's own `@id` when it
   has none; it changes only those lines, one change per note in one apply. A blocker already on
   the task writes nothing; the task itself, or a blocker whose `@id` is invalid, is `invalid`.
-  A blocker whose existing `@id` resolves (R-3.1.70) to another task, a duplicate id (R-3.1.30) on the task itself or a third task, is `invalid` with the refusal `{ kind: "duplicateBlockerId", id }`, which the app words, telling the user to run `allmend lint --fix`, nothing written and every `@id` kept (confirmed 2026-12-08).
+  A blocker whose existing `@id` resolves (R-3.1.70) to another task, a duplicate id (R-3.1.30) on the task itself or a third task, is `invalid` with the refusal `{ kind: "duplicateBlockerId", id }`, which the app words, telling the user to run `allmend lint --fix`, nothing written and every `@id` kept (confirmed 2026-12-08; review question Q5, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   `remove_blocker { task, id }` removes every `@blocked-by` whose value, trimmed, is `id` from the
   task's line; one not there writes nothing. Both go through `apply` on the desktop and the web
   alike, with no new bridge command.
@@ -6621,8 +6680,8 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   cannot reconcile it keeps both ways in a conflict callout, named in the result's `merges`, and
   a winner rule's losing values go into the record as a sync merge's do (R-3.4.24); a note the
   write removed is written again with the version it removed; text already back writes nothing.
-  The edit merged, for `restore` and for `restored` alike, is the replaced changes' own edits as R-3.3.81 says, not the whole range up to the version the write replaced, so Restore never brings back text the writer added and then removed itself (confirmed 2026-12-08).
-  The note is followed forward across its whole-note renames and moves since the write (the reverse of R-3.3.79's lineage), for `restore` and for `restored` alike; when that ends in a delete, `restore` is `conflict` ("the note was deleted since") and writes nothing, and the entry carries no `overwrote` (no Restore) (confirmed 2026-12-08).
+  The edit merged, for `restore` and for `restored` alike, is the replaced changes' own edits as R-3.3.81 says, not the whole range up to the version the write replaced, so Restore never brings back text the writer added and then removed itself (confirmed 2026-12-08; review question Q15, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
+  The note is followed forward across its whole-note renames and moves since the write (the reverse of R-3.3.79's lineage), for `restore` and for `restored` alike; when that ends in a delete, `restore` is `conflict` ("the note was deleted since") and writes nothing, and the entry carries no `overwrote` (no Restore) (confirmed 2026-12-08; review question Q13, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   A change that replaced nothing (or not a change id) is `invalid`, an unknown one `notFound`, a
   version history no longer keeps `conflict`. The desktop shell's command is `core_restore
   { vault, change }`, the web binding's `restore(change)`.
@@ -7188,8 +7247,9 @@ the storage adapters and a client wrapper
   re-checked against the store before a write is refused; the token's right to write the vault is
   decided again for every write, so a revoked or demoted token stops writing at once. The
   session's history and caches (`.allmend/local/`) stay on the server and are never pushed. They
-  live in memory with the vault's copy (R-3.13.6), which keeps at most 32 MiB of the before and
-  after versions behind undo and conflict records; past that the oldest are dropped, and undoing a
+  live in the account database, shared by every replica (R-3.13.9), which keeps at most 32 MiB of
+  each vault's before and after versions behind undo and conflict records; past that the oldest
+  are dropped, and undoing a
   change whose versions were dropped answers `unavailable` (undo unavailable), never an internal
   error (docs/decisions/2026-11-27-remote-mcp-undo-history-is-bounded.md).
 - **R-3.13.3** Before a session serves a call it catches up with the store, so it sees every
@@ -7205,7 +7265,8 @@ the storage adapters and a client wrapper
   not write are read-only for it.
 - **R-3.13.6** A session unused for `[mcp] idle_secs` (15 minutes) is closed, at most
   `max_sessions` (256) stay open (the least recently used close first), and a vault's in-memory
-  copy goes with its last session; the next call opens them again from the store.
+  copy goes with its last session; the next call opens them again from the store and the account
+  database. These are each replica's own; the MCP session a client holds is not (R-3.13.9).
 - **R-3.13.7** `/mcp` serves vault-mcp's tools, resources and prompts over streamable HTTP for the
   vaults in the caller's scope (each tool takes the vault's id): a caller with only read-only
   vaults is offered the read tools only and its writes are refused with `read_only`; a vault
@@ -7217,6 +7278,17 @@ the storage adapters and a client wrapper
   vault's `config.toml`, which any editor could widen: an agent token claims in the default
   `assigned` mode. A mode on the agent token, set by an owner, is a follow-up (agent tokens have
   no place for it yet).
+- **R-3.13.9** `/mcp` needs no sticky routing (docs/proposals/app-sync.md §3.18): any replica serves
+  any request of an MCP session. The account database keeps each session by the SHA-256 of its
+  `Mcp-Session-Id` (never the id), with the client's `initialize` parameters and the model stated in
+  it (R-3.3.112); a replica that gets a request of a session it does not run takes it over,
+  replaying the handshake. A session is kept until its client ends it (`DELETE /mcp`), at most 7
+  days after it was made or last taken over *(convention)*; past that it is unknown (404) and the
+  client starts a new one. Claim instances (R-3.13.8) are derived with one key every replica reads
+  from the account database, so a session is the same instance on every replica; the sessions'
+  history (R-3.13.2) is shared there too, so a claim, an undo or a hold reads the same on every
+  replica, and writers on several replicas take one write lock per vault (a Postgres advisory lock).
+  When a replica shuts down, its MCP streams end with its event streams (R-3.8.16).
 
 ## 4. Architecture
 

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::support::{App, Ctx};
 
-type Client = RunningService<RoleClient, ClientConfig>;
+pub type Client = RunningService<RoleClient, ClientConfig>;
 
 async fn connect(app: &App, token: &str) -> Client {
     connect_with(app, token, std::collections::HashMap::new()).await
@@ -50,7 +50,7 @@ async fn connect_traced(app: &App, token: &str, trace: &str) -> Client {
     connect_with(app, token, headers).await
 }
 
-async fn call(c: &Client, name: &str, args: Value) -> (bool, Value) {
+pub async fn call(c: &Client, name: &str, args: Value) -> (bool, Value) {
     let Value::Object(map) = args else {
         panic!("object args")
     };
@@ -65,13 +65,13 @@ async fn call(c: &Client, name: &str, args: Value) -> (bool, Value) {
 }
 
 #[track_caller]
-fn ok((failed, value): (bool, Value)) -> Value {
+pub fn ok((failed, value): (bool, Value)) -> Value {
     assert!(!failed, "tool failed: {value}");
     value
 }
 
 /// A team vault synced by a client (config, inbox, a note), and an agent token of `role` on it.
-async fn synced(app: &App, role: &str) -> (VaultId, String, String) {
+pub async fn synced(app: &App, role: &str) -> (VaultId, String, String) {
     let (owner, vault, editor, _) = app.team().await;
     app.write(
         &editor,
@@ -978,7 +978,7 @@ async fn call_with_model(c: &Client, name: &str, args: Value, model: &str) -> Va
 }
 
 /// (agent, model, changes) of each row of a vault's agents by model.
-async fn rows_by_model(c: &Client, vault: &VaultId) -> Vec<(Value, Value, Value)> {
+pub async fn rows_by_model(c: &Client, vault: &VaultId) -> Vec<(Value, Value, Value)> {
     let stats = ok(call(
         c,
         "vault_stats",

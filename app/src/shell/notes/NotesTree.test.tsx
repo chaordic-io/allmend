@@ -893,17 +893,18 @@ describe("R-3.6.62, R-3.6.64: files in the notes tree", () => {
     await userEvent.keyboard("{Escape}");
   });
 
-  it("says which link pointing nowhere a refused rename would make point at the file (assumed 2026-11-28)", async () => {
-    // Review question vault-core-session#2, built on the conservative option: the core refuses
-    // and names the note and the link; the toast says so in words, any other refusal as before.
+  it("says which link a refused rename would take over from another file (R-3.10.25)", async () => {
+    // Review answer Q3 (docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md)
+    // replaces the `danglingLink` refusal with `linkTakenOver`: the core refuses and names the note
+    // and the link; the toast says so in words.
     const { tree, core } = await filesTree();
-    core.failNext("applyOps", new CoreError("invalid", "dangling", undefined, { kind: "danglingLink", note: "Work/Plan.md", link: "logo.png" }));
+    core.failNext("applyOps", new CoreError("invalid", "taken over", undefined, { kind: "linkTakenOver", note: "Work/Plan.md", link: "logo.png" }));
     fireEvent.contextMenu(item(tree, "report.pdf"));
     await userEvent.click(screen.getByRole("menuitem", { name: en["notes.rename"] }));
     const name = screen.getByRole("textbox", { name: en["notes.name"] });
     await userEvent.clear(name);
     await userEvent.type(name, "logo.png{Enter}");
-    const reason = en["error.danglingLink"].replace("{note}", "Plan").replace("{link}", "logo.png");
+    const reason = en["error.linkTakenOver"].replace("{note}", "Plan").replace("{link}", "logo.png");
     expect(await screen.findByText(`Couldn’t change “report.pdf”: ${reason}`)).toBeInTheDocument();
     expect(within(tree).getByRole("treeitem", { name: "report.pdf" })).toBeInTheDocument();
   });
@@ -1026,34 +1027,54 @@ describe("R-3.6.62, R-3.6.64: files in the notes tree", () => {
     expect(await screen.findByText("Moved “scan.png” to Top level")).toBeInTheDocument();
   });
 
-  it("is no drop target on a note or file row: files or a row dropped there do nothing (assumed 2026-11-28)", async () => {
-    // Review question app-ui#8, built on the conservative option: a row shown inside an open
-    // folder used to pass its drop to the top level. Folder rows and the empty tree still take
-    // drops (the tests above).
+  it("takes a drop on a note or file row for the folder the row is shown in (review answer Q2)", async () => {
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md (Q2) replaces
+    // the conservative answer to review question app-ui#8 (a note or file row took no drop): a
+    // drop there goes to the row's folder, as its indentation shows, never to the top level.
     const { tree, core } = await filesTree();
     await userEvent.click(toggleOf(item(tree, "Work")));
     const plan = await within(tree).findByRole("treeitem", { name: "Q1 review" });
     expect(plan).toHaveAttribute("aria-level", "2");
-    for (const row of [plan, item(tree, "scan.png")]) {
-      const dropped = osDrop(new File(["x"], "stray.txt"));
+    // Files from the file manager onto a note row and a file row inside Work: added to Work, and
+    // Work is the folder highlighted.
+    for (const [row, name] of [
+      [plan, "onto-note.txt"],
+      [item(tree, "scan.png"), "onto-file.txt"],
+    ] as const) {
+      const dropped = osDrop(new File(["x"], name));
       fireEvent.dragOver(row, { dataTransfer: dropped });
-      expect(dropped.dropEffect).toBe("none");
+      expect(dropped.dropEffect).toBe("copy");
+      expect(item(tree, "Work")).toHaveClass("tree__row--drop");
       expect(row).not.toHaveClass("tree__row--drop");
       fireEvent.drop(row, { dataTransfer: dropped });
+      expect(await screen.findByText(`Added ${name} to Work`)).toBeInTheDocument();
     }
-    // A row dragged onto a note row, and onto a file row: nothing moves.
+    expect(core.added.map((a) => [a.folder, a.fileName])).toEqual([
+      ["Work", "onto-note.txt"],
+      ["Work", "onto-file.txt"],
+    ]);
+    // A top-level note row takes files for the top level.
+    fireEvent.drop(item(tree, "Inbox"), { dataTransfer: osDrop(new File(["t"], "top.txt")) });
+    expect(await screen.findByText("Added top.txt to Top level")).toBeInTheDocument();
+    expect(core.added.at(-1)?.folder).toBe("");
+    // A row dragged onto a note row inside Work moves into Work.
     const data = { setData: () => undefined, effectAllowed: "", dropEffect: "", types: [] as string[], files: [] as File[] };
-    for (const row of [plan, item(tree, "scan.png")]) {
-      fireEvent.dragStart(item(tree, "data.csv"), { dataTransfer: data });
-      fireEvent.dragOver(row, { dataTransfer: data });
-      expect(data.dropEffect).toBe("none");
-      fireEvent.drop(row, { dataTransfer: data });
-    }
-    // A drop onto the folder row still adds there; once it has, nothing else was written.
-    fireEvent.drop(item(tree, "Work"), { dataTransfer: osDrop(new File(["k"], "kept.txt")) });
-    expect(await screen.findByText("Added kept.txt to Work")).toBeInTheDocument();
-    expect(core.added.map((a) => [a.folder, a.fileName])).toEqual([["Work", "kept.txt"]]);
-    expect(core.applied).toEqual([]);
+    fireEvent.dragStart(item(tree, "data.csv"), { dataTransfer: data });
+    fireEvent.dragOver(plan, { dataTransfer: data });
+    expect(data.dropEffect).toBe("move");
+    fireEvent.drop(plan, { dataTransfer: data });
+    expect(core.applied.at(-1)?.ops).toEqual([{ kind: "move_file", path: "data.csv", folder: "Work" }]);
+    expect(await screen.findByText("Moved “data.csv” to Work")).toBeInTheDocument();
+    // A row dragged onto a row in the folder it is already in moves nothing, and the drag says so.
+    const moves = core.applied.length;
+    const again = { ...data, dropEffect: "" };
+    fireEvent.dragStart(item(tree, "scan.png"), { dataTransfer: again });
+    fireEvent.dragOver(item(tree, "Q1 review"), { dataTransfer: again });
+    expect(again.dropEffect).toBe("none");
+    expect(item(tree, "Work")).not.toHaveClass("tree__row--drop");
+    fireEvent.drop(item(tree, "Q1 review"), { dataTransfer: again });
+    await settle();
+    expect(core.applied).toHaveLength(moves);
   });
 
   it("says a file the core finds too large is too large, and a hidden name is not a note", async () => {

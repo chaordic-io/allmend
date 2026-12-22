@@ -14,7 +14,9 @@ use crate::vault::{VaultError, WriteOutcome};
 
 /// The text a restore writes (R-3.10.32): the overwritten changes' own edit, from `base` (the
 /// version before the earliest of them) to `own` (that version with their edits only,
-/// [`crate::history::overwrite::own_edit`]), merged onto `current` with the 3-way merge, so the
+/// [`crate::history::overwrite::own_edit`], or, where those cannot be told apart, the version
+/// the write replaced without the writer's own changes,
+/// [`crate::history::overwrite::without_writers_own`]), merged onto `current` with the 3-way merge, so the
 /// overwritten text comes back, nothing of the current text is lost, and text the writer
 /// removed of its own is not brought back; what cannot be reconciled is kept both ways in a
 /// conflict callout.

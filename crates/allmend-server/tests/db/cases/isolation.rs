@@ -543,3 +543,78 @@ pub async fn restoring_a_deleted_vault_stays_in_its_account(ctx: Ctx) {
     assert_eq!(list.body["vaults"].as_array().unwrap().len(), 1);
     assert_eq!(list.body["vaults"][0]["id"], w.b.to_string());
 }
+
+// R-3.8.13, R-3.13.9: the server copy's local files (history, caches) stay in their vault: every
+// call on vault A's, with the same paths in vault B, reads only A's bytes and leaves B's
+// byte-identical.
+pub async fn local_files_stay_in_their_vault(ctx: Ctx) {
+    use allmend_server::db::LocalRename;
+    let app = ctx.app("").await;
+    let w = world(&app).await;
+    let db = &app.db;
+    let (a, b) = (&w.a, &w.b);
+    let paths = ["p/1", "p/2", "p/3", "log", "c", "d"];
+    for path in paths {
+        db.local_write(b, path, format!("B {path}").as_bytes())
+            .await
+            .unwrap();
+    }
+    let snapshot = || async {
+        let mut all = Vec::new();
+        for path in paths.iter().chain(&["moved", "e"]) {
+            all.push(db.local_read(b, path).await.unwrap());
+        }
+        all
+    };
+    let before = snapshot().await;
+
+    // Reads of what only B has find nothing in A.
+    assert_eq!(db.local_read(a, "log").await.unwrap(), None);
+    assert_eq!(db.local_read_from(a, "log", 1).await.unwrap(), None);
+    assert_eq!(db.local_len(a, "log").await.unwrap(), None);
+    assert_eq!(
+        db.local_rename(a, "log", "moved").await.unwrap(),
+        LocalRename::NotFound
+    );
+    assert!(!db.local_remove(a, "d").await.unwrap());
+    // A swap comparing against B's content misses; one against nothing makes A's own file.
+    assert!(
+        !db.local_swap(a, "c", Some(b"B c"), Some(b"x"))
+            .await
+            .unwrap()
+    );
+    assert!(!db.local_swap(a, "c", Some(b"B c"), None).await.unwrap());
+    assert!(db.local_swap(a, "c", None, Some(b"A c")).await.unwrap());
+    // Writes to A's files of the same names.
+    db.local_append(a, "log", b"A log").await.unwrap();
+    db.local_write(a, "d", b"A d").await.unwrap();
+    for path in ["p/1", "p/2", "p/3"] {
+        db.local_write(a, path, &[0; 10]).await.unwrap();
+    }
+    assert_eq!(
+        db.local_read(a, "log").await.unwrap().as_deref(),
+        Some(&b"A log"[..])
+    );
+    assert_eq!(
+        db.local_read_from(a, "log", 2).await.unwrap().as_deref(),
+        Some(&b"log"[..])
+    );
+    assert_eq!(db.local_len(a, "c").await.unwrap(), Some(3));
+    // A rename onto a name only B has is A's own; one onto A's own name is refused.
+    assert_eq!(
+        db.local_rename(a, "log", "moved").await.unwrap(),
+        LocalRename::Done
+    );
+    assert_eq!(
+        db.local_rename(a, "moved", "d").await.unwrap(),
+        LocalRename::Exists
+    );
+    assert!(db.local_swap(a, "c", Some(b"A c"), None).await.unwrap());
+    assert!(db.local_remove(a, "d").await.unwrap());
+    // A's bound drops only A's oldest.
+    assert_eq!(db.local_bound(a, "p/", 1).await.unwrap(), 2);
+    db.local_write(a, "e", b"A e").await.unwrap();
+
+    assert_eq!(snapshot().await, before, "B's local files are untouched");
+    assert_eq!(db.local_bound(b, "p/", 1_000).await.unwrap(), 0);
+}

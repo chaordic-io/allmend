@@ -14,12 +14,15 @@ describe("toCoreError", () => {
   });
 
   it("keeps a refusal the app words itself, and drops one it doesn't know (R-3.10.3)", () => {
-    const refusal = { kind: "danglingLink", note: "Plan.md", link: "logo.png" };
+    // `linkTakenOver` replaces `danglingLink`, which the core no longer sends (R-3.10.25, review
+    // answers Q1 and Q3, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
+    const refusal = { kind: "linkTakenOver", note: "Plan.md", link: "logo.png" };
     const error = toCoreError({ code: "invalid", message: "detail", refusal });
     expect(error.refusal).toEqual(refusal);
     expect(toCoreError({ code: "invalid", message: "detail" }).refusal).toBeUndefined();
     expect(toCoreError({ code: "invalid", refusal: { kind: "other", note: "a" } }).refusal).toBeUndefined();
-    expect(toCoreError({ code: "invalid", refusal: { kind: "danglingLink", note: 1, link: "x" } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "linkTakenOver", note: 1, link: "x" } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "danglingLink", note: "Plan.md", link: "logo.png" } }).refusal).toBeUndefined();
     expect(toCoreError({ code: "invalid", refusal: null }).refusal).toBeUndefined();
     const duplicate = { kind: "duplicateBlockerId", id: "t-dupe" };
     expect(toCoreError({ code: "invalid", refusal: duplicate }).refusal).toEqual(duplicate);

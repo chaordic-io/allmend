@@ -333,6 +333,21 @@ impl App {
         body: Option<&str>,
         headers: &[(&str, &str)],
     ) -> Resp {
+        self.send_at(self.addr, method, path, token, body, headers)
+            .await
+    }
+
+    /// Sends a raw request to `addr` (another replica, or a proxy in front of them), with a
+    /// trace id this case owns.
+    pub async fn send_at(
+        &self,
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+        headers: &[(&str, &str)],
+    ) -> Resp {
         let trace = format!(
             "{}{}",
             self.prefix,
@@ -364,7 +379,7 @@ impl App {
         } else {
             req.push_str("\r\n");
         }
-        let mut stream = TcpStream::connect(self.addr).await.expect("connect");
+        let mut stream = TcpStream::connect(addr).await.expect("connect");
         stream.write_all(req.as_bytes()).await.expect("write");
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).await.expect("read");

@@ -63,7 +63,7 @@ function ConnectionRow({
         </span>
         {state === "changed" && <span className="list__detail agent-row__state">{t("agents.row.changed")}</span>}
         {state === "gone" && <span className="list__detail agent-row__state">{t("agents.row.gone", { target: connection.targetName })}</span>}
-        {/* A row this build doesn't have: Disconnect isn't offered, Forget is (review question app-shell#4). */}
+        {/* A row this build doesn't have, which its app may still hold: Disconnect isn't offered, Forget is, and it says to remove it there or with a newer version (review questions app-shell#4 and Q21). */}
         {state === "unknown" && <span className="list__detail agent-row__state">{t("agents.row.unknown", { product: PRODUCT_NAME, target: connection.targetName })}</span>}
         {pending === "disconnect" && (
           <span className="list__detail" role="status">

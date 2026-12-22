@@ -104,7 +104,9 @@ export interface AgentConnection {
   readonly connectedAt: string;
   /**
    * "changed": our key was edited by hand; "gone": it was removed; "unknown": the row isn't one
-   * this build has, so it can't be disconnected here, only forgotten (review question app-shell#4).
+   * this build has and its app may still hold the connection, so it can't be disconnected here, only
+   * forgotten; a row this build doesn't have whose app plainly no longer holds it is "gone" (review
+   * questions app-shell#4 and Q21).
    */
   readonly state: "connected" | "changed" | "gone" | "unknown";
   readonly canUndo: boolean;
@@ -119,7 +121,8 @@ export type ConnectOutcome =
 
 /**
  * "failed": a command row's remove command failed (or its program is gone); "unknown": the row
- * isn't one this build has, so nothing was done. The record is kept either way.
+ * isn't one this build has and its app may still hold the connection, so nothing was done. The
+ * record is kept either way.
  */
 export type DisconnectOutcome = { readonly outcome: "removed" | "changed" | "gone" | "unknown" } | { readonly outcome: "failed"; readonly output: string };
 export type UndoOutcome = "restored" | "changed";

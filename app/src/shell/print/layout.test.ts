@@ -129,6 +129,12 @@ describe("R-3.6.168: reflow, a layout for reading (the release notes)", () => {
     expect(item?.kind === "line" && item.parts.some((p) => p.kind === "text" && p.text === "One" && p.classes.includes("cm-strong"))).toBe(true);
   });
 
+  it("numbered items, nested items and whitespace-only lines start their own line", () => {
+    const text = "Para one.\n   \nPara two.\n1. One\n2. Two\n- a\n  - b\n  - [ ] c\n  1. d\n";
+    const lines = laid(text).map(textOf);
+    expect(lines).toEqual(["Para one.", "   ", "Para two.", "1. One", "2. Two", "<bullet> a", "  <bullet> b", "  <checkbox> c", "  1. d"]);
+  });
+
   it("keeps every word, block, bullet and checkbox, in order, over any note", () => {
     const word = fc.stringMatching(/^[a-z]{1,6}$/);
     const line = fc.oneof(
@@ -136,6 +142,10 @@ describe("R-3.6.168: reflow, a layout for reading (the release notes)", () => {
       word.map((w) => `- ${w}`),
       word.map((w) => `- [x] ${w}`),
       word.map((w) => `  ${w}`),
+      word.map((w) => `1. ${w}`),
+      word.map((w) => `  - ${w}`),
+      word.map((w) => `  - [ ] ${w}`),
+      fc.constantFrom(" ", "   ", "\t"),
       word.map((w) => `## ${w}`),
       word.map((w) => `**${w}** ${w}`),
       fc.constant(""),

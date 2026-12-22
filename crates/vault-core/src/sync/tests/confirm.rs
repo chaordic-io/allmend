@@ -582,7 +582,7 @@ fn two_devices_without_statuses_with(tasks: &str) -> (MemoryServer, Device, Devi
 
 #[test]
 fn r_3_4_30_two_devices_claiming_without_a_file_change_are_both_refused() {
-    // R-3.4.30 (assumed 2026-11-29, not confirmed; review question vault-core-sync#4): without
+    // R-3.4.30 (confirmed 2026-12-08; kept over Q11's known limit, assumed 2026-12-22): without
     // statuses and with the claimant already assigned, a claim changes nothing in the file, so
     // the server cannot settle it. Each device is refused before it writes: no file change, no
     // claim note, nothing on the server.
@@ -630,7 +630,7 @@ fn r_text(r: &ClaimResult) -> String {
 
 #[test]
 fn r_3_4_30_a_confirmed_write_that_changes_nothing_in_the_file_does_not_count() {
-    // R-3.4.30 (review question vault-core-sync#4): a record whose file is what the server
+    // R-3.4.30 (owner 2026-12-21, Q11: push_one says so): a record whose file is what the server
     // has already reaches no server, so it is not reported as committed: it is put back (its
     // claim note turned into a release, so no claim stands) and the write is unconfirmed.
     let (server, mut a, _b) = two_devices_without_statuses();
@@ -650,7 +650,7 @@ fn r_3_4_30_a_confirmed_write_that_changes_nothing_in_the_file_does_not_count() 
 
 #[test]
 fn r_3_4_30_a_release_with_nothing_to_push_ends_the_local_only_claim() {
-    // R-3.4.30 (assumed 2026-11-29, not confirmed; review question vault-core-sync#1):
+    // R-3.4.30 (owner 2026-12-21, Q12 of docs/proposals/review-answers-2026-12-21.md):
     // regression, a confirmed release whose file has nothing to push was put back (its note
     // turned back into the claim) and failed as unconfirmed, on every retry, so the task stayed
     // held until stale. The claim it ends changed nothing in the file and never reached the
@@ -690,6 +690,61 @@ fn r_3_4_30_a_release_with_nothing_to_push_ends_the_local_only_claim() {
         .confirmed(&mut || local_release(&mut a.session, &one))
         .unwrap();
     assert_eq!(again, ReleaseResult::NotHeld);
+}
+
+#[test]
+fn r_3_4_30_a_claim_that_changes_nothing_in_the_file_is_held_only_in_its_own_folder() {
+    // R-3.4.30, docs/spec/04-sync.md "Claims" (review question Q11, the known limit,
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that
+    // changes nothing in the file, made without the server (as before a server was set), never
+    // reaches it. Its own device holds the task; the other device sees it free, and a person's
+    // claim there, which assigns them and so is confirmed by the server, wins as well.
+    let (server, mut a, mut b) = two_devices_without_statuses();
+    let (claimed, _) = local_claim(&mut a.session, &instance("one")).unwrap();
+    assert!(
+        matches!(claimed, ClaimResult::Claimed { .. }),
+        "{claimed:?}"
+    );
+    a.client.sync().unwrap();
+    assert_eq!(on_server(&server), TASKS);
+    b.client.sync().unwrap();
+    b.session.refresh().unwrap();
+    let at = bug(&b.session);
+    assert!(b.session.hold(&at.path, at.index).is_none());
+
+    let sam = Claimant {
+        by: Some("sam".into()),
+        instance: None,
+        mode: None,
+    };
+    let session = &mut b.session;
+    let won = b
+        .client
+        .confirmed(&mut || {
+            session.refresh().unwrap();
+            let at = bug(session);
+            let r = session.claim_for_server(&at, &sam, false, &Actor::Cli)?;
+            let change = match &r {
+                ClaimResult::Claimed { change, .. } => Some((**change).clone()),
+                _ => None,
+            };
+            Ok::<_, crate::session::SessionError>((r, change))
+        })
+        .unwrap();
+    assert!(matches!(won, ClaimResult::Claimed { .. }), "{won:?}");
+    let both = TASKS.replace(
+        "@assign(agent:claude)",
+        "@assign(agent:claude) @assign(sam)",
+    );
+    assert_eq!(on_server(&server), both);
+
+    a.client.sync().unwrap();
+    a.session.refresh().unwrap();
+    assert_eq!(inbox(&a), both);
+    let at = bug(&a.session);
+    let hold = a.session.hold(&at.path, at.index).expect("still held on a");
+    assert_eq!(hold.by, vec!["agent:claude".to_owned()]);
+    assert_eq!(hold.instance.as_deref(), Some("one"));
 }
 
 #[test]
@@ -759,4 +814,15 @@ fn r_3_4_30_a_viewer_s_confirmed_write_is_put_back_as_read_only() {
         "{err:?}"
     );
     assert_eq!(inbox(&a), TASKS);
+}
+
+#[test]
+fn r_3_9_14_an_agent_s_confirmed_claim_is_pushed_as_the_agent() {
+    // The claim is the agent's write alone: the device vouches for it (R-3.9.14).
+    let (server, mut a, _) = two_devices();
+    claimed_by_one(&a.client.clone(), &mut a);
+    assert_eq!(
+        super::attribution::recorded(&server, "Inbox.md"),
+        ("agent:claude".into(), Some("a".into()))
+    );
 }

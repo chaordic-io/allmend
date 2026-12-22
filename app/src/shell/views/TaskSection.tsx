@@ -13,6 +13,7 @@ import { queryErrorMessage } from "../queryErrors";
 import { AddTaskRow } from "../tasks/AddTaskRow";
 import { rememberedAssign, rememberAssign, rememberedStatus, rememberStatus } from "../tasks/statusMemory";
 import { AssignFilter } from "../tasks/AssignFilter";
+import { assigneeLabel } from "../people/people";
 import { STATUS_LABELS, StatusToggle } from "../tasks/StatusToggle";
 import { TaskList } from "../tasks/TaskList";
 import { useLoad } from "../useLoad";
@@ -109,13 +110,25 @@ export function TaskQueryView({
       })),
     [ready, vaults, t],
   );
+  // The "Assigned to" choice narrowing the list, as its option reads and as a print names it
+  // (review answer Q4, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md):
+  // a list narrowed to some of its tasks says so, on paper and when nothing matches.
+  const known = useMemo(() => (people.status === "ready" ? people.value : []), [people]);
+  const narrowed = useMemo(() => {
+    if (assign === null) return null;
+    if (assign === "none") return { option: t("tasks.assign.none"), printed: t("tasks.assign.toNone") };
+    if (assign === "me") return { option: t("tasks.assign.me"), printed: t("tasks.assign.toMe") };
+    const name = assigneeLabel(t, known, assign.handle);
+    return { option: name, printed: t("tasks.assign.to", { name }) };
+  }, [assign, known, t]);
   const print = useMemo<Printable | null>(() => {
     if (!printable || ready === null) return null;
     const rows = ready.tasks ?? [];
     const notices = failedIn.map((f) => f.text);
-    const content = { title: label, vault: vaultNames, ...(ready.status_fixed ? {} : { subtitle: t(STATUS_LABELS[status]) }), body: <TaskListPrint rows={rows} notices={notices} /> };
+    const choices = [...(ready.status_fixed ? [] : [t(STATUS_LABELS[status])]), ...(narrowed === null ? [] : [narrowed.printed])];
+    const content = { title: label, vault: vaultNames, ...(choices.length === 0 ? {} : { subtitle: choices.join(" · ") }), body: <TaskListPrint rows={rows} notices={notices} /> };
     return { prepare: () => Promise.resolve(content) };
-  }, [printable, ready, status, label, vaultNames, t, failedIn]);
+  }, [printable, ready, status, label, vaultNames, t, failedIn, narrowed]);
   useRegisterPrintable(print);
   // New tasks go to the list's vault, or the one new things go to in an "All vaults" list.
   const vault = scope.kind === "vault" ? (app.vaults?.find((v) => v.id === scope.vault) ?? null) : app.vault;
@@ -141,15 +154,15 @@ export function TaskQueryView({
   const shown: StatusChoice = fixed ? "all" : status;
   // A new task is open: it is added where open tasks show, not in "Done".
   const addable = shown !== "done";
-  const known = handles.status === "ready" ? handles.value : [];
+  const inVault = handles.status === "ready" ? handles.value : [];
   // Shown once anyone is assigned in the vault, or while a choice narrows the list (assumed
   // 2026-11-29, not confirmed): a vault where nobody is assigned has nothing to choose.
-  const assignable = known.length > 0 || assign !== null;
+  const assignable = inVault.length > 0 || assign !== null;
   const bar = (
     <div className="tasks__bar">
       {addable ? <AddTaskRow vault={vault} defaults={defaults} /> : <span />}
       <div className="tasks__bar-end">
-        {assignable && <AssignFilter value={assign} onChange={setAssign} handles={known} people={people.status === "ready" ? people.value : []} />}
+        {assignable && <AssignFilter value={assign} onChange={setAssign} handles={inVault} people={known} />}
         {!fixed && <StatusToggle value={status} onChange={setStatus} />}
         {printable && (
           <RowMenu label={t("print.listMenu")} items={[...menuItems, ...printItems]} className="tasks__more" tabbable>
@@ -164,7 +177,11 @@ export function TaskQueryView({
       <>
         {bar}
         {failures}
-        <EmptyState title={t(shown === "done" ? "tasks.emptyDone" : emptyTitle)} body={t(shown === "done" ? "tasks.emptyDoneBody" : emptyBody)} />
+        {narrowed !== null ? (
+          <EmptyState title={t("tasks.emptyAssigned")} body={t("tasks.emptyAssignedBody", { choice: narrowed.option })} />
+        ) : (
+          <EmptyState title={t(shown === "done" ? "tasks.emptyDone" : emptyTitle)} body={t(shown === "done" ? "tasks.emptyDoneBody" : emptyBody)} />
+        )}
       </>
     );
   // Only a list in file order (no `sort:` or `group:` line) offers drag-to-reorder, so a drop

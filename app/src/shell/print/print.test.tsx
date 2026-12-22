@@ -533,6 +533,35 @@ describe("R-3.6.52: printing a task list", () => {
     expect(view.querySelectorAll(".print-task").length).toBeGreaterThan(0);
   });
 
+  it("names the Assigned to choice next to the status when it narrows the list (review answer Q4)", async () => {
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md (Q4): a list
+    // narrowed to some of its tasks said only "To do", so the paper read as the whole list.
+    window.location.hash = "#/today";
+    renderApp({ core: createDemoCore({ conflicts: false }) });
+    await ready();
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: en["tasks.assign.label"] }), "sam");
+    await waitFor(() => {
+      expect(screen.queryByText("Water the plants")).toBeNull();
+    });
+    await printFromMenu();
+    const view = printView();
+    expect(meta(view)).toMatch(new RegExp(`^Personal · ${en["tasks.status.open"]} · Assigned to sam · Printed `));
+    expect(view.textContent).toContain("Call Bob about the invoice");
+    expect(view.textContent).not.toContain("Water the plants");
+  });
+
+  it("says Unassigned on paper for a list narrowed to tasks nobody has", async () => {
+    window.location.hash = "#/today";
+    renderApp({ core: createDemoCore({ conflicts: false }) });
+    await ready();
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: en["tasks.assign.label"] }), en["tasks.assign.none"]);
+    await waitFor(() => {
+      expect(screen.queryByText("Call Bob about the invoice")).toBeNull();
+    });
+    await printFromMenu();
+    expect(meta(printView())).toMatch(new RegExp(`^Personal · ${en["tasks.status.open"]} · ${en["tasks.assign.toNone"]} · Printed `));
+  });
+
   it("offers Print in the palette while a list is shown, and runs it", async () => {
     window.location.hash = "#/inbox";
     renderApp({ core: createDemoCore() });

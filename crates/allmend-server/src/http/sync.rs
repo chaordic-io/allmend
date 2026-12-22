@@ -14,6 +14,7 @@ use futures_util::{Stream, StreamExt as _};
 use serde::Deserialize;
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+use vault_core::sync::ActorRefusal;
 use vault_store::{BlobHash, Op, Rev};
 
 use super::extract::{Json, Path, Query, RawBody, SyncCaller};
@@ -222,6 +223,10 @@ pub(super) struct PushRequest {
     /// The client's id for this change, kept across its retries (R-3.9.13).
     #[serde(default)]
     client_change_id: Option<String>,
+    /// The actor the change is recorded under, when not the caller's own: an agent the device
+    /// vouches for (R-3.9.14).
+    #[serde(default)]
+    actor: Option<vault_store::Actor>,
 }
 
 /// The longest client change id.
@@ -237,9 +242,10 @@ pub fn valid_client_change_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
 }
 
-/// `POST /vaults/{vault_id}/changes` `{ops, client_change_id?}` → 201 `{rev, replayed: false}` once the revision's log object is
+/// `POST /vaults/{vault_id}/changes` `{ops, client_change_id?, actor?}` → 201 `{rev, replayed: false}` once the revision's log object is
 /// written; 409 `cas_conflict` with `conflicts` when base hashes do not match the head; 422
-/// `blobs_missing` with `missing` (editor+).
+/// `blobs_missing` with `missing` (editor+); 422 `validation_failed` on `actor` for an actor
+/// the caller may not state (R-3.9.14).
 pub(super) async fn push(
     State(state): State<AppState>,
     caller: SyncCaller,
@@ -264,11 +270,25 @@ pub(super) async fn push(
             detail: "1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'",
         });
     }
+    // A device vouches for its agents; nobody writes as another person or device (R-3.9.14).
+    let actor =
+        vault_core::sync::pushed_actor(&caller.actor, caller.device.as_ref(), body.actor.as_ref())
+            .map_err(|e| ApiError::Validation {
+                field: "actor",
+                detail: match e {
+                    ActorRefusal::NotAnAgentName => {
+                        "an agent's name is 1 to 128 bytes without whitespace or control characters"
+                    }
+                    ActorRefusal::NotYours => {
+                        "only the caller's own actor or an agent its device vouches for"
+                    }
+                },
+            })?;
     let pushed = state
         .sync()
         .push(
             &grant,
-            caller.actor.clone(),
+            actor,
             caller.device.clone(),
             body.ops,
             body.client_change_id,

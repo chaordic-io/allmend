@@ -86,8 +86,8 @@ impl SyncClient {
                     // the server either (it changed nothing in the file: made before a server
                     // was set, or before such claims were refused): it counts locally, its
                     // release note kept, as ending a local-only claim cannot let two devices
-                    // both win (R-3.4.30, assumed 2026-11-29, not confirmed; review question
-                    // vault-core-sync#1).
+                    // both win (R-3.4.30; owner 2026-12-21, Q12 of
+                    // docs/proposals/review-answers-2026-12-21.md).
                     return Ok(value);
                 }
                 Ok(Pushed::Nothing) => {
@@ -157,7 +157,13 @@ impl SyncClient {
             }
             // The state as now, with the change id a lost answer left saved.
             let change_id = self.change_id_for(&self.state()?, &ops)?;
-            let outcome = match self.transport.push(&ops, &change_id).await {
+            // An agent's claim is pushed as that agent (R-3.9.14).
+            let actor = super::attribution::common_actor(&self.attribute(&ops)?);
+            let outcome = match self
+                .transport
+                .push_as(&ops, &change_id, actor.as_ref())
+                .await
+            {
                 Err(e) if e.is_transient() && !retried => {
                     retried = true;
                     continue;

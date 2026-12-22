@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The account database (docs/spec/05-server.md "Storage", docs/SPEC.md 3.8): users, vaults,
-//! memberships, device and agent tokens, invites. SQLite or Postgres, through sqlx's `Any` driver
+//! memberships, device and agent tokens, invites, and what replicas share (rate limits, MCP
+//! sessions; docs/proposals/app-sync.md §3.18). SQLite or Postgres, through sqlx's `Any` driver
 //! and one set of portable migrations (`migrations/`).
 //!
 //! Isolation (R-3.8.13): every function that reads or changes vault-scoped data takes an
@@ -12,6 +13,10 @@
 mod agents;
 mod devices;
 mod invites;
+mod limits;
+mod local_files;
+pub(crate) use limits::full_after_ms;
+mod mcp;
 mod members;
 mod oauth;
 mod users;
@@ -25,6 +30,8 @@ use sqlx::{Any, AnyPool, Transaction};
 pub use agents::{AgentPrincipal, AgentToken, NewAgentToken};
 pub use devices::{DeviceSession, DeviceToken};
 pub use invites::Invite;
+pub use local_files::{LocalLock, LocalRename};
+pub use mcp::MCP_SESSION_KEEP_SECS;
 pub use members::Member;
 pub use oauth::{Code, CodeRefusal, Consent, OAuthClient, TokenPair};
 pub use users::{SignupError, SignupPolicy, User};
@@ -132,7 +139,15 @@ pub struct Db {
     /// The connection URL, kept for listening (Postgres `LISTEN`); it can hold a password, so
     /// `Debug` never shows it.
     url: String,
+    /// Postgres only: the connections that hold the vaults' cross-replica write locks
+    /// ([`Db::try_local_lock`]), apart from `pool`, so a write holding a lock never waits for a
+    /// connection that other lock holders have taken (the write's own work uses `pool`).
+    locks: Option<sqlx::PgPool>,
 }
+
+/// The most vault write locks one process holds at once (Postgres): a writer past it waits for
+/// one to be released, never for the account database's own connections.
+const LOCK_CONNECTIONS: u32 = 16;
 
 impl std::fmt::Debug for Db {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -183,10 +198,20 @@ impl Db {
             .max_connections(max)
             .connect_with(options)
             .await?;
+        let locks = match backend {
+            Backend::Sqlite => None,
+            Backend::Postgres => Some(
+                sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(LOCK_CONNECTIONS)
+                    .min_connections(0)
+                    .connect_lazy(url)?,
+            ),
+        };
         Ok(Self {
             pool,
             backend,
             url: url.to_owned(),
+            locks,
         })
     }
 

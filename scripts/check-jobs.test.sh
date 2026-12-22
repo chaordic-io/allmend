@@ -12,5 +12,17 @@ done
 if sh "$here/check-jobs.sh" four 2>/dev/null; then fail "accepted a word for cores"; fi
 mine=$(sh "$here/check-jobs.sh")
 case $mine in '' | *[!0-9]*) fail "no number for this machine: $mine" ;; esac
-[ "$(taskset -c 0-3 sh "$here/check-jobs.sh")" = 1 ] || fail "4 usable cores: not one at a time"
+# Where a process can be held to fewer cores (Linux's taskset; macOS has none), it counts those.
+if command -v taskset >/dev/null 2>&1; then
+  [ "$(taskset -c 0-3 sh "$here/check-jobs.sh")" = 1 ] || fail "4 usable cores: not one at a time"
+fi
+# Without nproc (macOS), the online cores are counted instead.
+bin=$(mktemp -d)
+trap 'rm -rf "$bin"' EXIT
+for tool in sh getconf sysctl; do
+  found=$(command -v "$tool" 2>/dev/null || true)
+  [ -z "$found" ] || ln -s "$found" "$bin/$tool"
+done
+nonproc=$(PATH="$bin" "$(command -v sh)" "$here/check-jobs.sh")
+case $nonproc in '' | *[!0-9]*) fail "no number without nproc: $nonproc" ;; esac
 echo "check-jobs.test: ok"

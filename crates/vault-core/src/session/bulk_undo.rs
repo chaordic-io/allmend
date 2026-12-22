@@ -11,11 +11,11 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 
 use super::Session;
-use super::access::{SessionError, clean_undo};
+use super::access::SessionError;
 use super::api::{BulkUndo, SkipReason, SkippedChange, UndoSince, UndoneChange};
 use super::error::ApiError;
 use crate::history::{Actor, ChangeFilter, ChangeId, ChangeOp, ChangeRecord};
-use crate::merge::SideInfo;
+use crate::merge::{SideInfo, clean_undo};
 use crate::model::fold::eq_folded;
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, UndoOutcome, VaultError};

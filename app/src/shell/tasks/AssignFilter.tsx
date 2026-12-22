@@ -2,8 +2,8 @@
 import { useId } from "react";
 import type { AssignChoice, Person } from "../../core/types";
 import { useT } from "../../i18n/useT";
-import { personLabel } from "../people/people";
-import { choiceOf, choiceValue, isAgent, shownName } from "./assignees";
+import { assigneeLabel } from "../people/people";
+import { choiceOf, choiceValue } from "./assignees";
 
 /**
  * R-3.6.68: "Assigned to" beside a list's "To do · Done · All": Anyone, Me (only when this
@@ -29,13 +29,6 @@ export function AssignFilter({
   const t = useT();
   const id = useId();
   const chosen = choiceValue(value);
-  const named = new Map(people.map((p) => [p.handle.toLowerCase(), p]));
-  const label = (handle: string): string => {
-    const person = named.get(handle.toLowerCase());
-    // A person with no display name shows by handle, as written (R-3.6.68).
-    if (person !== undefined && (person.kind === "agent" || person.former || person.name !== null)) return personLabel(t, { ...person, handle });
-    return isAgent(handle) ? t("tasks.assign.agent", { name: shownName(handle) }) : handle;
-  };
   // A remembered handle nobody has any more stays choosable, so the list can say why it is empty.
   const listed = typeof value === "object" && value !== null && !handles.includes(value.handle) ? [...handles, value.handle] : handles;
   return (
@@ -56,7 +49,7 @@ export function AssignFilter({
         <option value="none">{t("tasks.assign.none")}</option>
         {listed.map((handle) => (
           <option key={handle} value={choiceValue({ handle })}>
-            {label(handle)}
+            {assigneeLabel(t, people, handle)}
           </option>
         ))}
       </select>

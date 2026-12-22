@@ -37,6 +37,9 @@ that understands tasks. Live co-editing sessions can be added later as an overla
      the base to the remote version. The merged result is now a local change.
 3. **Push:** upload missing blobs (`PUT /blobs/:hash`, idempotent), then
    `POST /vaults/:id/changes` with ops that each carry their `base_hash`.
+   - Each push is one actor's: a local agent's own work goes as `agent:<name>`, which the device
+     vouches for and the server records with the device; the rest as the device's person
+     (SPEC R-3.4.27, R-3.9.14).
    - The server checks each op against the head manifest: an op is accepted only if its
      `base_hash` matches the head content for that path (**per-file CAS**).
    - If every op is accepted, the server commits a new rev by creating its log object in the
@@ -103,7 +106,8 @@ side, `@assign` is a set, R-3.4.6, R-3.4.7). So with a sync server a claim succe
 the server has committed it (SPEC R-3.4.30): the client pulls, claims locally, pushes that one
 file at once; a push the server refuses as out of date puts the claim back, pulls and decides
 again on the server's version; offline, a claim is refused ("can't claim while offline").
-The server settles claims by the file, so with a server a claim that would change nothing in it (a vault without statuses, and the claimant already assigned or a person without a handle) is refused before it writes (`unconfirmable`), and a claim or other write with nothing to push never counts as committed; a release with nothing to push ends the claim locally (its release note kept), as the claim it ends never reached the server either (SPEC R-3.4.30; confirmed 2026-12-08).
+The server settles claims by the file, so with a server a claim that would change nothing in it (a vault without statuses, and the claimant already assigned or a person without a handle) is refused before it writes (`unconfirmable`), and a claim or other write with nothing to push never counts as committed; a release with nothing to push ends the claim locally (its release note kept), as the claim it ends never reached the server either (SPEC R-3.4.30; confirmed 2026-12-08; review question Q12, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
+A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. With a server it is refused, so the limit is such a claim made without one (before a server was set): the server and other devices never see it, and another device's claim that changes the file wins there too (SPEC R-3.4.30; the refusal kept over the limit is assumed 2026-12-22, not confirmed).
 Without
 a server there is nothing to merge: claims are reliable in the one folder. A folder that
 another tool syncs between devices (a file-sync service) is outside this, as every write is

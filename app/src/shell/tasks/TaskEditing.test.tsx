@@ -352,13 +352,13 @@ describe("R-3.6.46: drag to reschedule in Upcoming", () => {
   });
 
   it("brings a week more each time its end comes into view; Done and Today show no empty days", async () => {
-    const observers: { callback: IntersectionObserverCallback; target: Element | null }[] = [];
+    const observers: { callback: IntersectionObserverCallback; target: Element | null; options: IntersectionObserverInit | undefined }[] = [];
     vi.stubGlobal(
       "IntersectionObserver",
       class {
-        readonly entry: { callback: IntersectionObserverCallback; target: Element | null };
-        constructor(callback: IntersectionObserverCallback) {
-          this.entry = { callback, target: null };
+        readonly entry: { callback: IntersectionObserverCallback; target: Element | null; options: IntersectionObserverInit | undefined };
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          this.entry = { callback, target: null, options };
           observers.push(this.entry);
         }
         observe(target: Element) {
@@ -379,10 +379,15 @@ describe("R-3.6.46: drag to reschedule in Upcoming", () => {
         end().callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
       });
       expect(days()).toBe(before);
+      // The list scrolls inside .main: the observer watches that container, a screen beyond its
+      // edge, not the viewport (which would only see the end once it is on screen).
+      const main = present(document.querySelector<HTMLElement>(".main"));
+      main.style.overflowY = "auto";
       act(() => {
         end().callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
       });
       expect(days()).toBe(before + 7);
+      expect(end().options).toEqual({ root: main, rootMargin: "100% 0px" });
       // The days run on without a gap: the last heading is the day after the one before it.
       const titles = [...document.querySelectorAll(".task-group--day .task-group__title")].map((el) => el.textContent);
       const intl = createIntl({ locale: "en-US", messages: {} });

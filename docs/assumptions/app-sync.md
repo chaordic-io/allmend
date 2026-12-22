@@ -37,13 +37,6 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Other:
   <!-- review: {"file": "crates/vault-core/src/sync/client.rs", "lens": "behaviour", "title": "A push refused with 403 (a viewer's local edit) now shows \"Access lost\", which says the vault was removed or unshared", "unit": "vault-core-sync"} -->
 
-- [ ] **A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now?** — **blocking**: nothing built (task app-sync/02 · crates/vault-core/src/sync/client.rs:1278 (the MergeNote struct literal in SyncClient::merge), crates/vault-core/src/vault/tests.rs:1122 (the MergeNote literal in losing_due), crates/vault-core/src/history/mod.rs:231 (MergeNote))
-  The sync client builds the merge's history record (MergeNote) with a struct literal of its two fields and passes it to Vault::write_merge. Adding the callouts' local text to the record (R-3.4.24, proposal §3.5/§4.6 convention) means adding a field to MergeNote. That breaks both literals outside the owns. The local text cannot be worked out afterwards from history either: the record keeps only the before and after versions, and the sync base the merge used is removed after the pull (R-3.4.21). The owns list seems to have missed this one call site, so this is about scope, not product direction.
-  - [ ] (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. _(recommended)_
-  - [ ] (b) Build without the sync record for now. Keep theirs works for task-title and frontmatter callouts, whose local side the structure shows (§3.5). For text callouts it stays disabled with "Edit the note to choose" (§Q10's 'record is gone' path), and a follow-up task does the wiring in the sync client. History's MergeNote stays unchanged, because adding a field to it does not compile without editing the two files.
-  - [ ] (c) Mark the local stretch in the file instead (proposal §4.6's turned-down alternative): this changes the vault format R-3.4.13 and docs/spec/01, so it would need the owner's approval.
-  - [ ] Other:
-
 - [ ] **A6. Signing in again to a server this computer is already signed in to: what happens to the earlier sign-in?** — built (task app-sync/03 · crates/vault-core/src/sync/account/api.rs (sign_in), for the app and `allmend login` alike; docs/SPEC.md R-3.4.32)
   `allmend login` used to replace silently. The proposal says one account per server per device but not what a second sign-in does.
   - [x] Replace it, and revoke the earlier token on the server, so no device is left behind (one account per server per device, §Q9) _(recommended, built)_
@@ -127,4 +120,70 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Remove everything that was downloaded
   - [ ] Other:
 
+- [ ] **A19. Is the two-replica smoke run a test in the database test harness, or a `deploy/smoke.sh` run of the image under docker compose?** — built (task app-sync/13 · crates/allmend-server/tests/db/cases/replicas.rs two_replicas_behind_a_proxy_lose_nothing; deploy/README.md "Several replicas")
+  §3.18 asks for a smoke run with two replicas behind a round-robin proxy. The Makefile is outside this task. The app-sync e2e journeys (desktop and web) against two replicas depend on other tasks.
+  - [x] A case in crates/allmend-server/tests/db (real Postgres and SeaweedFS, two in-process replicas behind a round-robin TCP proxy that passes over a down replica, one replica stopped and restarted mid-run) _(recommended, built)_
+  - [ ] deploy/smoke.sh plus a compose file with Postgres, two allmend-server image replicas and a proxy container, run by `make smoke`
+  - [ ] Other:
+
+- [ ] **A20. How long is a remote MCP session kept in the database for other replicas to take over?** — built (task app-sync/13 · docs/SPEC.md R-3.13.9 (marked convention); crates/allmend-server/src/db/mcp.rs)
+  rmcp only touches the database when it takes a session over, so the time counts from creation or the last take-over.
+  - [x] 7 days after it was made or last taken over, then 404 and the client starts a new session (MCP_SESSION_KEEP_SECS) _(recommended, built)_
+  - [ ] Tie it to [mcp] idle_secs (15 minutes)
+  - [ ] Never expire, only on DELETE
+  - [ ] Other:
+
+- [ ] **A21. Should the server copy's MCP history (`.allmend/local/`) also live in the database on SQLite, a single process?** — built (task app-sync/13 · crates/allmend-server/src/mcp/fs.rs; docs/SPEC.md R-3.13.2)
+  Before this, history was lost when a vault's in-memory copy was evicted or the server restarted. Users see this only as undo now working after a restart.
+  - [x] Yes, one code path for both: remote MCP undo and claim holds now survive a server restart _(recommended, built)_
+  - [ ] No, keep it in memory on SQLite and put it in the database on Postgres only
+  - [ ] Other:
+
+- [ ] **A22. E9: a client error's free-text `detail` (possibly note paths or content) goes into the server operator's error log** — built (crates/allmend-server/src/http/client_errors.rs:235)
+  Review (security): R-3.8.18 says each report is logged with its `detail`. CLAUDE.md's rule says 'No secrets or personal data in logs'. Before this change, an internal error's text (decision 2026-11-27) only went to the desktop shell's own local log, on the user's machine. Now the same text goes to the sync server, and on SaaS that means the operator's log pipeline. An internal error from the core can easily include a vault path or a fragment of a note, for example 'cannot parse Health/Therapy with Dr Meier.md line 3: ...'. That would put a user's private note titles or text into the operator's logs, kept and searched by people who are not members of the vault. The spec settles that `detail` is logged. Neither the spec nor the decision considers that the log now leaves the user's machine, and the two written rules conflict.
+  - [x] Option 2: the error-level line carries only the bounded identifiers and the trace id, and `detail` is logged at debug level. This is the more restrictive option, it can be loosened later, and the trace id still links the report to the app's local log, which keeps the full detail. _(recommended, built)_
+  - [ ] Log `detail` at error level as sent (current behaviour, as R-3.8.18 is written)
+  - [ ] Log the error line with code, operation, platform, app_version, device and trace id only, and `detail` at debug level (off by default), so operators opt in
+  - [ ] Keep logging `detail`, but require the app to strip vault paths and note text from it before sending (the server cannot verify this)
+  - [ ] Drop `detail` from the server entirely; it stays in the app's local log, linked by the trace id
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/http/client_errors.rs", "lens": "security", "title": "E9: a client error's free-text `detail` (possibly note paths or content) goes into the server operator's error log", "unit": "vaultd-http"} -->
+
+- [ ] **A23. The client_errors metric uses the client-chosen `code` as a label, so any signed-in device can create unbounded metric series** — built (crates/allmend-server/src/telemetry.rs:290)
+  Review (security): R-3.8.18 counts allmend_server.client_errors by `platform` and `code`. `code` is any 1 to 64 character identifier the app sends (client_errors.rs is_identifier), and HttpMetrics::client_error passes it straight through as a label. A user, or a script with a device token, can send a new code every report. That is 20 at once, then 10 a minute per device, and each login makes a new device with a fresh bucket, so each report becomes a new time series in the server's meter and in the operator's metrics backend. Labels are otherwise bounded (`platform` is checked against a fixed list; R-3.8.14 keeps ids out of labels). The spec says to count by `code` but does not say whether that set is open. Bounding it changes what the metric shows, so the owner should decide.
+  - [x] Label only the known codes and map anything else to `other`. Keep the exact code in the one error log line, and update R-3.8.18 to name the set. _(recommended, built)_
+  - [ ] Keep as is: any valid identifier the client sends becomes a `code` label value
+  - [ ] Label only the app's known error codes (e.g. internal, plus a short list in one shared place) and count every other code as `other`; the full code stays in the log line
+  - [ ] Drop `code` from the metric and count by `platform` only
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/telemetry.rs", "lens": "security", "title": "The client_errors metric uses the client-chosen `code` as a label, so any signed-in device can create unbounded metric series", "unit": "vaultd"} -->
+
+- [ ] **A24. A file that both a local agent and the person (or a second agent, or an outside program) changed since it last synced: whose change is it on the server?** — built (task app-sync/14 · crates/vault-core/src/sync/attribution.rs (SyncClient::attribute, chain_agent); docs/SPEC.md R-3.4.27 (marked assumed 2026-12-22))
+  §3.17 says a pushed change carries its actor but not what happens when one file holds several actors' edits; a push is per file, so one actor has to be chosen.
+  - [x] The person's, pushed as the device's own (built): the device vouches only for what is the agent's alone _(recommended, built)_
+  - [ ] The agent's, if the agent wrote it last
+  - [ ] Split by line ranges (not possible with whole-file ops)
+  - [ ] Other:
+
+- [ ] **A25. How does a change record who vouched for an agent?** — built (task app-sync/14 · crates/vault-core/src/sync/wire.rs Change (unchanged); docs/SPEC.md R-3.9.14; decision 2026-12-22-a-device-vouches-for-its-agents-…)
+  The proposal says the server records the device and the device's user as who vouched. A new field would break Change struct literals in crates/vault-store tests, outside this task's paths; clients cannot yet look up another user's device name to show 'on Sam's laptop'.
+  - [x] Through the change's existing `device` field: an `agent:` change with a device was vouched for by that device, and the server knows its user (built) _(recommended, built)_
+  - [ ] A new optional `vouched_by: user:<id>` field in the change
+  - [ ] Other:
+
+- [ ] **A26. Under which spelling is an agent's push recorded when its writes used different letter cases (agent:claude, then agent:Claude)?** — built (task app-sync/14 · crates/vault-core/src/sync/attribution.rs chain_agent; docs/SPEC.md R-3.4.27)
+  R-3.3.88 treats the spellings as one agent, but the wire actor needs one spelling.
+  - [x] The newest write's spelling (built) _(recommended, built)_
+  - [ ] The spelling in config.toml's [agents.<name>]
+  - [ ] Lower case
+  - [ ] Other:
+
+- [ ] **A27. A file that existed before the agent changed it but has never synced (a new vault's starter files): whose change is its first push?** — built (task app-sync/14 · crates/vault-core/src/sync/attribution.rs)
+  Such a file has no base, so the history chain reaches the System or app write that created it.
+  - [x] The person's (built): its first version was not the agent's _(recommended, built)_
+  - [ ] The agent's, if the agent wrote it last
+  - [ ] Other:
+
 ## Settled
+
+- A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

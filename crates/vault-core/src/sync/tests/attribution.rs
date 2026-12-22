@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Local agents on a synced vault (R-3.9.14; docs/proposals/app-sync.md §3.17, §Q22 (a)): a
+//! device pushes an agent's own work as that agent, which the server records with the device
+//! that vouched for it; everything else stays the device's person's. The same against a real
+//! `allmend-server` is in `crates/allmend-server/tests/db/cases/agent_attribution.rs`.
+
+use super::*;
+use crate::history::Actor;
+
+fn claude() -> Actor {
+    Actor::Agent("claude".into())
+}
+
+/// Writes `text` to `path` in `d`'s vault as `actor` (`None`: removes it).
+fn write_as(d: &Device, path: &str, text: Option<&str>, actor: &Actor) {
+    let current = d.vault.read(&p(path)).unwrap().map(|v| v.hash);
+    let content = text.map_or(NewContent::Delete, |t| NewContent::Text(t.into()));
+    let out = d
+        .vault
+        .write(&p(path), current.as_ref(), &content, actor)
+        .unwrap();
+    assert!(matches!(out, WriteOutcome::Written(_)), "{out:?}");
+}
+
+/// The actor and device the server recorded for the newest change that touched `path`.
+pub(super) fn recorded(server: &MemoryServer, path: &str) -> (String, Option<String>) {
+    let change = server
+        .log()
+        .into_iter()
+        .rev()
+        .find(|c| {
+            c.ops.iter().any(|op| match op {
+                wire::Op::Put { path: q, .. } | wire::Op::Delete { path: q, .. } => {
+                    q.as_str() == path
+                }
+                wire::Op::Rename { from, to, .. } => from.as_str() == path || to.as_str() == path,
+            })
+        })
+        .unwrap();
+    (
+        change.actor.to_string(),
+        change.device.map(|d| d.to_string()),
+    )
+}
+
+/// Two devices synced with `a.md` and `b.md` on both.
+fn synced_pair() -> (MemoryServer, Device, Device) {
+    let (server, a, b) = pair();
+    a.put("a.md", "one\n");
+    a.put("b.md", "two\n");
+    a.sync();
+    b.sync();
+    (server, a, b)
+}
+
+#[test]
+fn r_3_9_14_an_agent_s_own_work_is_pushed_as_the_agent_and_the_rest_as_the_person() {
+    let (server, a, b) = synced_pair();
+    write_as(&a, "a.md", Some("one, by the agent\n"), &claude());
+    write_as(&a, "new.md", Some("new, by the agent\n"), &claude());
+    a.put("b.md", "two, by the person\n");
+    a.sync();
+    let laptop = Some("laptop".to_owned());
+    assert_eq!(
+        recorded(&server, "a.md"),
+        ("agent:claude".into(), laptop.clone())
+    );
+    assert_eq!(
+        recorded(&server, "new.md"),
+        ("agent:claude".into(), laptop.clone())
+    );
+    assert_eq!(recorded(&server, "b.md"), ("user:laptop".into(), laptop));
+    // One push per actor, never one change mixing them.
+    let log = server.log();
+    let last_two: Vec<String> = log[log.len() - 2..]
+        .iter()
+        .map(|c| c.actor.to_string())
+        .collect();
+    assert_eq!(last_two, ["agent:claude", "user:laptop"]);
+    // Every other device records and shows the agent's work as the agent's.
+    b.sync();
+    assert_eq!(b.text("a.md").as_deref(), Some("one, by the agent\n"));
+    let on_b = b
+        .vault
+        .history()
+        .list(&ChangeFilter {
+            path: Some(p("new.md")),
+            ..ChangeFilter::default()
+        })
+        .unwrap();
+    assert_eq!(on_b.last().unwrap().actor, claude());
+}
+
+#[test]
+fn r_3_9_14_a_file_a_person_also_changed_is_the_person_s() {
+    // The agent wrote, then the person: the push carries both, so it is the person's, never
+    // the agent's (the device vouches only for what is the agent's alone).
+    let (server, a, _) = synced_pair();
+    write_as(&a, "a.md", Some("agent\n"), &claude());
+    a.put("a.md", "agent, then person\n");
+    // The person first, then the agent: the same.
+    a.put("b.md", "person\n");
+    write_as(&a, "b.md", Some("person, then agent\n"), &claude());
+    a.sync();
+    assert_eq!(recorded(&server, "a.md").0, "user:laptop");
+    assert_eq!(recorded(&server, "b.md").0, "user:laptop");
+}
+
+#[test]
+fn r_3_9_14_two_agents_on_one_file_are_the_person_s_and_case_is_one_agent() {
+    let (server, a, _) = synced_pair();
+    write_as(&a, "a.md", Some("claude\n"), &claude());
+    write_as(&a, "a.md", Some("codex\n"), &Actor::Agent("codex".into()));
+    // `agent:Claude` is `agent:claude` (R-3.3.88).
+    write_as(&a, "b.md", Some("claude\n"), &claude());
+    write_as(&a, "b.md", Some("Claude\n"), &Actor::Agent("Claude".into()));
+    a.sync();
+    assert_eq!(recorded(&server, "a.md").0, "user:laptop");
+    // Pushed under the newest write's spelling.
+    assert_eq!(recorded(&server, "b.md").0, "agent:Claude");
+}
+
+#[test]
+fn r_3_9_14_an_agent_s_rename_and_delete_are_the_agent_s() {
+    let (server, a, b) = synced_pair();
+    let hash = a.vault.read(&p("a.md")).unwrap().unwrap().hash;
+    a.vault
+        .rename(&p("a.md"), &p("moved.md"), &hash, &claude())
+        .unwrap();
+    write_as(&a, "b.md", None, &claude());
+    a.sync();
+    assert_eq!(recorded(&server, "moved.md").0, "agent:claude");
+    assert_eq!(recorded(&server, "b.md").0, "agent:claude");
+    b.sync();
+    assert_eq!(b.text("moved.md").as_deref(), Some("one\n"));
+    assert_eq!(b.text("b.md"), None);
+}
+
+#[test]
+fn r_3_9_14_an_outside_edit_after_the_agent_s_is_the_person_s() {
+    // The watcher records an outside edit as `external`: not the agent's.
+    let (server, a, _) = synced_pair();
+    write_as(&a, "a.md", Some("agent\n"), &claude());
+    write_as(
+        &a,
+        "a.md",
+        Some("agent, then an editor\n"),
+        &Actor::External,
+    );
+    a.sync();
+    assert_eq!(recorded(&server, "a.md").0, "user:laptop");
+}
+
+#[test]
+fn r_3_9_14_a_connection_without_a_device_vouches_for_nobody() {
+    // The in-process server applies the server's rule: an agent stated by a caller that is no
+    // device is refused, and so is another person.
+    let server = MemoryServer::new();
+    let agent = server.connect("agent:claude".parse().unwrap(), None);
+    let person = server.connect("user:u1".parse().unwrap(), Some("laptop".parse().unwrap()));
+    let hash = wire::BlobHash::of(b"x");
+    person.put_blob(&hash, b"x").unwrap();
+    let ops = [wire::Op::Put {
+        path: "x.md".parse().unwrap(),
+        hash,
+        base_hash: None,
+    }];
+    let refused = TransportError::Server {
+        status: 422,
+        code: "validation_failed".into(),
+    };
+    assert_eq!(
+        agent
+            .push_as(&ops, "1", Some(&"agent:codex".parse().unwrap()))
+            .unwrap_err(),
+        refused
+    );
+    assert_eq!(
+        person
+            .push_as(&ops, "2", Some(&"user:u2".parse().unwrap()))
+            .unwrap_err(),
+        refused
+    );
+    // A retry of a committed push with the same id and ops but another actor is no replay.
+    assert!(matches!(
+        person.push_as(&ops, "3", Some(&"agent:claude".parse().unwrap())),
+        Ok(PushOutcome::Committed(_))
+    ));
+    assert_eq!(person.push_as(&ops, "3", None).unwrap_err(), refused);
+}

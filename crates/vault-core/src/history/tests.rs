@@ -1421,11 +1421,12 @@ fn r_3_3_79_claims_are_read_after_where_a_reader_stopped() {
 
 #[test]
 fn r_3_10_32_a_note_is_followed_forward_to_where_it_is_now() {
-    // R-3.3.79, R-3.10.32 (assumed 2026-11-29, not confirmed): the reverse of the lineage. The
-    // note a record wrote is carried along its later renames and moves; a delete ends it
-    // unless a later write at the path writes it again; a file moved onto the path after the
-    // delete is another note's; a record that itself removed the note leaves it at its path
-    // while nothing took that path since.
+    // R-3.3.79, R-3.10.32 (review question Q13,
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): the reverse
+    // of the lineage. The note a record wrote is carried along its later renames and moves; a
+    // delete ends it unless a later write at the path writes it again; a file moved onto the
+    // path after the delete is another note's; a record that itself removed the note leaves it
+    // at its path while nothing took that path since.
     let t = |m: u32| format!("2026-11-25T10:{m:02}:00Z");
     let renamed = |n, m, from: &str, to: &str| renamed(n, &t(m), from, to, "x");
     let records = [

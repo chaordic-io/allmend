@@ -486,3 +486,27 @@ fn r_3_4_32_concurrent_changes_to_the_account_files_all_land() {
         assert_eq!(store.load(server).unwrap().0, creds(&format!("t{i}")));
     }
 }
+
+/// R-3.3.61: a config folder this user cannot write (a read-only secret mount, a read-only home)
+/// still yields the token kept in it: no lock file can be made there, and nothing can change the
+/// file either, so it is read without the lock.
+#[cfg(unix)]
+#[test]
+fn r_3_3_61_a_read_only_config_folder_still_yields_its_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("allmend");
+    let store = AccountStore::new(None, Some(config.clone()));
+    store.store(SERVER, &creds("t1")).unwrap();
+    std::fs::remove_file(config.join(LOCK_FILE)).unwrap();
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = std::fs::File::create(config.join("probe")).is_ok();
+    let loaded = store.load(SERVER);
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A user the folder's mode does not bind (root) makes the lock file as before.
+    assert!(!writable || config.join(LOCK_FILE).exists());
+    assert_eq!(
+        loaded,
+        Some((creds("t1"), Stored::File(config.join(CREDENTIALS_FILE))))
+    );
+}

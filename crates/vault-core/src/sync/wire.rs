@@ -659,8 +659,20 @@ pub const MAX_PUSH_BODY_BYTES: usize = 1024 * 1024;
 /// The size of the push body `{"ops":[…],"client_change_id":"…"}` for `ops` and `change_id`.
 #[must_use]
 pub fn push_body_len(ops: &[Op], change_id: &str) -> usize {
-    serde_json::to_vec(&serde_json::json!({ "ops": ops, "client_change_id": change_id }))
-        .map_or(usize::MAX, |b| b.len())
+    push_body(ops, change_id, None).len()
+}
+
+/// The push body `{"ops":[…],"client_change_id":"…","actor":"…"}` (R-3.9.3, R-3.9.13), with
+/// `actor` only when the push states one (R-3.9.14).
+#[must_use]
+pub fn push_body(ops: &[Op], change_id: &str, actor: Option<&Actor>) -> Vec<u8> {
+    let mut body = serde_json::json!({ "ops": ops, "client_change_id": change_id });
+    if let Some(actor) = actor {
+        body["actor"] = serde_json::Value::String(actor.to_string());
+    }
+    // Ops, ids and actors always serialise; a failure would be a bug, and an endless body
+    // is refused as too large.
+    serde_json::to_vec(&body).unwrap_or_else(|_| vec![0; MAX_PUSH_BODY_BYTES + 1])
 }
 
 /// A path a change would create that the vault cannot hold (R-3.9.5).

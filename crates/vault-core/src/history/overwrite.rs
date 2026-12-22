@@ -17,7 +17,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{Actor, ChangeId, ChangeOp, ChangeRecord, History, NoteNow};
-use crate::merge::{MergeContext, SideInfo, merge3};
+use crate::merge::{MergeContext, SideInfo, merge3, undo3};
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, FsError};
 
@@ -171,8 +171,8 @@ pub fn confirmed(from: &str, to: &str, onto: &str) -> bool {
 /// between back. Where that merge would have to choose
 /// (a conflict callout, or a winner rule on a task's field, because a change in between
 /// edited the same lines), `None`: the caller then falls back to the whole range, the version
-/// before the earliest of them to the write's before-version, which also never loses their
-/// text.
+/// before the earliest of them to the write's before-version with the writer's own changes in
+/// between taken out ([`without_writers_own`]), which also never loses their text.
 #[must_use]
 pub fn own_edit(flagged: &[Earlier<'_>]) -> Option<(String, String)> {
     let (first, rest) = flagged.split_first()?;
@@ -197,6 +197,35 @@ pub fn own_edit(flagged: &[Earlier<'_>]) -> Option<(String, String)> {
         last = e.record.after;
     }
     Some((first.before.unwrap_or("").to_owned(), to))
+}
+
+/// The whole range's end, `text` (the write's before-version), with the `writer`'s own changes
+/// in `between` (the changes after the earliest overwritten one, newest first) taken out, each
+/// undone with the 3-way merge (R-3.3.81, R-3.10.32; review question Q15,
+/// docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): the fallback
+/// when [`own_edit`] cannot tell the overwritten changes' own edits apart, so a writer that
+/// removed its own text is still not flagged for it, and Restore does not bring it back. A
+/// change whose undoing would have to choose (a conflict callout or a winner rule: an
+/// overwritten change built on its lines, a recurrence duplicate of theirs it would drop)
+/// stays in, so nothing of theirs is lost (E13).
+#[must_use]
+pub fn without_writers_own(writer: &Actor, text: &str, between: &[Earlier<'_>]) -> String {
+    let mut out = text.to_owned();
+    for e in between.iter().filter(|e| e.record.actor == *writer) {
+        // The same cleanliness rule as session Undo ([`crate::merge::MergeResult::is_clean_undo`], R-3.10.7), which also
+        // refuses an undo that would drop a recurrence duplicate of theirs (review
+        // vault-core-vault-history#2), plus no winner rule: a losing value is not kept.
+        let undone = undo3(
+            e.before.unwrap_or(""),
+            e.after.unwrap_or(""),
+            &out,
+            &neutral_context(),
+        );
+        if undone.is_clean_undo() && undone.resolutions.is_empty() {
+            out = undone.text;
+        }
+    }
+    out
 }
 
 /// A merge context for comparing texts only: no callout it writes is ever kept.
@@ -409,15 +438,24 @@ impl OverwriteScan<'_> {
         let Some(base) = changes.first().map(|o| text(o.before).unwrap_or("")) else {
             return Ok(Scan::Nothing);
         };
-        // Their own edits, oldest first; the whole range where they cannot be told apart.
+        // Their own edits, oldest first; where they cannot be told apart, the whole range
+        // without the writer's own changes in between.
         let flagged: Vec<Earlier<'_>> = earlier
             .iter()
             .rev()
             .filter(|e| changes.iter().any(|o| o.id == e.record.id))
             .copied()
             .collect();
-        let (base, own) =
-            own_edit(&flagged).unwrap_or_else(|| (base.to_owned(), before.to_owned()));
+        let (base, own) = own_edit(&flagged).unwrap_or_else(|| {
+            let earliest = earlier
+                .iter()
+                .position(|e| flagged.first().is_some_and(|f| f.record.id == e.record.id))
+                .unwrap_or(0);
+            (
+                base.to_owned(),
+                without_writers_own(&write.actor, before, &earlier[..earliest]),
+            )
+        });
         if !confirmed(&base, &own, after) {
             return Ok(Scan::Nothing);
         }
@@ -650,6 +688,70 @@ mod tests {
     }
 
     #[test]
+    fn r_3_10_32_the_whole_range_leaves_the_writer_s_own_changes_out() {
+        // R-3.3.81, R-3.10.32 (review question Q15): where the flagged changes' own edits
+        // cannot be merged apart, the whole range is used without the writer's own changes in
+        // between; one an overwritten change built on (undoing it would have to choose) stays,
+        // and another actor's change in between is left alone.
+        let agent = Actor::Agent("claude".into());
+        let (a, b, c) = ("x\n", "x\nown\n", "x\nown\nagent line\n");
+        let own = record(1, agent.clone(), a, b);
+        let line = record(2, agent.clone(), b, c);
+        let other = record(2, Actor::External, b, c);
+        let between = |r| {
+            [
+                Earlier {
+                    record: r,
+                    before: Some(b),
+                    after: Some(c),
+                },
+                Earlier {
+                    record: &own,
+                    before: Some(a),
+                    after: Some(b),
+                },
+            ]
+        };
+        // Sam added a line after both: both of the agent's changes come out.
+        let added = "x\nown\nagent line\nsam\n";
+        assert_eq!(
+            without_writers_own(&agent, added, &between(&line)),
+            "x\nsam\n"
+        );
+        // Sam rewrote the agent's line: that change stays, the other comes out.
+        let rewritten = "x\nown\nsam's line\n";
+        assert_eq!(
+            without_writers_own(&agent, rewritten, &between(&line)),
+            "x\nsam's line\n"
+        );
+        // Another actor's change is not the writer's.
+        assert_eq!(
+            without_writers_own(&agent, added, &between(&other)),
+            "x\nagent line\nsam\n"
+        );
+        assert_eq!(without_writers_own(&agent, added, &[]), added);
+    }
+
+    #[test]
+    fn r_3_10_32_the_writer_s_own_change_stays_when_undoing_it_drops_their_duplicate() {
+        // R-3.10.32, R-3.4.12 (review vault-core-vault-history#2): the agent removed its own
+        // successor `t-bbbb`; Sam then completed the task again and added successor `t-zzzz`.
+        // Undoing the agent's change would bring `t-bbbb` back and drop Sam's `t-zzzz` as a
+        // recurrence duplicate (lowest id kept), so the agent's change stays in.
+        let agent = Actor::Agent("claude".into());
+        let done = "- [x] Water @every(week) @done(2026-11-25) @id(t-aaaa)\n";
+        let before = format!("{done}- [ ] Water @every(week) @prev(t-aaaa) @id(t-bbbb)\n");
+        let theirs = format!("{done}- [ ] Water @every(week) @prev(t-aaaa) @id(t-zzzz)\n");
+        let own = record(1, agent.clone(), &before, done);
+        let between = [Earlier {
+            record: &own,
+            before: Some(&before),
+            after: Some(done),
+        }];
+        assert_eq!(without_writers_own(&agent, &theirs, &between), theirs);
+    }
+
+    #[test]
     fn r_3_10_32_a_run_after_a_merge_never_brings_the_changes_in_between_back() {
         // R-3.3.81, R-3.10.32 (review vault-core-vault-history#1): Sam adds B, the agent adds
         // its own Y, then Sam saves twice in a row (C, then D). The agent's write removes Y and
@@ -828,6 +930,25 @@ mod tests {
                     prop_assert!(to.lines().any(|x| x == l), "lost {l:?}: {to:?}");
                 }
                 prop_assert!(!to.lines().any(|x| x.ends_with(" own")), "{to:?}");
+            }
+        }
+
+        #[test]
+        fn r_3_10_32_taking_the_writer_s_own_out_never_loses_another_s_line(base in lines(), mine in lines(), at in 0usize..16, sams in lines(), at2 in 0usize..32) {
+            // R-3.3.81, R-3.10.32 (review question Q15), E13: the writer adds its lines, Sam then
+            // adds his anywhere; taking the writer's change out keeps every line of Sam's.
+            let tag = |ls: &[String], t: &str| ls.iter().map(|l| format!("{l} {t}")).collect::<Vec<_>>();
+            let at = at % (base.len() + 1);
+            let with_mine = [&base[..at], &tag(&mine, "own")[..], &base[at..]].concat();
+            let at2 = at2 % (with_mine.len() + 1);
+            let theirs = join(&[&with_mine[..at2], &tag(&sams, "sam")[..], &with_mine[at2..]].concat());
+            let (v0, v1) = (join(&base), join(&with_mine));
+            let writer = Actor::Agent("claude".into());
+            let own = record(1, writer.clone(), &v0, &v1);
+            let e = [Earlier { record: &own, before: Some(&v0), after: Some(&v1) }];
+            let out = without_writers_own(&writer, &theirs, &e);
+            for l in tag(&sams, "sam") {
+                prop_assert!(out.lines().any(|x| x == l), "lost {l:?}: {out:?}");
             }
         }
 

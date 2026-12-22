@@ -72,7 +72,7 @@ pub use error::ApiError;
 use crate::clock::Clock;
 use crate::config::{Config, SignupMode};
 use crate::db::Db;
-use crate::ratelimit::RateLimiter;
+use crate::ratelimit::{LimitError, Limiter, Limiters};
 use crate::sync::Sync;
 use crate::telemetry::{HttpMetrics, TraceId, extract_parent, with_trace_id};
 use vault_store::Store;
@@ -92,12 +92,7 @@ struct Inner {
     clock: Clock,
     signup: SignupMode,
     trust_forwarded_for: bool,
-    login_limit: RateLimiter,
-    signup_limit: RateLimiter,
-    token_limit: RateLimiter,
-    oauth_token_limit: RateLimiter,
-    oauth_register_limit: RateLimiter,
-    client_error_limit: RateLimiter,
+    limits: Limiters,
     ready: AtomicBool,
     metrics: HttpMetrics,
     gc_metrics: crate::telemetry::GcMetrics,
@@ -137,18 +132,14 @@ impl AppState {
         meter: &opentelemetry::metrics::Meter,
     ) -> Self {
         let sync = Arc::new(Sync::new(store, config.sync, &db));
+        let limits = Limiters::new(&config.limits, &db);
         Self {
             inner: Arc::new(Inner {
                 db,
                 clock,
                 signup: config.signup.mode,
                 trust_forwarded_for: config.proxy.trust_forwarded_for,
-                login_limit: RateLimiter::new(config.limits.login),
-                signup_limit: RateLimiter::new(config.limits.signup),
-                token_limit: RateLimiter::new(config.limits.token_create),
-                oauth_token_limit: RateLimiter::new(config.limits.oauth_token),
-                oauth_register_limit: RateLimiter::new(config.limits.oauth_register),
-                client_error_limit: RateLimiter::new(config.limits.client_errors),
+                limits,
                 ready: AtomicBool::new(true),
                 metrics: HttpMetrics::new(meter),
                 gc_metrics: crate::telemetry::GcMetrics::new(meter),
@@ -214,10 +205,20 @@ impl AppState {
     }
 
     /// Takes one request from a limiter's bucket for `key`.
-    fn limit(limiter: &RateLimiter, key: &str) -> Result<(), ApiError> {
-        limiter
-            .check(key, Instant::now())
-            .map_err(ApiError::RateLimited)
+    async fn limit(limiter: &Limiter, key: &str) -> Result<(), ApiError> {
+        limiter.check(key).await.map_err(|e| match e {
+            LimitError::Limited(wait) => ApiError::RateLimited(wait),
+            LimitError::Db(e) => e.into(),
+        })
+    }
+
+    /// Deletes the shared rate-limit buckets that have filled up again (R-3.8.10; Postgres
+    /// only). Returns how many.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn prune_rate_limits(&self) -> Result<u64, crate::db::DbError> {
+        self.inner.limits.prune().await
     }
 }
 
@@ -267,6 +268,22 @@ fn mcp_routes(state: &AppState) -> Router<AppState> {
     // Browser origins: the CORS allow-list; with none, every request that carries an Origin is
     // refused (rmcp would otherwise skip the check for an empty list).
     config.allowed_origins.clone_from(&state.inner.cors_origins);
+    // Sessions in the account database, so any replica takes one over (R-3.13.9).
+    config.session_store = Some(Arc::new(crate::mcp::shared::DbSessionStore::new(
+        state.clone(),
+    )));
+    // MCP's streams end when the server shuts down, as the sync event streams do (R-3.8.16), so
+    // a replica stops gracefully while agents are connected to it.
+    let ending = config.cancellation_token.clone();
+    let mut closing = state.sync().closing();
+    tokio::spawn(async move {
+        while !*closing.borrow_and_update() {
+            if closing.changed().await.is_err() {
+                break;
+            }
+        }
+        ending.cancel();
+    });
     let config = config.enforce_origin_validation();
     let service = StreamableHttpService::new(
         move || Ok(vault_mcp::McpServer::with_resolver(Arc::clone(&resolver))),

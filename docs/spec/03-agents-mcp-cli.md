@@ -24,6 +24,11 @@ Every change carries an **actor**: `user:<id>`, `device:<id>` or `agent:<token-n
   watcher. Run the watcher with an agent token (`allmend watch --as agent:claude-laptop`)
   to tag a sandboxed agent's edits.
 - The desktop app's own watcher attributes external edits as `external` on that device.
+- On a synced vault, a local agent's work reaches the server and every other device as the
+  agent's: the device vouches for its agents, so a push states `agent:<name>` for the files only
+  that agent changed since they last synced, and the server records the agent with the device
+  that vouched (SPEC R-3.4.27, R-3.9.14). Every device then shows, undoes and counts it as the
+  agent's (SPEC R-3.10.42).
 
 Beside the actor, an agent's write records **its client and model** (SPEC R-3.3.111 to R-3.3.113;
 docs/proposals/agent-models.md): the MCP client's `clientInfo` name and version, automatically, and

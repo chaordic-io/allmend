@@ -114,16 +114,23 @@ export function printLayout(text: string, specs: readonly DecoSpec[]): PrintItem
   return items;
 }
 
-/** Whether a line item goes on from the line before it in {@link reflow}: plain text, no mark of its own at its start. */
-function continues(item: PrintItem): item is Extract<PrintItem, { kind: "line" }> {
-  if (item.kind !== "line" || item.classes.length > 0) return false;
-  const first = item.parts[0];
-  return first !== undefined && first.kind !== "bullet" && first.kind !== "checkbox";
+/** A line's first part after its indentation, or undefined when the line is empty or only whitespace. */
+function firstContent(parts: readonly PrintPart[]): PrintPart | undefined {
+  return parts.find((p) => p.kind !== "text" || p.text.trim() !== "");
 }
 
-/** Whether a line item takes the next plain line onto its own in {@link reflow}: a heading or a rule doesn't. */
+/** Whether a line item goes on from the line before it in {@link reflow}: plain text, no mark of its own at its start (a bullet, a checkbox or a list number, indented or not). */
+function continues(item: PrintItem): item is Extract<PrintItem, { kind: "line" }> {
+  if (item.kind !== "line" || item.classes.length > 0) return false;
+  const first = firstContent(item.parts);
+  if (first === undefined) return false;
+  if (first.kind === "bullet" || first.kind === "checkbox") return false;
+  return !(first.kind === "text" && first.classes.includes("cm-list-number"));
+}
+
+/** Whether a line item takes the next plain line onto its own in {@link reflow}: an empty or whitespace-only line, a heading or a rule doesn't. */
 function takesMore(item: PrintItem | undefined): item is Extract<PrintItem, { kind: "line" }> {
-  return item?.kind === "line" && item.parts.length > 0 && !item.classes.some((c) => c === "cm-heading" || c === "cm-rule");
+  return item?.kind === "line" && firstContent(item.parts) !== undefined && !item.classes.some((c) => c === "cm-heading" || c === "cm-rule");
 }
 
 /**

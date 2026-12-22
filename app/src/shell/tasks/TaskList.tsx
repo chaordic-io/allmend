@@ -31,7 +31,7 @@ import { TitleLinkStates, useTitleLinkStates } from "./titleChips";
 import { rememberedFolds, rememberFolds } from "./statusMemory";
 import { rowKey, subtaskFieldAfter, subtreeKeys, taskTree, type TreeRow } from "./tree";
 import { countsOpen } from "./TaskRowView";
-import { useVirtualList } from "./useVirtualList";
+import { scrollParent, useVirtualList } from "./useVirtualList";
 import { usePressHold } from "./pressHold";
 import { offerLink, useCopyLink } from "../links/copyLink";
 import { isOpened, openedOf, refOf, useChooseStatus, useTaskActions, useUndoToast, type OpenedTask } from "./useTaskActions";
@@ -91,26 +91,9 @@ export function headingDefaults(heading: GroupHeading, base: CaptureDefaults | n
  * group is not a day one can pick: Overdue (no past day), or a list not grouped by due date.
  */
 export function dropDate(heading: GroupHeading | null, today: PlainDate): PlainDate | null | undefined {
-  switch (heading?.kind) {
-    case "today":
-      return today;
-    case "tomorrow":
-      return addDays(today, 1);
-    case "day":
-      return heading.date;
-    case "noDate":
-      return null;
-    case "overdue":
-    case "completed":
-    case "project":
-    case "noProject":
-    case "noStatus":
-    case "status":
-    case "done":
-    case "cancelled":
-    case undefined:
-      return undefined;
-  }
+  if (heading === null) return undefined;
+  if (heading.kind === "noDate") return null;
+  return headingDate(heading, today) ?? undefined;
 }
 
 const sameRef = (a: TaskRef, b: TaskRef) => a.path === b.path && a.line === b.line && a.vault === b.vault;
@@ -337,7 +320,9 @@ export function TaskList({
             setExtraDays((now) => (now === from ? now + EMPTY_DAYS_STEP : now));
           }
         },
-        { rootMargin: "100% 0px" },
+        // The list scrolls inside its own container (.main): the margin applies to it, since a target
+        // clipped by a scrolling ancestor intersects no larger root (R-3.6.30).
+        { root: scrollParent(element), rootMargin: "100% 0px" },
       );
       observer.observe(element);
       return () => {

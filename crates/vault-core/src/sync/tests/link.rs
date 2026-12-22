@@ -266,3 +266,285 @@ fn r_3_4_28_each_round_starts_one_trace() {
     client.link().unwrap();
     assert_eq!(hooked.rounds.load(Ordering::SeqCst), 4);
 }
+
+/// A server vault with `Shared.md`, and a folder that never synced with the same `Shared.md`
+/// and a file of its own, `Mine.md`: one that links.
+fn linkable() -> (MemoryServer, Device) {
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    a.put("Shared.md", "same\n");
+    a.sync();
+    let b = folder_with(
+        &server,
+        "copy",
+        &[("Shared.md", "same\n"), ("Mine.md", "mine\n")],
+    );
+    (server, b)
+}
+
+#[test]
+fn r_3_4_34_a_sync_state_that_cannot_be_read_does_not_stop_the_link() {
+    // The folder's old state is dropped by the link, readable or not: the check does not read
+    // it, so a truncated or newer `state.json` never keeps the folder from linking.
+    let (server, b) = linkable();
+    b.fs.write_atomic(&p(STATE_PATH), b"{\"format\": 1, \"rev\"")
+        .unwrap();
+    assert!(b.client.state().is_err());
+    b.client.link().unwrap();
+    let state = b.client.state().unwrap();
+    assert_eq!(state.bases, server.snapshot().1);
+    assert!(!state.linking);
+    assert_eq!(
+        server_text(&server, &b, "Mine.md").as_deref(),
+        Some("mine\n")
+    );
+}
+
+#[test]
+fn r_3_4_34_an_old_server_s_clashes_play_no_part_in_the_check() {
+    // A path the old server had as a file (`Notes`, skipped there for a clash) says nothing
+    // about the new server: `Notes/Plan.md` differs, and the link is refused for it.
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    a.put("Notes/Plan.md", "server plan\n");
+    a.sync();
+    let b = folder_with(&server, "copy", &[("Notes/Plan.md", "local plan\n")]);
+    let old = SyncState {
+        format: 1,
+        clashed: [(
+            wire::VaultPath::from_portable(&p("Notes")),
+            Some(wire::BlobHash::of(b"a file there\n")),
+        )]
+        .into_iter()
+        .collect(),
+        ..SyncState::default()
+    };
+    old.save(b.fs.as_ref()).unwrap();
+    assert_eq!(
+        b.client.link().unwrap_err(),
+        LinkError::Differ(vec!["Notes/Plan.md".into()])
+    );
+    assert_eq!(b.text("Notes/Plan.md").as_deref(), Some("local plan\n"));
+    assert_eq!(SyncState::load(b.fs.as_ref()).unwrap(), old);
+}
+
+/// `b`'s client over a hooked transport that goes offline just after the link's check (the
+/// manifest), before its round reaches the server.
+fn offline_after_the_check(b: &Device) -> (Arc<Hooked>, SyncClient) {
+    let (t, client) = hooked(b);
+    let inner = b.transport.clone();
+    *t.after_manifest.lock().unwrap() = Some(Box::new(move || inner.set_online(false)));
+    (t, client)
+}
+
+#[test]
+fn r_3_4_34_a_link_whose_round_failed_never_merges_against_an_empty_base() {
+    // The check passed, then the round failed before reaching the server: the link says so,
+    // and stays unfinished. A file that came to differ meanwhile (edited here while offline,
+    // and changed on the server) is refused by the next round, nothing written, instead of
+    // being merged against an empty base, which would keep both texts twice (R-3.4.10).
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    a.put("Shared.md", "# Shared\n- [ ] the same task\n");
+    a.sync();
+    let b = folder_with(
+        &server,
+        "copy",
+        &[("Shared.md", "# Shared\n- [ ] the same task\n")],
+    );
+    let (_t, client) = offline_after_the_check(&b);
+    let failed = client.link().unwrap_err();
+    assert!(
+        matches!(
+            &failed,
+            LinkError::Round {
+                error: SyncError::Transport(TransportError::Offline(_)),
+                reached: false,
+            }
+        ),
+        "{failed:?}"
+    );
+    let state = client.state().unwrap();
+    assert!(state.linking);
+    assert_eq!(state.bases, wire::Manifest::new());
+    // Meanwhile: an edit here, another on the server.
+    b.put("Shared.md", "# Shared\n- [ ] edited here\n");
+    a.put("Shared.md", "# Shared\n- [ ] edited there\n");
+    a.sync();
+    let before = server.snapshot();
+    b.transport.set_online(true);
+    assert_eq!(
+        client.sync(),
+        Err(SyncError::Differ(vec!["Shared.md".into()]))
+    );
+    assert_eq!(
+        b.text("Shared.md").as_deref(),
+        Some("# Shared\n- [ ] edited here\n")
+    );
+    assert_eq!(server.snapshot(), before);
+    assert!(client.state().unwrap().linking);
+}
+
+#[test]
+fn r_3_4_34_a_link_whose_round_reached_the_server_is_finished_by_the_next_round() {
+    // The pull got the server's files, then the push failed: the link says it reached the
+    // server (so `remote.json` is written), and the next round pushes the rest and ends the
+    // link's check.
+    let (server, b) = linkable();
+    let (t, client) = hooked(&b);
+    t.offline_once.store(true, Ordering::SeqCst);
+    let failed = client.link().unwrap_err();
+    assert!(
+        matches!(&failed, LinkError::Round { reached: true, .. }),
+        "{failed:?}"
+    );
+    assert!(client.state().unwrap().linking);
+    client.sync().unwrap();
+    let state = client.state().unwrap();
+    assert!(!state.linking);
+    assert_eq!(state.bases, server.snapshot().1);
+    assert_eq!(
+        server_text(&server, &b, "Mine.md").as_deref(),
+        Some("mine\n")
+    );
+}
+
+#[test]
+fn r_3_4_34_a_file_that_comes_to_differ_during_the_link_is_refused_by_its_round() {
+    // Another device pushes between the link's check and its round's pull: the round repeats
+    // the check and refuses, with no vault file written on either side.
+    let server = MemoryServer::new();
+    let a = device(&server, "laptop", true);
+    a.put("Shared.md", "same\n");
+    a.sync();
+    let b = folder_with(&server, "copy", &[("Shared.md", "same\n")]);
+    let (t, client) = hooked(&b);
+    let other = a.client.clone();
+    let fs = a.fs.clone();
+    let srv = server.clone();
+    // The server as the other device left it, before the link's round.
+    let pushed = Arc::new(std::sync::Mutex::new(None));
+    let seen = pushed.clone();
+    *t.after_manifest.lock().unwrap() = Some(Box::new(move || {
+        fs.write_atomic(&p("Shared.md"), b"changed there\n")
+            .unwrap();
+        other.sync().unwrap();
+        *seen.lock().unwrap() = Some(srv.snapshot());
+    }));
+    let files = b.synced_files();
+    let before_link = server.snapshot();
+    assert_eq!(
+        client.link().unwrap_err(),
+        LinkError::Differ(vec!["Shared.md".into()])
+    );
+    let pushed = pushed
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the other device pushed");
+    assert_ne!(pushed, before_link, "the other device pushed");
+    assert_eq!(b.synced_files(), files);
+    assert_eq!(
+        server.snapshot(),
+        pushed,
+        "the refused round pushed nothing"
+    );
+}
+
+#[test]
+fn r_3_4_34_a_file_that_comes_to_differ_after_the_link_s_pull_is_the_round_s_error() {
+    // The round's pull got the server's files, then another device creates the folder's own
+    // `Mine.md` with other content before the push: the push conflicts, the next pull refuses
+    // `Mine.md`. The folder is linked (its bases are the server's), so this is the round's
+    // error, not a refused link.
+    let (server, b) = linkable();
+    let a = device(&server, "phone", false);
+    a.sync();
+    let (t, client) = hooked(&b);
+    let other = a.client.clone();
+    let fs = a.fs.clone();
+    *t.before_push.lock().unwrap() = Some(Box::new(move || {
+        fs.write_atomic(&p("Mine.md"), b"theirs\n").unwrap();
+        other.sync().unwrap();
+    }));
+    let failed = client.link().unwrap_err();
+    assert_eq!(
+        failed,
+        LinkError::Round {
+            error: SyncError::Differ(vec!["Mine.md".into()]),
+            reached: true,
+        }
+    );
+    assert_eq!(b.text("Mine.md").as_deref(), Some("mine\n"));
+    assert_eq!(
+        server_text(&server, &b, "Mine.md").as_deref(),
+        Some("theirs\n")
+    );
+    let state = client.state().unwrap();
+    assert!(state.linking);
+    assert!(!state.bases.is_empty());
+}
+
+#[test]
+fn r_3_4_34_a_viewer_s_link_ends_with_its_pull_so_later_pulls_still_come_through() {
+    // R-3.4.34, R-2.2 (review open#1): a viewer links a folder with a file of its own. The
+    // pull brings the server's files, the push is refused (read-only), so no round of the link
+    // can ever finish: the link ends with that pull. When an editor then creates the folder's
+    // `Mine.md` with other content, the viewer's next pull still brings every other change
+    // instead of refusing all of them with `Differ(["Mine.md"])`, and keeps the viewer's text.
+    let (server, b) = linkable();
+    b.transport.set_role(Some(MemberRole::Viewer));
+    assert_eq!(
+        b.client.link().unwrap_err(),
+        LinkError::Round {
+            error: SyncError::ReadOnly,
+            reached: true,
+        }
+    );
+    let state = b.client.state().unwrap();
+    assert!(!state.linking);
+    assert_eq!(state.bases, server.snapshot().1);
+    let a = device(&server, "phone", false);
+    a.sync();
+    a.put("Mine.md", "theirs\n");
+    a.put("Shared.md", "changed there\n");
+    a.sync();
+    assert_eq!(b.client.sync(), Err(SyncError::ReadOnly));
+    assert_eq!(b.text("Shared.md").as_deref(), Some("changed there\n"));
+    assert!(b.text("Mine.md").unwrap().contains("mine\n"));
+    assert!(!b.client.state().unwrap().linking);
+}
+
+#[test]
+fn r_3_4_22_a_kept_waiting_count_reads_only_what_changed() {
+    // The count follows every local change while signed out: an unchanged file is not read and
+    // hashed again (R-3.4.22), only the state is.
+    let (_server, a, _b) = pair();
+    a.put("Big.md", "lots of text\n");
+    a.sync();
+    let (fs, vault, _client) = on_stamped_storage(&a, Arc::new(a.transport.clone()));
+    let count = WaitingCount::new(vault.clone());
+    let before = fs.read_count();
+    assert_eq!(count.count().unwrap(), 0);
+    let first = fs.read_count() - before;
+    assert!(first > 2, "the first count reads every file");
+    let before = fs.read_count();
+    assert_eq!(count.count().unwrap(), 0);
+    assert_eq!(fs.read_count() - before, 1, "only the state is read");
+    let hash = ContentHash::of(b"lots of text\n");
+    vault
+        .write(
+            &p("Big.md"),
+            Some(&hash),
+            &NewContent::Text("changed\n".into()),
+            &Actor::Cli,
+        )
+        .unwrap();
+    let before = fs.read_count();
+    assert_eq!(count.count().unwrap(), 1);
+    assert_eq!(
+        fs.read_count() - before,
+        2,
+        "the state and the changed file"
+    );
+}

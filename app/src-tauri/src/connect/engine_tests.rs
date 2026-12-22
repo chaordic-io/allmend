@@ -815,24 +815,31 @@ fn r_3_6_77_a_key_changed_by_hand_is_left_alone_and_a_gone_one_drops_the_record(
     );
 }
 
+/// A Cursor connection made in `home`, its record moved to a row this build doesn't know
+/// (`vscode`, as a newer version or a hand edit would name it): the records, the file and the
+/// record.
+fn connected_under_an_unknown_row(home: &Home, env: &Env) -> (Records, PathBuf, Record) {
+    let vault = home.vault("V");
+    let mut records = Records::default();
+    let mut record = connected(connect_now(
+        env,
+        &mut records,
+        &request("cursor", &vault, "cursor"),
+        &vault,
+    ));
+    record.target = "vscode".into();
+    (records, home.path().join(".cursor/mcp.json"), record)
+}
+
 #[test]
 fn r_3_6_77_a_row_this_build_doesnt_have_is_never_disconnected_and_only_forget_drops_it() {
     // Review question app-shell#4: a record of a row this build doesn't have (a newer version's,
     // or one written by hand) was answered `Gone` and dropped without looking at the other app.
     let home = Home::new();
     let env = home.linux();
-    let vault = home.vault("V");
-    let mut records = Records::default();
-    let file = home.path().join(".cursor/mcp.json");
-    let mut record = connected(connect_now(
-        &env,
-        &mut records,
-        &request("cursor", &vault, "cursor"),
-        &vault,
-    ));
+    let (mut records, file, record) = connected_under_an_unknown_row(&home, &env);
+    // Its file still holds our entry.
     let written = std::fs::read_to_string(&file).unwrap();
-    // The same record under a row this build doesn't know, its file still holding our entry.
-    record.target = "vscode".into();
     records.connections = vec![record.clone()];
     assert_eq!(state(&record), (State::Unknown, false));
     assert_eq!(
@@ -856,6 +863,76 @@ fn r_3_6_77_a_row_this_build_doesnt_have_is_never_disconnected_and_only_forget_d
         written,
         "Forget touches nothing"
     );
+}
+
+#[test]
+fn r_3_6_77_a_row_this_build_doesnt_have_is_dropped_only_when_the_other_app_no_longer_has_it() {
+    // Q21 (docs/proposals/review-answers-2026-12-21.md; decision
+    // 2026-12-21-the-owner-answers-the-21-open-review-questions): "check, keep if unsure". The
+    // other app's config is looked at first; the record goes only when it plainly no longer
+    // holds the connection, and is kept (Unknown) whenever that can't be told.
+    let home = Home::new();
+    let env = home.linux();
+    let (mut records, file, record) = connected_under_an_unknown_row(&home, &env);
+    let kept = |records: &mut Records, record: &Record, why: &str| {
+        records.connections = vec![record.clone()];
+        assert_eq!(state(record), (State::Unknown, false), "{why}");
+        assert_eq!(
+            disconnect(&env, records, &record.id).unwrap(),
+            Disconnected::Unknown,
+            "{why}"
+        );
+        assert_eq!(records.connections, vec![record.clone()], "{why}: kept");
+    };
+    let dropped = |records: &mut Records, record: &Record, why: &str| {
+        records.connections = vec![record.clone()];
+        assert_eq!(state(record), (State::Gone, false), "{why}");
+        assert_eq!(
+            disconnect(&env, records, &record.id).unwrap(),
+            Disconnected::Gone,
+            "{why}"
+        );
+        assert_eq!(records.connections, Vec::new(), "{why}: dropped");
+    };
+
+    // Removed in the other app: the file no longer names our server anywhere.
+    let other = "{\"mcpServers\": {\"theirs\": {\"command\": \"x\"}}}";
+    std::fs::write(&file, other).unwrap();
+    dropped(&mut records, &record, "removed by hand");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), other, "left alone");
+
+    // The name still appears, even only inside another entry: unsure, kept.
+    let longer = format!("{{\"mcpServers\": {{\"{}-2\": {{}}}}}}", record.server);
+    std::fs::write(&file, &longer).unwrap();
+    kept(&mut records, &record, "the name is still in the file");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        longer,
+        "left alone"
+    );
+
+    // A name that could be written escaped is never judged absent.
+    let mut odd = record.clone();
+    odd.server = "allmend vault".into();
+    std::fs::write(&file, other).unwrap();
+    kept(&mut records, &odd, "a name with other characters");
+
+    // A command connection can't be looked at without its command: kept.
+    let mut command = record.clone();
+    command.how = "command".into();
+    command.file = None;
+    kept(&mut records, &command, "a command row");
+
+    // The file itself gone: the other app has no config holding it.
+    std::fs::remove_file(&file).unwrap();
+    dropped(&mut records, &record, "the file is gone");
+
+    // A link whose end is missing (a dotfiles folder not there now): kept.
+    #[cfg(unix)]
+    {
+        symlink(&home.path().join("dotfiles/mcp.json"), &file);
+        kept(&mut records, &record, "a dangling link");
+    }
 }
 
 #[test]

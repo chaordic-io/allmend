@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 
 use crate::support::{App, Ctx, PASSWORD, logs, put, sha};
 
-const WEB: (&str, &str) = ("X-Allmend-Client", "web");
+pub const WEB: (&str, &str) = ("X-Allmend-Client", "web");
 
 /// Signs `email` up and in with `"session": "cookie"`; the `Cookie` header value to send.
-async fn cookie_login(app: &App, email: &str) -> String {
+pub async fn cookie_login(app: &App, email: &str) -> String {
     app.post(
         "/auth/signup",
         None,
@@ -41,7 +41,7 @@ async fn cookie_login(app: &App, email: &str) -> String {
     pair
 }
 
-async fn with_cookie(
+pub async fn with_cookie(
     app: &App,
     method: &str,
     path: &str,
@@ -303,10 +303,10 @@ pub async fn client_errors_are_logged_once_counted_and_limited(ctx: Ctx) {
     let line = &errors[0];
     assert_eq!(line.trace_id.as_deref(), r.header("x-trace-id"));
     assert!(line.text.contains("client error reported"), "{line:?}");
-    assert!(
-        line.text.contains("queryTasks") && line.text.contains("index broken"),
-        "{line:?}"
-    );
+    assert!(line.text.contains("queryTasks"), "{line:?}");
+    // The free-text detail can name the user's notes: logged at debug only, never in the
+    // error line (R-3.8.18; assumed 2026-12-22, not confirmed, docs/assumptions/app-sync.md).
+    assert!(!line.text.contains("index broken"), "{line:?}");
     assert!(
         !line.text.contains('\u{1b}'),
         "control characters are dropped: {line:?}"
@@ -358,16 +358,35 @@ pub async fn client_errors_are_logged_once_counted_and_limited(ctx: Ctx) {
         .await
         .expect(204);
     assert_eq!(logs::take(&ctx.prefix).len(), 1);
+    // A code the app does not send is counted as `other`, so no client makes new metric
+    // series; the log line keeps the code (R-3.8.18; assumed 2026-12-22, not confirmed).
+    let mut unknown = report("web");
+    unknown["code"] = json!("made:up-1");
+    app.post("/client-errors", Some(&other), unknown)
+        .await
+        .expect(204);
+    let errors = logs::take(&ctx.prefix);
+    assert!(
+        errors.len() == 1 && errors[0].text.contains("made:up-1"),
+        "{errors:#?}"
+    );
     provider.force_flush().unwrap();
     let mut counts = client_error_counts(&exporter);
     counts.sort();
-    let label = |p: &str| {
+    let label = |code: &str, p: &str| {
         vec![
-            ("code".to_owned(), "internal".to_owned()),
+            ("code".to_owned(), code.to_owned()),
             ("platform".to_owned(), p.to_owned()),
         ]
     };
-    assert_eq!(counts, vec![(label("linux"), 1), (label("web"), 1)]);
+    assert_eq!(
+        counts,
+        vec![
+            (label("internal", "linux"), 1),
+            (label("internal", "web"), 1),
+            (label("other", "web"), 1),
+        ]
+    );
 }
 
 /// A web build in a temporary folder: `index.html` and one script.

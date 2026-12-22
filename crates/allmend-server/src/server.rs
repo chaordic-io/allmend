@@ -150,6 +150,20 @@ pub async fn gc_once(state: &AppState, config: &GcConfig) {
         Ok(deleted) => span.in_scope(|| tracing::debug!(deleted, "gc: oauth rows pruned")),
         Err(e) => span.in_scope(|| tracing::error!(error = %e, "gc: pruning oauth rows failed")),
     }
+    // So do the rows replicas share that can no longer matter: rate-limit buckets full again
+    // (R-3.8.10) and MCP sessions past their keep (R-3.13.9).
+    match state.prune_rate_limits().await {
+        Ok(deleted) => span.in_scope(|| tracing::debug!(deleted, "gc: rate-limit rows pruned")),
+        Err(e) => {
+            span.in_scope(|| tracing::error!(error = %e, "gc: pruning rate-limit rows failed"));
+        }
+    }
+    match state.database().prune_mcp(state.now_secs()).await {
+        Ok(deleted) => span.in_scope(|| tracing::debug!(deleted, "gc: mcp session rows pruned")),
+        Err(e) => {
+            span.in_scope(|| tracing::error!(error = %e, "gc: pruning mcp session rows failed"));
+        }
+    }
     // Deleted vaults past their restore window go with the same pass (R-3.8.12).
     purge_deleted_vaults(state, config, &mut pass)
         .instrument(span.clone())

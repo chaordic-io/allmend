@@ -20,7 +20,7 @@ fn p(s: &str) -> VaultPath {
 }
 
 /// A team vault with a synced `.allmend/config.toml` and a note, and an agent token of `role`.
-async fn synced(app: &App, role: &str) -> (VaultId, String, String, AgentPrincipal) {
+pub async fn synced(app: &App, role: &str) -> (VaultId, String, String, AgentPrincipal) {
     let (owner, vault, editor, _) = app.team().await;
     app.write(&editor, &vault, CONFIG_PATH, "name = \"Team\"\n", None)
         .await

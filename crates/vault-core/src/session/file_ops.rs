@@ -163,12 +163,14 @@ impl Session {
     }
 
     /// Checks that moving the file `from` to `to` kept every link (R-3.10.25): each one that
-    /// resolved to `from` resolves to `to`, and every other one as it did. A link the rewrite
-    /// could not carry over (a reference-style link, a name the parse reads otherwise next to
-    /// another link) makes it `invalid`, naming the note, and the caller undoes what was written.
-    /// So does a link that pointed nowhere and would point at the file at `to` (assumed
-    /// 2026-11-28, not confirmed): `invalid` with a [`Refusal::DanglingLink`] naming the note and
-    /// the link, reported only when no link was lost.
+    /// resolved to `from` resolves to `to`, each one that pointed nowhere either still does or
+    /// now points at `to` (a rename that repairs a dangling link, review answer Q1 of
+    /// 2026-12-21), and every other one resolves as it did. A link the rewrite could not carry
+    /// over (a reference-style link, a name the parse reads otherwise next to another link)
+    /// makes it `invalid`, naming the note, and the caller undoes what was written. So does a
+    /// link that pointed at another file and would point at the file at `to` (review answer Q3
+    /// of 2026-12-21): `invalid` with a [`Refusal::LinkTakenOver`] naming the note and the link,
+    /// reported only when no link was lost.
     fn check_links_kept(
         &self,
         before: &BTreeMap<VaultPath, Vec<Option<LinkTarget>>>,
@@ -181,46 +183,43 @@ impl Session {
         };
         let at_to = Some(LinkTarget::File(to.clone()));
         let after = self.link_targets();
-        let mut dangling = None;
+        let mut taken = None;
         for (note, targets) in before {
             let want: Vec<Option<LinkTarget>> = targets.iter().map(moved).collect();
-            let now = after.get(note);
-            if now == Some(&want) {
-                continue;
-            }
-            // Only links that pointed nowhere and now point at `to`: the link is as written.
-            let captured = now.filter(|now| now.len() == want.len()).and_then(|now| {
-                let all_captured = want
-                    .iter()
-                    .zip(now)
-                    .all(|(w, n)| w == n || (w.is_none() && *n == at_to));
-                let first = want.iter().zip(now).position(|(w, n)| w != n);
-                first.filter(|_| all_captured)
-            });
-            match captured {
-                Some(i) => {
-                    dangling = dangling.or_else(|| {
-                        let link = self.notes.get(note).and_then(|n| n.links.get(i));
-                        Some((note, link.map_or_else(String::new, |l| l.target.clone())))
-                    });
+            let Some(now) = after.get(note).filter(|now| now.len() == want.len()) else {
+                return Err(Self::link_lost(note, from, to));
+            };
+            for (i, (w, n)) in want.iter().zip(now).enumerate() {
+                if w == n || (w.is_none() && *n == at_to) {
+                    continue;
                 }
-                None => {
-                    return Err(ApiError::invalid(format!(
-                        "`{note}` links to `{from}` in a way that can't be rewritten for `{to}`; change that link first, or choose another name"
-                    )));
+                if *n != at_to {
+                    return Err(Self::link_lost(note, from, to));
                 }
+                // A link that pointed at another file and now points at `to`, as written.
+                taken = taken.or_else(|| {
+                    let link = self.notes.get(note).and_then(|n| n.links.get(i));
+                    Some((note, link.map_or_else(String::new, |l| l.target.clone())))
+                });
             }
         }
-        match dangling {
+        match taken {
             Some((note, link)) => Err(ApiError::invalid(format!(
-                "`{note}` links to `{link}`, which is not in the vault; moving the file to `{to}` would make that link point at it; change that link first, or choose another name"
+                "`{note}` links to `{link}`, which points at another file; moving the file to `{to}` would make that link point at it instead; change that link first, or choose another name"
             ))
-            .with_refusal(Refusal::DanglingLink {
+            .with_refusal(Refusal::LinkTakenOver {
                 note: note.as_str().to_owned(),
                 link,
             })),
             None => Ok(()),
         }
+    }
+
+    /// The refusal for a link the rewrite could not carry over (R-3.10.25).
+    fn link_lost(note: &VaultPath, from: &VaultPath, to: &VaultPath) -> ApiError {
+        ApiError::invalid(format!(
+            "`{note}` links to `{from}` in a way that can't be rewritten for `{to}`; change that link first, or choose another name"
+        ))
     }
 
     /// Deletes a file that is not a note through history (R-3.10.25), so Undo restores it. Links

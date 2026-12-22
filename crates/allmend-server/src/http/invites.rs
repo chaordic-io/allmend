@@ -65,9 +65,10 @@ pub(super) async fn create(
     let grant = caller.authorize(Action::ManageInvites)?;
     let auth = &caller.auth;
     AppState::limit(
-        &state.inner.token_limit,
+        &state.inner.limits.token_create,
         &format!("user:{}", auth.0.user.id),
-    )?;
+    )
+    .await?;
     let email = Email::parse(&body.email).map_err(|_| ApiError::Validation {
         field: "email",
         detail: "not a valid email address",

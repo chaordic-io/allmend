@@ -306,7 +306,20 @@ impl AccountStore {
             if !path.exists() {
                 return None;
             }
-            let mut all = self.locked(|| read_credentials(&path)).ok()?;
+            let mut all = self
+                .locked(|| read_credentials(&path))
+                .or_else(|e| match e {
+                    // A config folder this user cannot write (a read-only mount of a secret, a
+                    // read-only home) holds no lock file, and nothing can change the file in it
+                    // either: read it without the lock.
+                    AccountError::Io(io) if cannot_write(&io) => read_credentials(&path),
+                    other => Err(other),
+                })
+                .inspect_err(|e| {
+                    // Not a sign-in: say why, so it never looks like being signed out silently.
+                    tracing::warn!(error = %e, "the credentials file cannot be read");
+                })
+                .ok()?;
             all.remove(server).map(|creds| (creds, Stored::File(path)))
         });
         match (in_keychain, in_file) {
@@ -456,6 +469,14 @@ impl AccountStore {
         self.forget_sign_in(server)?;
         Ok(false)
     }
+}
+
+/// Whether `e` says the file or folder cannot be written by this user, as on a read-only mount.
+fn cannot_write(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+    )
 }
 
 /// The credentials file's servers; empty when it is missing or empty.

@@ -12,7 +12,7 @@ use super::Session;
 use crate::format::{Edit, EditError, ParsedNote, apply_edits, keep_line_endings};
 use crate::history::{Actor, ChangeFilter, ChangeId, ChangeRecord};
 use crate::ids::IdGen;
-use crate::merge::{ConflictInfo, MergeContext, SideInfo, merge3, undo3};
+use crate::merge::{ConflictInfo, MergeContext, SideInfo, clean_undo, merge3};
 use crate::ops::{FileChange, NoteSet, OpError, OpOutcome};
 use crate::paths::VaultPath;
 use crate::vault::{ContentHash, NewContent, RetryError, UndoOutcome, VaultError, WriteOutcome};
@@ -445,9 +445,9 @@ impl Session {
     }
 
     /// Undoes a change as `actor` (R-3.10.7). When the file has moved on, the change is reverted
-    /// on top of the current text with [`undo3`], if that merges cleanly (no conflict callout, no
-    /// lines kept from both sides, no edited text kept against a deletion); otherwise nothing is
-    /// written and the outcome is [`UndoOutcome::MovedOn`].
+    /// on top of the current text with [`crate::merge::undo3`], if that merges cleanly (no
+    /// conflict callout, no lines kept from both sides, no edited text kept against a deletion);
+    /// otherwise nothing is written and the outcome is [`UndoOutcome::MovedOn`].
     ///
     /// # Errors
     /// An unknown change; storage errors.
@@ -474,7 +474,8 @@ impl Session {
     }
 
     /// The merge's sides: `actor`'s edit, and the note's last recorded writer. For a write the
-    /// actor's edit is the local side; for an undo it is the remote side ([`undo3`]).
+    /// actor's edit is the local side; for an undo it is the remote side
+    /// ([`crate::merge::undo3`]).
     pub(super) fn merge_context(
         &self,
         path: &VaultPath,
@@ -601,23 +602,6 @@ impl Session {
             })),
         })
     }
-}
-
-/// The change from `before` to `after` taken back on top of `current` with [`undo3`], when that
-/// merges cleanly (R-3.10.7): no conflict callout, no lines kept from both sides, no edited
-/// text kept against a deletion, no recurrence duplicate dropped. `None` otherwise.
-pub(super) fn clean_undo(
-    before: &str,
-    after: &str,
-    current: &str,
-    ctx: &MergeContext,
-) -> Option<String> {
-    let merged = undo3(before, after, current, ctx);
-    let clean = !merged.has_conflicts()
-        && merged.stats.unions == 0
-        && merged.kept_edits.is_empty()
-        && merged.dropped_duplicates.is_empty();
-    clean.then_some(merged.text)
 }
 
 /// What one replay attempt did.

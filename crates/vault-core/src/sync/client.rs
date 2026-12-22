@@ -152,6 +152,11 @@ pub enum SyncError {
         "this vault is read-only for this account or token; its local changes cannot be pushed"
     )]
     ReadOnly,
+    /// A link's round (R-3.4.34) found files on both sides with different content and no base:
+    /// merging them would keep both texts twice (R-3.4.10), so the pull wrote nothing. The
+    /// files, in path order.
+    #[error("{} file(s) differ between the folder and the server vault: {}", .0.len(), .0.join(", "))]
+    Differ(Vec<String>),
 }
 
 /// Why a folder with files was not linked to a server vault that has files (§3.2a row 7 of
@@ -166,9 +171,16 @@ pub enum LinkError {
     /// linked.
     #[error(transparent)]
     Unchecked(SyncError),
-    /// The folder is linked, but its first round failed: a later round finishes it.
-    #[error("linked, but the first sync failed: {0}")]
-    Round(SyncError),
+    /// The folder is linked, but its first round failed: a later round finishes it, with the
+    /// same check for files that differ until one does.
+    #[error("linked, but the first sync failed: {error}")]
+    Round {
+        /// Why the round failed.
+        error: SyncError,
+        /// Whether the round reached the server: a pull got the server's files, so the folder's
+        /// bases are the server vault's (R-3.4.34 writes `remote.json` only then).
+        reached: bool,
+    },
 }
 
 /// The error of a refused write request (a push, a blob upload or the question which blobs it
@@ -194,7 +206,11 @@ impl SyncError {
             | Self::Locked
             | Self::Vault(VaultError::Fs(FsError::Io { .. }))
             | Self::State(StateError::Fs(FsError::Io { .. })) => true,
-            Self::Vault(_) | Self::State(_) | Self::Unconfirmed(_) | Self::ReadOnly => false,
+            Self::Vault(_)
+            | Self::State(_)
+            | Self::Unconfirmed(_)
+            | Self::ReadOnly
+            | Self::Differ(_) => false,
         }
     }
 }
@@ -260,25 +276,51 @@ pub fn is_synced(path: &str) -> bool {
 }
 
 /// [`SyncClient::waiting`] for a vault no client syncs now (its server signed out, or no sign-in
-/// on this device): the local changes against the saved bases; no server is asked.
+/// on this device): the local changes against the saved bases; no server is asked. Each call
+/// reads every synced file; a count that follows changes keeps a [`WaitingCount`] instead.
 ///
 /// # Errors
 /// The state or the files cannot be read.
 pub fn waiting_changes(vault: &Vault) -> Result<usize, SyncError> {
-    let device: DeviceId = "local"
-        .parse()
-        .unwrap_or_else(|_| unreachable!("a constant valid id"));
-    let actor: wire::Actor = "device:local"
-        .parse()
-        .unwrap_or_else(|_| unreachable!("a constant valid actor"));
-    // A transport that is never called: counting asks no server.
-    let transport = super::MemoryServer::new().connect(actor, Some(device.clone()));
-    SyncClient::new(
-        vault.clone(),
-        Arc::new(transport),
-        SyncOptions::new(device, "this device"),
-    )
-    .waiting()
+    WaitingCount::new(vault.clone()).count()
+}
+
+/// The waiting count of a vault no client syncs now, counted again and again (each local change
+/// while signed out): like a round, it keeps each file's stamp and hash, so a file whose stamp
+/// is unchanged since the last count is not read and hashed again (R-3.4.22).
+#[derive(Debug)]
+pub struct WaitingCount {
+    client: SyncClient,
+}
+
+impl WaitingCount {
+    /// A count for `vault`.
+    #[must_use]
+    pub fn new(vault: Vault) -> Self {
+        let device: DeviceId = "local"
+            .parse()
+            .unwrap_or_else(|_| unreachable!("a constant valid id"));
+        let actor: wire::Actor = "device:local"
+            .parse()
+            .unwrap_or_else(|_| unreachable!("a constant valid actor"));
+        // A transport that is never called: counting asks no server.
+        let transport = super::MemoryServer::new().connect(actor, Some(device.clone()));
+        Self {
+            client: SyncClient::new(
+                vault,
+                Arc::new(transport),
+                SyncOptions::new(device, "this device"),
+            ),
+        }
+    }
+
+    /// How many local changes wait now.
+    ///
+    /// # Errors
+    /// The state or the files cannot be read.
+    pub fn count(&self) -> Result<usize, SyncError> {
+        self.client.waiting()
+    }
 }
 
 /// The sync client of one vault.
@@ -301,6 +343,8 @@ pub struct SyncClient {
     written_bases: Mutex<BTreeSet<BlobHash>>,
     /// Contents the server refused as too large (R-3.4.22): puts of them are left out.
     too_large: Mutex<BTreeSet<BlobHash>>,
+    /// Set by each pull that got the server's files: whether a link's round reached the server.
+    pulled: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for SyncClient {
@@ -343,6 +387,7 @@ impl SyncClient {
             hashes: Mutex::new(HashMap::new()),
             written_bases: Mutex::new(BTreeSet::new()),
             too_large: Mutex::new(BTreeSet::new()),
+            pulled: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -438,13 +483,17 @@ impl SyncClient {
     /// files on both sides (§3.2a row 7, R-3.4.34): when no file is on both sides with different
     /// content, the files equal on both sides become synced with that content as their base, and
     /// the files on one side only go to the other, in one round. Any sync state the folder still
-    /// has (from a remote it no longer has) is dropped first: the server's files are the bases from
-    /// now on.
+    /// has (from a remote it no longer has, readable or not) is dropped first, and plays no part
+    /// in the check: the server's files are the bases from now on. The state then says the link
+    /// is unfinished until a round finishes, and every pull until then makes the same check
+    /// again, so a file that came to differ meanwhile (another device's push, an edit while the
+    /// first round failed) is refused, never merged against an empty base.
     ///
     /// # Errors
-    /// [`LinkError::Differ`] with the files that differ, nothing written;
+    /// [`LinkError::Differ`] with the files that differ, no vault file written on either side;
     /// [`LinkError::Unchecked`] when the check could not be made, nothing written;
-    /// [`LinkError::Round`] when the folder is linked but the round failed.
+    /// [`LinkError::Round`] when the folder is linked but the round failed, and whether it
+    /// reached the server.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn link(&self) -> Result<SyncReport, LinkError> {
         super::block_on(self.link_async())
@@ -460,19 +509,38 @@ impl SyncClient {
         if !differ.is_empty() {
             return Err(LinkError::Differ(differ));
         }
-        super::remote::clear_state(self.vault.fs().as_ref())
+        let fs = self.vault.fs();
+        super::remote::clear_state(fs.as_ref()).map_err(|e| LinkError::Unchecked(e.into()))?;
+        let linking = SyncState {
+            linking: true,
+            ..SyncState::load(fs.as_ref()).map_err(|e| LinkError::Unchecked(e.into()))?
+        };
+        linking
+            .save(fs.as_ref())
             .map_err(|e| LinkError::Unchecked(e.into()))?;
         lock(&self.hashes).clear();
+        self.pulled
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         let result = self.locked_round().await;
         drop(round);
-        result.map_err(LinkError::Round)
+        // A Differ is the link's refusal only when no pull of the round got through: after one,
+        // the round wrote the server's files and bases here (and may have pushed), so the folder
+        // is linked and the Differ is that round's error.
+        let reached = self.pulled.load(std::sync::atomic::Ordering::SeqCst);
+        result.map_err(|e| match e {
+            SyncError::Differ(paths) if !reached => LinkError::Differ(paths),
+            error => LinkError::Round { error, reached },
+        })
     }
 
     /// The synced files on both sides whose content differs, in path order: what a pull with no
     /// common version would merge against an empty base.
     async fn differing(&self) -> Result<Vec<String>, SyncError> {
         let (_, theirs) = self.transport.manifest(None).await?;
-        let mine = self.list_changes(&Manifest::new(), false)?;
+        // Against no bases and no clashes: the folder's old state, if any, is not this server's
+        // and is dropped once the check passes, so it plays no part (and one that cannot be
+        // read does not stop the link).
+        let mine = self.scan(&Manifest::new(), Some(&BTreeMap::new()), false)?;
         let mut differ: Vec<String> = mine
             .ops
             .iter()
@@ -533,7 +601,14 @@ impl SyncClient {
     /// A round under the round lock, with its status (R-3.4.26).
     async fn locked_round(&self) -> Result<SyncReport, SyncError> {
         self.set_status(SyncStatus::Syncing);
-        let result = self.round().await;
+        let result = match self.round().await {
+            // The server refused this member's writes (a viewer, R-2.2), so no round of a link
+            // can ever finish: it ends with the pull that came before the refusal, which brought
+            // the server's files (R-3.4.34). Otherwise a file of the folder's own that the server
+            // gains later would refuse every pull for good (review open#1).
+            Err(SyncError::ReadOnly) => self.end_link().and(Err(SyncError::ReadOnly)),
+            result => result,
+        };
         let status = match &result {
             Ok(report) => SyncStatus::Synced { rev: report.rev },
             Err(SyncError::Transport(e)) if e.is_transient() => {
@@ -551,6 +626,16 @@ impl SyncClient {
         };
         self.set_status(status);
         result
+    }
+
+    /// Ends a link's check (R-3.4.34), if one is on; the revision the state is at.
+    fn end_link(&self) -> Result<Rev, SyncError> {
+        let mut state = self.state()?;
+        if state.linking {
+            state.linking = false;
+            state.save(self.vault.fs().as_ref())?;
+        }
+        Ok(state.rev)
     }
 
     async fn round(&self) -> Result<SyncReport, SyncError> {
@@ -581,11 +666,17 @@ impl SyncClient {
             };
             if ops.is_empty() {
                 self.clear_change_id()?;
-                report.rev = self.state()?.rev;
+                // A link's round has finished: from now on every file has its base.
+                report.rev = self.end_link()?;
                 return Ok(report);
             }
-            let mut batch = ops;
-            let rest = batch.split_off(fitting_ops(&batch));
+            // Each push is one actor's: an agent's own work as that agent, the rest as the
+            // caller (R-3.9.14).
+            let actors = self.attribute(&ops)?;
+            let (mut batch, actors) = super::attribution::group_by_actor(ops, actors);
+            let actor = actors.first().cloned().flatten();
+            let rest = batch
+                .split_off(fitting_ops(&batch).min(super::attribution::same_actor_run(&actors)));
             let more = !rest.is_empty();
             // A put whose file changed since it was listed is left out; the listing after the
             // last batch finds it again.
@@ -606,7 +697,11 @@ impl SyncClient {
                 continue;
             }
             let change_id = self.change_id_for(&state, &batch)?;
-            let outcome = match self.transport.push(&batch, &change_id).await {
+            let outcome = match self
+                .transport
+                .push_as(&batch, &change_id, actor.as_ref())
+                .await
+            {
                 // A path the server cannot hold, because of a change since our pull (R-3.9.5):
                 // the pull brings that change, and the next listing leaves the path out. With
                 // nothing new, the refusal stands.
@@ -833,6 +928,17 @@ impl SyncClient {
         bases: &Manifest,
         keep_contents: bool,
     ) -> Result<LocalChanges, SyncError> {
+        self.scan(bases, None, keep_contents)
+    }
+
+    /// [`SyncClient::list_changes`] with the paths skipped for a clash `clashed`, or the saved
+    /// state's when `None` (read only when a change creates a path).
+    fn scan(
+        &self,
+        bases: &Manifest,
+        clashed: Option<&BTreeMap<wire::VaultPath, Option<BlobHash>>>,
+        keep_contents: bool,
+    ) -> Result<LocalChanges, SyncError> {
         let fs = self.vault.fs();
         let listing = fs.list()?;
         let mut out = LocalChanges {
@@ -908,7 +1014,7 @@ impl SyncClient {
         puts.sort_by(|a, b| op_path(a).cmp(op_path(b)));
         out.ops = renames.into_iter().chain(removals).chain(puts).collect();
         self.leave_out_too_large(&mut out);
-        self.leave_out_unholdable(bases, &mut out)?;
+        self.leave_out_unholdable(bases, clashed, &mut out)?;
         // Contents only for what is pushed.
         let wanted: BTreeSet<BlobHash> = out
             .ops
@@ -949,6 +1055,7 @@ impl SyncClient {
     fn leave_out_unholdable(
         &self,
         bases: &Manifest,
+        clashed: Option<&BTreeMap<wire::VaultPath, Option<BlobHash>>>,
         out: &mut LocalChanges,
     ) -> Result<(), SyncError> {
         let creates = |op: &Op| {
@@ -963,7 +1070,10 @@ impl SyncClient {
         if !out.ops.iter().any(creates) {
             return Ok(());
         }
-        let clashed = self.state()?.clashed;
+        let clashed = match clashed {
+            Some(clashed) => clashed.clone(),
+            None => self.state()?.clashed,
+        };
         let mut result = bases.clone();
         if result.apply(&out.ops).is_err() {
             return Ok(());
@@ -1136,7 +1246,9 @@ impl SyncClient {
     pub(super) async fn pull(&self, report: &mut SyncReport) -> Result<(), SyncError> {
         let state = self.state()?;
         let remote = self.fetch_remote(&state).await?;
-        self.apply_remote(state, remote, report).await
+        self.apply_remote(state, remote, report).await?;
+        self.pulled.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 
     /// Takes the head's files as the remote side, whatever the log says (R-3.4.23).
@@ -1151,7 +1263,9 @@ impl SyncClient {
                 from_head: true,
             })
             .await?;
-        self.apply_remote(state, remote, report).await
+        self.apply_remote(state, remote, report).await?;
+        self.pulled.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
     }
 
     async fn apply_remote(
@@ -1175,6 +1289,12 @@ impl SyncClient {
         for (path, theirs) in state.clashed.iter().filter(|_| !from_head) {
             if !remote.contains_key(path) && manifest.get(path) == old.get(path) {
                 manifest.set(path, *theirs);
+            }
+        }
+        if state.linking {
+            let differ = self.differing_unbased(&old, &manifest)?;
+            if !differ.is_empty() {
+                return Err(SyncError::Differ(differ));
             }
         }
         if rev == state.rev && manifest == old {
@@ -1247,6 +1367,37 @@ impl SyncClient {
         saved.save(self.vault.fs().as_ref())?;
         report.rev = rev;
         Ok(())
+    }
+
+    /// The synced paths the server has (`theirs`) with no base (`bases`) whose local file differs
+    /// from the server's version, in path order: what an unfinished link's pull refuses to merge
+    /// against an empty base (R-3.4.34). Nothing is written.
+    fn differing_unbased(
+        &self,
+        bases: &Manifest,
+        theirs: &Manifest,
+    ) -> Result<Vec<String>, SyncError> {
+        let fs = self.vault.fs();
+        let mut differ = Vec::new();
+        for (path, hash) in theirs.iter() {
+            if bases.get(path).is_some() {
+                continue;
+            }
+            let Some(local) = path.to_portable().filter(|p| is_synced(p.as_str())) else {
+                continue;
+            };
+            // A path this filesystem cannot hold is the pull's to report as a clash.
+            let bytes = match fs.read(&local) {
+                Ok(bytes) => bytes,
+                Err(e) if is_clash(&e.clone().into()) => None,
+                Err(e) => return Err(e.into()),
+            };
+            if bytes.is_some_and(|b| BlobHash::of(&b) != *hash) {
+                differ.push(path.to_string());
+            }
+        }
+        differ.sort();
+        Ok(differ)
     }
 
     /// Follows a remote rename locally when the old path is there and the new one is free.
@@ -1568,9 +1719,11 @@ fn note_left_out(report: &mut SyncReport, changes: &LocalChanges) {
 /// as keep the push body within the server's limit ([`wire::MAX_PUSH_BODY_BYTES`]); the rest
 /// follow in the next push (R-3.4.25). At least one op, when there is any.
 fn fitting_ops(ops: &[Op]) -> usize {
-    // The longest client change id: 64 characters of the device id, `-`, 32 hex digits.
+    // The longest client change id: 64 characters of the device id, `-`, 32 hex digits; the
+    // longest actor an agent's push states, each character escaped.
     let longest_id = "x".repeat(97);
-    let overhead = wire::push_body_len(&[], &longest_id);
+    let longest_actor = wire::Actor::new(wire::ActorKind::Agent, &"\"".repeat(128)).ok();
+    let overhead = wire::push_body(&[], &longest_id, longest_actor.as_ref()).len();
     let mut size = overhead;
     let mut fits = 0;
     for op in ops.iter().take(MAX_OPS_PER_PUSH) {

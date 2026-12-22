@@ -340,7 +340,64 @@ mod tests {
         assert_eq!(summary(Vec::new()).view.state, State::Local);
     }
 
+    /// R-3.4.35: a 15 s timer whose wall clock moved more than 30 s further than it waited is a
+    /// wake; one that moved no more is not.
+    #[test]
+    fn r_3_4_35_a_wake_is_the_spec_s_15_s_tick_late_by_more_than_30_s() {
+        let secs = Duration::from_secs;
+        let tick = secs(15);
+        assert!(!woke(tick, secs(15), Some(secs(45))));
+        assert!(woke(tick, secs(15), Some(secs(46))));
+        assert!(!woke(tick, secs(15), None));
+        assert!(!woke(tick, secs(45), None));
+        assert!(woke(tick, secs(46), None));
+        assert!(woke(tick, secs(120), None));
+        assert!(woke(tick, secs(120), Some(secs(15))));
+        assert!(!woke(tick, Duration::ZERO, Some(Duration::ZERO)));
+    }
+
     proptest::proptest! {
+        /// R-3.4.35: a tick that took at most its length and the slack by both clocks is never a
+        /// wake, and one that took more by either clock always is.
+        #[test]
+        fn r_3_4_35_no_wake_within_the_slack_and_always_beyond_it(
+            tick in 1u64..120,
+            within in 0u64..=150,
+            beyond in 1u64..1000,
+            wall_first in proptest::bool::ANY,
+        ) {
+            let secs = Duration::from_secs;
+            let bound = tick + 30;
+            let near = within.min(bound);
+            proptest::prop_assert!(!woke(secs(tick), secs(near), Some(secs(bound - near))));
+            proptest::prop_assert!(!woke(secs(tick), secs(near), None));
+            let (mono, wall) = if wall_first {
+                (secs(near), secs(bound + beyond))
+            } else {
+                (secs(bound + beyond), secs(near))
+            };
+            proptest::prop_assert!(woke(secs(tick), mono, Some(wall)));
+        }
+
+        /// R-3.4.35: more time passed, by either clock, never turns a wake into none.
+        #[test]
+        fn r_3_4_35_more_time_passed_never_undoes_a_wake(
+            tick in 1u64..120,
+            mono in 0u64..1000,
+            wall in proptest::option::of(0u64..1000),
+            more in 0u64..1000,
+            on_wall in proptest::bool::ANY,
+        ) {
+            let secs = Duration::from_secs;
+            let before = woke(secs(tick), secs(mono), wall.map(secs));
+            let after = if on_wall {
+                woke(secs(tick), secs(mono), Some(secs(wall.unwrap_or(0) + more)))
+            } else {
+                woke(secs(tick), secs(mono + more), wall.map(secs))
+            };
+            proptest::prop_assert!(!before || after);
+        }
+
         /// §3.3: a tick that took no more than its length and the slack is no wake; one that took
         /// longer by either clock is.
         #[test]

@@ -9,6 +9,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod account;
+mod attribution;
 mod client;
 mod confirm;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,9 +23,10 @@ mod state;
 mod transport;
 pub mod wire;
 
+pub use attribution::{ActorRefusal, pushed_actor};
 pub use client::{
     LinkError, LocalChanges, MAX_OPS_PER_PUSH, MergedFile, SyncClient, SyncError, SyncOptions,
-    SyncReport, SyncStatus, is_synced, waiting_changes,
+    SyncReport, SyncStatus, WaitingCount, is_synced, waiting_changes,
 };
 pub use confirm::{ConfirmError, is_offline};
 #[cfg(not(target_arch = "wasm32"))]

@@ -43,12 +43,16 @@ PORTABLE_TARGETS := $(shell sed -n 's/^targets *= *//p' rust-toolchain.toml | tr
 # the ones that time themselves against a budget, one at a time on an otherwise idle machine, so
 # nothing beside them skews what they measure. A failure in the first pass stops the gate.
 # How many at once: half the cores, at most 8, one at a time below 8 cores (scripts/check-jobs.sh).
-CHECK_JOBS ?= $(shell sh scripts/check-jobs.sh)
+# One at a time when the script prints nothing (fails closed: never `-j` without a number).
+CHECK_JOBS ?= $(or $(shell sh scripts/check-jobs.sh 2>/dev/null),1)
+# `--output-sync` keeps each step's output together; GNU make 3.81 (macOS's /usr/bin/make) has
+# none, and there the steps' lines interleave.
+OUTPUT_SYNC := $(if $(filter 3.%,$(MAKE_VERSION)),,--output-sync=target)
 # Cargo runs as many jobs as the machine has cores, as on its own; without this it reads make's
 # job server from MAKEFLAGS, which make keeps from a recipe not marked `+`, and warns on every run.
 export CARGO_MAKEFLAGS :=
 check:
-	$(MAKE) -j$(CHECK_JOBS) --output-sync=target check-parallel
+	$(MAKE) -j$(CHECK_JOBS) $(OUTPUT_SYNC) check-parallel
 	$(MAKE) check-timed
 
 check-parallel: setup-test bundle-smoke-test smoke-test case-check name-check pipe-check licence-check lint coverage portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test

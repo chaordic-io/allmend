@@ -2,7 +2,7 @@
 title: 'Core: Session::conflicts, Op::ResolveConflict, the callout''s local text in the merge record (step 2)'
 proposal: docs/proposals/app-sync.md
 status: ready                # draft | ready | building | built | blocked | dropped
-owns: [crates/vault-core/src/session, crates/vault-core/src/merge, crates/vault-core/src/ops, crates/vault-core/src/history, crates/vault-core/tests, crates/vault-wasm/src, app/src/core, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
+owns: [crates/vault-core/src/session, crates/vault-core/src/sync/client.rs, crates/vault-core/src/vault/tests.rs, crates/vault-core/src/merge, crates/vault-core/src/ops, crates/vault-core/src/history, crates/vault-core/tests, crates/vault-wasm/src, app/src/core, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.24, R-3.4.24]   # the docs/SPEC.md section(s)
@@ -36,6 +36,8 @@ and step 3 (server: session cookie R-3.8.17, `POST /client-errors` R-3.8.18, `[w
 R-3.8.19; commit b7c921b). Update the spec where behaviour changes, record conventions as decisions
 or in "Built", and mark anything the proposal says "(verify)" that you could not verify as an
 assumption (`discipline assumptions add`).
+
+Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? Answer: (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (agent, 2026-12-22; docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md; was docs/assumptions/app-sync.md#a5).
 
 ## Tests
 

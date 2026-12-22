@@ -260,7 +260,8 @@ describe("R-3.6.78: the Connect dialog", () => {
 describe("R-3.6.80: Use in your sandbox", () => {
   it("describes the choice as the steps it gives, never as isolation the app enforces", async () => {
     // Review question app-ui-tasks#4: the sandbox is the user's own (decision
-    // 2026-11-29-sandboxed-agents-mean-bring-your-own-…), so the copy claims only the steps.
+    // 2026-11-29-sandboxed-agents-mean-bring-your-own-…), so the copy claims only the steps
+    // (review answer Q17, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
     expect(en["connect.how.sandbox.detail"]).toBe("Shows the steps to run the agent in your own sandbox with only this vault mounted.");
     const { dialog, user } = await openConnect();
     await user.click(choose(dialog, "Claude Code"));

@@ -178,6 +178,35 @@ fn r_3_1_70_blockers_are_linted() {
 }
 
 #[test]
+fn r_3_1_70_closed_tasks_blockers_are_not_linted() {
+    // R-3.1.70 (review question vault-core-format, Q6; docs/decisions/2026-12-21-the-owner-
+    // answers-the-21-open-review-questions.md): a done or cancelled task's blockers affect
+    // nothing (R-3.2.34), so a missing one warns no `unknown-blocker` and its edges make no
+    // `blocker-cycle`: a cycle of closed tasks, and one closed only by a closed task's edge,
+    // warn nothing. An open task's missing blocker and an all-open cycle still warn.
+    let n = notes(&[(
+        "a.md",
+        "- [x] Ship @blocked-by(t-gone) @id(t-aaaa)\n\
+         - [-] Drop @blocked-by(t-gone) @id(t-bbbb)\n\
+         - [x] C @blocked-by(t-dddd) @id(t-cccc)\n\
+         - [x] D @blocked-by(t-cccc) @id(t-dddd)\n\
+         - [ ] E @blocked-by(t-ffff) @id(t-eeee)\n\
+         - [x] F @blocked-by(t-eeee) @id(t-ffff)\n\
+         - [ ] G @blocked-by(t-gone) @blocked-by(t-hhhh) @id(t-gggg)\n\
+         - [ ] H @blocked-by(t-gggg) @id(t-hhhh)\n",
+    )]);
+    let d = lint(&NoteSet::new(&n, VaultPath::new("Inbox.md").unwrap()), &[]);
+    assert_eq!(
+        codes(&d),
+        [
+            ("a.md", Some(7), "unknown-blocker"),
+            ("a.md", Some(7), "blocker-cycle"),
+            ("a.md", Some(8), "blocker-cycle"),
+        ]
+    );
+}
+
+#[test]
 fn r_3_1_65_and_r_3_1_67_statuses_are_linted() {
     // R-3.1.65: an open task's status the vault does not define warns, one on a closed task is
     // information; R-3.1.67: a project status none of the four warns.

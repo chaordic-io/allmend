@@ -585,8 +585,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// A rename or move of a file never loses a link (R-3.10.25, R-3.1.59): every link that
-    /// resolved to the file resolves to it at its new path, every other link resolves as
-    /// before, and undoing the op restores every note's text.
+    /// resolved to the file resolves to it at its new path, a link that pointed nowhere still
+    /// does or now points at the file (review answer Q1, 2026-12-21), every other link
+    /// resolves as before, and undoing the op restores every note's text.
     #[test]
     fn rename_and_move_never_lose_a_link(
         name in prop_oneof![4 => "[A-Za-z0-9 _-]{1,12}\\.(png|PNG|pdf)", 1 => Just("gone.png".to_owned())],
@@ -617,10 +618,10 @@ proptest! {
                 // On this storage `work` is a folder of its own; another spelling of a folder
                 // holding files is refused only where storage folds case (tested below).
                 prop_assert!(["conflict", "invalid"].contains(&e.code), "{}", e.message);
-                // A name a dangling link uses is refused naming that link (assumed 2026-11-28).
-                if let Some(Refusal::DanglingLink { link, .. }) = &e.refusal {
-                    prop_assert_eq!(link.as_str(), "gone.png");
-                    prop_assert_eq!(name.as_str(), "gone.png");
+                // A path another file's link would switch to is refused naming that link
+                // (review answer Q3, 2026-12-21); a dangling link is never the reason (Q1).
+                if let Some(Refusal::LinkTakenOver { link, .. }) = &e.refusal {
+                    prop_assert_ne!(link.as_str(), "gone.png");
                 }
                 prop_assert_eq!(resolved(&s), before);
                 let now: Vec<String> = notes.iter().map(|n| text(&s, n)).collect();
@@ -638,7 +639,8 @@ proptest! {
                 Some("Work/scan.png") => Some(new.as_str().to_owned()),
                 other => other.map(str::to_owned),
             };
-            prop_assert_eq!(now, &want, "{:?}", after);
+            let repaired = was.is_none() && now.as_deref() == Some(new.as_str());
+            prop_assert!(now == &want || repaired, "{:?}", after);
         }
         undo_all(&mut s, &r);
         let back: Vec<String> = notes.iter().map(|n| text(&s, n)).collect();
@@ -704,73 +706,154 @@ fn r_3_10_25_a_name_that_would_break_a_link_is_refused_and_undone() {
 }
 
 #[test]
-fn r_3_10_25_a_name_a_dangling_link_uses_is_refused_with_that_link() {
-    // Review question vault-core-session#2, built on the conservative option (assumed
-    // 2026-11-28, not confirmed): the link `![[logo.png]]` points nowhere (R-3.1.68); renaming
-    // a file to that name would make it point at the file, so the op is refused, says which note
-    // and link, and nothing stays changed.
+fn r_3_10_25_a_rename_onto_a_dangling_links_name_repairs_that_link() {
+    // Review answer Q1 (docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md),
+    // replacing the refusal confirmed on 2026-12-08: `Work/logo.png` was deleted and
+    // `![[logo.png]]` points nowhere (R-3.1.68). Renaming `Work/logo 2.png` to `logo.png`
+    // makes that link point at the file, and that is the repair the user asked for, not a
+    // broken link. The other link follows the file, and Undo restores both.
     let plan = "# Plan\n\n![[logo.png]] ![[Work/logo 2.png]]\n";
     let (mut s, fs) = session(&[("Plan.md", plan)]);
     put(&mut s, &fs, &[("Work/logo 2.png", b"png")]);
-    let files = fs.list().unwrap().files;
-    let e = refused(
+    let r = apply(
         &mut s,
         Op::RenameFile {
             path: vp("Work/logo 2.png"),
             name: "logo.png".into(),
         },
     );
-    assert_eq!(e.code, "invalid", "{}", e.message);
-    assert_eq!(
-        e.refusal,
-        Some(Refusal::DanglingLink {
-            note: "Plan.md".into(),
-            link: "logo.png".into(),
-        })
+    assert_eq!(r.created, Some(vp("Work/logo.png")));
+    assert!(fs.exists(&vp("Work/logo.png")).unwrap());
+    assert!(
+        resolved(&s)
+            .iter()
+            .all(|(_, _, t)| t.as_deref() == Some("Work/logo.png")),
+        "{:?}",
+        resolved(&s)
     );
-    assert_eq!(
-        e.message,
-        "`Plan.md` links to `logo.png`, which is not in the vault; moving the file to `Work/logo.png` would make that link point at it; change that link first, or choose another name"
-    );
+    // The dangling link is left as written; only the link to the file is rewritten.
+    assert!(text(&s, "Plan.md").contains("![[logo.png]]"));
+    undo_all(&mut s, &r);
     assert_eq!(text(&s, "Plan.md"), plan);
-    assert_eq!(fs.list().unwrap().files, files);
-    assert!(!fs.exists(&vp("Work/logo.png")).unwrap());
+    assert!(fs.exists(&vp("Work/logo 2.png")).unwrap());
 }
 
 #[test]
-fn r_3_10_25_a_move_onto_a_dangling_links_path_is_refused_with_that_link() {
+fn r_3_10_25_a_move_onto_a_dangling_links_path_repairs_that_link() {
+    // Review answer Q1, 2026-12-21: a move counts the same as a rename.
     let plan = "[[Work/logo.png]] [old](Old/logo.png)\n";
     let (mut s, fs) = session(&[("Plan.md", plan)]);
     put(&mut s, &fs, &[("Old/logo.png", b"png")]);
-    let e = refused(
+    let r = apply(
         &mut s,
         Op::MoveFile {
             path: vp("Old/logo.png"),
             folder: "Work".into(),
         },
     );
-    assert_eq!(e.code, "invalid", "{}", e.message);
-    assert_eq!(
-        e.refusal,
-        Some(Refusal::DanglingLink {
-            note: "Plan.md".into(),
-            link: "Work/logo.png".into(),
-        })
+    assert_eq!(r.created, Some(vp("Work/logo.png")));
+    assert!(text(&s, "Plan.md").starts_with("[[Work/logo.png]] "));
+    assert!(
+        resolved(&s)
+            .iter()
+            .all(|(_, _, t)| t.as_deref() == Some("Work/logo.png")),
+        "{:?}",
+        resolved(&s)
     );
-    assert_eq!(text(&s, "Plan.md"), plan);
-    assert!(fs.exists(&vp("Old/logo.png")).unwrap());
-    assert!(!fs.exists(&vp("Work/logo.png")).unwrap());
+    assert!(!fs.exists(&vp("Old/logo.png")).unwrap());
 }
 
 #[test]
-fn r_3_10_25_a_lost_link_is_reported_before_a_dangling_one() {
-    // `A.md` holds a dangling link the new name would resolve; `N.md` holds two embeds of
-    // `_.png` on one line, which the rewrite can't carry over. The lost link is what is said.
+fn r_3_10_25_a_path_another_files_link_would_switch_to_is_refused_with_that_link() {
+    // Review answer Q3 (docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md):
+    // `[[logo.png]]` resolves to `C#/logo.png`, the first file of that name in path order
+    // (R-3.1.68). A file renamed or moved to `A/logo.png` sorts first, so the link would point at
+    // it instead. The rewrite gives such a link its file's path, but `[[C#/logo.png]]` reads as
+    // a heading link, so the link stays as written. The op is refused with a true reason the
+    // app words itself (not "can't be rewritten"), and nothing stays changed.
+    let plan = "# Plan\n\n[[logo.png]] ![[A/x.png]]\n";
+    let ops = [
+        Op::MoveFile {
+            path: vp("Z/logo.png"),
+            folder: "A".into(),
+        },
+        Op::RenameFile {
+            path: vp("A/x.png"),
+            name: "logo.png".into(),
+        },
+    ];
+    for op in ops {
+        let (mut s, fs) = session(&[("Plan.md", plan)]);
+        put(
+            &mut s,
+            &fs,
+            &[
+                ("C#/logo.png", b"c"),
+                ("Z/logo.png", b"z"),
+                ("A/x.png", b"x"),
+            ],
+        );
+        let files = fs.list().unwrap().files;
+        let e = refused(&mut s, op);
+        assert_eq!(e.code, "invalid", "{}", e.message);
+        assert_eq!(
+            e.refusal,
+            Some(Refusal::LinkTakenOver {
+                note: "Plan.md".into(),
+                link: "logo.png".into(),
+            }),
+            "{}",
+            e.message
+        );
+        assert_eq!(
+            e.message,
+            "`Plan.md` links to `logo.png`, which points at another file; moving the file to `A/logo.png` would make that link point at it instead; change that link first, or choose another name"
+        );
+        assert_eq!(text(&s, "Plan.md"), plan);
+        assert_eq!(fs.list().unwrap().files, files);
+        assert!(!fs.exists(&vp("A/logo.png")).unwrap());
+        assert_eq!(resolved(&s)[0].2.as_deref(), Some("C#/logo.png"));
+    }
+}
+
+#[test]
+fn r_3_10_25_a_link_another_file_could_lose_gets_that_files_path() {
+    // The case Q3 contrasts with: where the link can name its file by path, the rewrite does
+    // so (R-3.1.59) and the op goes through, every link where it was.
+    let plan = "# Plan\n\n[[logo.png]]\n";
+    let (mut s, fs) = session(&[("Plan.md", plan)]);
+    put(
+        &mut s,
+        &fs,
+        &[("Work/logo.png", b"w"), ("Z/logo.png", b"z")],
+    );
+    let r = apply(
+        &mut s,
+        Op::MoveFile {
+            path: vp("Z/logo.png"),
+            folder: "A".into(),
+        },
+    );
+    assert_eq!(r.created, Some(vp("A/logo.png")));
+    assert_eq!(text(&s, "Plan.md"), "# Plan\n\n[[Work/logo.png]]\n");
+    assert_eq!(resolved(&s)[0].2.as_deref(), Some("Work/logo.png"));
+}
+
+#[test]
+fn r_3_10_25_a_lost_link_is_reported_before_a_taken_over_one() {
+    // `A.md` holds `[[_.png]]`, which resolves to `X#/_.png` and can't be given that path (it
+    // would read as a heading link); the new path `Work/_.png` sorts first and would take it
+    // over. `N.md` holds two embeds of `_.png` on one line, which the rewrite can't carry over.
+    // The lost link is what is said.
     let (mut s, fs) = session(&[
-        ("A.md", "[[Work/_.png]]\n"),
+        ("A.md", "[[_.png]]\n"),
         ("N.md", "![[Work/scan.png]] ![[Work/scan.png]]\n"),
     ]);
-    put(&mut s, &fs, &[("Work/scan.png", b"png")]);
+    put(
+        &mut s,
+        &fs,
+        &[("Work/scan.png", b"png"), ("X#/_.png", b"x")],
+    );
     let e = refused(
         &mut s,
         Op::RenameFile {
@@ -786,7 +869,25 @@ fn r_3_10_25_a_lost_link_is_reported_before_a_dangling_one() {
         "{}",
         e.message
     );
-    assert_eq!(text(&s, "A.md"), "[[Work/_.png]]\n");
+    assert_eq!(text(&s, "A.md"), "[[_.png]]\n");
+    // With the lost link gone, the taken-over one is what is said.
+    write_text(&mut s, "N.md", "![[Work/scan.png]]\n");
+    let e = refused(
+        &mut s,
+        Op::RenameFile {
+            path: vp("Work/scan.png"),
+            name: "_.png".into(),
+        },
+    );
+    assert_eq!(
+        e.refusal,
+        Some(Refusal::LinkTakenOver {
+            note: "A.md".into(),
+            link: "_.png".into(),
+        }),
+        "{}",
+        e.message
+    );
 }
 
 /// The files a storage lists, as spelt, under `Work/`, `work/`, `attachments/` or `Docs/`.

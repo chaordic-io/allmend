@@ -17,7 +17,7 @@ use super::state::MemberRole;
 use super::transport::{
     ChangesPage, EventStream, PushOutcome, ServerEvent, SyncTransport, TransportError,
 };
-use super::wire::{BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId, VaultPath};
+use super::wire::{Actor, BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId, VaultPath};
 
 /// How long one request may wait for its answer, and then for each read of its body.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -298,15 +298,22 @@ impl SyncTransport for HttpTransport {
         self.send(request).map(drop)
     }
 
-    fn push(&self, ops: &[Op], change_id: &str) -> Result<PushOutcome, TransportError> {
+    fn push_as(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+        actor: Option<&Actor>,
+    ) -> Result<PushOutcome, TransportError> {
         // A retry of the same change carries the same id; the server answers it with the
-        // revision it already committed (200, `replayed`) instead of committing it twice.
-        let body = serde_json::json!({ "ops": ops, "client_change_id": change_id });
+        // revision it already committed (200, `replayed`) instead of committing it twice. An
+        // agent's change states the agent, which the device vouches for (R-3.9.14).
+        let body = super::wire::push_body(ops, change_id, actor);
         let response = self
             .auth(
                 self.client
                     .post(format!("{}/changes", self.base))
-                    .json(&body),
+                    .header("content-type", "application/json")
+                    .body(body),
             )
             .send()
             .map_err(|e| offline(&e))?;

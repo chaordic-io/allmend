@@ -8,7 +8,13 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-22 | [The overwrite fallback range takes the writer's own changes out by undoing each with the 3-way merge](decisions/2026-12-22-the-overwrite-fallback-range-takes-the-writer-s-own-changes-.md) | technical | agent | history |  |
+| 2026-12-22 | [The agent CLIs are installed pinned in CI only](decisions/2026-12-22-the-agent-clis-are-installed-pinned-in-ci-only.md) | technical | agent | build, dependencies |  |
+| 2026-12-22 | [Task app-sync/02 also owns the sync client's merge record call sites](decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md) | technical | agent | sync |  |
+| 2026-12-22 | [Replicas share rate limits, MCP sessions and the server copy's history through the account database](decisions/2026-12-22-replicas-share-rate-limits-mcp-sessions-and-the-server-copy-.md) | technical | agent | server |  |
+| 2026-12-22 | [An unknown connection row is judged gone only by a missing file or the server name absent from it](decisions/2026-12-22-an-unknown-connection-row-is-judged-gone-only-by-a-missing-f.md) | technical | agent | ux |  |
 | 2026-12-22 | [A release tag is built only from a commit on main](decisions/2026-12-22-a-release-tag-is-built-only-from-a-commit-on-main.md) | technical | agent | release |  |
+| 2026-12-22 | [A device vouches for its agents in a push, with no new field in the change](decisions/2026-12-22-a-device-vouches-for-its-agents-in-a-push-with-no-new-field-.md) | technical | agent | sync, server |  |
 | 2026-12-21 | [The web app's server side: a session cookie with a client header, client error reports, and the web build served from a folder](decisions/2026-12-21-the-web-app-s-server-side-a-session-cookie-with-a-client-hea.md) | technical | agent | server |  |
 | 2026-12-21 | [The sync client's round is async over an AsyncTransport, run natively on the calling thread](decisions/2026-12-21-the-sync-client-s-round-is-async-over-an-asynctransport-run-.md) | technical | agent | sync |  |
 | 2026-12-21 | [The owner answers the 21 open review questions](decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md) | product | people (product owner) | format, ux |  |

@@ -26,7 +26,7 @@
 //! # kind = "postgres"
 //! # url = "postgres://…"   (or leave it out and set ALLMEND_SERVER_ACCOUNTS_URL)
 //!
-//! [limits]               # optional; per process (R-3.8.10)
+//! [limits]               # optional; shared by replicas on Postgres (R-3.8.10)
 //! login = { burst = 10, per_minute = 5 }
 //! signup = { burst = 5, per_minute = 2 }
 //! token_create = { burst = 20, per_minute = 10 }
@@ -616,13 +616,21 @@ impl Config {
                 "gc.deleted_vault_days must be at least 1",
             ));
         }
+        let LimitsConfig {
+            login,
+            signup,
+            token_create,
+            oauth_token,
+            oauth_register,
+            client_errors,
+        } = self.limits;
         for limit in [
-            self.limits.login,
-            self.limits.signup,
-            self.limits.token_create,
-            self.limits.oauth_token,
-            self.limits.oauth_register,
-            self.limits.client_errors,
+            login,
+            signup,
+            token_create,
+            oauth_token,
+            oauth_register,
+            client_errors,
         ] {
             if limit.burst == 0 || limit.per_minute == 0 {
                 return Err(ConfigError::Invalid(

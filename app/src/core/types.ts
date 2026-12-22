@@ -1989,11 +1989,12 @@ export type SyncPause = "signedOut" | "accessLost";
 export interface SyncDetails {
   /** The server the vault syncs with. */
   readonly server?: string;
-  /** Files the server keeps out of the vault, and files over its size limit, in the last round (§3.10). */
-  readonly skipped?: number;
-  readonly tooLarge?: number;
-  /** When the last round that reached the server ended, RFC 3339. */
-  readonly lastSync?: string;
+  /** The vault paths of the files the last round left out (§3.10, R-3.4.22), the too-large ones among them. */
+  readonly skipped?: readonly string[];
+  /** The vault paths of the files the server refused as over its size limit; each is also in `skipped`. */
+  readonly tooLarge?: readonly string[];
+  /** When the last round that reached the server ended well, in milliseconds since the Unix epoch. */
+  readonly lastSync?: number;
 }
 
 /** 06-ux "Sync status". `local` is a vault with no server (phase 1). */

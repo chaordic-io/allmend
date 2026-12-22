@@ -15,6 +15,7 @@ use crate::vault::{
     ContentHash, Fs, ManualClock, MemoryFs, NewContent, Vault, VaultConfig, VaultEnv, WriteOutcome,
 };
 
+mod attribution;
 mod confirm;
 mod link;
 mod lock;
@@ -962,6 +963,8 @@ struct Hooked {
     lose_answer_once: std::sync::atomic::AtomicBool,
     /// The rounds the client told of (`round_starts`, R-3.4.28).
     rounds: std::sync::atomic::AtomicUsize,
+    /// Runs once, just after the next manifest request was answered.
+    after_manifest: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Hooked {
@@ -984,6 +987,7 @@ impl Hooked {
             after_push: std::sync::Mutex::new(None),
             lose_answer_once: false.into(),
             rounds: 0.into(),
+            after_manifest: std::sync::Mutex::new(None),
         })
     }
     fn pushes(&self) -> usize {
@@ -1002,7 +1006,11 @@ impl SyncTransport for Hooked {
         &self,
         rev: Option<wire::Rev>,
     ) -> Result<(wire::Rev, wire::Manifest), TransportError> {
-        self.inner.manifest(rev)
+        let answer = self.inner.manifest(rev);
+        if let Some(hook) = self.after_manifest.lock().unwrap().take() {
+            hook();
+        }
+        answer
     }
     fn get_blob(&self, hash: &wire::BlobHash) -> Result<Vec<u8>, TransportError> {
         if *self.fail_blob.lock().unwrap() == Some(*hash) {
@@ -1033,7 +1041,12 @@ impl SyncTransport for Hooked {
         }
         answer
     }
-    fn push(&self, ops: &[wire::Op], change_id: &str) -> Result<PushOutcome, TransportError> {
+    fn push_as(
+        &self,
+        ops: &[wire::Op],
+        change_id: &str,
+        actor: Option<&wire::Actor>,
+    ) -> Result<PushOutcome, TransportError> {
         self.pushes
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.change_ids.lock().unwrap().push(change_id.to_owned());
@@ -1052,7 +1065,7 @@ impl SyncTransport for Hooked {
         {
             return Ok(PushOutcome::Conflict(Vec::new()));
         }
-        let outcome = self.inner.push(ops, change_id);
+        let outcome = self.inner.push_as(ops, change_id, actor);
         if matches!(outcome, Ok(PushOutcome::BlobsMissing(_))) {
             self.blobs_missing
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2016,13 +2029,14 @@ impl AsyncTransport for Waiting {
         let (hash, content) = (*hash, content.to_vec());
         self.call("put_blob", move |t| t.put_blob(&hash, &content))
     }
-    fn push<'a>(
+    fn push_as<'a>(
         &'a self,
         ops: &'a [wire::Op],
         change_id: &'a str,
+        actor: Option<&'a wire::Actor>,
     ) -> TransportFuture<'a, PushOutcome> {
-        let (ops, id) = (ops.to_vec(), change_id.to_owned());
-        self.call("push", move |t| t.push(&ops, &id))
+        let (ops, id, actor) = (ops.to_vec(), change_id.to_owned(), actor.cloned());
+        self.call("push", move |t| t.push_as(&ops, &id, actor.as_ref()))
     }
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
         self.call("role", |t| t.role())

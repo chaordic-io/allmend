@@ -155,6 +155,10 @@ pub struct OpenVault {
     device: Option<DeviceId>,
     /// Its sync with a server, once the app connected it (R-3.4.35); stopped with the vault.
     sync: Mutex<Option<crate::sync::Link>>,
+    /// Held across each replacement of the sync link (connect, disconnect) and close's taking it
+    /// out, so they run one after another, while `sync` stays free for the focus, the watcher and
+    /// the status read.
+    relinking: Mutex<()>,
 }
 
 impl std::fmt::Debug for OpenVault {
@@ -202,6 +206,7 @@ impl OpenVault {
             pdfs: Mutex::new(None),
             device: None,
             sync: Mutex::new(None),
+            relinking: Mutex::new(()),
         }
     }
 
@@ -234,6 +239,17 @@ impl OpenVault {
         lock(&self.sync)
     }
 
+    /// Serialises the replacements of the sync link with each other and with close: held from
+    /// taking the old link out until the new one is in.
+    pub fn relinking(&self) -> MutexGuard<'_, ()> {
+        lock(&self.relinking)
+    }
+
+    /// Whether the vault was closed: nothing links it any more.
+    pub fn closed(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
     /// Whether the watcher saw the event of the sandbox check `code` (R-3.3.93).
     pub fn probe_seen(&self, code: &str) -> bool {
         lock(&self.probes).contains(code)
@@ -257,11 +273,15 @@ impl OpenVault {
         }
     }
 
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         // Its sync stops after the round in progress; taken out first, so the lock is not held
-        // while it ends.
-        let sync = lock(&self.sync).take();
+        // while it ends. A connect or disconnect in progress finishes first; one after this sees
+        // the vault closed and links nothing.
+        let sync = {
+            let _serial = self.relinking();
+            lock(&self.sync).take()
+        };
         drop(sync);
         // Its helper is killed within a poll; dropped outside the lock.
         let pdfs = lock(&self.pdfs).take();
@@ -595,13 +615,7 @@ impl Vaults {
         app: Option<AppHandle<R>>,
         created: Option<&NewVault>,
     ) -> Result<Arc<OpenVault>, ApiError> {
-        let root = canonical(folder)?;
-        if !lock(&self.granted).contains(&root) {
-            return Err(ApiError::invalid(format!(
-                "{} was not picked by the user",
-                root.display()
-            )));
-        }
+        let root = self.granted_folder(folder)?;
         self.open_creating(&root, app, created)
     }
 
@@ -728,6 +742,7 @@ impl Vaults {
             pdfs: Mutex::new(None),
             device,
             sync: Mutex::new(None),
+            relinking: Mutex::new(()),
         });
         // Its sync with a server, if it has one (R-3.4.35).
         if let Some(app) = &app {
@@ -811,6 +826,26 @@ impl Vaults {
         }
     }
 
+    /// The folder `folder` resolves to, if the user gave it to the shell (R-3.6.34) and opening
+    /// it would make it a vault of its own: it is in no vault and holds none (R-3.6.28; decision
+    /// 2026-11-27-the-desktop-app-opens-the-enclosing-vault-…). Open from server sets a vault up
+    /// there, which must never be one nested in another.
+    ///
+    /// # Errors
+    /// `invalid` for a folder the shell didn't get from the user, one inside a vault or one that
+    /// holds a vault; as [`Vaults::open`] for one that can't be resolved.
+    pub fn new_vault_folder(&self, folder: &Path) -> Result<PathBuf, ApiError> {
+        let picked = self.granted_folder(folder)?;
+        match self.vault_root(&picked)? {
+            (root, FolderKind::New) if root == picked => Ok(root),
+            (root, _) => Err(ApiError::invalid(format!(
+                "{} is inside the vault {}",
+                picked.display(),
+                root.display()
+            ))),
+        }
+    }
+
     /// What opening `folder` would do (R-3.6.149): open a vault, or make the plain folder one,
     /// which the UI asks about first. Only a folder the user gave the shell (R-3.6.34); nothing
     /// is written. A remembered unavailable folder is a vault: opening it never initialises it
@@ -823,13 +858,7 @@ impl Vaults {
         if self.unavailable_entry(folder).is_some() {
             return Ok(FolderKind::Vault);
         }
-        let root = canonical(folder)?;
-        if !lock(&self.granted).contains(&root) {
-            return Err(ApiError::invalid(format!(
-                "{} was not picked by the user",
-                root.display()
-            )));
-        }
+        let root = self.granted_folder(folder)?;
         self.vault_root(&root).map(|(_, kind)| kind)
     }
 

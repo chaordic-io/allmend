@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import { describe, expect, it } from "vitest";
@@ -110,5 +111,21 @@ describe("R-3.6.67: whether a list is long is decided when it is shown", () => {
     await within(list).findByText("One more");
     expect(rowOf(list, "Step 0")).toHaveAttribute("aria-expanded", "true");
     expect(within(list).getByText("Step 1")).toBeInTheDocument();
+  });
+});
+
+describe("R-3.6.68: a list narrowed by \"Assigned to\" that shows nothing", () => {
+  it("says the choice narrows it rather than the list's own empty text (review answer Q4)", async () => {
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md (Q4): a choice
+    // matching nothing showed the list's normal "nothing here" text, as if the list were empty.
+    window.location.hash = "#/today";
+    renderApp({ core: createDemoCore({ conflicts: false }) });
+    await ready();
+    const select = await screen.findByRole("combobox", { name: en["tasks.assign.label"] });
+    await userEvent.selectOptions(select, "mia");
+    const shown = present(within(select).getByRole("option", { selected: true }).textContent);
+    expect(await screen.findByRole("heading", { name: en["tasks.emptyAssigned"] })).toBeInTheDocument();
+    expect(screen.getByText(en["tasks.emptyAssignedBody"].replace("{choice}", shown))).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: en["empty.today.title"] })).toBeNull();
   });
 });

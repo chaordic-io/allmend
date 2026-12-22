@@ -43,6 +43,11 @@ pub struct SyncState {
     /// itself. It only lets the device skip writes the server would refuse (R-3.3.72).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<MemberRole>,
+    /// A link (R-3.4.34) whose round has not finished yet: until one does, every pull refuses a
+    /// file that has no base and differs from the server's version (`SyncError::Differ`), with
+    /// nothing written, instead of merging it against an empty base (R-3.4.10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linking: bool,
 }
 
 /// A member's role in a vault, as `allmend-server` names it (R-2.2).

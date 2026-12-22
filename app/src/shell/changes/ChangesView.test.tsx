@@ -204,13 +204,23 @@ describe("R-3.6.83: the feed filtered to one agent", () => {
   });
 
   it("tells clashing display names apart by handle and orders the options by what they show", async () => {
-    // Review question app-ui-editor#5 (assumed 2026-11-30, not confirmed).
+    // Review question app-ui-editor#5, answered as built (review answer Q22,
+    // docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
     const core = createDemoCore();
     core.data.agents = [agentOf("claude", { label: "Claude" }), agentOf("bot", { label: "Claude" }), agentOf("zeta", { label: "Ada" })];
     render(wrap(core));
     const group = await screen.findByRole("group", { name: en["changes.filterOneAgent"] });
     await screen.findByRole("option", { name: "Ada (agent)" });
     expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual(["Ada (agent)", "Claude (agent) · agent:bot", "Claude (agent) · agent:claude"]);
+  });
+
+  it("tells a label apart from another agent's name it matches (review answer Q22)", async () => {
+    const core = createDemoCore();
+    core.data.agents = [agentOf("claude"), agentOf("bot", { label: "claude" })];
+    render(wrap(core));
+    const group = await screen.findByRole("group", { name: en["changes.filterOneAgent"] });
+    await within(group).findByRole("option", { name: /agent:bot$/ });
+    expect(within(group).getAllByRole("option").map((o) => o.textContent)).toEqual(["claude (agent) · agent:bot", "claude (agent) · agent:claude"]);
   });
 
   it("selects an agent the address spells in another case as its card spells it", async () => {

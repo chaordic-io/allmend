@@ -5,7 +5,9 @@
 //! demand. [`StoreFs`] is one caller's view of a mirror: reads come from the mirror, and every
 //! write to a synced path becomes a push through the sync path (per-file compare-and-swap against
 //! the head, R-3.9.3), as the caller's agent token, re-authorised before each write. Files under
-//! `.allmend/local/` (the session's history and caches) stay in memory and are never pushed.
+//! `.allmend/local/` (the sessions' history and caches) are never pushed: they live in the
+//! account database (`db::local_files`), so every replica shares them (R-3.13.9), under a write
+//! lock every replica takes (a Postgres advisory lock).
 //!
 //! The `Fs` trait is synchronous; the store is async. Writes and refreshes block on the runtime
 //! through the handle captured at creation, so `StoreFs` must be used from blocking threads
@@ -22,6 +24,7 @@ use vault_core::vault::{Fs, FsError, Listing, SwapOutcome, is_local};
 use vault_store::{BlobHash, Op, Rev};
 
 use crate::authz::{self, Action, Grant};
+use crate::db::LocalRename;
 use crate::http::AppState;
 use crate::ids::{AgentTokenId, VaultId};
 use crate::sync::PushError;
@@ -34,11 +37,6 @@ pub const WRITE_ATTEMPTS: usize = 5;
 struct MirrorState {
     rev: Rev,
     files: BTreeMap<VaultPath, Vec<u8>>,
-    local: BTreeMap<VaultPath, Vec<u8>>,
-    /// The history blobs in `local`, oldest first, and their total size: the oldest are dropped
-    /// past [`HISTORY_BLOB_BYTES`].
-    history_blobs: std::collections::VecDeque<VaultPath>,
-    history_bytes: usize,
     /// The paths changed at each revision since the mirror was loaded (bounded).
     changed: Vec<(Rev, Vec<VaultPath>)>,
     loaded: bool,
@@ -81,11 +79,10 @@ impl MirrorState {
 }
 
 /// How many bytes of history blobs (the before and after versions behind undo and conflict
-/// records) a mirror keeps in memory. The sessions' history lives only as long as the mirror
-/// and is never pushed; past this, the oldest versions are dropped, so a session that writes all
-/// day does not grow with uptime. An undo that needs a dropped version is refused as
-/// unavailable (R-3.13.2).
-const HISTORY_BLOB_BYTES: usize = 32 * 1024 * 1024;
+/// records) a vault's server copy keeps. The sessions' history is never pushed; past this, the
+/// oldest versions are dropped, so sessions that write all day do not grow without end. An undo
+/// that needs a dropped version is refused as unavailable (R-3.13.2).
+pub const HISTORY_BLOB_BYTES: u64 = 32 * 1024 * 1024;
 
 /// How many revisions of changed paths a mirror remembers for its sessions.
 const CHANGED_WINDOW: usize = 1000;
@@ -134,45 +131,55 @@ fn core_path(path: &vault_store::VaultPath) -> Option<VaultPath> {
     VaultPath::new(path.as_str()).ok()
 }
 
-impl MirrorState {
-    fn is_history_blob(path: &VaultPath) -> bool {
-        path.as_str()
-            .strip_prefix(vault_core::history::BLOBS_DIR)
-            .is_some_and(|rest| rest.starts_with('/'))
-    }
+/// Whether a local path is a history blob (a version behind undo and conflict records).
+fn is_history_blob(path: &VaultPath) -> bool {
+    path.as_str()
+        .strip_prefix(vault_core::history::BLOBS_DIR)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
 
-    /// Sets a local file, keeping the history blobs under their bound (oldest dropped first).
-    fn put_local(&mut self, path: &VaultPath, bytes: Vec<u8>) {
-        let len = bytes.len();
-        let old = self.local.insert(path.clone(), bytes);
-        if !Self::is_history_blob(path) {
-            return;
-        }
-        if let Some(old) = old {
-            self.history_bytes = self.history_bytes - old.len() + len;
-        } else {
-            self.history_bytes += len;
-            self.history_blobs.push_back(path.clone());
-        }
-        while self.history_bytes > HISTORY_BLOB_BYTES && self.history_blobs.len() > 1 {
-            let Some(oldest) = self.history_blobs.pop_front() else {
-                break;
-            };
-            if let Some(dropped) = self.local.remove(&oldest) {
-                self.history_bytes -= dropped.len();
-            }
-        }
-    }
+/// How long a writer waits between tries for the vault's local write lock another replica
+/// holds.
+const LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(5);
 
-    /// Removes a local file.
-    fn remove_local(&mut self, path: &VaultPath) -> Option<Vec<u8>> {
-        let removed = self.local.remove(path)?;
-        if Self::is_history_blob(path) {
-            self.history_bytes -= removed.len();
-            self.history_blobs.retain(|p| p != path);
+/// How long a writer waits for the vault's local write lock before it gives up.
+pub const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+thread_local! {
+    /// Whether the code running on this thread logs the failures it gets from a [`StoreFs`]
+    /// itself ([`reported_by_caller`]).
+    static REPORTED_BY_CALLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f`, whose [`StoreFs`] failures the caller logs itself where it handles them (opening a
+/// session, its catch-up): a [`StoreFs`] then logs them at debug only, so each failure is
+/// logged at error once (E9). Elsewhere (a tool's read or write, which nothing above logs) the
+/// [`StoreFs`] logs them at error.
+pub fn reported_by_caller<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REPORTED_BY_CALLER.with(|c| c.set(self.0));
         }
-        Some(removed)
     }
+    let _restore = Restore(REPORTED_BY_CALLER.with(|c| c.replace(true)));
+    f()
+}
+
+/// Whether the caller logs this thread's [`StoreFs`] failures ([`reported_by_caller`]).
+fn caller_reports() -> bool {
+    REPORTED_BY_CALLER.with(std::cell::Cell::get)
+}
+
+/// The advisory lock key of a vault's local files: 8 bytes of SHA-256 over a fixed label and
+/// the vault id, so no other use of advisory locks collides with it.
+fn lock_key(vault: &VaultId) -> i64 {
+    use sha2::Digest as _;
+    let mut hash = sha2::Sha256::new();
+    hash.update(b"allmend:vault-local-lock:");
+    hash.update(vault.as_str().as_bytes());
+    let bytes: [u8; 8] = hash.finalize()[..8].try_into().unwrap_or_default();
+    i64::from_be_bytes(bytes)
 }
 
 impl Mirror {
@@ -330,15 +337,10 @@ impl Mirror {
         self.with_content(path, <[u8]>::to_vec)
     }
 
-    /// `f` of the file's content as held, without copying it; `None` if there is no file.
+    /// `f` of the synced file's content as held, without copying it; `None` if there is no
+    /// file. Local files are not held here ([`StoreFs`] reads them from the database).
     fn with_content<T>(&self, path: &VaultPath, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
-        let s = self.state();
-        let held = if is_local(path.as_str()) {
-            s.local.get(path)
-        } else {
-            s.files.get(path)
-        };
-        held.map(|b| f(b))
+        self.state().files.get(path).map(|b| f(b))
     }
 }
 
@@ -364,6 +366,8 @@ pub struct StoreFs {
     state: AppState,
     agent: AgentTokenId,
     handle: Handle,
+    /// How long a write waits for the vault's lock another replica holds.
+    lock_wait: std::time::Duration,
 }
 
 impl std::fmt::Debug for StoreFs {
@@ -391,7 +395,16 @@ impl StoreFs {
             state,
             agent,
             handle: Handle::current(),
+            lock_wait: LOCK_WAIT,
         }
+    }
+
+    /// The same, waiting `wait` instead of [`LOCK_WAIT`] for the vault's lock another replica
+    /// holds before refusing the write.
+    #[must_use]
+    pub fn with_lock_wait(mut self, wait: std::time::Duration) -> Self {
+        self.lock_wait = wait;
+        self
     }
 
     /// The agent and its grant for `action`, decided now: the token may have been revoked, or its
@@ -435,9 +448,14 @@ impl StoreFs {
         Ok((agent, grants))
     }
 
-    /// A failed dependency: logged once, here, where it becomes the Fs error the tools see.
+    /// A failed dependency: logged once, here, where it becomes the Fs error the tools see
+    /// (at debug when the caller logs it, [`reported_by_caller`]).
     fn failed(&self, op: &'static str, message: &str) -> FsError {
-        tracing::error!(vault_id = %self.mirror.vault, op, error = message, "vault store access failed");
+        if caller_reports() {
+            tracing::debug!(vault_id = %self.mirror.vault, op, error = message, "vault store access failed");
+        } else {
+            tracing::error!(vault_id = %self.mirror.vault, op, error = message, "vault store access failed");
+        }
         io(op, self.mirror.vault.as_str(), ErrorKind::Other, message)
     }
 
@@ -492,6 +510,38 @@ impl StoreFs {
         })
     }
 
+    /// Runs a call on the vault's local files in the account database; a failure is logged
+    /// once, here, where it becomes the Fs error the tools see (at debug when the caller logs
+    /// it, [`reported_by_caller`]).
+    fn local<T>(
+        &self,
+        op: &'static str,
+        call: impl std::future::Future<Output = Result<T, crate::db::DbError>>,
+    ) -> Result<T, FsError> {
+        self.handle.block_on(call).map_err(|e| {
+            if caller_reports() {
+                tracing::debug!(vault_id = %self.mirror.vault, op, error = %e, "the vault's local files failed");
+            } else {
+                tracing::error!(vault_id = %self.mirror.vault, op, error = %e, "the vault's local files failed");
+            }
+            io(op, self.mirror.vault.as_str(), ErrorKind::Other, e.to_string())
+        })
+    }
+
+    /// After a history blob was written: drops the oldest past [`HISTORY_BLOB_BYTES`].
+    fn bound_history(&self, path: &VaultPath) -> Result<(), FsError> {
+        if is_history_blob(path) {
+            let blobs = format!("{}/", vault_core::history::BLOBS_DIR);
+            self.local(
+                "write",
+                self.state
+                    .database()
+                    .local_bound(&self.mirror.vault, &blobs, HISTORY_BLOB_BYTES),
+            )?;
+        }
+        Ok(())
+    }
+
     fn put_op(path: &VaultPath, data: &[u8], base: Option<&[u8]>) -> Result<Op, FsError> {
         Ok(Op::Put {
             path: store_path(path)?,
@@ -514,17 +564,55 @@ impl StoreFs {
 
 impl Fs for StoreFs {
     fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>, FsError> {
+        if is_local(path.as_str()) {
+            return self.local(
+                "read",
+                self.state
+                    .database()
+                    .local_read(&self.mirror.vault, path.as_str()),
+            );
+        }
         Ok(self.mirror.content(path))
     }
 
+    fn read_from(&self, path: &VaultPath, offset: u64) -> Result<Option<Vec<u8>>, FsError> {
+        if is_local(path.as_str()) {
+            return self.local(
+                "read",
+                self.state
+                    .database()
+                    .local_read_from(&self.mirror.vault, path.as_str(), offset),
+            );
+        }
+        Ok(self.mirror.with_content(path, |bytes| {
+            let start = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(bytes.len());
+            bytes[start..].to_vec()
+        }))
+    }
+
     fn len(&self, path: &VaultPath) -> Result<Option<u64>, FsError> {
+        if is_local(path.as_str()) {
+            return self.local(
+                "read",
+                self.state
+                    .database()
+                    .local_len(&self.mirror.vault, path.as_str()),
+            );
+        }
         Ok(self.mirror.with_content(path, |b| b.len() as u64))
     }
 
     fn write_atomic(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
         if is_local(path.as_str()) {
-            self.mirror.state().put_local(path, data.to_vec());
-            return Ok(());
+            self.local(
+                "write",
+                self.state
+                    .database()
+                    .local_write(&self.mirror.vault, path.as_str(), data),
+            )?;
+            return self.bound_history(path);
         }
         for _ in 0..WRITE_ATTEMPTS {
             let base = self.mirror.content(path);
@@ -547,11 +635,12 @@ impl Fs for StoreFs {
 
     fn append(&self, path: &VaultPath, data: &[u8]) -> Result<(), FsError> {
         if is_local(path.as_str()) {
-            let mut s = self.mirror.state();
-            let mut next = s.local.get(path).cloned().unwrap_or_default();
-            next.extend_from_slice(data);
-            s.put_local(path, next);
-            return Ok(());
+            return self.local(
+                "append",
+                self.state
+                    .database()
+                    .local_append(&self.mirror.vault, path.as_str(), data),
+            );
         }
         for _ in 0..WRITE_ATTEMPTS {
             let base = self.mirror.content(path);
@@ -575,15 +664,19 @@ impl Fs for StoreFs {
     fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<(), FsError> {
         match (is_local(from.as_str()), is_local(to.as_str())) {
             (true, true) => {
-                let mut s = self.mirror.state();
-                if s.local.contains_key(to) {
-                    return Err(FsError::AlreadyExists(to.clone()));
-                }
-                let bytes = s
-                    .remove_local(from)
-                    .ok_or_else(|| FsError::NotFound(from.clone()))?;
-                s.put_local(to, bytes);
-                return Ok(());
+                let moved = self.local(
+                    "rename",
+                    self.state.database().local_rename(
+                        &self.mirror.vault,
+                        from.as_str(),
+                        to.as_str(),
+                    ),
+                )?;
+                return match moved {
+                    LocalRename::Done => self.bound_history(to),
+                    LocalRename::NotFound => Err(FsError::NotFound(from.clone())),
+                    LocalRename::Exists => Err(FsError::AlreadyExists(to.clone())),
+                };
             }
             (false, false) => {}
             _ => {
@@ -622,12 +715,16 @@ impl Fs for StoreFs {
 
     fn remove(&self, path: &VaultPath) -> Result<(), FsError> {
         if is_local(path.as_str()) {
-            return self
-                .mirror
-                .state()
-                .remove_local(path)
-                .map(|_| ())
-                .ok_or_else(|| FsError::NotFound(path.clone()));
+            return if self.local(
+                "remove",
+                self.state
+                    .database()
+                    .local_remove(&self.mirror.vault, path.as_str()),
+            )? {
+                Ok(())
+            } else {
+                Err(FsError::NotFound(path.clone()))
+            };
         }
         for _ in 0..WRITE_ATTEMPTS {
             let base = self
@@ -671,21 +768,42 @@ impl Fs for StoreFs {
                 == expected
         };
         if is_local(path.as_str()) {
-            let mut s = self.mirror.state();
-            let current = s.local.get(path).cloned();
-            if !matches(&current) {
-                return Ok(SwapOutcome::Mismatch {
-                    current,
-                    superseded: Vec::new(),
-                });
-            }
-            match new {
-                Some(bytes) => s.put_local(path, bytes.to_vec()),
-                None => {
-                    s.remove_local(path);
+            // Compare-and-swap on the content read: another replica's change in between makes
+            // the conditional write miss, and the comparison is made again on what it wrote.
+            for _ in 0..WRITE_ATTEMPTS {
+                let current = self.local(
+                    "swap",
+                    self.state
+                        .database()
+                        .local_read(&self.mirror.vault, path.as_str()),
+                )?;
+                if !matches(&current) {
+                    return Ok(SwapOutcome::Mismatch {
+                        current,
+                        superseded: Vec::new(),
+                    });
+                }
+                if self.local(
+                    "swap",
+                    self.state.database().local_swap(
+                        &self.mirror.vault,
+                        path.as_str(),
+                        current.as_deref(),
+                        new,
+                    ),
+                )? {
+                    if new.is_some() {
+                        self.bound_history(path)?;
+                    }
+                    return Ok(SwapOutcome::Swapped { replaced: current });
                 }
             }
-            return Ok(SwapOutcome::Swapped { replaced: current });
+            return Err(io(
+                "swap",
+                path.as_str(),
+                ErrorKind::Other,
+                "the file kept changing",
+            ));
         }
         let mut current = self.mirror.content(path);
         if !matches(&current) {
@@ -716,13 +834,42 @@ impl Fs for StoreFs {
         }
     }
 
+    /// The vault's write lock: this process's, then every replica's (on Postgres an advisory
+    /// lock, waited for without holding a connection, so waiters never starve the holder of
+    /// the connections it needs; held on a connection of its own pool, so holders never starve
+    /// each other's writes of the account database's).
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {
         let _guard = self
             .mirror
             .lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        f()
+        let db = self.state.database();
+        if db.backend() != crate::db::Backend::Postgres {
+            return f();
+        }
+        let key = lock_key(&self.mirror.vault);
+        let deadline = std::time::Instant::now() + self.lock_wait;
+        let held = loop {
+            if let Some(lock) = self.local("lock", db.try_local_lock(key))? {
+                break lock;
+            }
+            if std::time::Instant::now() >= deadline {
+                // Another replica holds it this long only while stuck; the write is refused,
+                // and the agent may try again.
+                return Err(io(
+                    "lock",
+                    self.mirror.vault.as_str(),
+                    ErrorKind::WouldBlock,
+                    "the vault is being written elsewhere; try again",
+                ));
+            }
+            std::thread::sleep(LOCK_RETRY);
+        };
+        // A panic in `f` drops `held`, which closes its connection and so releases the lock.
+        let outcome = f();
+        self.handle.block_on(held.release());
+        outcome
     }
 }
 
@@ -775,16 +922,14 @@ mod tests {
 
     #[test]
     fn sizes_are_read_without_copying_content() {
-        // R-3.10.11: `Fs::len` on the store answers from the held content, for vault files and
-        // local ones alike, so listing attachments never copies them.
+        // R-3.10.11: `Fs::len` on the store answers from the held content, so listing
+        // attachments never copies them (local files answer from the database, which reads
+        // only their length: tests/db/cases/replicas.rs).
         let m = Mirror::new(VaultId::random());
         let a = VaultPath::new("attachments/a.png").unwrap();
-        let local = VaultPath::new(".allmend/local/x").unwrap();
         m.install(rev(1), BTreeMap::from([(a.clone(), vec![0; 42])]))
             .unwrap();
-        m.state().put_local(&local, vec![1; 7]);
         assert_eq!(m.with_content(&a, <[u8]>::len), Some(42));
-        assert_eq!(m.with_content(&local, <[u8]>::len), Some(7));
         assert_eq!(m.with_content(&path(1), <[u8]>::len), None);
         assert_eq!(m.content(&a), Some(vec![0; 42]));
     }
@@ -899,38 +1044,46 @@ mod tests {
         );
     }
 
-    /// The bytes of the history blobs a mirror holds, counted afresh.
-    fn held(s: &MirrorState) -> usize {
-        s.local
-            .iter()
-            .filter(|(p, _)| MirrorState::is_history_blob(p))
-            .map(|(_, b)| b.len())
-            .sum()
+    #[test]
+    fn history_blobs_are_told_from_other_local_files() {
+        let blob = format!("{}/{:064}", vault_core::history::BLOBS_DIR, 1);
+        assert!(is_history_blob(&VaultPath::new(&blob).unwrap()));
+        for other in [
+            vault_core::history::LOG_PATH,
+            ".allmend/local/x",
+            &format!("{}x/{:064}", vault_core::history::BLOBS_DIR, 1),
+        ] {
+            assert!(!is_history_blob(&VaultPath::new(other).unwrap()), "{other}");
+        }
+    }
+
+    // E9: inside the caller's scope a StoreFs failure is the caller's to log; outside it, and
+    // after the scope ends however it ends, the StoreFs logs it itself.
+    #[test]
+    fn failures_are_the_caller_s_to_log_only_inside_its_scope() {
+        assert!(!caller_reports());
+        reported_by_caller(|| {
+            assert!(caller_reports());
+            reported_by_caller(|| assert!(caller_reports()));
+            assert!(caller_reports(), "a nested scope keeps the outer one");
+        });
+        assert!(!caller_reports());
+        let unwound = std::panic::catch_unwind(|| {
+            reported_by_caller(|| std::panic::resume_unwind(Box::new("in the scope")));
+        });
+        assert!(unwound.is_err());
+        assert!(!caller_reports(), "restored after a panic");
+        // Per thread: another thread is not in this one's scope.
+        reported_by_caller(|| {
+            let other = std::thread::spawn(caller_reports).join().unwrap();
+            assert!(!other);
+        });
     }
 
     #[test]
-    fn history_blobs_stay_under_their_bound_and_other_local_files_are_kept() {
-        let mut s = MirrorState::default();
-        let log = VaultPath::new(".allmend/local/history/log.jsonl").unwrap();
-        s.put_local(&log, b"records".to_vec());
-        let blob = |i: usize| {
-            VaultPath::new(&format!("{}/{i:064}", vault_core::history::BLOBS_DIR)).unwrap()
-        };
-        let chunk = HISTORY_BLOB_BYTES / 10;
-        for i in 0..100 {
-            s.put_local(&blob(i), vec![0; chunk]);
-            assert!(s.history_bytes <= HISTORY_BLOB_BYTES);
-        }
-        assert_eq!(held(&s), s.history_bytes);
-        assert!(
-            s.local.contains_key(&blob(99)),
-            "the newest version is kept"
-        );
-        assert!(!s.local.contains_key(&blob(0)), "the oldest is dropped");
-        assert_eq!(s.local.get(&log).unwrap(), b"records");
-        // Replacing and removing keep the count exact.
-        s.put_local(&blob(99), vec![0; 1]);
-        s.remove_local(&blob(98));
-        assert_eq!(held(&s), s.history_bytes);
+    fn lock_keys_are_stable_and_per_vault() {
+        let (a, b) = (VaultId::random(), VaultId::random());
+        assert_eq!(lock_key(&a), lock_key(&a));
+        assert_ne!(lock_key(&a), lock_key(&b));
     }
 }

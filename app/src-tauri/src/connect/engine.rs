@@ -1423,9 +1423,39 @@ pub enum State {
     Changed,
     /// Our key is gone.
     Gone,
-    /// The row isn't one this build has (written by a newer version or by hand): this build
-    /// can't tell its state or disconnect it; Forget drops it (review question app-shell#4).
+    /// The row isn't one this build has (written by a newer version or by hand) and the other
+    /// app may still hold the connection: this build can't disconnect it, so it must be removed
+    /// in that app or with a newer version; Forget drops the record (review questions
+    /// app-shell#4 and Q21, decision 2026-12-21-the-owner-answers-the-21-open-review-questions).
     Unknown,
+}
+
+/// Whether the other app plainly no longer holds the connection of `record`, a record of a row
+/// this build doesn't have (R-3.6.77; Q21 of docs/proposals/review-answers-2026-12-21.md, "check,
+/// keep if unsure"). Without the row this build knows neither the file's format nor where the
+/// entry sits, so it only looks: the recorded file (not a link) is gone, or it no longer
+/// mentions the server's name anywhere. Anything else (a command connection, a file that can't
+/// be read, a dangling link, a name that could be written escaped) is unsure: `false`.
+fn unknown_row_gone(record: &Record) -> bool {
+    let plain_name = !record.server.is_empty()
+        && record
+            .server
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    let (true, Some(file)) = (record.how == "file" && plain_name, record.file.as_deref()) else {
+        return false;
+    };
+    let path = Path::new(file);
+    match std::fs::read(path) {
+        Ok(bytes) => !bytes
+            .windows(record.server.len())
+            .any(|w| w == record.server.as_bytes()),
+        // A link whose end is missing may be a dotfiles folder not there just now.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::symlink_metadata(path).is_err()
+        }
+        Err(_) => false,
+    }
 }
 
 fn file_target(record: &Record) -> Option<(&'static FileWay, PathBuf)> {
@@ -1443,7 +1473,12 @@ fn file_target(record: &Record) -> Option<(&'static FileWay, PathBuf)> {
 #[must_use]
 pub fn state(record: &Record) -> (State, bool) {
     if super::targets::target(&record.target).is_none() {
-        return (State::Unknown, false);
+        let now = if unknown_row_gone(record) {
+            State::Gone
+        } else {
+            State::Unknown
+        };
+        return (now, false);
     }
     let Some((way, path)) = file_target(record) else {
         return (State::Connected, false);
@@ -1515,8 +1550,8 @@ pub enum Disconnected {
         /// What it printed.
         output: String,
     },
-    /// The row isn't one this build has: nothing done, the record kept, Forget drops it
-    /// (review question app-shell#4).
+    /// The row isn't one this build has and the other app may still hold the connection:
+    /// nothing done, the record kept, Forget drops it (review questions app-shell#4 and Q21).
     Unknown,
 }
 
@@ -1533,7 +1568,8 @@ fn find_record(records: &Records, id: &str) -> Result<Record, ApiError> {
 ///
 /// # Errors
 /// `notFound` for an unknown id; `conflict` when the file is read-only (nothing written); `io`
-/// when the file can't be written. A row this build doesn't have is [`Disconnected::Unknown`].
+/// when the file can't be written. A row this build doesn't have is [`Disconnected::Unknown`],
+/// or [`Disconnected::Gone`] when its other app plainly no longer has the connection.
 pub fn disconnect(env: &Env, records: &mut Records, id: &str) -> Result<Disconnected, ApiError> {
     let record = find_record(records, id)?;
     let io = |e: std::io::Error| ApiError::io(e.to_string());
@@ -1584,7 +1620,9 @@ pub fn disconnect(env: &Env, records: &mut Records, id: &str) -> Result<Disconne
             }
         }
         // A newer version's row, or one written by hand: how to remove it is unknown here, so
-        // the other app is left as it is and the record kept (review question app-shell#4).
+        // the other app is left as it is. The record is dropped only when the other app plainly
+        // no longer has the connection, else kept (review questions app-shell#4 and Q21).
+        None if unknown_row_gone(&record) => Disconnected::Gone,
         None => Disconnected::Unknown,
     };
     if matches!(outcome, Disconnected::Removed | Disconnected::Gone) {

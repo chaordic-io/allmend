@@ -186,3 +186,64 @@ fn r_3_10_31_answers_follow_the_written_order_and_skip_a_missing_blocker() {
     let ids: Vec<&str> = work.answers.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["t-bbb2", "t-bbb1"]);
 }
+
+#[test]
+fn r_3_1_71_completing_below_a_table_or_quote_keeps_the_outcome_out_of_it() {
+    // R-3.1.71 (decision 2026-12-21-the-owner-answers-the-21-open-review-questions, Q14): right
+    // under a table row or a quote of the description the Outcome would be another row or a
+    // lazy quote line; a blank line goes before it, the task is done and one undo takes both
+    // back.
+    for (block, line) in [
+        ("  | a | b |\n  | - | - |\n  | 1 | 2 |\n", 7),
+        ("  > context\n", 5),
+    ] {
+        let note = format!("# Plan\n- [ ] Which store? @id(t-ask1)\n{block}  - [ ] Postgres\n");
+        let (mut s, _) = session(&[("Plan.md", &note)]);
+        let done = complete_with(&mut s, 2, Some("Postgres"));
+        let after = text(&s, "Plan.md");
+        assert_eq!(after.lines().nth(line - 2), Some(""), "{after}");
+        assert_eq!(
+            after.lines().nth(line - 1),
+            Some("  Outcome: Postgres"),
+            "{after}"
+        );
+        let q = s.get_task(&at("Plan.md", 2)).unwrap();
+        assert_eq!(q.task.status, Done);
+        assert_eq!(q.outcome.as_deref(), Some("Postgres"));
+        s.undo(done.change.as_ref().unwrap().as_str(), &APP)
+            .unwrap();
+        assert_eq!(text(&s, "Plan.md"), note);
+    }
+}
+
+#[test]
+fn r_3_1_71_a_line_outside_the_item_below_does_not_stop_the_completion() {
+    // R-3.1.71 (decision 2026-12-21-the-owner-answers-the-21-open-review-questions, Q16): a
+    // non-blank line outside the item right below the description (after a table, a rule or a
+    // closing fence) gets a blank line after the Outcome, so the Outcome is written and the task
+    // is done; before the answer the whole completion was refused as `invalid`.
+    for (body, written) in [
+        (
+            "  | a |\n  | - |\nParagraph\n",
+            "  | a |\n  | - |\n\n  Outcome: F\n\nParagraph\n",
+        ),
+        ("  ---\nParagraph\n", "  ---\n  Outcome: F\n\nParagraph\n"),
+        (
+            "  ```\n  code\n  ```\nParagraph\n",
+            "  ```\n  code\n  ```\n  Outcome: F\n\nParagraph\n",
+        ),
+    ] {
+        let note = format!("# Plan\n- [ ] Q @id(t-ask1)\n{body}");
+        let (mut s, _) = session(&[("Plan.md", &note)]);
+        let done = complete_with(&mut s, 2, Some("F"));
+        let after = text(&s, "Plan.md");
+        assert!(after.starts_with("# Plan\n- [x] Q @done("), "{after}");
+        assert!(after.ends_with(written), "{after}");
+        let q = s.get_task(&at("Plan.md", 2)).unwrap();
+        assert_eq!(q.task.status, Done);
+        assert_eq!(q.outcome.as_deref(), Some("F"));
+        s.undo(done.change.as_ref().unwrap().as_str(), &APP)
+            .unwrap();
+        assert_eq!(text(&s, "Plan.md"), note);
+    }
+}

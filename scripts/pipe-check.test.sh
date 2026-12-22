@@ -17,11 +17,20 @@ expect() { # expect pass|fail <what>
 wf="$dir/.github/workflows/release.yml"
 printf '      run: |\n        dpkg-deb -c x.deb | grep '"'"'/NOTICES$'"'"' >/dev/null\n        grep -q x file.txt\n' > "$wf"
 expect pass "grep >/dev/null and grep -q on a file"
-for line in 'dpkg-deb -c x.deb | grep -q NOTICES' 'ls | grep -Eq "a|b"' 'ls |grep --quiet a' 'ls | grep -m 1 a' 'ls | head -n 1' 'ls | grep -i -q a'; do
+cp "$wf" "$dir/base.yml"
+for line in 'dpkg-deb -c x.deb | grep -q NOTICES' 'ls | grep -Eq "a|b"' 'ls |grep --quiet a' 'ls | grep -m 1 a' 'ls | head -n 1' 'ls | grep -i -q a' 'ls | grep -m1 a' 'ls | grep --max-count=1 a' 'ls | grep -e a -q' 'ls | grep -e a --silent'; do
+  # Rewritten whole each time (BSD sed's -i takes a suffix, GNU's does not).
+  cp "$dir/base.yml" "$wf"
   printf '      run: %s\n' "$line" >> "$wf"
   expect fail "$line in a workflow"
-  sed -i '$d' "$wf"
 done
+cp "$dir/base.yml" "$wf"
+for line in 'ls | grep -c a' 'ls | grep -n -e a >/dev/null' 'ls | grep -v a; grep -q a file.txt' 'test "$(ls | grep -c a)" -eq 1'; do
+  cp "$dir/base.yml" "$wf"
+  printf '      run: %s\n' "$line" >> "$wf"
+  expect pass "$line in a workflow"
+done
+cp "$dir/base.yml" "$wf"
 printf '#!/bin/sh\nset -eu\nls | grep -q a\n' > "$dir/scripts/plain.sh"
 expect pass "a script without pipefail"
 printf '#!/bin/bash\nset -euo pipefail\nls | grep -q a\n' > "$dir/deploy/smoke.sh"

@@ -84,6 +84,64 @@ pub(crate) fn address_error(problem: &AddressProblem) -> AccountsError {
     .on("server")
 }
 
+/// A certificate the app does not trust (R-3.4.33), with what is wrong with it.
+pub(crate) fn certificate_error(problem: &CertificateProblem) -> AccountsError {
+    AccountsError {
+        certificate: Some(Box::new(problem.clone())),
+        ..AccountsError::new("certificate", problem.describe())
+    }
+    .on("server")
+}
+
+/// The server no longer takes this computer's sign-in (401, R-3.4.32).
+pub(crate) fn signed_out_error() -> AccountsError {
+    AccountsError::new("signedOut", "Signed out on the server. Sign in again")
+}
+
+/// The sign-in this computer holds for `server`.
+pub(crate) fn credentials(
+    store: &AccountStore,
+    server: &str,
+) -> Result<Credentials, AccountsError> {
+    store.load(server).map(|(creds, _)| creds).ok_or_else(|| {
+        AccountsError::new("notSignedIn", format!("not signed in to {server}")).on("server")
+    })
+}
+
+/// Forgets this computer's sign-in to `server` after the server refused `token` (401), unless
+/// another sign-in has replaced it since: a request that was in flight with an old token never
+/// signs out a newer sign-in (R-3.4.32, R-3.4.35). The accepted certificate stays.
+///
+/// # Errors
+/// When the sign-in cannot be forgotten (a keychain that does not answer keeps it).
+pub(crate) fn forget_refused(
+    store: &AccountStore,
+    server: &str,
+    token: &str,
+) -> Result<(), AccountError> {
+    let same = store.load(server).is_some_and(|(c, _)| c.token == token);
+    if same {
+        store.forget_sign_in(server)?;
+    }
+    Ok(())
+}
+
+/// The canonical address of the server at `raw`, and the certificate accepted for it.
+///
+/// # Errors
+/// `invalidAddress`, `plainHttp` (field `server`); `io` when `accounts.json` cannot be read.
+pub(crate) fn address(
+    store: &AccountStore,
+    raw: &str,
+) -> Result<(String, Option<String>), AccountsError> {
+    let server = tls::server_address(raw).map_err(|p| address_error(&p))?;
+    let pinned = store
+        .server(&server)
+        .map_err(|e| store_error(&e))?
+        .certificate;
+    Ok((server, pinned))
+}
+
 /// What a refusal of the server means to the UI.
 fn api_error(e: ApiFailure) -> AccountsError {
     let message = e.to_string();
@@ -230,11 +288,7 @@ pub(crate) struct Connection {
 impl Connection {
     /// The server at `raw`, with the certificate accepted for it.
     pub(crate) fn open(store: AccountStore, raw: &str) -> Result<Self, AccountsError> {
-        let server = tls::server_address(raw).map_err(|p| address_error(&p))?;
-        let pinned = store
-            .server(&server)
-            .map_err(|e| store_error(&e))?
-            .certificate;
+        let (server, pinned) = address(&store, raw)?;
         let (client, seen) = tls::client(&server, pinned, account::ACCOUNT_TIMEOUT)
             .map_err(|e| AccountsError::new("internal", e))?;
         Ok(Self {
@@ -259,39 +313,26 @@ impl Connection {
     /// A failed request, with the certificate's trouble first when that is why.
     fn failure(&self, e: ApiFailure) -> AccountsError {
         match self.certificate_problem() {
-            Some(problem) => AccountsError {
-                certificate: Some(Box::new(problem.clone())),
-                ..AccountsError::new("certificate", problem.describe())
-            }
-            .on("server"),
+            Some(problem) => certificate_error(&problem),
             None => api_error(e),
         }
     }
 
-    /// The sign-in this computer holds for the server.
-    fn credentials(&self) -> Result<Credentials, AccountsError> {
-        self.store
-            .load(self.server())
-            .map(|(creds, _)| creds)
-            .ok_or_else(|| {
-                AccountsError::new("notSignedIn", format!("not signed in to {}", self.server()))
-            })
-    }
-
     /// Runs `call` with this computer's token. A token the server no longer accepts (401: signed
     /// out or revoked on the server) signs this computer out of the server, keeping the
-    /// accepted certificate (R-3.4.32, R-3.8.6).
+    /// accepted certificate (R-3.4.32, R-3.8.6), unless another sign-in replaced it meanwhile
+    /// ([`forget_refused`]).
     pub(crate) fn signed<T>(
         &self,
         call: impl FnOnce(&AccountApi, &str) -> Result<T, ApiFailure>,
     ) -> Result<T, AccountsError> {
-        let creds = self.credentials()?;
+        let creds = credentials(&self.store, self.server())?;
         call(&self.api, &creds.token).map_err(|e| {
             if e.is_unauthorized() {
-                if let Err(error) = self.store.forget_sign_in(self.server()) {
+                if let Err(error) = forget_refused(&self.store, self.server(), &creds.token) {
                     return store_error(&error);
                 }
-                return AccountsError::new("signedOut", "Signed out on the server. Sign in again");
+                return signed_out_error();
             }
             self.failure(e)
         })
@@ -395,14 +436,18 @@ fn then_sync<R: Runtime, T>(
     changed: bool,
     result: Result<T, AccountsError>,
 ) -> Result<T, AccountsError> {
-    let follow = match &result {
-        Ok(_) => changed,
-        Err(e) => e.code == "signedOut",
-    };
-    if follow {
+    if follows(changed, &result) {
         crate::sync::reconnect_server(app, server);
     }
     result
+}
+
+/// Whether a command's `result` starts the vaults of its server again ([`then_sync`]).
+fn follows<T>(changed: bool, result: &Result<T, AccountsError>) -> bool {
+    match result {
+        Ok(_) => changed,
+        Err(e) => e.code == "signedOut",
+    }
 }
 
 /// Settings → Accounts: every server this computer has an account or an accepted certificate
@@ -629,14 +674,11 @@ pub fn accounts_accept_certificate<R: Runtime>(
                 Ok(Some(wanted))
             }
             acceptable => {
-                let error = AccountsError {
-                    certificate: Some(Box::new(problem.clone())),
-                    ..AccountsError::new("certificate", problem.describe())
-                };
+                let error = certificate_error(&problem);
                 Err(if acceptable.is_some() {
                     error.on("fingerprint")
                 } else {
-                    error.on("server")
+                    error
                 })
             }
         }
@@ -702,6 +744,63 @@ mod tests {
             api_error(ApiFailure::Protocol("x".to_owned())).code,
             "internal"
         );
+    }
+
+    fn signed_in(store: &AccountStore, server: &str, token: &str) {
+        let creds = Credentials {
+            token: token.to_owned(),
+            device_id: "d".repeat(32),
+            device_name: "desk".to_owned(),
+        };
+        store.store(server, &creds).unwrap();
+    }
+
+    /// R-3.4.32, R-3.4.35: a refused token signs out only while it is still the one held; one
+    /// that a newer sign-in replaced meanwhile leaves that sign-in alone.
+    #[test]
+    fn r_3_4_35_a_refused_token_forgets_only_the_sign_in_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccountStore::new(None, Some(dir.path().to_path_buf()));
+        let server = "https://sync.example.org";
+        signed_in(&store, server, "new-token");
+        forget_refused(&store, server, "old-token").unwrap();
+        assert_eq!(store.load(server).unwrap().0.token, "new-token");
+        forget_refused(&store, server, "new-token").unwrap();
+        assert!(store.load(server).is_none());
+        // Nothing held: nothing to forget.
+        forget_refused(&store, server, "new-token").unwrap();
+        let held = credentials(&store, server).unwrap_err();
+        assert_eq!(
+            (held.code, held.field.as_deref()),
+            ("notSignedIn", Some("server"))
+        );
+    }
+
+    /// R-3.4.35: which commands start the vaults of their server again: one that changed the
+    /// sign-in or the certificate and succeeded, and any whose sign-in the server refused.
+    #[test]
+    fn r_3_4_35_the_vaults_follow_a_change_or_a_refused_sign_in() {
+        let failed = |code| Err::<(), _>(AccountsError::new(code, "m"));
+        assert!(follows(true, &Ok(())));
+        assert!(!follows(false, &Ok(())));
+        assert!(follows(false, &failed("signedOut")));
+        assert!(follows(true, &failed("signedOut")));
+        for code in ["certificate", "unavailable", "notSignedIn", "io", "refused"] {
+            assert!(!follows(true, &failed(code)), "{code}");
+            assert!(!follows(false, &failed(code)), "{code}");
+        }
+    }
+
+    #[test]
+    fn r_3_4_33_a_certificate_error_names_the_server_and_the_problem() {
+        let problem = CertificateProblem::SelfSigned {
+            fingerprint: "ab".repeat(32),
+        };
+        let error = certificate_error(&problem);
+        assert_eq!(error.code, "certificate");
+        assert_eq!(error.field.as_deref(), Some("server"));
+        assert_eq!(error.certificate.as_deref(), Some(&problem));
+        assert_eq!(signed_out_error().code, "signedOut");
     }
 
     #[test]

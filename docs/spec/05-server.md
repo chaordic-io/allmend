@@ -60,7 +60,8 @@ path = "/var/lib/allmend-server/accounts.db"
 - **Durability:** the store is the durable copy. Turning on bucket versioning and the provider's
   server-side encryption is recommended in the setup guide.
 - **The account database** holds users, vaults (id, name, owner), memberships, roles, tokens and
-  invites, and (once built) the server index, a cache derived from the store and rebuilt from
+  invites; what replicas share so that none keeps state of its own: rate-limit buckets (R-3.8.10),
+  remote MCP sessions and the history of the server's copy of each vault (R-3.13.9); and (once built) the server index, a cache derived from the store and rebuilt from
   snapshots and the log when missing or stale. It holds no copy of a vault's head: each `allmend-server`
   process keeps each vault's head revision and manifest in memory, rebuilt from the latest snapshot
   and the log whenever it is missing, and never trusted for a refusal (decision
@@ -79,6 +80,12 @@ path = "/var/lib/allmend-server/accounts.db"
 - **Self-host:** the minimal setup is a compose file with `allmend-server` (SQLite) and SeaweedFS. All vault
   data is in the store, and only the SQLite account file is local to `allmend-server`. With Postgres it can
   run several replicas, and the notifier fans out through Postgres `LISTEN/NOTIFY`.
+- **Replicas** (docs/proposals/app-sync.md §3.18): with Postgres, any request may reach any
+  replica, and a replica can be added, stopped or restarted at any time; no sticky routing. Vault
+  data is in the store; accounts, the web session (a device token, R-3.8.17), rate limits
+  (R-3.8.10), MCP sessions and the server copy's history (R-3.13.9) are in Postgres; what a
+  replica holds in memory (head caches, mirrors, open MCP handlers) is a cache any replica
+  rebuilds. SQLite is the one-process option: its rate limits stay in that process.
 - **SaaS:** the same binary with Postgres and S3, plus multi-tenant config:
   quotas and signup. Tenancy is the account: a vault belongs to one
   account, and its members can come from any account. That account is its creator's until an

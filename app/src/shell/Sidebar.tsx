@@ -9,6 +9,7 @@ import { SIDEBAR_ITEMS, SIDEBAR_LABELS, SIDEBAR_TAB_LABELS, SIDEBAR_TABS, type S
 import { SyncStatusIndicator } from "./SyncStatusIndicator";
 import { AgentGlyph } from "./agents/AgentMark";
 import { VaultMenu } from "./VaultMenu";
+import { useAppState } from "./AppState";
 import { usePlaceItems, useItemMenu } from "./ui/contextMenu";
 
 /** A shortcut as shown (`Ctrl+K`) and as announced (`aria-keyshortcuts`). */
@@ -148,6 +149,8 @@ export function Sidebar({
 }) {
   const t = useT();
   const panelId = useId();
+  // The open vaults, so a closed vault's last sync state leaves the indicator (R-3.4.35).
+  const { vaults } = useAppState();
   // Right-click on a place, or the menu key on it: Open, Open in new tab, Open to the side (R-3.6.148).
   const places = useItemMenu();
   const placeItems = usePlaceItems();
@@ -247,7 +250,7 @@ export function Sidebar({
           <Icon item="insights" />
           <span>{t(SIDEBAR_LABELS.insights)}</span>
         </a>
-        <SyncStatusIndicator />
+        <SyncStatusIndicator open={vaults?.map((v) => v.id) ?? null} />
         {conflicts > 0 && (
           <a className="conflict-indicator" href={formatHash({ section: "conflicts" })} onClick={onNavigate}>
             <span className="conflict-indicator__dot" aria-hidden="true" />

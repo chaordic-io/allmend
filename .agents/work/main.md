@@ -75,7 +75,10 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-build loop: app-sync/01, 03, 04 committed 2026-12-22 (04 verified by hand after the gate fix 97cd8b3); resuming the build loop for the other 22 tasks (table bug review-answers-2026-12-21/09 among them).
+round 2 committed 2026-12-22 (app-sync/13, 14a, review-answers/01-08); resuming the build loop for 02, 05-12, 15-17 and review-answers/09 (table bug).
+build loop wf_e287373c-761 (maxTasks 24) running since 2026-12-22 for the remaining 22 tasks; 01, 03, 04 committed. Progress `discipline tasks list`. Commit at verified points.
+Review fix 2026-12-22: the sidebar's sync indicator now keeps each vault's state and shows the most urgent (R-3.4.35); still for app-sync step 6: Signed out and Access lost shown as their own states (today plain "Offline · N waiting").
+Review fixes for step 16 done 2026-12-22 (assumed, not confirmed: client error detail at debug only, client error codes other than `internal` counted as `other`; R-3.8.18).
 
 ## State
 

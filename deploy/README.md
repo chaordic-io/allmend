@@ -39,6 +39,19 @@ The compose file writes `/etc/allmend-server/allmend-server.toml` from `deploy/.
 different store, Postgres, telemetry, limits) start from `deploy/allmend-server.toml`. Every key is
 documented in `crates/allmend-server/src/config.rs`, and unknown keys are refused.
 
+## Several replicas
+
+With Postgres as the account database (`[storage.accounts] kind = "postgres"`), run as many
+`allmend-server` replicas as you like behind a load balancer, on the same store and database: any
+replica serves any request, with no sticky sessions, and replicas can be added, stopped or
+restarted at any time (docs/spec/05-server.md "Replicas"). Rate limits, the web app's sign-in,
+remote MCP sessions and the server copy's history live in Postgres; event streams reach every
+replica through Postgres `LISTEN/NOTIFY`. Give each replica the same config. Take a replica out of
+the load balancer's rotation before stopping it (SIGTERM stops it gracefully, ending its event and
+MCP streams; the clients' next requests go to another replica). SQLite is for one replica only. The compose file here
+runs one; `crates/allmend-server/tests/db/cases/replicas.rs` runs two behind a round-robin proxy,
+with one restarted mid-run.
+
 ## The vault store
 
 - **Any S3-compatible store** works if it supports create-only writes (`If-None-Match: *`). At

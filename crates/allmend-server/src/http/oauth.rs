@@ -133,9 +133,10 @@ async fn register_client(
     body: Result<RawBody, ApiError>,
 ) -> Result<Response, ApiError> {
     AppState::limit(
-        &state.inner.oauth_register_limit,
+        &state.inner.limits.oauth_register,
         &format!("register:{}", client_ip(&state, peer, &headers)),
-    )?;
+    )
+    .await?;
     // A body over the limit is answered in OAuth's shape too (oauth_failure), not axum's text.
     let RawBody(body) = body?;
     let Ok(request) = serde_json::from_slice::<RegisterRequest>(&body) else {
@@ -692,9 +693,10 @@ async fn issue_token(
     body: Result<RawBody, ApiError>,
 ) -> Result<Response, ApiError> {
     AppState::limit(
-        &state.inner.oauth_token_limit,
+        &state.inner.limits.oauth_token,
         &format!("token:{}", client_ip(&state, peer, &headers)),
-    )?;
+    )
+    .await?;
     let RawBody(body) = body?;
     let pairs = oauth::parse_form(&String::from_utf8_lossy(&body));
     let get = |k: &str| oauth::form_value(&pairs, k).filter(|v| !v.is_empty());

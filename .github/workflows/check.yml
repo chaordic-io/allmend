@@ -47,14 +47,33 @@ jobs:
       # The toolchain's components the gate runs (rust-toolchain.toml): mise installs the toolchain
       # without them, so `cargo fmt` was missing once Rust moved to 1.100.1 (2026-12-04).
       - run: rustup component add rustfmt clippy llvm-tools-preview
+      # The real agent CLIs the Connect tests drive (app/src-tauri/tests/connect_cli.rs, R-3.6.75):
+      # Claude Code and Copilot CLI only (review question Q19, product owner 2026-12-21). Both are
+      # proprietary, so they are installed here, for the tests, into a folder of their own, and are
+      # never in a package.json or a lockfile; deny.toml notes them as CI-only tools with their
+      # licences (decision 2026-12-22-the-agent-clis-are-installed-pinned-in-ci-only). Exact
+      # versions; `--before` resolves Copilot CLI's one ranged dependency (detect-libc) as of that
+      # date; Claude Code's postinstall only puts its native binary (an exact-version optional
+      # package) in place, and `--strict-allow-scripts` fails the install if any other package has
+      # an install script (without it an unlisted package's scripts still run). The version checks fail the job if another build answers. Moving a
+      # version moves `--before` to just after its release, and deny.toml's line with it.
+      - name: Agent CLIs for the Connect tests
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/agent-clis" --before=2026-12-19T00:00:00Z --allow-scripts=@anthropic-ai/claude-code --strict-allow-scripts --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @github/copilot@1.0.129
+          "$RUNNER_TEMP/agent-clis/bin/claude" --version | grep -F '2.1.353 (Claude Code)'
+          "$RUNNER_TEMP/agent-clis/bin/copilot" --version | grep -F '1.0.129.'
+          echo "$RUNNER_TEMP/agent-clis/bin" >> "$GITHUB_PATH"
       # The scale benchmarks' and the timing tests' results are checked here, their time budgets only
       # reported: this shared runner was 1.2 to 2 times slower than the machine they were set on
       # (2026-12-08, 2026-12-12; decision 2026-12-12-ci-reports-the-typescript-timing-tests-times-too).
       # They are enforced in `make check` on the reference machine at every verified point
       # (decision 2026-12-08-ci-reports-the-scale-benchmarks-times-the-budgets-are-enforc).
+      # CONNECT_CLIS: the Connect tests fail, instead of skipping, where Claude Code or Copilot CLI
+      # is missing (installed above).
       - run: make check
         env:
           ALLMEND_SCALE_BUDGETS: report
+          CONNECT_CLIS: required
 
   # The desktop shell must build on every OS the product supports
   # (docs/decisions/2026-11-25-desktop-app-on-linux-macos-and-windows.md).

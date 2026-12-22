@@ -27,6 +27,21 @@ pub(super) struct ClientErrorRequest {
     platform: String,
 }
 
+/// The error codes an app reports (R-3.6.35: only `internal`); the metric's `code` label has
+/// these values and `other` only, so a client cannot make new metric series (assumed
+/// 2026-12-22, not confirmed).
+pub const KNOWN_CODES: [&str; 1] = ["internal"];
+
+/// The `code` label a reported code is counted under: itself when known, else `other` (the
+/// exact code is in the log line).
+fn metric_code(code: &str) -> &'static str {
+    KNOWN_CODES
+        .iter()
+        .find(|known| **known == code)
+        .copied()
+        .unwrap_or("other")
+}
+
 /// A short identifier: 1 to 64 ASCII letters, digits, `_`, `.`, `:` or `-`.
 fn is_identifier(value: &str) -> bool {
     (1..=64).contains(&value.len())
@@ -54,9 +69,10 @@ pub(super) async fn report(
     Json(body): Json<ClientErrorRequest>,
 ) -> Result<StatusCode, ApiError> {
     AppState::limit(
-        &state.inner.client_error_limit,
+        &state.inner.limits.client_errors,
         &format!("device:{}", auth.0.device_id),
-    )?;
+    )
+    .await?;
     let invalid = |field| ApiError::Validation {
         field,
         detail: "must be 1 to 64 letters, digits or _ . : -",
@@ -77,17 +93,23 @@ pub(super) async fn report(
         });
     };
     let detail = clean_detail(&body.detail);
-    // A failure in an app, reported where it was handled: the one error log for it (E9).
+    // A failure in an app, reported where it was handled: the one error log for it (E9). Its
+    // free text can name the user's notes, so it is logged at debug only, off unless the
+    // operator turns it on; the trace id links the report to the app's own log, which keeps
+    // the full detail (assumed 2026-12-22, not confirmed).
     tracing::error!(
         code = %body.code,
         operation = %body.operation,
         platform = %platform,
         app_version = %body.app_version,
         device_id = %auth.0.device_id,
-        detail = %detail,
         "client error reported"
     );
-    state.inner.metrics.client_error(platform, &body.code);
+    tracing::debug!(detail = %detail, "client error detail");
+    state
+        .inner
+        .metrics
+        .client_error(platform, metric_code(&body.code));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -104,6 +126,16 @@ mod tests {
         }
         for bad in ["", "two words", "naïve", "a/b", &"x".repeat(65), "a\nb"] {
             assert!(!is_identifier(bad), "{bad:?}");
+        }
+    }
+
+    // R-3.8.18 (assumed 2026-12-22, not confirmed): known codes are counted as themselves,
+    // every other one as `other`.
+    #[test]
+    fn only_known_codes_become_metric_labels() {
+        assert_eq!(metric_code("internal"), "internal");
+        for other in ["queryTasks", "Internal", "other", "x"] {
+            assert_eq!(metric_code(other), "other", "{other}");
         }
     }
 
@@ -132,6 +164,14 @@ mod tests {
                 .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
                 .collect();
             prop_assert!(kept.starts_with(&clean));
+        }
+
+        // Whatever code an app sends, the metric's label is one of a fixed few.
+        #[test]
+        fn a_metric_code_is_from_a_closed_set(code in "[A-Za-z0-9_.:-]{1,64}") {
+            let label = metric_code(&code);
+            prop_assert!(label == "other" || KNOWN_CODES.contains(&label));
+            prop_assert_eq!(label == "other", !KNOWN_CODES.contains(&code.as_str()));
         }
     }
 }

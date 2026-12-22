@@ -73,7 +73,8 @@ fi
 # Each program's output is printed whole when it ends, so the log reads program by program; any
 # failure fails the target once every program has ended.
 # shellcheck disable=SC2016 # expanded by the inner shell
-tr '\t' '\034' <"$work/built" | xargs -d '\n' -P "${COVERAGE_JOBS:-$(sh "$(dirname "$0")/check-jobs.sh")}" -n 1 sh -c '
+# One item per line, passed NUL-separated: BSD xargs (macOS) has no `-d`.
+tr '\t\n' '\034\000' <"$work/built" | xargs -0 -P "${COVERAGE_JOBS:-$(sh "$(dirname "$0")/check-jobs.sh")}" -n 1 sh -c '
   IFS=$(printf "\034"); set -f; set -- $1
   out=$(cd "$1" && "$2" 2>&1); status=$?
   printf "=== %s\n%s\n" "$3" "$out"

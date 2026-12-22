@@ -195,6 +195,17 @@ impl MergeResult {
     pub fn has_conflicts(&self) -> bool {
         !self.conflicts.is_empty()
     }
+
+    /// Whether this [`undo3`] result undid the change cleanly (R-3.10.7): no conflict callout,
+    /// no lines kept from both sides, no edited text kept against a deletion, no recurrence
+    /// duplicate dropped. The rule [`clean_undo`] applies.
+    #[must_use]
+    pub fn is_clean_undo(&self) -> bool {
+        !self.has_conflicts()
+            && self.stats.unions == 0
+            && self.kept_edits.is_empty()
+            && self.dropped_duplicates.is_empty()
+    }
 }
 
 /// Merges `local` and `remote`, both edited from `base` (R-3.4.1 to R-3.4.14).
@@ -332,4 +343,14 @@ fn gap_marker(local: &str, other: &str) -> String {
 #[must_use]
 pub fn undo3(before: &str, after: &str, head: &str, ctx: &MergeContext) -> MergeResult {
     merge3(after, head, before, ctx)
+}
+
+/// The change from `before` to `after` taken back on top of `head` with [`undo3`], when that
+/// merges cleanly (R-3.10.7): no conflict callout, no lines kept from both sides, no edited
+/// text kept against a deletion, no recurrence duplicate dropped. `None` otherwise. Session
+/// Undo and the history's overwrite detection share this rule, so they never drift apart.
+#[must_use]
+pub fn clean_undo(before: &str, after: &str, head: &str, ctx: &MergeContext) -> Option<String> {
+    let merged = undo3(before, after, head, ctx);
+    merged.is_clean_undo().then_some(merged.text)
 }

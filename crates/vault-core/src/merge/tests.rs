@@ -818,6 +818,32 @@ fn r_3_4_12_recurrence_duplicates_keep_the_lowest_id() {
 }
 
 #[test]
+fn r_3_10_7_an_undo_that_drops_a_recurrence_duplicate_is_not_clean() {
+    // R-3.10.7, R-3.4.12 (review vault-core-vault-history#2): undoing the removal of successor
+    // `t-bbbb` on top of a note that since gained `t-zzzz` would drop `t-zzzz`, with no
+    // conflict and no winner rule, so only `dropped_duplicates` tells it apart.
+    let done = "- [x] Water @every(week) @done(2026-11-25) @id(t-aaaa)\n";
+    let before = format!("{done}- [ ] Water @every(week) @prev(t-aaaa) @id(t-bbbb)\n");
+    let head = format!("{done}- [ ] Water @every(week) @prev(t-aaaa) @id(t-zzzz)\n");
+    let r = undo3(&before, done, &head, &ctx());
+    assert!(r.conflicts.is_empty() && r.resolutions.is_empty());
+    assert_eq!(r.dropped_duplicates.len(), 1);
+    assert!(!r.is_clean_undo());
+    assert_eq!(clean_undo(&before, done, &head, &ctx()), None);
+    // Without the other successor the undo is clean and brings `t-bbbb` back.
+    assert_eq!(
+        clean_undo(&before, done, done, &ctx()),
+        Some(before.clone())
+    );
+    // An edit since on other lines is kept.
+    let edited = format!("# Garden\n{done}");
+    assert_eq!(
+        clean_undo(&before, done, &edited, &ctx()),
+        Some(format!("# Garden\n{before}"))
+    );
+}
+
+#[test]
 fn r_3_4_12_done_duplicates_and_tasks_without_ids_are_not_deduplicated() {
     // R-3.4.12
     let base = "- [ ] W @id(t-aaaa)\n";

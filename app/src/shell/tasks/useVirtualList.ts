@@ -20,7 +20,7 @@ interface Band {
 }
 
 /** The nearest ancestor that scrolls, or null when the page itself does. */
-function scrollParent(el: HTMLElement): HTMLElement | null {
+export function scrollParent(el: HTMLElement): HTMLElement | null {
   for (let p = el.parentElement; p !== null; p = p.parentElement) {
     const overflow = getComputedStyle(p).overflowY;
     if (overflow === "auto" || overflow === "scroll") return p;

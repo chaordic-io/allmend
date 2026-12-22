@@ -62,7 +62,7 @@ import type {
   SortKey,
   Span,
   StatusChoice,
-  SyncStatus,
+  SyncSummary,
   TaskDetail,
   TaskId,
   TaskQuery,
@@ -195,7 +195,7 @@ export interface FakeData {
   syncNotices: Record<string, SyncNotice>;
   /** What `gitMerge` answers per vault (R-3.6.143); a vault without one is in no git repository (`unavailable`). */
   gitMerges: Record<string, GitMerge>;
-  sync: SyncStatus;
+  sync: SyncSummary;
   /** Vault files that are not notes, by path: what `readFile` answers and `addAttachment` writes. */
   files: Record<string, Uint8Array>;
   /** Which notes link to each file, by its path (what the core's index would say). */

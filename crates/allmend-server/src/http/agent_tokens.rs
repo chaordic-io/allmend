@@ -70,9 +70,10 @@ pub(super) async fn create(
     Json(body): Json<CreateRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     AppState::limit(
-        &state.inner.token_limit,
+        &state.inner.limits.token_create,
         &format!("user:{}", auth.0.user.id),
-    )?;
+    )
+    .await?;
     if !valid_name(&body.name) {
         return Err(ApiError::Validation {
             field: "name",

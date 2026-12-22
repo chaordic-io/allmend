@@ -1842,7 +1842,7 @@ fn r_3_3_78_blockers_by_id_follow_fields_and_read_ids_as_given() {
     // `remove_blocked_by` reads `@t-…` as `add_blocked_by` and `id` do (vault-mcp#2). The
     // first call here once removed every blocker through `fields: {"blocked-by": null}` and
     // added one back (review finding vault-mcp#1); since R-3.3.78 refuses `fields` naming
-    // `blocked-by` (review question vault-mcp#5; assumed 2026-11-29, not confirmed), that call
+    // `blocked-by` (review question vault-mcp#5, Q7 in docs/proposals/review-answers-2026-12-21.md), that call
     // is refused and nothing is written (the next test), so the same end goes by id.
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -1875,21 +1875,25 @@ fn r_3_3_78_blockers_by_id_follow_fields_and_read_ids_as_given() {
 
 #[test]
 fn r_3_3_78_update_task_fields_cannot_write_blocked_by() {
-    // R-3.3.78 (review question vault-mcp#5; assumed 2026-11-29, not confirmed): `fields`
-    // naming `blocked-by` would set or remove blockers past the id checks (an unknown id, the
-    // task's own); it is `invalid_input` naming `add_blocked_by` and `remove_blocked_by`, and
-    // nothing is written, with or without other changes in the call. Keys are case-sensitive
+    // R-3.3.78 (review question vault-mcp#5, Q7; docs/decisions/2026-12-21-the-owner-answers-
+    // the-21-open-review-questions.md): `fields` naming `blocked-by` would set or remove
+    // blockers past the id checks (an unknown id, the task's own, a duplicate id), and a set
+    // would replace the blockers there rather than add one; it is `invalid_input` naming
+    // `add_blocked_by` and `remove_blocked_by`, and nothing is written, whatever the value
+    // (even an id that would pass the checks) and with or without other changes in the call. Keys are case-sensitive
     // (R-3.1.13): `Blocked-By` is an unknown token, no blocker, and is written as one.
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     vault(dir);
-    let inbox = "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a)\n- [ ] Decide @id(t-5a1b)\n";
+    let inbox = "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a)\n- [ ] Decide @id(t-5a1b)\n- [ ] Copy @id(t-dupe)\n- [ ] Copy again @id(t-dupe)\n";
     std::fs::write(dir.join("Inbox.md"), inbox).unwrap();
     let service = service_in(dir);
     let call = |name: &str, args: Value| service.call(name, args, &Actor::Cli, false);
     for fields in [
         json!({"blocked-by": "t-zzzz"}),
         json!({"blocked-by": "t-5a1a"}),
+        json!({"blocked-by": "t-dupe"}),
+        json!({"blocked-by": "t-5a1b"}),
         json!({"blocked-by": true}),
         json!({"blocked-by": null}),
         json!({"p": "high", "blocked-by": null}),
@@ -1922,7 +1926,7 @@ fn r_3_3_78_update_task_fields_cannot_write_blocked_by() {
     .unwrap();
     assert_eq!(
         read(dir, "Inbox.md"),
-        "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a) @client(acme) @Blocked-By(x)\n- [ ] Decide @id(t-5a1b)\n"
+        "# Inbox\n- [ ] Ship @blocked-by(t-5a1b) @id(t-5a1a) @client(acme) @Blocked-By(x)\n- [ ] Decide @id(t-5a1b)\n- [ ] Copy @id(t-dupe)\n- [ ] Copy again @id(t-dupe)\n"
     );
     let v = call("get_task", json!({"id": "t-5a1a"})).unwrap();
     assert_eq!(v["blocked_by"].as_array().unwrap().len(), 1);
@@ -1930,8 +1934,8 @@ fn r_3_3_78_update_task_fields_cannot_write_blocked_by() {
 
 #[test]
 fn r_3_3_78_a_blocker_id_more_than_one_task_has_is_refused() {
-    // R-3.3.78, R-3.10.29 (review question vault-core-session#1; assumed 2026-11-29, not
-    // confirmed): `t-dupe` is on two tasks (a copied line), so which one was meant cannot be
+    // R-3.3.78, R-3.10.29 (review question vault-core-session#1, Q5 in
+    // docs/proposals/review-answers-2026-12-21.md): `t-dupe` is on two tasks (a copied line), so which one was meant cannot be
     // told and the link would resolve to the first; refused, naming the id and the fix, nothing
     // written. A task given its own id as a blocker stays refused, and a unique id still links.
     let tmp = tempfile::tempdir().unwrap();

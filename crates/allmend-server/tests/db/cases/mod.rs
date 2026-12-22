@@ -2,6 +2,7 @@
 //! The cases, each run once per backend.
 
 mod accounts;
+mod agent_attribution;
 mod agent_tokens;
 mod health;
 mod isolation;
@@ -10,6 +11,8 @@ mod mcp_http;
 mod members;
 mod oauth;
 mod process;
+mod replicas;
+mod shared_state;
 mod sync;
 mod telemetry;
 mod vaults;
@@ -56,6 +59,29 @@ pub fn all() -> Vec<(String, CaseFn)> {
         web::a_cookie_session_stays_in_its_own_vaults,
         web::client_errors_are_logged_once_counted_and_limited,
         web::the_web_app_is_served_beside_the_api,
+    ]);
+    // docs/proposals/app-sync.md step 15: local agents' attribution (R-3.9.14).
+    all.extend(cases![
+        agent_attribution::a_device_vouches_for_its_agents,
+        agent_attribution::vouching_grants_no_more_than_the_caller_has,
+        agent_attribution::a_retry_is_the_same_push_only_as_the_same_actor,
+        agent_attribution::vouching_never_crosses_vaults,
+        agent_attribution::a_round_pushes_a_local_agent_s_work_as_the_agent,
+    ]);
+    // docs/proposals/app-sync.md step 16: stateless replicas (R-3.8.10, R-3.13.9).
+    all.extend(cases![
+        replicas::two_replicas_behind_a_proxy_lose_nothing,
+        replicas::mcp_sessions_are_kept_hashed_and_pruned,
+        replicas::shared_rate_limits_decide_as_one_bucket,
+        replicas::local_files_are_shared_byte_exact,
+        replicas::the_vault_write_lock_holds_across_replicas,
+        shared_state::the_gc_pass_prunes_full_buckets_and_old_mcp_sessions,
+        shared_state::a_failed_shared_bucket_is_a_logged_failure,
+        shared_state::a_dropped_write_lock_is_released_everywhere,
+        shared_state::many_vaults_written_at_once_all_finish,
+        shared_state::the_server_copy_refuses_a_stuck_lock_and_bounds_history,
+        shared_state::local_file_failures_are_logged_once,
+        isolation::local_files_stay_in_their_vault,
     ]);
     all
 }

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
@@ -30,7 +30,8 @@ use vault_core::sync::account::{
 };
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
-    HttpTransport, RunnerOptions, SyncClient, SyncOptions, SyncReport, SyncRunner, SyncTransport,
+    HttpTransport, Remote, RemoteError, RunnerOptions, SyncClient, SyncOptions, SyncReport,
+    SyncRunner, SyncTransport,
 };
 use vault_core::vault::{
     CONFIG_PATH, Fs, LOCAL_DIR, Vault, VaultConfig, VaultEnv, WatchEvent, WatchOptions, Watcher,
@@ -41,19 +42,6 @@ use crate::commands::{Failure, fail, find_root};
 
 /// Exit code: the server cannot be reached or refused the request (R-3.3.53).
 pub const EXIT_SERVER: u8 = 6;
-
-/// A vault's remote: the server and the vault id there.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Remote {
-    /// The server's base URL, without a trailing `/`.
-    pub server: String,
-    /// The vault's id on the server.
-    pub vault_id: String,
-}
-
-fn remote_file(root: &Path) -> PathBuf {
-    local_file(root, "remote.json")
-}
 
 /// The server URL in canonical form: `http(s)://…` without a trailing `/`.
 fn server_url(s: &str) -> Result<String, Failure> {
@@ -365,30 +353,24 @@ fn read_remote(root: &Path) -> Result<Remote, Failure> {
 
 /// The vault's remote, `None` when it has none; a remote file that exists but cannot be read
 /// is exit 3.
+/// The file is `vault_core`'s, the one the desktop app reads and writes (R-3.3.62).
 fn find_remote(root: &Path) -> Result<Option<Remote>, Failure> {
-    let unreadable = |e: &dyn std::fmt::Display| {
-        fail(3, format!("`{LOCAL_DIR}/remote.json` cannot be read: {e}"))
-    };
-    let text = match std::fs::read_to_string(remote_file(root)) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(unreadable(&e)),
-    };
-    serde_json::from_str(&text)
-        .map(Some)
-        .map_err(|e| unreadable(&e))
+    Remote::load(&crate::commands::native_fs(root)).map_err(|e| match e {
+        RemoteError::Corrupt(_) => fail(3, e.to_string()),
+        RemoteError::Fs(e) => fail(3, format!("`{LOCAL_DIR}/remote.json` cannot be read: {e}")),
+    })
 }
 
 fn write_remote(root: &Path, remote: &Remote) -> Result<(), Failure> {
-    let path = remote_file(root);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(
-        path,
-        serde_json::to_string_pretty(remote).unwrap_or_default(),
-    )?;
-    Ok(())
+    remote.save(&crate::commands::native_fs(root)).map_err(|e| {
+        let file = remote_file(root);
+        fail(1, format!("`{}` cannot be written: {e}", file.display()))
+    })
+}
+
+/// The remote's file, as a message names it.
+fn remote_file(root: &Path) -> PathBuf {
+    local_file(root, "remote.json")
 }
 
 /// `allmend remote add <server>/<vault-id>` (R-3.3.62).

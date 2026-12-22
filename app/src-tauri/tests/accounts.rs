@@ -5,22 +5,14 @@
 //! token kept in the owner-only file in the user's config folder (no keychain here), and the
 //! certificate rules: plain `http` only to this computer, a self-signed certificate only after
 //! its fingerprint was accepted, warned again when it changes, and refused when it is expired,
-//! for another name or from an unknown authority. Docker or Podman is required; never skipped.
-//!
-//! The certificates in `fixtures/tls` (EC P-256) were made with `openssl req -x509` for
-//! `localhost` and `127.0.0.1` (valid for 100 years; `self-signed`, `renewed`), for
-//! `example.invalid` (`other-name`), with `openssl ca -selfsign -startdate 20000101000000Z
-//! -enddate 20010101000000Z` (`expired`), and by an unknown CA (`issued`, the leaf then the CA).
+//! for another name or from an unknown authority (`support/tls_proxy.rs`). Docker or Podman is
+//! required; never skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tauri::http::HeaderMap;
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
@@ -30,6 +22,10 @@ use test_support::{Method, Seaweed, Server, api};
 use vault_app::accounts::Accounts;
 use vault_app::quick_capture::Registration;
 use vault_core::sync::account::{Account, AccountStore, Credentials};
+
+#[path = "support/tls_proxy.rs"]
+mod tls_proxy;
+use tls_proxy::{TlsProxy, fingerprint_of};
 
 const EMAIL: &str = "owner@example.org";
 const PASSWORD: &str = "correct horse battery";
@@ -336,93 +332,6 @@ fn r_3_4_32_a_cli_sign_in_over_plain_http_is_signed_out_without_the_server() {
         shell.err("accounts_devices", json!({"server": server}))["code"],
         "plainHttp"
     );
-}
-
-/// A TLS server in front of `upstream` whose certificate the test changes.
-struct TlsProxy {
-    port: u16,
-    config: Arc<Mutex<Arc<rustls::ServerConfig>>>,
-    _runtime: tokio::runtime::Runtime,
-}
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tls")
-        .join(name)
-}
-
-fn server_config(name: &str) -> Arc<rustls::ServerConfig> {
-    let chain: Vec<CertificateDer<'static>> =
-        CertificateDer::pem_file_iter(fixture(&format!("{name}.pem")))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-    let key = PrivateKeyDer::from_pem_file(fixture(&format!("{name}.key"))).unwrap();
-    Arc::new(
-        rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(chain, key)
-        .unwrap(),
-    )
-}
-
-/// The SHA-256 fingerprint of a fixture's certificate (its first).
-fn fingerprint_of(name: &str) -> String {
-    let cert = CertificateDer::pem_file_iter(fixture(&format!("{name}.pem")))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap();
-    hex::encode(Sha256::digest(&cert))
-}
-
-impl TlsProxy {
-    fn start(upstream: &str, cert: &str) -> Self {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let config = Arc::new(Mutex::new(server_config(cert)));
-        let listener = runtime
-            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-            .unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let upstream = upstream.trim_start_matches("http://").to_owned();
-        let current = config.clone();
-        runtime.spawn(async move {
-            loop {
-                let Ok((client, _)) = listener.accept().await else {
-                    continue;
-                };
-                let acceptor = tokio_rustls::TlsAcceptor::from(current.lock().unwrap().clone());
-                let upstream = upstream.clone();
-                tokio::spawn(async move {
-                    // A client that refuses the certificate ends the handshake: nothing to relay.
-                    let Ok(mut tls) = acceptor.accept(client).await else {
-                        return;
-                    };
-                    let Ok(mut server) = tokio::net::TcpStream::connect(&upstream).await else {
-                        return;
-                    };
-                    let _ = tokio::io::copy_bidirectional(&mut tls, &mut server).await;
-                });
-            }
-        });
-        Self {
-            port,
-            config,
-            _runtime: runtime,
-        }
-    }
-
-    fn present(&self, cert: &str) {
-        *self.config.lock().unwrap() = server_config(cert);
-    }
 }
 
 /// R-3.4.33: a self-signed certificate is trusted only after its fingerprint was accepted, warned

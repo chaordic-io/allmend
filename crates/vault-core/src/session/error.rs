@@ -30,10 +30,11 @@ pub struct ApiError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Refusal {
-    /// A file op's new path is what a link that points nowhere already names, so the link would
-    /// start pointing at the file (R-3.10.25): `note` holds the link, `link` is its target as
-    /// written.
-    DanglingLink {
+    /// A file op's new path is what a link that points at another file would then resolve to,
+    /// so the link would switch to the moved file (R-3.10.25, review answer Q3 of 2026-12-21):
+    /// `note` holds the link, `link` is its target as written. A link that points nowhere and
+    /// would point at the file is no refusal: the op repairs it (review answer Q1).
+    LinkTakenOver {
         /// The note's path.
         note: String,
         /// The link's target as written in the note.
@@ -407,7 +408,7 @@ mod tests {
             plain,
             serde_json::json!({ "code": "invalid", "message": "no" })
         );
-        let e = ApiError::invalid("no").with_refusal(Refusal::DanglingLink {
+        let e = ApiError::invalid("no").with_refusal(Refusal::LinkTakenOver {
             note: "Plan.md".into(),
             link: "logo.png".into(),
         });
@@ -416,7 +417,7 @@ mod tests {
             serde_json::json!({
                 "code": "invalid",
                 "message": "no",
-                "refusal": { "kind": "danglingLink", "note": "Plan.md", "link": "logo.png" },
+                "refusal": { "kind": "linkTakenOver", "note": "Plan.md", "link": "logo.png" },
             })
         );
         // R-3.10.29: a duplicate blocker id is an `invalid` the app words, naming the id.

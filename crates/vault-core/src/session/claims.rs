@@ -85,7 +85,8 @@ impl Standing {
     /// Whether it still stands on `task` of `note`: [`still_stands`], and, for a claim without
     /// a claimant in a vault without a claim status (nothing on the line shows it), the task's
     /// line and description unchanged since the claim. With a claim status the status on the
-    /// line shows the claim, as for any claimant (assumed 2026-11-29, not confirmed).
+    /// line shows the claim, as for any claimant (owner 2026-12-21, Q10 of
+    /// docs/proposals/review-answers-2026-12-21.md).
     fn on(&self, note: &ParsedNote, task: &Task, rules: &ClaimRules<'_>) -> bool {
         still_stands(task, &self.claim, rules)
             && (self.claim.by.is_some()
@@ -221,8 +222,8 @@ impl Session {
     /// The claim history shows as standing on the task `id` of `path` (R-3.3.79): the latest
     /// claim note of the task, when it is a claim and every later version of the note, and
     /// `current`, keep the task as the claim left it. The note is followed across renames and
-    /// moves of it as a whole (assumed 2026-11-29, not confirmed). Read under the write lock by
-    /// a claim, so it sees every writer's notes.
+    /// moves of it as a whole (owner 2026-12-21, Q8 of docs/proposals/review-answers-2026-12-21.md).
+    /// Read under the write lock by a claim, so it sees every writer's notes.
     fn standing_claim(
         &self,
         path: &VaultPath,
@@ -300,8 +301,8 @@ impl Session {
                 assigned: note.assigned,
             };
             // Without a claimant and without a claim status nothing on the line shows the
-            // claim: any change to the task ends it (assumed 2026-11-29, not confirmed), so
-            // keep what the claim left.
+            // claim: any change to the task ends it (owner 2026-12-21, Q9 and Q10 of
+            // docs/proposals/review-answers-2026-12-21.md), so keep what the claim left.
             let left = match (&claim.by, rules.claim_status) {
                 (None, None) => {
                     Some(Versions::new(self, path).task_signature(record.after.as_ref(), id)?)
@@ -634,7 +635,9 @@ impl Session {
     /// that would change nothing in the file (no statuses, the claimant already assigned or
     /// without a handle) is refused as [`ClaimRefusal::Unconfirmable`] before anything is
     /// written, as the server settles claims between devices by the file and could not tell
-    /// two such claims apart (assumed 2026-11-29, not confirmed).
+    /// two such claims apart (confirmed 2026-12-08). Kept over Q11's known limit of
+    /// docs/proposals/review-answers-2026-12-21.md, which then covers only a claim made
+    /// without the server (assumed 2026-12-22, not confirmed).
     ///
     /// # Errors
     /// As [`Session::claim`].

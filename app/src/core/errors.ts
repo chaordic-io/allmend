@@ -21,8 +21,11 @@ function isConnectionsLock(value: unknown): value is ConnectionsLock {
  */
 export type CoreRefusal =
   | {
-      /** `danglingLink`: a file op's new path is what a link that points nowhere names (R-3.10.25). */
-      readonly kind: "danglingLink";
+      /**
+       * `linkTakenOver`: a file op would make a link that points at another file point at this
+       * one (R-3.10.25).
+       */
+      readonly kind: "linkTakenOver";
       /** The note holding the link, by path. */
       readonly note: string;
       /** The link's target as written. */
@@ -150,8 +153,8 @@ const INPUT_NAME_PROBLEMS: readonly InputNameProblem[] = ["empty", "character", 
 /** The refusal in `raw`, when it is one the app knows; anything else is left out. */
 function refusalIn(raw: unknown): CoreRefusal | undefined {
   if (typeof raw !== "object" || raw === null || !("kind" in raw)) return undefined;
-  if (raw.kind === "danglingLink" && "note" in raw && "link" in raw && typeof raw.note === "string" && typeof raw.link === "string") {
-    return { kind: "danglingLink", note: raw.note, link: raw.link };
+  if (raw.kind === "linkTakenOver" && "note" in raw && "link" in raw && typeof raw.note === "string" && typeof raw.link === "string") {
+    return { kind: "linkTakenOver", note: raw.note, link: raw.link };
   }
   if (raw.kind === "duplicateBlockerId" && "id" in raw && typeof raw.id === "string") {
     return { kind: "duplicateBlockerId", id: raw.id };

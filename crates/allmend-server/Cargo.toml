@@ -67,3 +67,5 @@ reqwest.workspace = true
 tempfile.workspace = true
 test-support.workspace = true
 object_store.workspace = true
+# The real sync client over HTTP, for attribution tests of a whole round (R-3.9.14).
+vault-core = { workspace = true, default-features = false, features = ["http"] }

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! In-process rate limiting (R-3.8.10): one token bucket per key.
+//! Rate limiting (R-3.8.10): one token bucket per kind of request and key.
 //!
-//! Each `allmend-server` process keeps its own buckets, so with several replicas the effective limit is
-//! the per-process limit times the number of replicas. That is enough to stop password guessing
-//! and token floods; a shared limiter can replace it behind the same interface if needed.
+//! With Postgres the buckets are rows every replica shares ([`Limiter::Shared`], `db::limits`),
+//! so N replicas allow the limit once (docs/proposals/app-sync.md §3.18). With SQLite, which one
+//! process serves, each bucket lives in that process ([`RateLimiter`]).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+
+use crate::db::{Backend, Db, DbError};
 
 /// A limit: a burst of `burst` requests, refilled at `per_minute` requests per minute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -21,7 +23,169 @@ pub struct Limit {
     pub per_minute: u32,
 }
 
-/// The buckets for one kind of request.
+/// The buckets for one kind of request: in this process (SQLite) or shared by every replica
+/// through the account database (Postgres).
+#[derive(Debug)]
+pub enum Limiter {
+    /// In this process.
+    Local(RateLimiter),
+    /// Rows in the account database, named by `kind`.
+    Shared {
+        /// The kind of request, the buckets' name in the database.
+        kind: &'static str,
+        /// The limit.
+        limit: Limit,
+        /// The account database.
+        db: Db,
+    },
+}
+
+/// Why a request is not let through.
+#[derive(Debug, thiserror::Error)]
+pub enum LimitError {
+    /// The bucket is empty: how long until the next request is allowed.
+    #[error("rate limited")]
+    Limited(Duration),
+    /// The shared buckets could not be reached (a failed dependency).
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+impl Limiter {
+    /// The buckets of `kind` with `limit`: shared on Postgres, in process on SQLite.
+    #[must_use]
+    pub fn new(kind: &'static str, limit: Limit, db: &Db) -> Self {
+        match db.backend() {
+            Backend::Postgres => Self::Shared {
+                kind,
+                limit,
+                db: db.clone(),
+            },
+            Backend::Sqlite => Self::Local(RateLimiter::new(limit)),
+        }
+    }
+
+    /// Takes one request from `key`'s bucket now.
+    ///
+    /// # Errors
+    /// [`LimitError`].
+    pub async fn check(&self, key: &str) -> Result<(), LimitError> {
+        match self {
+            Self::Local(limiter) => limiter
+                .check(key, Instant::now())
+                .map_err(LimitError::Limited),
+            Self::Shared { kind, limit, db } => db
+                .take_rate_token(kind, key, *limit, now_ms())
+                .await?
+                .map_err(LimitError::Limited),
+        }
+    }
+
+    /// Deletes the shared buckets that have filled up again (a no-op in process, where full
+    /// buckets are dropped as the map grows). Returns how many.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn prune(&self) -> Result<u64, DbError> {
+        match self {
+            Self::Local(_) => Ok(0),
+            Self::Shared { kind, limit, db } => match crate::db::full_after_ms(*limit) {
+                Some(full) => {
+                    db.prune_rate_limits(kind, now_ms().saturating_sub(full))
+                        .await
+                }
+                None => Ok(0),
+            },
+        }
+    }
+}
+
+/// Every kind of request with a limit (R-3.8.10), one [`Limiter`] each, kept in one place so
+/// the request paths and the GC pass that prunes them can never disagree on the set.
+#[derive(Debug)]
+pub struct Limiters {
+    /// Login attempts, per client address and per email.
+    pub login: Limiter,
+    /// Sign-ups, per client address.
+    pub signup: Limiter,
+    /// Token creation (agent tokens, invites), per user.
+    pub token_create: Limiter,
+    /// OAuth token requests, per client address.
+    pub oauth_token: Limiter,
+    /// OAuth client registrations, per client address.
+    pub oauth_register: Limiter,
+    /// Client error reports, per device (R-3.8.18).
+    pub client_errors: Limiter,
+}
+
+impl Limiters {
+    /// The limiters `config` sets, shared through `db` on Postgres. Each kind is named as its
+    /// `[limits]` key.
+    #[must_use]
+    pub fn new(config: &crate::config::LimitsConfig, db: &Db) -> Self {
+        let crate::config::LimitsConfig {
+            login,
+            signup,
+            token_create,
+            oauth_token,
+            oauth_register,
+            client_errors,
+        } = *config;
+        Self {
+            login: Limiter::new("login", login, db),
+            signup: Limiter::new("signup", signup, db),
+            token_create: Limiter::new("token_create", token_create, db),
+            oauth_token: Limiter::new("oauth_token", oauth_token, db),
+            oauth_register: Limiter::new("oauth_register", oauth_register, db),
+            client_errors: Limiter::new("client_errors", client_errors, db),
+        }
+    }
+
+    /// Every limiter. Destructured, so a limiter added to the struct and left out here does not
+    /// compile.
+    #[must_use]
+    pub fn all(&self) -> [&Limiter; 6] {
+        let Self {
+            login,
+            signup,
+            token_create,
+            oauth_token,
+            oauth_register,
+            client_errors,
+        } = self;
+        [
+            login,
+            signup,
+            token_create,
+            oauth_token,
+            oauth_register,
+            client_errors,
+        ]
+    }
+
+    /// Deletes every limiter's shared buckets that have filled up again (R-3.8.10; Postgres
+    /// only). Returns how many.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn prune(&self) -> Result<u64, DbError> {
+        let mut deleted = 0;
+        for limiter in self.all() {
+            deleted += limiter.prune().await?;
+        }
+        Ok(deleted)
+    }
+}
+
+/// The system's clock in unix milliseconds, the time shared buckets count in (each replica's
+/// own; one that is behind refills nothing).
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The buckets for one kind of request in this process.
 #[derive(Debug)]
 pub struct RateLimiter {
     limit: Limit,

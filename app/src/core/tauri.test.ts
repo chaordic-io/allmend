@@ -366,6 +366,15 @@ describe("the Tauri core adapter", () => {
       await emit(CORE_EVENT, event);
       expect(seen).toHaveBeenCalledWith(event);
     });
+    // The details as the shell's SyncView sends them (sync/status.rs): the files' paths, and the last
+    // round's end in milliseconds since the epoch.
+    const details: CoreEvent = {
+      kind: "syncStatus",
+      vault,
+      status: { state: "synced", server: "https://sync.example.org", skipped: ["Big.pdf"], tooLarge: ["Big.pdf"], lastSync: 7 },
+    };
+    await emit(CORE_EVENT, details);
+    expect(seen).toHaveBeenLastCalledWith(details);
     stop();
   });
 });

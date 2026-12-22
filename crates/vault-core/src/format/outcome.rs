@@ -390,8 +390,11 @@ mod tests {
 
     #[test]
     fn r_3_1_71_a_new_outcome_never_joins_a_table_or_quote_above() {
-        // R-3.1.71, R-3.1.64, R-3.1.69: right under a table row or a quote the line would be
-        // another row or a lazy continuation; a blank line ends the block, the item goes on.
+        // R-3.1.71, R-3.1.64, R-3.1.69 (decision
+        // 2026-12-21-the-owner-answers-the-21-open-review-questions, Q14): right under a table
+        // row or a quote the line would be another row or a lazy continuation; a blank line ends
+        // the block, the item goes on, and the read-back check needs the blocks unchanged apart
+        // from the new line.
         let table = "- [ ] Q\n  | a | b |\n  | - | - |\n  | 1 | 2 |\n  - [ ] A\n";
         let out = write(table, 0, "A");
         assert_eq!(
@@ -455,9 +458,9 @@ mod tests {
 
     #[test]
     fn r_3_1_71_a_line_outside_the_item_below_gets_a_blank_line_after_the_outcome() {
-        // R-3.1.71 (assumed 2026-11-29, not confirmed; open review question "A line outside
-        // the item right below the description makes the whole completion fail, instead of the
-        // Outcome being separated by a trailing blank line"): a non-blank line outside the item
+        // R-3.1.71 (decision 2026-12-21-the-owner-answers-the-21-open-review-questions, Q16:
+        // a blank line after the Outcome, not a refusal of the completion): a non-blank line
+        // outside the item
         // right below the description, which the new line would take in as its lazy
         // continuation (after a table, a rule or a closing fence), is kept out by a blank line
         // after the Outcome; the Outcome is written, so the completion goes through.

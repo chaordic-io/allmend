@@ -6,7 +6,7 @@ decided-by: agent            # agent | together | people
 people: []                   # who decided (names or roles); empty when an agent decided alone
 area: [core, ux]             # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.10.3, R-3.10.25, R-3.6.62]  # the docs/SPEC.md section(s)
-tests: [crates/vault-core/src/session/error.rs r_3_10_3_a_refusal_the_app_words_is_in_the_json_and_left_out_otherwise, crates/vault-core/src/session/tests/file_ops.rs r_3_10_25_a_name_a_dangling_link_uses_is_refused_with_that_link, app/src/core/errors.test.ts, app/src/shell/notes/NotesTree.test.tsx]
+tests: [crates/vault-core/src/session/error.rs r_3_10_3_a_refusal_the_app_words_is_in_the_json_and_left_out_otherwise, crates/vault-core/src/session/tests/file_ops.rs r_3_10_25_a_path_another_files_link_would_switch_to_is_refused_with_that_link, app/src/core/errors.test.ts, app/src/shell/notes/NotesTree.test.tsx]
 superseded-by:               # set later: the file of the decision that replaced it
 ---
 
@@ -33,3 +33,10 @@ other error by its code as before. The English `message` stays for logs and MCP.
   the catalogues in every locale (SPEC section 5).
 - A new error code: the codes are a fixed, small set the app maps one to one; this is still an
   `invalid` refusal.
+
+## Later
+
+The first kind, `danglingLink`, is gone: review answer Q1 of 2026-12-21
+(docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md) lets a file op repair a
+dangling link instead of refusing it, and Q3 added `linkTakenOver { note, link }` for a link that
+would switch from another file to the moved one (R-3.10.25). The refusal mechanism stands.

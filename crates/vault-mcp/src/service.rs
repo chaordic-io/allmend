@@ -1306,7 +1306,7 @@ fn capture(s: &mut Session, a: &args::Capture, actor: &Actor) -> Result<Value, T
 }
 
 /// `update_task`'s `fields` may not name `@blocked-by` (R-3.3.78, review question vault-mcp#5;
-/// assumed 2026-11-29, not confirmed): blockers change only through `add_blocked_by` and
+/// Q7, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): blockers change only through `add_blocked_by` and
 /// `remove_blocked_by`, whose ids are checked. Keys are case-sensitive (R-3.1.13), so
 /// `Blocked-By` is another, unknown token and no blocker.
 fn no_blocker_fields(fields: &BTreeMap<String, Value>) -> Result<(), ToolError> {

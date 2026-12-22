@@ -20,11 +20,15 @@ use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
 use tauri::webview::{InvokeRequest, WebviewWindowBuilder};
 use tauri::{App, Listener, Manager, WebviewUrl, WebviewWindow};
-use test_support::{LogBuffer, Method, Seaweed, Server, api};
+use test_support::{LogBuffer, Method, Proxy, Seaweed, Server, api};
 use vault_app::accounts::Accounts;
 use vault_app::core::{CORE_EVENT, Vaults};
 use vault_app::quick_capture::Registration;
-use vault_core::sync::account::AccountStore;
+use vault_core::sync::account::{AccountStore, LOCK_FILE};
+
+#[path = "support/tls_proxy.rs"]
+mod tls_proxy;
+use tls_proxy::{TlsProxy, fingerprint_of};
 
 const EMAIL: &str = "owner@example.org";
 const PASSWORD: &str = "correct horse battery";
@@ -46,6 +50,10 @@ fn shell_log() -> &'static LogBuffer {
     })
 }
 
+/// What error lines a test here expects in the shared shell log (each a text in the line), so no
+/// test's check of the log trips on another's.
+static EXPECTED_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// The app with its accounts in a config folder of its own (no keychain), and every core event
 /// it sends.
 struct Desk {
@@ -65,7 +73,11 @@ impl Drop for Desk {
             return;
         }
         let log = shell_log().text();
-        let errors = test_support::error_log_lines(&log);
+        let expected = EXPECTED_ERRORS.lock().unwrap().clone();
+        let errors: Vec<&str> = test_support::error_log_lines(&log)
+            .into_iter()
+            .filter(|line| !expected.iter().any(|e| line.contains(e.as_str())))
+            .collect();
         assert!(
             errors.is_empty(),
             "unexpected error logs:\n{}",
@@ -327,6 +339,28 @@ fn r_3_4_34_upload_open_link_and_disconnect_against_a_real_server() {
     );
     assert_eq!(not_picked["code"], "invalid");
     desk.app.state::<Vaults>().grant(&b);
+    // A server vault the account does not have is access lost, and the folder stays empty.
+    let unknown = desk.refused(
+        "sync_open",
+        json!({"server": url, "vaultId": "no-such-vault", "folder": b.display().to_string()}),
+    );
+    assert_eq!(unknown["code"], "accessLost");
+    assert!(is_empty(&b));
+    // An empty folder inside an open vault never becomes a second vault in it (R-3.6.28):
+    // refused, nothing written (regression: review app-shell#1).
+    let inside = a.join("Phone");
+    std::fs::create_dir_all(&inside).unwrap();
+    desk.app.state::<Vaults>().grant(&inside);
+    let nested = desk.refused(
+        "sync_open",
+        json!({"server": url, "vaultId": vault_id, "folder": inside.display().to_string()}),
+    );
+    assert_eq!(
+        (nested["code"].as_str(), nested["field"].as_str()),
+        (Some("invalid"), Some("folder"))
+    );
+    assert!(is_empty(&inside));
+    std::fs::remove_dir(&inside).unwrap();
     let opened = desk.ok(
         "sync_open",
         json!({"server": url, "vaultId": vault_id, "folder": b.display().to_string()}),
@@ -433,12 +467,35 @@ fn r_3_4_34_upload_open_link_and_disconnect_against_a_real_server() {
     });
     assert!(!server_files(&url, &token, &vault_id).contains(&"After.md".to_owned()));
 
+    // Expected codes are never reported: one comes first, so it would be on the server before
+    // the internal error below.
+    desk.ok(
+        "report_client_error",
+        json!({"code": "notFound", "operation": "readNote", "detail": "gone"}),
+    );
     // An internal error the UI reports goes to the server of the first vault on a signed-in
-    // server (R-3.8.18), where it is the one error logged.
+    // server (R-3.8.18), where it is the one error logged. The command returns at once, also
+    // while the CLI holds the credentials file's lock (regression: review app-shell#5).
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.path().join("allmend").join(LOCK_FILE))
+        .unwrap();
+    lock.lock().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(5));
+        drop(lock);
+    });
+    let started = Instant::now();
     desk.ok(
         "report_client_error",
         json!({"code": "internal", "operation": "queryTasks", "detail": "index broken"}),
     );
+    let took = started.elapsed();
+    release.join().unwrap();
+    assert!(took < Duration::from_secs(2), "the report waited {took:?}");
     wait_until("the client error in the server's log", || {
         !server.error_lines().is_empty()
     });
@@ -446,13 +503,158 @@ fn r_3_4_34_upload_open_link_and_disconnect_against_a_real_server() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("client error reported"), "{errors:?}");
     assert!(errors[0].contains("queryTasks"), "{errors:?}");
-    // Expected codes are never reported.
+}
+
+fn is_empty(folder: &Path) -> bool {
+    std::fs::read_dir(folder).unwrap().next().is_none()
+}
+
+/// R-3.4.34: an Upload whose first round fails before it reached the server leaves the vault
+/// linked to the server vault it made, and its runner finishes the upload (assumed 2026-12-22,
+/// not confirmed; review question app-shell#12); an Open from server whose first sync fails
+/// leaves the folder as it was; an internal error the server cannot take goes to the shell's log
+/// (R-3.8.18). The server is behind a proxy that refuses chosen requests.
+#[test]
+fn r_3_4_34_first_rounds_that_fail_and_a_report_the_server_cannot_take() {
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, "vaults-fail");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let proxy = runtime.block_on(Proxy::start(&server.url, &[]));
+    let url = proxy.endpoint.clone();
+    let home = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&home.path().join("allmend"));
+    let work = tempfile::tempdir().unwrap();
+    desk.ok(
+        "accounts_sign_up",
+        json!({"server": url, "email": EMAIL, "password": PASSWORD, "deviceName": "desk"}),
+    );
+    let token = other_device(&url);
+
+    // The server vault is made, then the first round's pull is refused: the vault is linked all
+    // the same, no second server vault is needed, and the runner pushes once it can.
+    let a = work.path().join("Desk");
+    let a_id = desk.open(&a);
+    write(&a, "Plan.md", "# Plan\n");
+    proxy.fail_requests_to(Some("/changes"));
+    let up = desk.ok("sync_upload", json!({"vault": a_id, "server": url}));
+    assert_eq!(up["state"], "offline", "{up}");
+    let (_, vault_id) = remote_of(&a);
+    let listed = desk.ok("sync_server_vaults", json!({"server": url}));
+    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
+    proxy.fail_requests_to(None);
+    write(&a, "Later.md", "later\n");
+    wait_until("the upload finished by the runner", || {
+        let files = server_files(&url, &token, &vault_id);
+        files.contains(&"Plan.md".to_owned()) && files.contains(&"Later.md".to_owned())
+    });
+    desk.heard(&a_id, |s| s["state"] == "synced");
+
+    // Open from server: the config is written, then the first sync fails; the folder is left as
+    // empty as it was, and nothing opened.
+    let b = work.path().join("Phone");
+    std::fs::create_dir_all(&b).unwrap();
+    desk.app.state::<Vaults>().grant(&b);
+    proxy.fail_requests_to(Some("/changes"));
+    let failed = desk.refused(
+        "sync_open",
+        json!({"server": url, "vaultId": vault_id, "folder": b.display().to_string()}),
+    );
+    assert_eq!(failed["code"], "accessLost", "{failed}");
+    assert!(is_empty(&b));
+    assert_eq!(
+        desk.ok("core_list_vaults", json!({}))
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    proxy.fail_requests_to(None);
+
+    // A report the server refuses goes to the shell's log, as the one error line it expects.
+    let detail = "report-the-server-refused";
+    EXPECTED_ERRORS.lock().unwrap().push(detail.to_owned());
+    proxy.set_failing(true);
     desk.ok(
         "report_client_error",
-        json!({"code": "notFound", "operation": "readNote", "detail": "gone"}),
+        json!({"code": "internal", "operation": "queryTasks", "detail": detail}),
     );
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(server.error_lines().len(), 1);
+    let logged = || {
+        let log = shell_log().text();
+        test_support::error_log_lines(&log)
+            .into_iter()
+            .filter(|l| l.contains(detail))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    wait_until("the report in the shell's log", || !logged().is_empty());
+    let lines = logged();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("the UI hit an internal error"),
+        "{lines:?}"
+    );
+    proxy.set_failing(false);
+    server.assert_no_error_lines();
+}
+
+/// R-3.4.35, R-3.4.33: a vault whose server shows a certificate the app does not trust is in
+/// error with code `certificate`; accepting the new certificate, or forgetting the accepted one,
+/// starts the vaults of that server again.
+#[test]
+fn r_3_4_35_a_certificate_changed_accepted_and_forgotten() {
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, "vaults-tls");
+    let proxy = TlsProxy::start(&server.url, "self-signed");
+    let url = format!("https://127.0.0.1:{}", proxy.port);
+    let home = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&home.path().join("allmend"));
+    let work = tempfile::tempdir().unwrap();
+    desk.ok(
+        "accounts_accept_certificate",
+        json!({"server": url, "fingerprint": fingerprint_of("self-signed")}),
+    );
+    desk.ok(
+        "accounts_sign_up",
+        json!({"server": url, "email": EMAIL, "password": PASSWORD, "deviceName": "desk"}),
+    );
+    let a = work.path().join("Work");
+    let a_id = desk.open(&a);
+    desk.ok("sync_upload", json!({"vault": a_id, "server": url}));
+    desk.heard(&a_id, |s| s["state"] == "synced");
+
+    // Another certificate: the vault's rounds are refused before anything is sent.
+    proxy.present("renewed");
+    write(&a, "Renewed.md", "after the renewal\n");
+    desk.heard(&a_id, |s| {
+        s["state"] == "error" && s["code"] == "certificate"
+    });
+
+    // Accepted, the vault syncs again and pushes what waited.
+    desk.ok(
+        "accounts_accept_certificate",
+        json!({"server": url, "fingerprint": fingerprint_of("renewed")}),
+    );
+    let token = {
+        // The server's files are read straight from the server, past the proxy.
+        let login = api(
+            Method::POST,
+            &format!("{}/auth/login", server.url),
+            None,
+            &json!({"email": EMAIL, "password": PASSWORD, "device_name": "checker"}),
+        );
+        login["token"].as_str().unwrap().to_owned()
+    };
+    let (_, vault_id) = remote_of(&a);
+    wait_until("the waiting edit on the server", || {
+        server_files(&server.url, &token, &vault_id).contains(&"Renewed.md".to_owned())
+    });
+
+    // Forgotten, the certificate is one the app does not trust again, and the vault says so.
+    desk.events.lock().unwrap().clear();
+    desk.ok("accounts_forget_certificate", json!({"server": url}));
+    desk.heard(&a_id, |s| {
+        s["state"] == "error" && s["code"] == "certificate"
+    });
+    server.assert_no_error_lines();
 }
 
 /// R-3.4.35, R-3.4.26: a vault removed on the server is access lost, not an error, with the

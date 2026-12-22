@@ -13,6 +13,7 @@
 //! last looked, so it sees writes from sync clients and other agents.
 
 pub mod fs;
+pub mod shared;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -344,7 +345,7 @@ impl Sessions {
                 Changes::Everything => {}
                 Changes::Paths(paths) if paths.iter().any(|p| p.as_str() == CONFIG_PATH) => {}
                 Changes::Paths(paths) => {
-                    self.catch_up(&key, &entry, &paths, mirror.rev());
+                    self.catch_up(&key, &entry, paths, mirror.rev()).await;
                     return Ok(entry);
                 }
             }
@@ -369,8 +370,18 @@ impl Sessions {
         }
         let env = VaultEnv::system().map_err(|e| failed("the system clock or ids failed", &e))?;
         let seen = mirror.rev();
-        let session = Session::open(vault.as_str(), fs, env)
-            .map_err(|e| failed("opening the vault for MCP failed", &e.message))?;
+        // Opening reads the vault's local files (history) from the account database, which
+        // blocks: on a thread for it, in this span, so its log lines keep the trace id (E9).
+        let (id, span) = (vault.to_string(), tracing::Span::current());
+        let session = tokio::task::spawn_blocking(move || {
+            // A failure is logged below, once, where it becomes the open error (E9).
+            span.in_scope(|| {
+                fs::reported_by_caller(|| Session::open(&id, fs, env).map_err(|e| e.message))
+            })
+        })
+        .await
+        .map_err(|e| failed("opening the vault for MCP failed", &e))?
+        .map_err(|e| failed("opening the vault for MCP failed", &e))?;
         warn_compaction(session.vault());
         let entry = Arc::new(Mutex::new(session));
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
@@ -399,20 +410,31 @@ impl Sessions {
 
     /// Re-reads `paths` (changed since the session last looked) into the session under `key`,
     /// and moves what it has seen to `at` when that worked.
-    fn catch_up(
+    async fn catch_up(
         &self,
         key: &(AgentTokenId, VaultId),
         entry: &SharedSession,
-        paths: &[VaultPath],
+        paths: Vec<VaultPath>,
         at: Rev,
     ) {
         let vault = &key.1;
-        // A tool call may hold the session; the caller is a blocking thread (the MCP resolver
-        // runs in `spawn_blocking`), so waiting here blocks no async task.
-        let reread = entry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .file_changed(paths);
+        // A tool call may hold the session, and re-reading reads the vault's local files from
+        // the account database: both block, so on a thread for it, in this span (E9).
+        let (session, span) = (Arc::clone(entry), tracing::Span::current());
+        let reread = tokio::task::spawn_blocking(move || {
+            // A failure is logged below, where it is handled (E9).
+            span.in_scope(|| {
+                fs::reported_by_caller(|| {
+                    session
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .file_changed(&paths)
+                        .map_err(|e| e.to_string())
+                })
+            })
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let o = open.get_mut(key);
         // A note that could not be re-read keeps its last version, the tool call goes on, and
@@ -541,13 +563,20 @@ pub fn challenge(public_url: &str, error: McpAuthError) -> axum::response::Respo
 pub struct StoreResolver {
     sessions: Arc<Sessions>,
     handle: tokio::runtime::Handle,
-    /// The secret an MCP session's claim instance is derived with ([`claim_instance`]).
-    instance_key: [u8; 32],
-    /// The model each agent token last stated with `set_model` in a request without an MCP
-    /// session (protocol 2026-07-28 has none), for its later requests without one (R-3.3.112).
-    /// Keyed by the token, so no other token, and no vault outside its scope, sees it; kept in
-    /// memory only: after a restart the agent states it again.
-    models: Mutex<HashMap<AgentTokenId, String>>,
+    /// The secret an MCP session's claim instance is derived with ([`claim_instance`]): the
+    /// account database's, the same on every replica (R-3.13.9), read once.
+    instance_key: tokio::sync::OnceCell<[u8; 32]>,
+}
+
+/// Where the model a request's agent stated is kept (R-3.3.112): with its MCP session, or, for
+/// a request without one (protocol 2026-07-28 has none), with its agent token, so no other
+/// token, and no vault outside its scope, sees it. Both in the account database, so any replica
+/// records it (R-3.13.9).
+enum ModelKey {
+    /// The request's `Mcp-Session-Id`.
+    Session(String),
+    /// The request's agent token.
+    Token(AgentTokenId),
 }
 
 impl std::fmt::Debug for StoreResolver {
@@ -598,29 +627,52 @@ impl StoreResolver {
     /// A resolver over `sessions`. Must be created inside the runtime.
     #[must_use]
     pub fn new(sessions: Arc<Sessions>) -> Self {
-        let mut instance_key = [0_u8; 32];
-        rand::Rng::fill_bytes(&mut rand::rng(), &mut instance_key);
         Self {
             sessions,
             handle: tokio::runtime::Handle::current(),
-            instance_key,
-            models: Mutex::new(HashMap::new()),
+            instance_key: tokio::sync::OnceCell::new(),
         }
     }
 
-    /// The agent token of a request without an MCP session, the key its stated model is kept
-    /// under (R-3.3.112); none for a request in a session, whose server keeps it.
-    fn sessionless_token(
-        ctx: &rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> Option<AgentTokenId> {
+    /// The key claim instances are derived with, from the account database (made there by the
+    /// first replica that asks).
+    ///
+    /// # Errors
+    /// `vault_error` for a failed database, logged here, where it becomes the tool error (E9).
+    async fn instance_key(&self) -> Result<[u8; 32], vault_mcp::ToolError> {
+        self.instance_key
+            .get_or_try_init(|| async {
+                let mut fresh = [0_u8; 32];
+                rand::Rng::fill_bytes(&mut rand::rng(), &mut fresh);
+                self.sessions
+                    .state
+                    .database()
+                    .instance_key(fresh)
+                    .await
+                    .map_err(|e| {
+                        tracing::error!(error = %e, "reading the MCP instance key failed");
+                        vault_mcp::ToolError::new("vault_error", e.to_string())
+                    })
+            })
+            .await
+            .copied()
+    }
+
+    /// Where the model this request's agent states is kept (R-3.3.112): its MCP session, else
+    /// (a request without one) its agent token.
+    fn model_key(ctx: &rmcp::service::RequestContext<rmcp::RoleServer>) -> Option<ModelKey> {
         let parts = ctx.extensions.get::<axum::http::request::Parts>()?;
-        if !is_stateless(&ctx.meta, &parts.headers) {
-            return None;
+        if is_stateless(&ctx.meta, &parts.headers) {
+            return parts
+                .extensions
+                .get::<AgentPrincipal>()
+                .map(|agent| ModelKey::Token(agent.id.clone()));
         }
         parts
-            .extensions
-            .get::<AgentPrincipal>()
-            .map(|agent| agent.id.clone())
+            .headers
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(|id| ModelKey::Session(id.to_owned()))
     }
 
     /// The caller for `agent`: its actor and the initialised vaults in its scope, none of them
@@ -721,32 +773,49 @@ impl vault_mcp::Resolver for StoreResolver {
             .ok_or_else(|| vault_mcp::ToolError::new("unauthorized", "no authenticated caller"))?;
         // Each MCP session is its own instance for claims (R-3.3.79, R-3.13.8): two
         // connections with one token are two instances.
-        let instance = ctx
+        let session = ctx
             .extensions
             .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.headers.get("mcp-session-id"))
-            .map(|v| claim_instance(&self.instance_key, v.as_bytes()));
+            .and_then(|parts| parts.headers.get("mcp-session-id"));
         // vault-mcp calls this on a blocking thread.
+        let instance = match session {
+            Some(id) => Some(claim_instance(
+                &self.handle.block_on(self.instance_key())?,
+                id.as_bytes(),
+            )),
+            None => None,
+        };
         let mut caller = self.handle.block_on(self.caller_for(&agent))?;
         caller.instance = instance;
         Ok(caller)
     }
 
     fn kept_model(&self, ctx: &rmcp::service::RequestContext<rmcp::RoleServer>) -> Option<String> {
-        let token = Self::sessionless_token(ctx)?;
-        self.models
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&token)
-            .cloned()
+        let db = self.sessions.state.database();
+        // vault-mcp calls this on a blocking thread. A failed read records no model on this
+        // write, which goes on; the failure is logged here, where it is handled (E9).
+        let kept = match Self::model_key(ctx)? {
+            ModelKey::Session(id) => self.handle.block_on(db.session_model(&id)),
+            ModelKey::Token(token) => self.handle.block_on(db.token_model(&token)),
+        };
+        kept.inspect_err(|e| tracing::error!(error = %e, "reading an agent's stated model failed"))
+            .ok()
+            .flatten()
     }
 
     fn keep_model(&self, ctx: &rmcp::service::RequestContext<rmcp::RoleServer>, model: &str) {
-        if let Some(token) = Self::sessionless_token(ctx) {
-            self.models
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(token, model.to_owned());
+        let Some(key) = Self::model_key(ctx) else {
+            return;
+        };
+        let db = self.sessions.state.database();
+        // The model holds in this replica's handler of the session regardless; a failure only
+        // keeps it from the other replicas and, without a session, from later requests.
+        let kept = match key {
+            ModelKey::Session(id) => self.handle.block_on(db.set_session_model(&id, model)),
+            ModelKey::Token(token) => self.handle.block_on(db.set_token_model(&token, model)),
+        };
+        if let Err(e) = kept {
+            tracing::error!(error = %e, "keeping an agent's stated model failed");
         }
     }
 }

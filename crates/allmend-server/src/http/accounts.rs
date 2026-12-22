@@ -73,9 +73,10 @@ pub(super) async fn signup(
     Json(body): Json<SignupRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     AppState::limit(
-        &state.inner.signup_limit,
+        &state.inner.limits.signup,
         &client_ip(&state, peer, &headers),
-    )?;
+    )
+    .await?;
     let email = Email::parse(&body.email).map_err(|_| ApiError::Validation {
         field: "email",
         detail: "not a valid email address",
@@ -189,14 +190,15 @@ pub(super) async fn authenticate_password(
     email: &str,
     password: String,
 ) -> Result<Option<User>, ApiError> {
-    AppState::limit(&state.inner.login_limit, &format!("ip:{ip}"))?;
+    AppState::limit(&state.inner.limits.login, &format!("ip:{ip}")).await?;
     let Ok(email) = Email::parse(email) else {
         return Ok(None);
     };
     AppState::limit(
-        &state.inner.login_limit,
+        &state.inner.limits.login,
         &format!("email:{}", email.as_str()),
-    )?;
+    )
+    .await?;
     let Some(password) = Password::presented(password) else {
         return Ok(None);
     };

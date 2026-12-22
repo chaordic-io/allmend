@@ -52,8 +52,8 @@ export function lockedReason(t: Translate, path: string, why: ConnectionsLock): 
  */
 export function errorReason(t: Translate, list: ListFormat, error: CoreError): string {
   const refusal = error.refusal;
-  if (refusal?.kind === "danglingLink") {
-    return t("error.danglingLink", { note: fileStem(refusal.note), link: refusal.link });
+  if (refusal?.kind === "linkTakenOver") {
+    return t("error.linkTakenOver", { note: fileStem(refusal.note), link: refusal.link });
   }
   if (refusal?.kind === "duplicateBlockerId") {
     return t("error.duplicateBlockerId", { id: refusal.id });

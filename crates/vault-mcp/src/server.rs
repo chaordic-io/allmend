@@ -265,16 +265,19 @@ pub trait Resolver: Send + Sync + 'static {
     /// Nothing by default (`allmend-server` keeps no read log). Blocking.
     fn read(&self, _caller: &Caller, _tool: &str, _args: &Value, _result: &Value) {}
 
-    /// The model kept for this request beyond its MCP session (R-3.3.112): `allmend-server` keeps
-    /// the model a request without a session stated, per agent token, for that token's later
-    /// requests without a session (protocol 2026-07-28 is served statelessly). None by default:
-    /// stdio's session is the process. Blocking.
+    /// The model kept for this request (R-3.3.112), ahead of the one this server's own memory
+    /// holds: `allmend-server` keeps the model a session stated per MCP session, so every
+    /// replica serving the session records the latest one, and the model a request without a
+    /// session stated per agent token, for that token's later requests without a session
+    /// (protocol 2026-07-28 is served statelessly). None by default: stdio's session is the
+    /// process. Blocking.
     fn kept_model(&self, _ctx: &RequestContext<RoleServer>) -> Option<String> {
         None
     }
 
     /// The caller of this request stated `model` with `set_model` (R-3.3.112): `allmend-server`
-    /// keeps it per agent token when the request has no MCP session. Nothing by default.
+    /// keeps it per MCP session, or per agent token when the request has none. Nothing by
+    /// default.
     /// Blocking.
     fn keep_model(&self, _ctx: &RequestContext<RoleServer>, _model: &str) {}
 }
@@ -558,17 +561,18 @@ impl McpServer {
     }
 
     /// The model this request's agent writes record (R-3.3.112): the request's `_meta`
-    /// [`MODEL_META_KEY`], else the one stated with `set_model` in this session, else the one the
-    /// resolver kept beyond the session, else the default. Blocking.
+    /// [`MODEL_META_KEY`], else the one the resolver keeps (`allmend-server`, whose replicas
+    /// each serve the same session: the latest `set_model` on any of them), else the one stated
+    /// with `set_model` in this session's server, else the default. Blocking.
     fn model(&self, ctx: &RequestContext<RoleServer>) -> Option<String> {
         request_model(ctx)
+            .or_else(|| self.resolver.kept_model(ctx))
             .or_else(|| {
                 self.stated
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone()
             })
-            .or_else(|| self.resolver.kept_model(ctx))
             .or_else(|| self.default_model.clone())
     }
 }

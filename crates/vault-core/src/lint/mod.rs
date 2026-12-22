@@ -96,10 +96,10 @@ pub enum Code {
     /// `invalid-project-status`: a project's `status:` is none of `active`, `paused`, `done`,
     /// `archived`; it counts as active (R-3.1.67).
     InvalidProjectStatus,
-    /// `unknown-blocker`: a `@blocked-by` id no task of the vault has; it blocks nothing
-    /// (R-3.1.70).
+    /// `unknown-blocker`: an open task's `@blocked-by` id no task of the vault has; it blocks
+    /// nothing (R-3.1.70).
     UnknownBlocker,
-    /// `blocker-cycle`: the task's blockers lead back to it (R-3.1.70).
+    /// `blocker-cycle`: an open task's blockers lead back to it through open tasks (R-3.1.70).
     BlockerCycle,
     /// `daily-note-pattern`: the config's `daily_note` names no note (R-3.1.74), so "Today's
     /// note" and `allmend daily` can't open one.

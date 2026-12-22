@@ -976,8 +976,13 @@ fn moves_of_the_note() -> Vec<(Op, &'static str)> {
 
 /// A session holding [`TASKS`] in `Plan.md` and a project `Garden`, under `config`.
 fn plan_session(config: VaultConfig) -> Session {
+    plan_session_with(config, env())
+}
+
+/// [`plan_session`] with `env` (a clock the test moves).
+fn plan_session_with(config: VaultConfig, env: VaultEnv) -> Session {
     let fs = Arc::new(MemoryFs::new());
-    let mut s = Session::init("v1", fs, config, &APP, env())
+    let mut s = Session::init("v1", fs, config, &APP, env)
         .unwrap()
         .with_now(now());
     s.apply_ops(
@@ -1006,7 +1011,7 @@ fn plan_session(config: VaultConfig) -> Session {
 
 #[test]
 fn r_3_3_79_a_claim_follows_its_note_across_a_rename_or_a_move() {
-    // R-3.3.79 (assumed 2026-11-29, not confirmed; review question vault-core-session#3): a
+    // R-3.3.79 (owner 2026-12-21, Q8 of docs/proposals/review-answers-2026-12-21.md): a
     // rename or a move of the note as a whole keeps the claim standing under the new path: the
     // same instance claiming again is a no-op, another is refused with the holder and since,
     // and the release takes off the @assign the claim added.
@@ -1045,6 +1050,39 @@ fn r_3_3_79_a_claim_follows_its_note_across_a_rename_or_a_move() {
     }
 }
 
+#[test]
+fn r_3_3_79_a_moved_note_keeps_the_claim_for_the_read_log_and_the_stale_clock() {
+    // R-3.3.79, R-3.3.97 (review question Q8, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md):
+    // the claim follows its note as a whole, so the instance still holds the task for the read
+    // log under the new path, and the rename or move, which changes no task line, does not
+    // restart the stale clock.
+    for (relocate, to) in moves_of_the_note() {
+        let clock = Arc::new(ManualClock::new(NOW));
+        let env = VaultEnv {
+            clock: clock.clone(),
+            id_gen: Box::new(SeededIdGen::new(7)),
+        };
+        let mut s = plan_session_with(VaultConfig::new("Personal", "UTC"), env);
+        let one = agent("claude", "one", ClaimMode::Unassigned);
+        assert!(matches!(
+            claim(&mut s, "t-docs", &one, false),
+            ClaimResult::Claimed { .. }
+        ));
+        clock.advance(jiff::SignedDuration::from_mins(121));
+        s.apply_ops(&[relocate], &APP).unwrap();
+        assert_eq!(
+            s.held_task("agent:claude", "one").map(|t| t.to_string()),
+            Some("t-docs".to_owned()),
+            "{to}"
+        );
+        let at = task(&s, "t-docs");
+        assert_eq!(at.path, vp(to));
+        let hold = s.hold(&at.path, at.index).expect(to);
+        assert_eq!(hold.instance.as_deref(), Some("one"), "{to}");
+        assert!(hold.stale, "the move changed no task line: {to}");
+    }
+}
+
 /// A [`plan_session`] without statuses whose `t-bugs` instance `one` of `agent:claude` claimed
 /// before the note was moved by `relocate`; and that claimant.
 fn claimed_then_moved(relocate: Op) -> (Session, Claimant) {
@@ -1060,7 +1098,7 @@ fn claimed_then_moved(relocate: Op) -> (Session, Claimant) {
 
 #[test]
 fn r_3_3_79_without_statuses_a_claim_follows_its_note_too() {
-    // R-3.3.79 (assumed 2026-11-29, not confirmed): with `statuses = []` history alone holds
+    // R-3.3.79 (owner 2026-12-21, Q8): with `statuses = []` history alone holds
     // the claim, so a rename or move must not let another instance take the task.
     for (relocate, to) in moves_of_the_note() {
         let (mut s, one) = claimed_then_moved(relocate);
@@ -1115,7 +1153,7 @@ fn r_3_3_79_a_task_moved_to_another_note_ends_its_claim() {
 
 #[test]
 fn r_3_3_79_any_edit_of_the_task_ends_a_claim_without_a_claimant() {
-    // R-3.3.79 (assumed 2026-11-29, not confirmed; review question vault-core-format#3): with
+    // R-3.3.79 (owner 2026-12-21, Q9 of docs/proposals/review-answers-2026-12-21.md): with
     // `statuses = []` a claim by a person without a handle writes nothing to the line, so any
     // change to the task's line or description afterwards ends it; a change to another task
     // does not.
@@ -1189,8 +1227,31 @@ fn r_3_3_79_any_edit_of_the_task_ends_a_claim_without_a_claimant() {
 }
 
 #[test]
+fn r_3_3_79_a_description_change_ends_a_claim_without_a_claimant() {
+    // R-3.3.79 (review question Q9, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md):
+    // with `statuses = []` a claim by a person without a handle writes nothing to the line, so a
+    // change to the task's description ends it as a change to its line does; another task's
+    // description leaves it standing.
+    let mut s = session_with(without_statuses(), env());
+    assert!(matches!(
+        claim(&mut s, "t-docs", &person(None), false),
+        ClaimResult::Claimed { .. }
+    ));
+    let other = TASKS.replace("@id(t-bugs)\n", "@id(t-bugs)\n  Look at the logs.\n");
+    write_inbox(&mut s, &other, &APP);
+    assert!(s.hold(&vp("Inbox.md"), 0).is_some());
+    let own = other.replace("@id(t-docs)\n", "@id(t-docs)\n  Start with the outline.\n");
+    write_inbox(&mut s, &own, &APP);
+    assert!(s.hold(&vp("Inbox.md"), 0).is_none());
+    // Free now: another claimant takes it.
+    let wide = agent("claude", "w", ClaimMode::Unassigned);
+    let r = claim(&mut s, "t-docs", &wide, false);
+    assert!(matches!(r, ClaimResult::Claimed { .. }), "{r:?}");
+}
+
+#[test]
 fn r_3_3_79_with_a_claim_status_an_edit_leaves_a_claim_without_a_claimant_standing() {
-    // R-3.3.79 (assumed 2026-11-29, not confirmed; review question vault-core-session#2): with
+    // R-3.3.79 (owner 2026-12-21, Q10 of docs/proposals/review-answers-2026-12-21.md): with
     // a claim status the line shows the claim, so a claim by a person without a handle stands
     // like any claim: setting a due date keeps it held, with its since, and an agent is told
     // so.
@@ -1222,7 +1283,7 @@ fn r_3_3_79_with_a_claim_status_an_edit_leaves_a_claim_without_a_claimant_standi
 
 #[test]
 fn r_3_3_79_an_editor_s_write_ends_a_claim_without_a_claimant() {
-    // R-3.3.79 (assumed 2026-11-29, not confirmed): a whole-note write by another program
+    // R-3.3.79 (owner 2026-12-21, Q9): a whole-note write by another program
     // that changes the task's line ends it as an op does.
     let mut s = session_with(without_statuses(), env());
     claim(&mut s, "t-docs", &person(None), false);
@@ -1236,9 +1297,10 @@ fn r_3_3_79_an_editor_s_write_ends_a_claim_without_a_claimant() {
 
 #[test]
 fn r_3_10_30_held_before_follows_the_note_across_a_rename_or_a_move() {
-    // R-3.10.30, R-3.3.79 (`statuses = []` and the note followed across renames, assumed
-    // 2026-11-29, not confirmed): history's claim from before the note was renamed or moved
-    // still holds the task, so an app edit after the move says whose it was.
+    // R-3.10.30, R-3.3.79 (`statuses = []` confirmed 2026-12-08, the note followed across
+    // renames by the owner's answer to Q8, 2026-12-21): history's claim from before the note
+    // was renamed or moved still holds the task, so an app edit after the move says whose it
+    // was.
     for (relocate, to) in moves_of_the_note() {
         let (mut s, _) = claimed_then_moved(relocate);
         let r = s
@@ -1258,7 +1320,7 @@ fn r_3_10_30_held_before_follows_the_note_across_a_rename_or_a_move() {
 
 #[test]
 fn r_3_10_30_held_before_a_claim_without_a_claimant_ends_at_the_first_edit() {
-    // R-3.10.30, R-3.3.79 (assumed 2026-11-29, not confirmed): with `statuses = []` a claim by
+    // R-3.10.30, R-3.3.79 (owner 2026-12-21, Q9): with `statuses = []` a claim by
     // a person without a handle holds the task until its line changes: the first edit goes
     // over it, the second over nobody's.
     let mut s = session_with(without_statuses(), env());
@@ -1283,7 +1345,7 @@ fn r_3_10_30_held_before_a_claim_without_a_claimant_ends_at_the_first_edit() {
 
 #[test]
 fn r_3_10_30_held_before_a_claim_without_a_claimant_ends_at_an_edit_history_missed() {
-    // R-3.10.30, R-3.3.79 (assumed 2026-11-29, not confirmed): an edit of the task's line by
+    // R-3.10.30, R-3.3.79 (owner 2026-12-21, Q9): an edit of the task's line by
     // another program, written straight to the file, ends a claim without a claimant too.
     let (mut s, fs) = session_holding(without_statuses(), env(), TASKS);
     assert!(matches!(
@@ -1309,7 +1371,7 @@ fn r_3_10_30_held_before_a_claim_without_a_claimant_ends_at_an_edit_history_miss
 
 #[test]
 fn r_3_4_30_a_claim_for_a_server_that_changes_nothing_is_refused_before_it_writes() {
-    // R-3.4.30 (assumed 2026-11-29, not confirmed; review question vault-core-sync#4): with
+    // R-3.4.30 (confirmed 2026-12-08; kept over Q11's known limit, assumed 2026-12-22): with
     // `statuses = []`, a claim by the agent already assigned, or by a person without a handle,
     // of a task with an `@id` changes nothing in the file: for a server it is refused as
     // `unconfirmable`, with no write and no claim note. A claim that changes the line (one that
@@ -1359,4 +1421,21 @@ fn r_3_4_30_a_claim_for_a_server_that_changes_nothing_is_refused_before_it_write
         .claim_for_server(&task(&s, "t-bugs"), &one, false, &claude())
         .unwrap();
     assert!(matches!(r, ClaimResult::Claimed { .. }), "{r:?}");
+}
+
+#[test]
+fn r_3_3_79_a_person_without_a_handle_holds_a_task_assigned_to_someone_else() {
+    // R-3.3.79: the case the property test above once shrank to: the app's person, who has
+    // no handle, claims a task assigned to `sam`, then `sam` claims it. The task has one
+    // holder, so `sam` is refused with the holder, and the file still shows it held.
+    let notes = "# Inbox\n- [ ] A @id(t-aaaa)\n- [ ] B @assign(agent:claude) @id(t-bbbb)\n- [ ] C @assign(sam) @id(t-cccc)\n";
+    let (mut s, _) = session(&[("Inbox.md", notes)]);
+    let first = claim(&mut s, "t-cccc", &person(None), false);
+    assert!(matches!(first, ClaimResult::Claimed { .. }), "{first:?}");
+    let second = claim(&mut s, "t-cccc", &person(Some("sam")), false);
+    assert!(
+        matches!(second, ClaimResult::Refused(ClaimRefusal::Held { .. })),
+        "{second:?}"
+    );
+    assert!(s.hold(&vp("Inbox.md"), 2).is_some());
 }

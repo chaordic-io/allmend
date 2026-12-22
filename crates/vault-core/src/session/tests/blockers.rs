@@ -347,8 +347,8 @@ fn refused_as_duplicate(note: &str, task: u32, blocker: u32, id: &str) {
 
 #[test]
 fn r_3_10_29_a_blocker_whose_duplicate_id_is_the_task_s_own_is_refused() {
-    // R-3.10.29, R-3.1.70 (review question vault-core-session#1; assumed 2026-11-29, not
-    // confirmed): B carries A's id (a copied line), so `@blocked-by(t-dupe)` on A would resolve
+    // R-3.10.29, R-3.1.70 (review question vault-core-session#1, Q5; docs/decisions/2026-12-21-
+    // the-owner-answers-the-21-open-review-questions.md): B carries A's id (a copied line), so `@blocked-by(t-dupe)` on A would resolve
     // to A itself, a self-block; refused, nothing written, every `@id` kept.
     let note = "- [ ] A @id(t-dupe)\n- [ ] B @id(t-dupe)\n";
     refused_as_duplicate(note, 1, 2, "t-dupe");
@@ -360,6 +360,34 @@ fn r_3_10_29_a_blocker_whose_duplicate_id_names_a_third_task_is_refused() {
     // show C; refused, nothing written.
     let note = "- [ ] C @id(t-dupe)\n- [ ] A\n- [ ] B @id(t-dupe)\n";
     refused_as_duplicate(note, 2, 3, "t-dupe");
+}
+
+#[test]
+fn r_3_10_29_a_blocker_whose_duplicate_id_is_first_in_another_note_is_refused() {
+    // R-3.10.29, R-3.1.70 (Q5): the duplicate that resolves comes first in path order in
+    // another note (a.md before b.md), so the link would show that note's task; refused with
+    // the id, nothing written in either note, every `@id` kept.
+    let first = "- [ ] Elsewhere @id(t-dupe)\n";
+    let note = "- [ ] A\n- [ ] B @id(t-dupe)\n";
+    let (mut s, fs) = session(&[("a.md", first), ("b.md", note)]);
+    let err = s
+        .apply_ops(
+            &[Op::AddBlocker {
+                task: at("b.md", 1),
+                blocker: at("b.md", 2),
+            }],
+            &APP,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, "invalid");
+    assert_eq!(
+        err.refusal,
+        Some(Refusal::DuplicateBlockerId {
+            id: "t-dupe".into()
+        })
+    );
+    assert_eq!(fs.read(&vp("a.md")).unwrap().unwrap(), first.as_bytes());
+    assert_eq!(fs.read(&vp("b.md")).unwrap().unwrap(), note.as_bytes());
 }
 
 #[test]
