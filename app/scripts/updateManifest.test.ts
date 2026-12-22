@@ -113,7 +113,13 @@ describe("R-3.6.168: release.yml and tauri.conf.json make the updates the app ta
     expect(sign.match(/TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)? \}\}/g)).toHaveLength(2);
     expect(sign).toContain("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
     expect(sign).toContain("environment: release");
-    expect(sign).toContain("needs: [desktop]");
+    // Decision 2026-12-22-a-release-tag-is-built-only-from-a-commit-on-main (E6): the signing
+    // also waits for the check that the tagged commit is on main (it pinned `needs: [desktop]` before).
+    expect(sign).toContain("needs: [desktop, on-main]");
+    const onMain = job("on-main");
+    expect(onMain).toContain("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
+    expect(onMain).toContain("fetch-depth: 0");
+    expect(onMain).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main');
     expect(sign).not.toMatch(/tauri build|make |cargo /);
     expect(sign).toContain("install_args: node");
     expect(sign).toContain('npx tauri signer sign --app-version "$version" "../$found"');
