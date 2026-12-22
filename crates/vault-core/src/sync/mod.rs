@@ -7,12 +7,15 @@
 //! client going: it follows the server's event stream, pushes local edits after a short
 //! debounce and retries with backoff while offline.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod account;
 mod client;
 mod confirm;
 #[cfg(not(target_arch = "wasm32"))]
 mod exec;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http;
+mod remote;
 #[cfg(not(target_arch = "wasm32"))]
 mod runner;
 mod state;
@@ -20,14 +23,15 @@ mod transport;
 pub mod wire;
 
 pub use client::{
-    LocalChanges, MAX_OPS_PER_PUSH, MergedFile, SyncClient, SyncError, SyncOptions, SyncReport,
-    SyncStatus, is_synced,
+    LinkError, LocalChanges, MAX_OPS_PER_PUSH, MergedFile, SyncClient, SyncError, SyncOptions,
+    SyncReport, SyncStatus, is_synced, waiting_changes,
 };
 pub use confirm::{ConfirmError, is_offline};
 #[cfg(not(target_arch = "wasm32"))]
 pub use exec::block_on;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
-pub use http::HttpTransport;
+pub use http::{EVENT_SILENCE, HttpTransport, new_trace_id, traceparent};
+pub use remote::{Remote, RemoteError, disconnect};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runner::{RunnerOptions, SyncRunner};
 pub use state::{

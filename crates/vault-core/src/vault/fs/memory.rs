@@ -3,12 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::paths::VaultPath;
 use crate::vault::hash::ContentHash;
 
-use super::{Fs, FsError, Listing, SwapOutcome, is_local, is_unlisted};
+use super::{Fs, FsError, Listing, SwapOutcome, SyncLockGuard, is_local, is_unlisted};
 
 /// A vault kept in memory. Folders exist implicitly while they hold a file; a folder made by
 /// [`Fs::create_folder`] is kept, empty, until it is removed or emptied by the vault (R-3.3.1).
@@ -18,6 +18,9 @@ pub struct MemoryFs {
     /// The folders made by `create_folder`, with their parents. Always locked after `files`.
     folders: Mutex<BTreeSet<VaultPath>>,
     lock: Mutex<()>,
+    /// Whether a sync client holds the sync lock ([`Fs::sync_lock`]), and the wait for it.
+    syncing: Mutex<bool>,
+    sync_free: Condvar,
 }
 
 impl MemoryFs {
@@ -280,5 +283,37 @@ impl Fs for MemoryFs {
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         f()
+    }
+
+    /// In process (R-3.4.21): the clients that share this storage take turns; nothing outside
+    /// the process can reach it.
+    fn sync_lock(&self, wait: bool) -> Result<Option<SyncLockGuard<'_>>, FsError> {
+        let mut held = self.syncing.lock().unwrap_or_else(PoisonError::into_inner);
+        while *held {
+            if !wait || cfg!(target_arch = "wasm32") {
+                // The browser's one thread cannot wait for a holder that runs on it.
+                return Ok(None);
+            }
+            held = self
+                .sync_free
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *held = true;
+        Ok(Some(Box::new(MemorySyncLock(self))))
+    }
+}
+
+/// [`MemoryFs`]'s sync lock while held; dropping it frees the lock for the next waiter.
+struct MemorySyncLock<'a>(&'a MemoryFs);
+
+impl Drop for MemorySyncLock<'_> {
+    fn drop(&mut self) {
+        *self
+            .0
+            .syncing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = false;
+        self.0.sync_free.notify_one();
     }
 }

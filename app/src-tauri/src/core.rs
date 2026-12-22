@@ -75,6 +75,13 @@ pub enum CoreEvent {
     /// The device's time zone changed while the app runs, so today, overdue and every time
     /// shown are the new zone's (R-3.6.32): the UI loads its lists again.
     TimeZoneChanged,
+    /// A vault's sync changed (R-3.4.35).
+    SyncStatus {
+        /// The vault.
+        vault: String,
+        /// Its sync.
+        status: crate::sync::SyncView,
+    },
 }
 
 /// The mounted folders remembered on this device (R-3.6.33), in `mounts.json` in the app's
@@ -146,6 +153,8 @@ pub struct OpenVault {
     pdfs: Mutex<Option<PdfScanner>>,
     /// This computer's device, as the vault was opened with it (R-3.3.115).
     device: Option<DeviceId>,
+    /// Its sync with a server, once the app connected it (R-3.4.35); stopped with the vault.
+    sync: Mutex<Option<crate::sync::Link>>,
 }
 
 impl std::fmt::Debug for OpenVault {
@@ -192,6 +201,7 @@ impl OpenVault {
             probes: Mutex::new(HashSet::new()),
             pdfs: Mutex::new(None),
             device: None,
+            sync: Mutex::new(None),
         }
     }
 
@@ -219,12 +229,17 @@ impl OpenVault {
         }
     }
 
+    /// The vault's sync link (R-3.4.35), `None` until the app connected it.
+    pub fn sync_slot(&self) -> MutexGuard<'_, Option<crate::sync::Link>> {
+        lock(&self.sync)
+    }
+
     /// Whether the watcher saw the event of the sandbox check `code` (R-3.3.93).
     pub fn probe_seen(&self, code: &str) -> bool {
         lock(&self.probes).contains(code)
     }
 
-    fn summary(&self) -> VaultSummary {
+    pub(crate) fn summary(&self) -> VaultSummary {
         // One lock for both fields: the session's mutex is not reentrant, so a second
         // `self.session()` while the first guard lives deadlocks.
         let session = self.session();
@@ -244,6 +259,10 @@ impl OpenVault {
 
     fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Its sync stops after the round in progress; taken out first, so the lock is not held
+        // while it ends.
+        let sync = lock(&self.sync).take();
+        drop(sync);
         // Its helper is killed within a poll; dropped outside the lock.
         let pdfs = lock(&self.pdfs).take();
         drop(pdfs);
@@ -708,7 +727,12 @@ impl Vaults {
             probes: Mutex::new(HashSet::new()),
             pdfs: Mutex::new(None),
             device,
+            sync: Mutex::new(None),
         });
+        // Its sync with a server, if it has one (R-3.4.35).
+        if let Some(app) = &app {
+            crate::sync::connect(app, &open);
+        }
         let thread = std::thread::spawn({
             let open = Arc::clone(&open);
             let check = Arc::clone(&self.change_check);
@@ -768,6 +792,23 @@ impl Vaults {
             )));
         }
         Ok((folder, FolderKind::New))
+    }
+
+    /// The folder `folder` resolves to, if the user gave it to the shell (R-3.6.34).
+    ///
+    /// # Errors
+    /// `invalid` for a folder the shell didn't get from the user; as [`Vaults::open`] for one
+    /// that can't be resolved.
+    pub fn granted_folder(&self, folder: &Path) -> Result<PathBuf, ApiError> {
+        let root = canonical(folder)?;
+        if lock(&self.granted).contains(&root) {
+            Ok(root)
+        } else {
+            Err(ApiError::invalid(format!(
+                "{} was not picked by the user",
+                root.display()
+            )))
+        }
     }
 
     /// What opening `folder` would do (R-3.6.149): open a vault, or make the plain folder one,
@@ -1153,7 +1194,7 @@ pub fn without_verbatim_prefix(path: &str) -> Option<String> {
 /// The vault's folder at `root` as the app writes it: stamped with this computer's device and
 /// this computer (R-3.3.115, R-3.3.116, R-3.1.86). The session and the shell's own writes (the
 /// sandbox check) both use it, so they judge the vault alike.
-fn native_fs_for(root: &Path, device: Option<&DeviceId>) -> NativeFs {
+pub(crate) fn native_fs_for(root: &Path, device: Option<&DeviceId>) -> NativeFs {
     NativeFs::new(root)
         .with_device(device)
         .with_computer(Some(vault_core::vault::device::this_computer()))
@@ -1175,18 +1216,24 @@ pub struct NewVault {
 /// The session of the vault in `root`, its storage stamped with `device` (R-3.3.115: the lock
 /// and the per-computer state are judged by it; R-3.3.116: another computer's state is noticed);
 /// a folder in no vault becomes one as `created` says.
+/// The clock and ids a vault the app opens runs with: the system's.
+///
+/// # Errors
+/// `internal` when the OS's randomness cannot be read.
+pub(crate) fn vault_env() -> Result<VaultEnv, ApiError> {
+    Ok(VaultEnv {
+        clock: Arc::new(SystemClock),
+        id_gen: Box::new(OsIdGen::new().map_err(|e| ApiError::internal(e.to_string()))?),
+    })
+}
+
 fn open_session(
     id: &str,
     root: &Path,
     created: Option<&NewVault>,
     device: Option<&DeviceId>,
 ) -> Result<Session, ApiError> {
-    let env = || -> Result<VaultEnv, ApiError> {
-        Ok(VaultEnv {
-            clock: Arc::new(SystemClock),
-            id_gen: Box::new(OsIdGen::new().map_err(|e| ApiError::internal(e.to_string()))?),
-        })
-    };
+    let env = vault_env;
     let fs = Arc::new(native_fs_for(root, device));
     let session = match Session::open(id, fs.clone(), env()?) {
         Ok(session) => session,
@@ -1295,6 +1342,10 @@ pub(crate) fn watch<R: Runtime>(
         events.extend(poller.tick(open, check.every(), std::time::Instant::now()));
         if events.is_empty() {
             continue;
+        }
+        // A file changed: the vault's sync pushes it after its debounce (R-3.4.26).
+        if let Some(link) = open.sync_slot().as_ref() {
+            link.local_changed();
         }
         let Some(paths) = take_in(open, events) else {
             continue;
@@ -2596,11 +2647,13 @@ pub fn core_list_conflicts(scope: Scope) -> Vec<serde_json::Value> {
     Vec::new()
 }
 
-/// The sync status: on this device only, until a server is connected.
+/// The sync of every open vault, and the most urgent of them for the sidebar (R-3.4.35): `local`
+/// while no open vault is on a server.
 #[tauri::command(async)]
 #[must_use]
-pub fn core_sync_status() -> serde_json::Value {
-    serde_json::json!({ "state": "local" })
+#[allow(clippy::needless_pass_by_value)] // Tauri passes managed state by value.
+pub fn core_sync_status(vaults: State<'_, Vaults>) -> crate::sync::SyncSummary {
+    crate::sync::summary(&vaults)
 }
 
 /// A conflict a sync tool or git left, as the conflict card shows it (R-3.6.142): the core's

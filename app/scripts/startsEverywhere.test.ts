@@ -142,4 +142,16 @@ describe("the check runs on branches, the release on version tags", () => {
     expect(check).not.toMatch(/\n {4}tags:/);
     expect(release).toMatch(/\n {2}push:\n {4}tags: \["v\*"\]\n/);
   });
+
+  // E6: as a tag push runs no check, the release signs and drafts only a commit on main, whose
+  // push ran the gate.
+  it("release.yml signs and drafts a tag only when its commit is on main", () => {
+    const job = /\n {2}on-main:\n((?: {4}.*\n|\n)*)/.exec(release)?.[1] ?? "";
+    expect(job).toContain("fetch-depth: 0");
+    expect(job).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||');
+    expect(job).toContain("exit 1");
+    expect(release).toMatch(/\n {2}sign:\n(?: {4}.*\n)*? {4}needs: \[[^\]]*\bon-main\b/);
+    // The draft waits for the signing, and so for this too.
+    expect(release).toMatch(/\n {2}publish:\n(?: {4}.*\n)*? {4}needs: \[[^\]]*\bsign\b/);
+  });
 });

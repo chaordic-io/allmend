@@ -166,6 +166,10 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
         .output()
         .unwrap();
     assert_eq!(wrong.status.code(), Some(1));
+    // The refusal carries the server's own words (its problem+json title).
+    let said = String::from_utf8_lossy(&wrong.stderr);
+    assert!(said.contains("Wrong email or password."), "{said}");
+    assert!(!said.trim_end().ends_with("answered 401:"), "{said}");
     assert_eq!(
         code(
             home_dir,
@@ -212,6 +216,21 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
     }
     let stored: Value = serde_json::from_str(&fs::read_to_string(&creds).unwrap()).unwrap();
     assert_eq!(stored[&url]["device_name"], "laptop");
+    // The account is listed in `accounts.json` beside it, without the token, so the desktop app
+    // shows this sign-in (R-3.3.61, R-3.4.32).
+    let listed: Value =
+        serde_json::from_str(&fs::read_to_string(home_dir.join("allmend/accounts.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        listed["servers"][&url]["account"],
+        json!({
+            "email": EMAIL,
+            "device_id": stored[&url]["device_id"],
+            "device_name": "laptop",
+        })
+    );
+    assert!(!listed.to_string().contains("token"), "{listed}");
+    let laptop_token = stored[&url]["token"].as_str().unwrap().to_owned();
 
     // Attach, write, sync.
     let remote = format!("{url}/{vault_id}");
@@ -235,6 +254,14 @@ fn r_3_3_61_login_clone_sync_watch_and_tokens_against_allmend_server() {
         &["login", &url, "--email", EMAIL, "--device-name", "desk"],
     );
     assert!(home_dir.join("allmend/credentials").is_file());
+    // Logging in again replaces this computer's sign-in and revokes the earlier token
+    // (R-3.4.32; the app's sign-in does the same).
+    let earlier = reqwest::blocking::Client::new()
+        .get(format!("{url}/me"))
+        .bearer_auth(&laptop_token)
+        .send()
+        .unwrap();
+    assert_eq!(earlier.status().as_u16(), 401);
     let desk = tempfile::tempdir().unwrap();
     let b = desk.path().join("shared");
     let bs = b.to_str().unwrap().to_owned();

@@ -1049,9 +1049,11 @@ fn capture_ops_history_and_undo_write_the_files_as_the_app() -> TestResult {
         f.invoke("core_list_conflicts", json!({ "scope": { "kind": "all" } }))?,
         json!([])
     );
+    // R-3.4.35 (app sync step 5): the answer also lists every open vault's own state; this
+    // vault has no server, so both are `local` (was `{ "state": "local" }` alone).
     assert_eq!(
         f.invoke("core_sync_status", json!({}))?,
-        json!({ "state": "local" })
+        json!({ "state": "local", "vaults": [{ "vault": id, "state": "local" }] })
     );
     Ok(())
 }

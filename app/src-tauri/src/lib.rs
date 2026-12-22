@@ -3,6 +3,7 @@
 //! does IO; it holds no format or merge logic (E12, `.agents/review-context.md` "architecture").
 //! Mobile shells reuse this crate in phase 3.
 
+pub mod accounts;
 pub mod attach;
 pub mod changes;
 pub mod cli_copy;
@@ -15,6 +16,7 @@ pub mod notices;
 pub mod quick_capture;
 pub mod remote;
 pub mod start;
+pub mod sync;
 pub mod update;
 
 use std::ffi::OsString;
@@ -58,6 +60,7 @@ fn with_state<R: Runtime>(base: Builder<R>) -> Builder<R> {
         // the shell's own (`update.rs`, R-3.6.168).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Updates::default())
+        .manage(accounts::Accounts::default())
         .manage(core::Vaults::default())
         .manage(core::ZoneWatch::default())
         .manage(attach::FileOpener::default())
@@ -190,6 +193,20 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         update::update_check,
         update::update_download,
         update::update_install,
+        accounts::accounts_list,
+        accounts::accounts_sign_in,
+        accounts::accounts_sign_up,
+        accounts::accounts_sign_out,
+        accounts::accounts_devices,
+        accounts::accounts_revoke_device,
+        accounts::accounts_check_certificate,
+        accounts::accounts_accept_certificate,
+        accounts::accounts_forget_certificate,
+        sync::sync_server_vaults,
+        sync::sync_upload,
+        sync::sync_link,
+        sync::sync_open,
+        sync::sync_disconnect,
     ])
 }
 
@@ -332,6 +349,8 @@ pub fn run() -> tauri::Result<()> {
             restore_mounts(handle);
             open_argument(handle, args);
         });
+        // A round in every synced vault when the computer wakes (R-3.4.26).
+        sync::watch_wakes(app.handle());
         let handle = app.handle().clone();
         std::thread::spawn(move || {
             loop {
@@ -345,6 +364,8 @@ pub fn run() -> tauri::Result<()> {
         if let WindowEvent::Focused(true) = event {
             let app = window.app_handle();
             app.state::<core::ZoneWatch>().check(app);
+            // A round in every synced vault on focus (R-3.4.26).
+            sync::sync_all_now(app);
         }
     })
     .run(context)

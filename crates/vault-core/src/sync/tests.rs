@@ -16,6 +16,8 @@ use crate::vault::{
 };
 
 mod confirm;
+mod link;
+mod lock;
 
 fn p(s: &str) -> VaultPath {
     VaultPath::new(s).unwrap()
@@ -559,6 +561,7 @@ fn r_3_4_26_a_stream_that_ends_at_once_is_reopened_with_a_growing_wait() {
         debounce: Duration::from_millis(5),
         min_backoff: Duration::from_millis(10),
         max_backoff: Duration::from_millis(160),
+        ..RunnerOptions::default()
     };
     let runner = SyncRunner::start(client, options);
     std::thread::sleep(Duration::from_millis(700));
@@ -582,6 +585,7 @@ fn r_3_4_26_runner_follows_events_and_local_edits() {
         debounce: Duration::from_millis(20),
         min_backoff: Duration::from_millis(20),
         max_backoff: Duration::from_millis(100),
+        ..RunnerOptions::default()
     };
     let runner_b = SyncRunner::start(Arc::clone(&b.client), options);
     runner_b
@@ -956,6 +960,8 @@ struct Hooked {
     after_push: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The next push reaches the server, and its answer is lost (fails as offline).
     lose_answer_once: std::sync::atomic::AtomicBool,
+    /// The rounds the client told of (`round_starts`, R-3.4.28).
+    rounds: std::sync::atomic::AtomicUsize,
 }
 
 impl Hooked {
@@ -977,6 +983,7 @@ impl Hooked {
             blobs_missing: 0.into(),
             after_push: std::sync::Mutex::new(None),
             lose_answer_once: false.into(),
+            rounds: 0.into(),
         })
     }
     fn pushes(&self) -> usize {
@@ -1068,6 +1075,10 @@ impl SyncTransport for Hooked {
             return Ok(Box::new(std::iter::once(Ok(ServerEvent::Head(head)))));
         }
         self.inner.events()
+    }
+    fn round_starts(&self) {
+        self.rounds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -1492,8 +1503,10 @@ fn r_3_4_26_which_failures_are_retried() {
             true,
         ),
         (SyncError::State(StateError::Fs(io)), true),
+        (SyncError::Locked, true),
         (SyncError::Transport(TransportError::Unauthorized), false),
         (SyncError::Transport(TransportError::Forbidden), false),
+        (SyncError::ReadOnly, false),
         (
             SyncError::Transport(TransportError::Protocol("x".into())),
             false,
@@ -1528,6 +1541,7 @@ fn r_3_4_26_a_busy_round_is_retried_with_backoff() {
         debounce: Duration::from_millis(5),
         min_backoff: Duration::from_millis(10),
         max_backoff: Duration::from_millis(40),
+        ..RunnerOptions::default()
     };
     let runner = SyncRunner::start(Arc::new(client), options);
     let first = runner
@@ -1800,6 +1814,29 @@ fn r_3_4_25_a_batch_whose_every_file_changed_is_listed_again() {
     let pushes =
         first_sync_with_a_file_edited_after_the_listing(MAX_OPS_PER_PUSH + 1, MAX_OPS_PER_PUSH);
     assert_eq!(pushes, 2);
+}
+
+#[test]
+fn r_3_4_26_a_viewer_s_refused_push_is_read_only_not_access_lost() {
+    // R-3.4.26 (assumed 2026-12-21, not confirmed; review question vault-core-sync#2): a
+    // viewer's local edit is refused by the server (403) after the round's pull succeeded, so
+    // the vault was not removed or unshared: the round fails as read-only, an error status, not
+    // access lost; what the pull brought stays, and so does the edit.
+    let (_server, a, b) = pair();
+    b.transport.set_role(Some(MemberRole::Viewer));
+    a.put("from-owner.md", "new\n");
+    a.sync();
+    b.put("viewer-edit.md", "mine\n");
+    assert_eq!(b.client.sync(), Err(SyncError::ReadOnly));
+    assert_eq!(
+        b.client.status(),
+        SyncStatus::Error {
+            message: SyncError::ReadOnly.to_string()
+        }
+    );
+    assert_eq!(b.text("from-owner.md").as_deref(), Some("new\n"));
+    assert_eq!(b.text("viewer-edit.md").as_deref(), Some("mine\n"));
+    assert!(!SyncError::ReadOnly.is_retried());
 }
 
 #[test]

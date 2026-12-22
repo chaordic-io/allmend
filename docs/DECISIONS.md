@@ -8,9 +8,17 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-22 | [A release tag is built only from a commit on main](decisions/2026-12-22-a-release-tag-is-built-only-from-a-commit-on-main.md) | technical | agent | release |  |
 | 2026-12-21 | [The web app's server side: a session cookie with a client header, client error reports, and the web build served from a folder](decisions/2026-12-21-the-web-app-s-server-side-a-session-cookie-with-a-client-hea.md) | technical | agent | server |  |
 | 2026-12-21 | [The sync client's round is async over an AsyncTransport, run natively on the calling thread](decisions/2026-12-21-the-sync-client-s-round-is-async-over-an-asynctransport-run-.md) | technical | agent | sync |  |
 | 2026-12-21 | [The owner answers the 21 open review questions](decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md) | product | people (product owner) | format, ux |  |
+| 2026-12-21 | [The desktop shell runs one sync link thread per open vault and restarts a server's vaults on sign-in changes](decisions/2026-12-21-the-desktop-shell-runs-one-sync-link-thread-per-open-vault-a.md) | technical | agent | sync, app |  |
+| 2026-12-21 | [The desktop app checks server certificates with its own rustls verifier: the OS trust store, or the one fingerprint the user accepted](decisions/2026-12-21-the-desktop-app-checks-server-certificates-with-its-own-rust.md) | technical | agent | sync, security |  |
+| 2026-12-21 | [One client syncs a folder at a time through a sync lock file; the runner skips, explicit syncs wait](decisions/2026-12-21-one-client-syncs-a-folder-at-a-time-through-a-sync-lock-file.md) | technical | agent | sync |  |
+| 2026-12-21 | [Every first sync is one link that drops stale sync state and refuses differing files](decisions/2026-12-21-every-first-sync-is-one-link-that-drops-stale-sync-state-and.md) | technical | agent | sync, app |  |
+| 2026-12-21 | [Each sync round is one trace through a round_starts hook on the transport](decisions/2026-12-21-each-sync-round-is-one-trace-through-a-round-starts-hook-on-.md) | technical | agent | sync |  |
+| 2026-12-21 | [Accounts live in vault-core's sync::account, shared by the CLI and the desktop app; the keychain is a trait each binary fills](decisions/2026-12-21-accounts-live-in-vault-core-s-sync-account-shared-by-the-cli.md) | technical | agent | sync, security |  |
+| 2026-12-21 | [Account files change under a lock file](decisions/2026-12-21-account-files-change-under-a-lock-file.md) | technical | agent | sync, security |  |
 | 2026-12-19 | [The phone uses the web app until the native apps; the web app syncs with the server that serves it](decisions/2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md) | product | together (product owner) | sync, ux |  |
 | 2026-12-19 | [No reader that stops early ends a pipe under pipefail](decisions/2026-12-19-no-reader-that-stops-early-ends-a-pipe-under-pipefail.md) | technical | agent | tooling |  |
 | 2026-12-19 | [App sync: sign-in shared with the CLI, folders linked when no file differs, self-signed certificates after a warning](decisions/2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-.md) | product | people (product owner) | sync, ux |  |

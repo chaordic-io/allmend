@@ -8,6 +8,12 @@ exclusive: no                # yes: runs alone (renames across the code, depende
 spec: [R-3.6.24, R-3.4.24]   # the docs/SPEC.md section(s)
 acceptance: [crates/vault-core/src/session/tests/conflicts.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-21T21:41:50.535Z'
+base: 827998da23dbc6289235718233b05f988f66c39d
+built:
+built-tree:
+units: []
+blocked-by:
 ---
 
 ## Brief

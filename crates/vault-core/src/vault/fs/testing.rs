@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::{Fs, FsError, Listing, MemoryFs, Stamp, SwapOutcome};
+use super::{Fs, FsError, Listing, MemoryFs, Stamp, SwapOutcome, SyncLockGuard};
 use crate::paths::VaultPath;
 use crate::vault::ContentHash;
 
@@ -45,6 +45,9 @@ pub(crate) struct TestFs {
     /// While set, every write, append, rename, remove and swap fails, as on storage mounted
     /// read-only.
     pub read_only: std::sync::atomic::AtomicBool,
+    /// While set, the sync lock is never waited for, as in the browser, whose one thread cannot
+    /// wait for a holder that runs on it: taken, it answers `None` at once.
+    pub no_wait_sync_lock: std::sync::atomic::AtomicBool,
     pub swaps: Mutex<Vec<String>>,
     pub reads: AtomicUsize,
     pub read_paths: Mutex<Vec<VaultPath>>,
@@ -238,6 +241,10 @@ impl Fs for TestFs {
     }
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {
         self.inner.with_lock(f)
+    }
+    fn sync_lock(&self, wait: bool) -> Result<Option<SyncLockGuard<'_>>, FsError> {
+        let wait = wait && !self.no_wait_sync_lock.load(Ordering::SeqCst);
+        self.inner.sync_lock(wait)
     }
 }
 

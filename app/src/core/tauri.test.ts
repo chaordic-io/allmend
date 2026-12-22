@@ -351,4 +351,21 @@ describe("the Tauri core adapter", () => {
     await emit(CORE_EVENT, { kind: "syncStatus", status: { state: "error" } });
     expect(seen).not.toHaveBeenCalled();
   });
+
+  it("R-3.4.35: delivers a vault's sync state with the vault and its details", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const core = createTauriCore();
+    const seen = vi.fn<(event: CoreEvent) => void>();
+    const stop = core.subscribe(seen);
+    const event: CoreEvent = {
+      kind: "syncStatus",
+      vault,
+      status: { state: "offline", pending: 2, reason: "signedOut", server: "https://sync.example.org" },
+    };
+    await vi.waitFor(async () => {
+      await emit(CORE_EVENT, event);
+      expect(seen).toHaveBeenCalledWith(event);
+    });
+    stop();
+  });
 });

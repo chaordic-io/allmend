@@ -1979,20 +1979,54 @@ export interface GitSetup {
 /** The shell's `GitMerge` (R-3.6.143): what setting up git's merge writes, or no CLI in this build to run it. */
 export type GitMerge = ({ readonly kind: "ready" } & GitSetup) | { readonly kind: "no_cli"; readonly repository: string };
 
+/** Why a vault with a server is not syncing though the server may be up (R-3.4.35). */
+export type SyncPause = "signedOut" | "accessLost";
+
+/**
+ * What the desktop shell tells of a vault's sync besides its state (R-3.4.35); absent where it does not apply
+ * (the web client, a vault with no server).
+ */
+export interface SyncDetails {
+  /** The server the vault syncs with. */
+  readonly server?: string;
+  /** Files the server keeps out of the vault, and files over its size limit, in the last round (§3.10). */
+  readonly skipped?: number;
+  readonly tooLarge?: number;
+  /** When the last round that reached the server ended, RFC 3339. */
+  readonly lastSync?: string;
+}
+
 /** 06-ux "Sync status". `local` is a vault with no server (phase 1). */
-export type SyncStatus =
-  | { readonly state: "local" }
-  | { readonly state: "synced" }
-  | { readonly state: "syncing" }
-  | { readonly state: "offline"; readonly pending: number }
-  | { readonly state: "error" };
+export type SyncStatus = SyncDetails &
+  (
+    | { readonly state: "local" }
+    | { readonly state: "synced" }
+    | { readonly state: "syncing" }
+    /** Not reaching the server; `reason` when signed out or no longer let in, with the edits waiting. */
+    | { readonly state: "offline"; readonly pending: number; readonly reason?: SyncPause }
+    /** `message` says what went wrong; `code` is the shell's error code (`certificate`, `remote`, ...). */
+    | { readonly state: "error"; readonly message?: string; readonly code?: string }
+  );
+
+/** A vault's own sync state, in `core_sync_status`'s `vaults` (R-3.4.35). */
+export type VaultSyncStatus = SyncStatus & { readonly vault: VaultId };
+
+/**
+ * `core_sync_status`: the state that needs the user most over every open vault (the sidebar's one indicator),
+ * `vault` naming the vault it is, and each vault's own (the desktop shell, R-3.4.35).
+ */
+export type SyncSummary = SyncStatus & {
+  readonly vault?: VaultId;
+  readonly vaults?: readonly VaultSyncStatus[];
+};
 
 /** What the core pushes to the UI (the desktop shell's `core://event`; the web client refreshes). */
 export type CoreEvent =
   | { readonly kind: "vaultChanged"; readonly vault: VaultId; readonly paths: readonly NotePath[] }
   /** The device's time zone changed: today, overdue and every time shown follow it (R-3.6.32). */
   | { readonly kind: "timeZoneChanged" }
-  | { readonly kind: "syncStatus"; readonly status: SyncStatus };
+  /** A vault's sync state changed (the desktop shell names the vault, R-3.4.35). */
+  | { readonly kind: "syncStatus"; readonly vault?: VaultId; readonly status: SyncStatus };
 
 // Insights (R-3.10.47; docs/proposals/insights.md): the link graph, note health and stats.
 

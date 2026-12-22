@@ -75,10 +75,11 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-nothing (the build loop runs app-sync and review-answers-2026-12-21 tasks; progress: `discipline tasks list`)
+build loop: app-sync/01, 03, 04 committed 2026-12-22 (04 verified by hand after the gate fix 97cd8b3); resuming the build loop for the other 22 tasks (table bug review-answers-2026-12-21/09 among them).
 
 ## State
 
 - History rewritten 2026-12-04 (all hashes changed): last commits = colour schemes + performance phase 3, performance phases 1–2; origin/main still the old c24fdc3 until the owner's force-push. Agent worktrees and their branches removed (all merged; kept in the backup bundle). Review snapshot refs reaching the old file deleted (52; 26 kept).
 2026-12-21: app-sync step 8 committed (dab4780); step 3 (server: cookie session R-3.8.17, /client-errors R-3.8.18, [web] dir R-3.8.19) gate green, committed. Next per §6 order: steps 1 and 2 (core: sync lock/runner triggers/status; Session::conflicts), then desktop 4–7 and web 9–10.
 2026-12-21: owner: "Build out the entire sync/web proposal, as intended, to the end running our discipline process." app-sync's remaining steps are tasks app-sync/01–16 (steps 3 and 8 built by hand before); the 22 open review questions answered by the owner (all recommendations; Q19 Claude Code + Copilot in CI; Q21 check, keep if unsure; Q22 handle on clashes): decision 2026-12-21-the-owner-answers-the-21-open-review-questions, proposal review-answers-2026-12-21 with tasks 01–08, questions closed. Then /discipline:build-loop.
+2026-12-21: owner reported a table bug (new last row/column not clickable after adding one; likely the mousedown listener bound to the old widget in tableGrid.ts toDOM): task review-answers-2026-12-21/09, after app-sync/01 (shared spec paths). 25 tasks vs maxTasks 24: if 09 is left over, run it after the loop.

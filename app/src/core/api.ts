@@ -68,7 +68,7 @@ import type {
   SearchResult,
   Span,
   StatusChoice,
-  SyncStatus,
+  SyncSummary,
   TaskDetail,
   TaskQuery,
   TaskQueryResult,
@@ -391,7 +391,8 @@ export interface CoreApi {
   excludeFromDropbox(vault: VaultId): Promise<void>;
   /** Shows (`apply` false) or writes what setting up Allmend's merge with git writes (R-3.6.143); `unavailable` when the vault is in no git repository; `invalid` to write it (`apply` true) when this build has no CLI to run (the `no_cli` answer). */
   gitMerge(vault: VaultId, apply: boolean): Promise<GitMerge>;
-  syncStatus(): Promise<SyncStatus>;
+  /** The sidebar's one sync state and, in the desktop shell, every open vault's (R-3.4.35). */
+  syncStatus(): Promise<SyncSummary>;
 
   /** Changes pushed by the core: file edits (also by agents and other editors), sync status. */
   subscribe(listener: (event: CoreEvent) => void): Unsubscribe;

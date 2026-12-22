@@ -6,13 +6,14 @@
 //! server URL). Where there is none (a headless Linux box, a container, or `ALLMEND_KEYRING=off`),
 //! it goes to the user's credentials file, readable only by the user, with a warning:
 //! `$XDG_CONFIG_HOME/allmend/credentials`, else `%APPDATA%\allmend\credentials` on Windows, else
-//! `~/.config/allmend/credentials`. Never into a vault folder, where agents work (decision
+//! `~/.config/allmend/credentials`; the account (email, device) is listed in `accounts.json` beside
+//! it, which the desktop app reads (R-3.4.32). The store is `vault_core::sync::account`, shared
+//! with the app. Never into a vault folder, where agents work (decision
 //! 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va): a
 //! `.allmend/local/credentials` an earlier version wrote there is deleted unread on first use, as
 //! agents can plant one (decision 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-). A
 //! vault's remote is `.allmend/local/remote.json`: per device, never synced.
 
-use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,6 +24,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
+use vault_core::sync::account::{
+    self, AccountApi, AccountError, AccountStore, ApiFailure, Credentials, KEYCHAIN_SERVICE,
+    Keychain, SignInError, Stored,
+};
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
     HttpTransport, RunnerOptions, SyncClient, SyncOptions, SyncReport, SyncRunner, SyncTransport,
@@ -34,22 +39,8 @@ use vault_core::vault::{
 use crate::cli::{Command, RemoteCommand, TokenCommand};
 use crate::commands::{Failure, fail, find_root};
 
-/// The keychain service name.
-const SERVICE: &str = "allmend";
-
 /// Exit code: the server cannot be reached or refused the request (R-3.3.53).
 pub const EXIT_SERVER: u8 = 6;
-
-/// What `allmend login` keeps for one server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Credentials {
-    /// The device token (a bearer token).
-    pub token: String,
-    /// The device id the server gave this login.
-    pub device_id: String,
-    /// The device's name.
-    pub device_name: String,
-}
 
 /// A vault's remote: the server and the vault id there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,15 +57,12 @@ fn remote_file(root: &Path) -> PathBuf {
 
 /// The server URL in canonical form: `http(s)://…` without a trailing `/`.
 fn server_url(s: &str) -> Result<String, Failure> {
-    let s = s.trim().trim_end_matches('/');
-    if (s.starts_with("https://") || s.starts_with("http://")) && s.len() > "http://".len() {
-        Ok(s.to_owned())
-    } else {
-        Err(fail(
-            1,
-            format!("`{s}` is not a server URL (http:// or https://)"),
-        ))
-    }
+    account::server_url(s).map_err(|e| account_failure(&e))
+}
+
+/// A failure to keep or read an account, as exit 1.
+fn account_failure(e: &AccountError) -> Failure {
+    fail(1, e.to_string())
 }
 
 /// Splits `<server>/<vault-id>` at its last `/`.
@@ -95,25 +83,6 @@ fn keyring_enabled() -> bool {
     std::env::var("ALLMEND_KEYRING").map_or(true, |v| v != "off")
 }
 
-/// The user's credentials file (R-3.3.61), from the environment variables `var` gives:
-/// `$XDG_CONFIG_HOME/allmend/credentials`, else (on `windows`) `%APPDATA%\allmend\credentials`,
-/// else `$HOME/.config/allmend/credentials`; `None` without any of them. An empty variable counts
-/// as unset.
-fn user_credentials_file_in(
-    var: impl Fn(&str) -> Option<std::ffi::OsString>,
-    windows: bool,
-) -> Option<PathBuf> {
-    let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let base = set("XDG_CONFIG_HOME")
-        .or_else(|| if windows { set("APPDATA") } else { None })
-        .or_else(|| set("HOME").map(|h| h.join(".config")))?;
-    Some(base.join("allmend").join("credentials"))
-}
-
-fn user_credentials_file() -> Option<PathBuf> {
-    user_credentials_file_in(|name| std::env::var_os(name), cfg!(windows))
-}
-
 /// Where an earlier version kept the token inside a vault (deleted by [`remove_old_vault_login`]).
 fn old_vault_credentials_file(root: &Path) -> PathBuf {
     local_file(root, "credentials")
@@ -129,305 +98,40 @@ fn local_file(root: &Path, name: &str) -> PathBuf {
     path
 }
 
-fn read_file(path: &Path) -> BTreeMap<String, Credentials> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
-}
+/// The OS keychain through `keyring` (R-3.3.61): service [`KEYCHAIN_SERVICE`], account the
+/// server URL.
+struct OsKeychain;
 
-/// Writes the credentials file readable and writable by its owner only (R-3.3.61): mode 0600 on
-/// Unix, an access list with only the current user on Windows. The file is restricted before
-/// the token is written into it; if that fails, nothing is written.
-fn write_file(path: &Path, all: &BTreeMap<String, Credentials>) -> Result<(), Failure> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+impl Keychain for OsKeychain {
+    fn get(&self, server: &str) -> Option<String> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, server)
+            .and_then(|entry| entry.get_password())
+            .ok()
     }
-    let text = serde_json::to_string_pretty(all).unwrap_or_default();
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+
+    fn set(&self, server: &str, secret: &str) -> bool {
+        keyring::Entry::new(KEYCHAIN_SERVICE, server)
+            .and_then(|entry| entry.set_password(secret))
+            .is_ok()
     }
-    let mut f = options.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    #[cfg(windows)]
-    owner_only(path)?;
-    f.set_len(0)?;
-    f.write_all(text.as_bytes())?;
-    Ok(())
-}
 
-/// The groups a new file can carry as explicit entries of its own (from the process's default
-/// access list, not inherited from the folder, so `/inheritance:r` leaves them): SYSTEM,
-/// Administrators, Users, Authenticated Users and Everyone, named by their well-known SIDs so the
-/// removal works in every Windows language. On GitHub's windows-2025 image a new file in the temp
-/// folder got SYSTEM and Administrators that way (2026-12-04).
-#[cfg(windows)]
-const OTHERS: [&str; 5] = [
-    "*S-1-5-18",
-    "*S-1-5-32-544",
-    "*S-1-5-32-545",
-    "*S-1-5-11",
-    "*S-1-1-0",
-];
-
-/// Gives the current user, and no one else, access to `path` on Windows (R-3.3.61): `icacls`
-/// removes the inherited entries and grants the user full control, then removes the entries of
-/// the well-known groups a new file is given explicitly ([`OTHERS`]), then saves the access list
-/// and [`read_back`] checks it. The user is named by their SID (from `whoami /user`) throughout:
-/// a name printed by `icacls` or `whoami` is in the console's OEM code page, which garbles
-/// non-ASCII names, and a bare name matches a same-named account of another domain.
-#[cfg(windows)]
-fn owner_only(path: &Path) -> Result<(), Failure> {
-    let run = |program: &str, args: &[std::ffi::OsString]| {
-        std::process::Command::new(program)
-            .args(args)
-            .output()
-            .map_err(|e| {
-                fail(
-                    1,
-                    format!("cannot restrict the credentials file: {program}: {e}"),
-                )
-            })
-    };
-    let refused = |stderr: &[u8]| {
-        fail(
-            1,
-            format!(
-                "cannot restrict {} to the current user: {}",
-                path.display(),
-                String::from_utf8_lossy(stderr).trim()
-            ),
-        )
-    };
-    let who = run(
-        "whoami",
-        &["/user".into(), "/fo".into(), "csv".into(), "/nh".into()],
-    )?;
-    let sid = sid_from_whoami(&who.stdout)
-        .filter(|_| who.status.success())
-        .ok_or_else(|| refused(&who.stderr))?;
-    let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
-    let names = sddl_names(&sid, &who.stdout, &computer);
-    let grant = [
-        path.into(),
-        "/inheritance:r".into(),
-        "/grant:r".into(),
-        format!("*{sid}:F").into(),
-    ];
-    let remove = std::iter::once(path.into())
-        .chain(std::iter::once("/remove:g".into()))
-        .chain(OTHERS.iter().map(Into::into))
-        .collect::<Vec<std::ffi::OsString>>();
-    for args in [Vec::from(grant), remove] {
-        let out = run("icacls", &args)?;
-        if !out.status.success() {
-            return Err(refused(&out.stderr));
-        }
-    }
-    // Read back: any entry left that is not the user's (a group outside OTHERS, a logon-session
-    // SID, a folder's own explicit entry), or a list that cannot be read, is an error before
-    // anything is written, never a token others can read (security review, 2026-12-04).
-    let saved = std::env::temp_dir().join(format!("allmend-acl-{}", std::process::id()));
-    let _ = std::fs::remove_file(&saved); // A stale file from an earlier process with this id.
-    let out = run(
-        "icacls",
-        &[path.into(), "/save".into(), saved.clone().into()],
-    );
-    let bytes = std::fs::read(&saved).unwrap_or_default();
-    let _ = std::fs::remove_file(&saved); // Best effort: the saved list holds no secret.
-    let out = out?;
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    read_back(out.status.success(), &out.stderr, &bytes, &names).map_err(|reason| {
-        fail(
-            1,
-            format!(
-                "cannot restrict {} to the current user: {reason}",
-                path.display()
-            ),
-        )
-    })
-}
-
-/// The current user's SID from `whoami /user /fo csv /nh` (`"host\name","S-1-5-21-…"`): the
-/// last field of the last line, which is ASCII whatever code page the name is printed in. `None`
-/// when the output holds no SID.
-#[cfg(any(windows, test))]
-fn sid_from_whoami(stdout: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(stdout);
-    let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
-    let sid = line.rsplit(',').next()?.trim().trim_matches('"');
-    let valid = sid.strip_prefix("S-1-").is_some_and(|rest| {
-        !rest.is_empty()
-            && rest
-                .split('-')
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    });
-    valid.then(|| sid.to_owned())
-}
-
-/// The names the user's own entry can carry in the SDDL `icacls /save` writes (R-3.3.61): their
-/// SID, and for this computer's own Administrator (RID 500) or Guest (RID 501) the alias SDDL
-/// writes instead (`LA`, `LG`; GitHub's Windows runners run as that Administrator, 2026-12-08).
-/// The alias stands for this computer's account only, so it is taken only when `whoami` names
-/// this computer (`computer`, from `COMPUTERNAME`) as the account's domain: the Administrator of
-/// a domain has the same RID but is another account. A name `whoami` garbled in the console's
-/// code page never matches, which refuses rather than passes.
-#[cfg(any(windows, test))]
-fn sddl_names(sid: &str, whoami: &[u8], computer: &str) -> Vec<String> {
-    let text = String::from_utf8_lossy(whoami);
-    let domain = text
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .and_then(|l| l.trim().strip_prefix('"'))
-        .and_then(|l| l.split_once('\\'))
-        .map(|(domain, _)| domain);
-    let local = !computer.is_empty() && domain.is_some_and(|d| d.eq_ignore_ascii_case(computer));
-    let alias = match sid.rsplit_once('-') {
-        Some((head, "500")) if local && head.starts_with("S-1-5-21-") => Some("LA"),
-        Some((head, "501")) if local && head.starts_with("S-1-5-21-") => Some("LG"),
-        _ => None,
-    };
-    std::iter::once(sid.to_owned())
-        .chain(alias.map(str::to_owned))
-        .collect()
-}
-
-/// Checks the access list `icacls <path> /save` wrote (R-3.3.61): the call succeeded, the saved
-/// file (UTF-16LE, a line with the file name, then its SDDL) has a DACL, and that DACL holds the
-/// user's own full control (`A`, no flags, `FA`, one of `names` from [`sddl_names`]) and no other
-/// entry, whether an allow or a deny, inherited or not. The error names the reason: the call's stderr, an unreadable list,
-/// no entry for the user, or the other entries.
-#[cfg(any(windows, test))]
-fn read_back(success: bool, stderr: &[u8], saved: &[u8], names: &[&str]) -> Result<(), String> {
-    if !success {
-        return Err(String::from_utf8_lossy(stderr).trim().to_owned());
-    }
-    let unreadable = || "cannot read back the access list".to_owned();
-    let units: Vec<u16> = saved
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&c| u16::from_le_bytes(c))
-        .collect();
-    let text = String::from_utf16(&units).map_err(|_| unreadable())?;
-    // The SDDL follows the file name, which may hold a `D:` of its own (a drive).
-    let aces = text
-        .lines()
-        .map(|l| l.trim_start_matches('\u{feff}').trim())
-        .rfind(|l| !l.is_empty())
-        .and_then(dacl_entries)
-        .ok_or_else(unreadable)?;
-    let own = |ace: &str| {
-        let fields: Vec<&str> = ace.split(';').collect();
-        matches!(
-            fields.as_slice(),
-            ["A", "", rights, "", "", who]
-                if (rights.eq_ignore_ascii_case("FA") || rights.eq_ignore_ascii_case("0x1f01ff"))
-                    && names.iter().any(|n| who.eq_ignore_ascii_case(n))
-        )
-    };
-    let others: Vec<String> = aces
-        .iter()
-        .filter(|a| !own(a))
-        .map(|a| format!("({a})"))
-        .collect();
-    if !others.is_empty() {
-        Err(format!("others still have access ({})", others.join(", ")))
-    } else if aces.iter().any(|a| own(a)) {
-        Ok(())
-    } else {
-        Err("the access list has no entry for the current user".to_owned())
+    fn delete(&self, server: &str) -> bool {
+        let deleted = keyring::Entry::new(KEYCHAIN_SERVICE, server)
+            .and_then(|entry| entry.delete_credential());
+        matches!(deleted, Ok(()) | Err(keyring::Error::NoEntry))
     }
 }
 
-/// The entries of the DACL in an SDDL string (`O:…G:…D:PAI(A;;FA;;;S-1-…)(…)S:…`), without
-/// their parentheses; `None` when the string has no DACL or its entries are not closed.
-#[cfg(any(windows, test))]
-fn dacl_entries(sddl: &str) -> Option<Vec<&str>> {
-    let start = sddl.find("D:")? + 2;
-    let mut rest = &sddl[start..];
-    rest = &rest[rest.find(['(', 'S']).unwrap_or(rest.len())..];
-    let mut aces = Vec::new();
-    while let Some(inner) = rest.strip_prefix('(') {
-        let end = inner.find(')')?;
-        aces.push(&inner[..end]);
-        rest = &inner[end + 1..];
-    }
-    Some(aces)
-}
-
-/// Where [`store_credentials`] put a login.
-enum Stored {
-    /// The OS keychain.
-    Keychain,
-    /// The user's credentials file (no keychain).
-    File(PathBuf),
-}
-
-impl std::fmt::Display for Stored {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Keychain => f.write_str("the OS keychain"),
-            Self::File(path) => write!(f, "{}", path.display()),
-        }
-    }
-}
-
-/// Stores credentials for `server` (R-3.3.61): the keychain, else the user's credentials file,
-/// never a vault folder.
-fn store_credentials(server: &str, creds: &Credentials) -> Result<Stored, Failure> {
-    let text = serde_json::to_string(creds).unwrap_or_default();
-    if keyring_enabled()
-        && let Ok(entry) = keyring::Entry::new(SERVICE, server)
-        && entry.set_password(&text).is_ok()
-    {
-        return Ok(Stored::Keychain);
-    }
-    let path = user_credentials_file().ok_or_else(|| {
-        fail(
-            1,
-            "no place to keep the token: no keychain and no home folder",
-        )
-    })?;
-    let mut all = read_file(&path);
-    all.insert(server.to_owned(), creds.clone());
-    write_file(&path, &all)?;
-    Ok(Stored::File(path))
-}
-
-/// Stores credentials for `server` (R-3.3.61), with a warning on stderr when there is no
-/// keychain. Returns where they went.
-fn save_credentials(server: &str, creds: &Credentials) -> Result<String, Failure> {
-    let stored = store_credentials(server, creds)?;
-    if let Stored::File(path) = &stored {
-        let _ = writeln!(
-            std::io::stderr(),
-            "warning: no OS keychain is available; the token is in {} (readable only by you)",
-            path.display()
-        );
-    }
-    Ok(stored.to_string())
+/// This computer's accounts (R-3.3.61): the keychain unless `ALLMEND_KEYRING=off`, and the
+/// user's config folder, shared with the desktop app.
+fn accounts() -> AccountStore {
+    let keychain = keyring_enabled().then(|| Arc::new(OsKeychain) as Arc<dyn Keychain>);
+    AccountStore::new(keychain, account::config_dir())
 }
 
 /// The stored credentials for `server`: the keychain, then the user's file.
 fn stored_credentials(server: &str) -> Option<Credentials> {
-    if keyring_enabled()
-        && let Ok(entry) = keyring::Entry::new(SERVICE, server)
-        && let Ok(text) = entry.get_password()
-        && let Ok(creds) = serde_json::from_str(&text)
-    {
-        return Some(creds);
-    }
-    user_credentials_file().and_then(|p| read_file(&p).remove(server))
+    accounts().load(server).map(|(creds, _)| creds)
 }
 
 /// Deletes a login an earlier version kept inside the vault at `root` (`.allmend/local/credentials`)
@@ -503,10 +207,7 @@ fn load_credentials(server: &str, vault_root: Option<&Path>) -> Result<Credentia
 }
 
 fn http() -> Result<reqwest::blocking::Client, Failure> {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| fail(EXIT_SERVER, e.to_string()))
+    AccountApi::default_client().map_err(|e| server_failure(&e))
 }
 
 /// A JSON request to the server; a non-success answer is a failure with the server's message.
@@ -516,36 +217,17 @@ fn request(
     token: Option<&str>,
     body: Option<&Value>,
 ) -> Result<Value, Failure> {
-    let mut req = http()?.request(method, url);
-    if let Some(t) = token {
-        req = req.bearer_auth(t);
-    }
-    if let Some(b) = body {
-        req = req.json(b);
-    }
-    let response = req
-        .send()
-        .map_err(|e| fail(EXIT_SERVER, format!("cannot reach the server: {e}")))?;
-    let status = response.status();
-    let body: Value = response.json().unwrap_or(Value::Null);
-    if status.is_success() {
-        Ok(body)
-    } else {
-        let message = body["error"]["message"]
-            .as_str()
-            .or_else(|| body["message"].as_str())
-            .unwrap_or("")
-            .to_owned();
-        let exit = if status.is_client_error() {
-            1
-        } else {
-            EXIT_SERVER
-        };
-        Err(fail(
-            exit,
-            format!("the server answered {status}: {message}"),
-        ))
-    }
+    account::send_json(&http()?, method, url, token, body).map_err(|e| server_failure(&e))
+}
+
+/// A failed server request as an exit code (R-3.3.53): a refusal (4xx) is 1, a server that
+/// cannot be reached or fails is 6.
+fn server_failure(e: &ApiFailure) -> Failure {
+    let exit = match e {
+        ApiFailure::Refused { status, .. } if (400..500).contains(status) => 1,
+        _ => EXIT_SERVER,
+    };
+    fail(exit, e.to_string())
 }
 
 /// The vault folder for a command that needs a vault (R-3.3.54): exit code 3 if it is none.
@@ -640,26 +322,26 @@ pub fn login(
         .filter(|n| !n.trim().is_empty())
         .or_else(host_name)
         .unwrap_or_else(|| "allmend".to_owned());
-    let body = json!({ "email": email, "password": password, "device_name": device_name });
-    let v = request(
-        reqwest::Method::POST,
-        &format!("{server}/auth/login"),
-        None,
-        Some(&body),
-    )?;
-    let creds = Credentials {
-        token: v["token"]
-            .as_str()
-            .ok_or_else(|| fail(EXIT_SERVER, "the server sent no token"))?
-            .to_owned(),
-        device_id: v["device"]["id"].as_str().unwrap_or_default().to_owned(),
-        device_name,
-    };
     // A login an earlier version kept inside the vault is deleted unread; this one never goes in.
     if let Some(root) = vault_root {
         remove_old_vault_login(root);
     }
-    let place = save_credentials(&server, &creds)?;
+    let api = AccountApi::new(&server, http()?);
+    let signed = account::sign_in(&accounts(), &api, &email, &password, &device_name).map_err(
+        |e| match e {
+            SignInError::Api(e) => server_failure(&e),
+            SignInError::Store(e) => account_failure(&e),
+        },
+    )?;
+    if let Stored::File(path) = &signed.stored {
+        let _ = writeln!(
+            std::io::stderr(),
+            "warning: no OS keychain is available; the token is in {} (readable only by you)",
+            path.display()
+        );
+    }
+    let creds = signed.credentials;
+    let place = signed.stored.to_string();
     let v = json!({ "server": server, "device_id": creds.device_id, "stored_in": place });
     crate::commands::print(out, json, &v, |v| {
         format!(
@@ -1158,269 +840,6 @@ mod tests {
             );
             assert_eq!(path.as_os_str(), std::ffi::OsStr::new(&expected));
         }
-    }
-
-    /// R-3.3.61: the credentials file is its owner's only, on every OS.
-    #[test]
-    fn r_3_3_61_the_credentials_file_is_owner_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("local/credentials");
-        let mut all = BTreeMap::new();
-        all.insert(
-            "https://sync.example.org".to_owned(),
-            Credentials {
-                token: "secret".to_owned(),
-                device_id: "d".to_owned(),
-                device_name: "n".to_owned(),
-            },
-        );
-        write_file(&path, &all).unwrap();
-        // Rewriting a longer file leaves no old bytes behind.
-        all.clear();
-        write_file(&path, &all).unwrap();
-        assert_eq!(read_file(&path), BTreeMap::new());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-        #[cfg(windows)]
-        {
-            // Before the fix the file kept the folder's inherited entries (`(I)`), such as
-            // BUILTIN\Users or the Administrators group; and, on windows-2025 (2026-12-04),
-            // explicit entries for SYSTEM and Administrators that a new file is given.
-            let out = std::process::Command::new("icacls")
-                .arg(&path)
-                .output()
-                .unwrap();
-            let acl = String::from_utf8_lossy(&out.stdout);
-            let user = std::env::var("USERNAME").unwrap();
-            let entries: Vec<&str> = acl
-                .lines()
-                .map(|l| l.trim_start_matches(path.to_str().unwrap()).trim())
-                .filter(|l| l.contains(":("))
-                .collect();
-            assert_eq!(entries.len(), 1, "{acl}");
-            assert!(entries[0].contains(&user), "{acl}");
-            assert!(
-                entries[0].contains("(F)") && !entries[0].contains("(I)"),
-                "{acl}"
-            );
-        }
-    }
-
-    /// The bytes `icacls <path> /save` writes for `sddl`: UTF-16LE, the file name, then the SDDL.
-    fn saved_acl(sddl: &str) -> Vec<u8> {
-        format!("D:\\Jürgen\\allmend\\credentials\r\n{sddl}\r\n")
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect()
-    }
-
-    const ME: &str = "S-1-5-21-1004336348-1177238915-682003330-1001";
-
-    /// R-3.3.61: the read-back finds anyone but the user, as the windows-2025 runner's file
-    /// carried SYSTEM and Administrators before they were removed (2026-12-04).
-    #[test]
-    fn r_3_3_61_the_read_back_names_everyone_but_the_user() {
-        let runner = saved_acl(&format!("D:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{ME})"));
-        assert_eq!(
-            read_back(true, b"", &runner, &[ME]),
-            Err("others still have access ((A;;FA;;;SY), (A;;FA;;;BA))".to_owned())
-        );
-        let fixed = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
-        assert_eq!(read_back(true, b"", &fixed, &[ME]), Ok(()));
-        assert_eq!(
-            read_back(true, b"", &fixed, &[ME.to_lowercase().as_str()]),
-            Ok(())
-        );
-        let hex = saved_acl(&format!("O:{ME}D:P(A;;0x1F01FF;;;{ME})S:AI"));
-        assert_eq!(read_back(true, b"", &hex, &[ME]), Ok(()));
-        // Inherited, or less than full control, or a deny is not the user's own entry.
-        for ace in [
-            format!("(A;ID;FA;;;{ME})"),
-            format!("(A;;FR;;;{ME})"),
-            format!("(D;;FA;;;{ME})"),
-        ] {
-            let saved = saved_acl(&format!("D:PAI{ace}(A;;FA;;;{ME})"));
-            assert!(read_back(true, b"", &saved, &[ME]).is_err(), "{ace}");
-        }
-        // A same-named account of another domain has another SID: before the fix names were
-        // compared without their domain, so `CORP\\runneradmin` passed as the user, though
-        // R-3.3.61 says any other entry left is an error.
-        let corp = saved_acl(&format!("D:PAI(A;;FA;;;S-1-5-21-9-9-9-1001)(A;;FA;;;{ME})"));
-        assert_eq!(
-            read_back(true, b"", &corp, &[ME]),
-            Err("others still have access ((A;;FA;;;S-1-5-21-9-9-9-1001))".to_owned())
-        );
-    }
-
-    /// R-3.3.61: on GitHub's Windows runner, which runs as the computer's own Administrator,
-    /// `icacls /save` wrote the user's own entry as `LA`, SDDL's alias for that account, and
-    /// before the fix the read-back refused it as someone else's (2026-12-08). The alias counts
-    /// only for this computer's Administrator (RID 500) or Guest (RID 501), never for a domain's.
-    #[test]
-    fn r_3_3_61_the_computer_s_own_administrator_is_known_by_sddl_s_alias() {
-        const ADMIN: &str = "S-1-5-21-1004336348-1177238915-682003330-500";
-        let runner =
-            b"\"runnervm1\\runneradmin\",\"S-1-5-21-1004336348-1177238915-682003330-500\"\r\n";
-        let names = sddl_names(ADMIN, runner, "RUNNERVM1");
-        assert_eq!(names, [ADMIN, "LA"]);
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let saved = saved_acl("D:PAI(A;;FA;;;LA)");
-        assert_eq!(read_back(true, b"", &saved, &names), Ok(()));
-        // Before the fix: the SID alone did not match the alias.
-        assert_eq!(
-            read_back(true, b"", &saved, &[ADMIN]),
-            Err("others still have access ((A;;FA;;;LA))".to_owned())
-        );
-        let guest = "S-1-5-21-1-2-3-501";
-        let whoami = format!("\"PC\\Guest\",\"{guest}\"\r\n");
-        assert_eq!(sddl_names(guest, whoami.as_bytes(), "pc"), [guest, "LG"]);
-        // A domain's Administrator, an ordinary user, an unknown computer, a garbled name or a
-        // well-known SID ending in 500 get no alias, so a computer's LA entry stays someone else's.
-        let domain = format!("\"CORP\\Administrator\",\"{ADMIN}\"\r\n");
-        let user = format!("\"RUNNERVM1\\me\",\"{ME}\"\r\n");
-        for (sid, whoami, computer) in [
-            (ADMIN, domain.as_bytes(), "RUNNERVM1"),
-            (ME, user.as_bytes(), "RUNNERVM1"),
-            (ADMIN, &runner[..], ""),
-            (ADMIN, b"\"R\x81\\a\",\"S-1-5-21-1-2-3-500\"", "R\u{fc}"),
-            ("S-1-5-32-500", b"\"PC\\x\",\"S-1-5-32-500\"", "PC"),
-            (ADMIN, b"garbage", "RUNNERVM1"),
-        ] {
-            assert_eq!(sddl_names(sid, whoami, computer), [sid], "{computer}");
-            let names = sddl_names(sid, whoami, computer);
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            assert!(read_back(true, b"", &saved, &names).is_err(), "{sid}");
-        }
-    }
-
-    /// R-3.3.61: a read-back that cannot read the list fails, never passes as owner-only. Before
-    /// the fix a failed `icacls <path>` printed no entry, and no entry counted as no one else.
-    #[test]
-    fn r_3_3_61_a_read_back_that_cannot_read_the_list_fails() {
-        let fixed = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
-        assert_eq!(
-            read_back(false, b"Access is denied.\r\n", &fixed, &[ME]),
-            Err("Access is denied.".to_owned())
-        );
-        let unreadable = Err("cannot read back the access list".to_owned());
-        assert_eq!(read_back(true, b"", b"", &[ME]), unreadable);
-        assert_eq!(
-            read_back(true, b"", &[0x00, 0xd8, 0x41, 0x00], &[ME]),
-            unreadable
-        );
-        assert_eq!(
-            read_back(true, b"", &saved_acl("O:BAG:SY"), &[ME]),
-            unreadable
-        );
-        assert_eq!(
-            read_back(true, b"", &saved_acl("D:PAI(A;;FA;;;SY"), &[ME]),
-            unreadable
-        );
-        let nobody = Err("the access list has no entry for the current user".to_owned());
-        assert_eq!(read_back(true, b"", &saved_acl("D:PAI"), &[ME]), nobody);
-        assert_eq!(
-            read_back(true, b"", &saved_acl("D:NO_ACCESS_CONTROL"), &[ME]),
-            nobody
-        );
-    }
-
-    /// R-3.3.61: the user's SID comes from `whoami /user /fo csv /nh` whatever the code page of
-    /// the name: `Jürgen` in CP850 (0x81) is not UTF-8, and before the fix the user's own entry,
-    /// matched by that name, was reported as someone else's.
-    #[test]
-    fn r_3_3_61_the_user_is_known_by_their_sid_whatever_their_name() {
-        let mut out = b"\"DESKTOP-1\\J".to_vec();
-        out.extend([0x81]);
-        out.extend(format!("rgen\",\"{ME}\"\r\n").as_bytes());
-        assert_eq!(sid_from_whoami(&out).as_deref(), Some(ME));
-        let saved = saved_acl(&format!("D:PAI(A;;FA;;;{ME})"));
-        assert_eq!(
-            read_back(
-                true,
-                b"",
-                &saved,
-                &[sid_from_whoami(&out).unwrap().as_str()]
-            ),
-            Ok(())
-        );
-        for bad in [
-            "",
-            "\"a\",\"b\"",
-            "\"a\",\"S-1-\"",
-            "\"a\",\"S-1-5--1\"",
-            "\"a\",\"S-1-5-x\"",
-        ] {
-            assert_eq!(sid_from_whoami(bad.as_bytes()), None, "{bad}");
-        }
-    }
-
-    proptest::proptest! {
-        /// R-3.3.61: whatever entries the DACL holds, the read-back passes only when the user's
-        /// own full control is among them and nothing else is; and never when `icacls` failed.
-        #[test]
-        fn r_3_3_61_the_read_back_passes_only_the_user(
-            picks in proptest::collection::vec(0..6usize, 0..6),
-        ) {
-            let entries = [
-                format!("(A;;FA;;;{ME})"),
-                format!("(A;ID;FA;;;{ME})"),
-                format!("(A;;FR;;;{ME})"),
-                "(A;;FA;;;SY)".to_owned(),
-                "(D;;FA;;;WD)".to_owned(),
-                format!("(A;;FA;;;{ME}-5)"),
-            ];
-            let dacl: String = picks.iter().map(|&i| entries[i].as_str()).collect();
-            let saved = saved_acl(&format!("D:PAI{dacl}"));
-            let only_mine = !picks.is_empty() && picks.iter().all(|&i| i == 0);
-            proptest::prop_assert_eq!(read_back(true, b"", &saved, &[ME]).is_ok(), only_mine);
-            proptest::prop_assert!(read_back(false, b"", &saved, &[ME]).is_err());
-        }
-    }
-
-    /// R-3.3.61: the user's credentials file, from `XDG_CONFIG_HOME`, then `APPDATA` on Windows,
-    /// then `HOME`; an empty variable counts as unset. Before the token left the vault, a Windows
-    /// machine without `HOME` had no user file and the vault's file stood in for it.
-    #[test]
-    fn r_3_3_61_the_user_credentials_file_comes_from_the_environment() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                pairs
-                    .iter()
-                    .find(|(k, _)| *k == name)
-                    .map(|(_, v)| std::ffi::OsString::from(v))
-            }
-        };
-        let file = |base: &str| Some(Path::new(base).join("allmend").join("credentials"));
-        let all: &[(&str, &str)] = &[
-            ("XDG_CONFIG_HOME", "/x"),
-            ("APPDATA", "/app"),
-            ("HOME", "/h"),
-        ];
-        assert_eq!(user_credentials_file_in(env(all), true), file("/x"));
-        assert_eq!(user_credentials_file_in(env(all), false), file("/x"));
-        let no_xdg: &[(&str, &str)] =
-            &[("XDG_CONFIG_HOME", ""), ("APPDATA", "/app"), ("HOME", "/h")];
-        assert_eq!(user_credentials_file_in(env(no_xdg), true), file("/app"));
-        assert_eq!(
-            user_credentials_file_in(env(no_xdg), false),
-            Some(
-                Path::new("/h")
-                    .join(".config")
-                    .join("allmend")
-                    .join("credentials")
-            )
-        );
-        let only_appdata: &[(&str, &str)] = &[("APPDATA", "/app")];
-        assert_eq!(
-            user_credentials_file_in(env(only_appdata), true),
-            file("/app")
-        );
-        assert_eq!(user_credentials_file_in(env(only_appdata), false), None);
-        assert_eq!(user_credentials_file_in(env(&[]), true), None);
     }
 
     #[test]

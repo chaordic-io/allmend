@@ -66,7 +66,7 @@ impl SyncClient {
         &self,
         write: &mut dyn FnMut() -> Result<(T, Option<ChangeRecord>), E>,
     ) -> Result<T, ConfirmError<E>> {
-        let _round = self.lock_round().await;
+        let _round = self.lock_round().await.map_err(ConfirmError::Sync)?;
         let mut report = SyncReport::default();
         self.pull(&mut report).await.map_err(ConfirmError::Sync)?;
         for _ in 0..ATTEMPTS {
@@ -162,7 +162,7 @@ impl SyncClient {
                     retried = true;
                     continue;
                 }
-                outcome => outcome?,
+                outcome => outcome.map_err(super::client::refused_write)?,
             };
             match outcome {
                 PushOutcome::Committed(_) => {

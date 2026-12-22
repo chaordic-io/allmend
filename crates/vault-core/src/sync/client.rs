@@ -74,6 +74,12 @@ pub enum SyncStatus {
         /// The pending ops.
         pending: usize,
     },
+    /// The server no longer accepts this device's token (401): sign in again. The files and
+    /// their edits are kept, and sync on signing in (R-3.4.26).
+    SignedOut,
+    /// The server refuses this vault to the token (403), or does not have it for it (404): the
+    /// vault was removed or is no longer shared. The files are kept (R-3.4.26).
+    AccessLost,
     /// The last round failed for another reason.
     Error {
         /// What failed.
@@ -135,6 +141,43 @@ pub enum SyncError {
         "the change to `{0}` changed nothing in the file, so the server had nothing to confirm"
     )]
     Unconfirmed(String),
+    /// Another client syncs this vault right now and this one could not wait for it (R-3.4.21):
+    /// in the browser, where a round cannot block its one thread.
+    #[error("another client is syncing this vault; try again")]
+    Locked,
+    /// The server refused a write (a push or a blob upload, 403) to a vault this account or
+    /// token can still read: a viewer's local edit. Not access lost, which a refused read
+    /// says (R-3.4.26; assumed 2026-12-21, not confirmed; review question vault-core-sync#2).
+    #[error(
+        "this vault is read-only for this account or token; its local changes cannot be pushed"
+    )]
+    ReadOnly,
+}
+
+/// Why a folder with files was not linked to a server vault that has files (§3.2a row 7 of
+/// docs/proposals/app-sync.md; decision 2026-12-19-app-sync-sign-in-shared-with-the-cli-…).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LinkError {
+    /// These files are on both sides with different content: with no common version, merging
+    /// them would keep both texts twice (R-3.4.10), so nothing was linked and nothing written.
+    #[error("{} file(s) differ between the folder and the server vault: {}", .0.len(), .0.join(", "))]
+    Differ(Vec<String>),
+    /// The check could not be made (the server, the lock or the storage failed); nothing was
+    /// linked.
+    #[error(transparent)]
+    Unchecked(SyncError),
+    /// The folder is linked, but its first round failed: a later round finishes it.
+    #[error("linked, but the first sync failed: {0}")]
+    Round(SyncError),
+}
+
+/// The error of a refused write request (a push, a blob upload or the question which blobs it
+/// needs): a refusal is [`SyncError::ReadOnly`], as the round's reads before it succeeded.
+pub(super) fn refused_write(e: TransportError) -> SyncError {
+    match e {
+        TransportError::Forbidden => SyncError::ReadOnly,
+        e => SyncError::Transport(e),
+    }
 }
 
 impl SyncError {
@@ -148,9 +191,10 @@ impl SyncError {
         match self {
             Self::Transport(e) => e.is_transient(),
             Self::Busy(_)
+            | Self::Locked
             | Self::Vault(VaultError::Fs(FsError::Io { .. }))
             | Self::State(StateError::Fs(FsError::Io { .. })) => true,
-            Self::Vault(_) | Self::State(_) | Self::Unconfirmed(_) => false,
+            Self::Vault(_) | Self::State(_) | Self::Unconfirmed(_) | Self::ReadOnly => false,
         }
     }
 }
@@ -213,6 +257,28 @@ struct RemoteInfo {
 #[must_use]
 pub fn is_synced(path: &str) -> bool {
     !is_watch_ignored(path)
+}
+
+/// [`SyncClient::waiting`] for a vault no client syncs now (its server signed out, or no sign-in
+/// on this device): the local changes against the saved bases; no server is asked.
+///
+/// # Errors
+/// The state or the files cannot be read.
+pub fn waiting_changes(vault: &Vault) -> Result<usize, SyncError> {
+    let device: DeviceId = "local"
+        .parse()
+        .unwrap_or_else(|_| unreachable!("a constant valid id"));
+    let actor: wire::Actor = "device:local"
+        .parse()
+        .unwrap_or_else(|_| unreachable!("a constant valid actor"));
+    // A transport that is never called: counting asks no server.
+    let transport = super::MemoryServer::new().connect(actor, Some(device.clone()));
+    SyncClient::new(
+        vault.clone(),
+        Arc::new(transport),
+        SyncOptions::new(device, "this device"),
+    )
+    .waiting()
 }
 
 /// The sync client of one vault.
@@ -299,9 +365,26 @@ impl SyncClient {
         lock(&self.status).clone()
     }
 
-    /// Holds the round lock: rounds and confirmed writes of one client never overlap.
-    pub(super) async fn lock_round(&self) -> futures_util::lock::MutexGuard<'_, ()> {
-        self.round.lock().await
+    /// Holds the round lock, waiting for it: the client's own, so its rounds and confirmed
+    /// writes never overlap, then the vault folder's sync lock, so no other client of the folder,
+    /// in this process or another, syncs meanwhile (R-3.4.21). Released when the guard drops.
+    ///
+    /// # Errors
+    /// The folder's lock cannot be taken ([`SyncError::Locked`] where it cannot be waited for).
+    pub(super) async fn lock_round(&self) -> Result<impl Sized + '_, SyncError> {
+        self.lock_round_if(true).await?.ok_or(SyncError::Locked)
+    }
+
+    /// [`SyncClient::lock_round`] without waiting for the folder's sync lock: `None` when
+    /// another client holds it.
+    async fn lock_round_if(&self, wait: bool) -> Result<Option<impl Sized + '_>, SyncError> {
+        let own = self.round.lock().await;
+        let Some(folder) = self.vault.fs().sync_lock(wait)? else {
+            return Ok(None);
+        };
+        // What follows is one round or confirmed write: one trace on the server (R-3.4.28).
+        self.transport.round_starts();
+        Ok(Some((own, folder)))
     }
 
     fn set_status(&self, status: SyncStatus) {
@@ -333,22 +416,140 @@ impl SyncClient {
     /// # Errors
     /// The round failed; the status says how.
     pub async fn sync_async(&self) -> Result<SyncReport, SyncError> {
-        let _round = self.lock_round().await;
+        let round = self.lock_round().await;
+        let round = match round {
+            Ok(round) => round,
+            Err(e) => {
+                // Another client syncing is no failure of this one: its status stays.
+                if e != SyncError::Locked {
+                    self.set_status(SyncStatus::Error {
+                        message: e.to_string(),
+                    });
+                }
+                return Err(e);
+            }
+        };
+        let result = self.locked_round().await;
+        drop(round);
+        result
+    }
+
+    /// Links the folder to the client's server vault, the first time this device meets it with
+    /// files on both sides (§3.2a row 7, R-3.4.34): when no file is on both sides with different
+    /// content, the files equal on both sides become synced with that content as their base, and
+    /// the files on one side only go to the other, in one round. Any sync state the folder still
+    /// has (from a remote it no longer has) is dropped first: the server's files are the bases from
+    /// now on.
+    ///
+    /// # Errors
+    /// [`LinkError::Differ`] with the files that differ, nothing written;
+    /// [`LinkError::Unchecked`] when the check could not be made, nothing written;
+    /// [`LinkError::Round`] when the folder is linked but the round failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn link(&self) -> Result<SyncReport, LinkError> {
+        super::block_on(self.link_async())
+    }
+
+    /// [`SyncClient::link`] as a future.
+    ///
+    /// # Errors
+    /// As [`SyncClient::link`].
+    pub async fn link_async(&self) -> Result<SyncReport, LinkError> {
+        let round = self.lock_round().await.map_err(LinkError::Unchecked)?;
+        let differ = self.differing().await.map_err(LinkError::Unchecked)?;
+        if !differ.is_empty() {
+            return Err(LinkError::Differ(differ));
+        }
+        super::remote::clear_state(self.vault.fs().as_ref())
+            .map_err(|e| LinkError::Unchecked(e.into()))?;
+        lock(&self.hashes).clear();
+        let result = self.locked_round().await;
+        drop(round);
+        result.map_err(LinkError::Round)
+    }
+
+    /// The synced files on both sides whose content differs, in path order: what a pull with no
+    /// common version would merge against an empty base.
+    async fn differing(&self) -> Result<Vec<String>, SyncError> {
+        let (_, theirs) = self.transport.manifest(None).await?;
+        let mine = self.list_changes(&Manifest::new(), false)?;
+        let mut differ: Vec<String> = mine
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Put { path, hash, .. } => theirs
+                    .get(path)
+                    .filter(|h| h != hash)
+                    .map(|_| path.to_string()),
+                _ => None,
+            })
+            .collect();
+        differ.sort();
+        Ok(differ)
+    }
+
+    /// How many local changes wait to be pushed (R-3.4.22): the status's pending count, also
+    /// for a vault that is signed out or has lost its access, which no round counts.
+    ///
+    /// # Errors
+    /// The state or the files cannot be read.
+    pub fn waiting(&self) -> Result<usize, SyncError> {
+        let state = self.state()?;
+        Ok(self.list_changes(&state.bases, false)?.ops.len())
+    }
+
+    /// One round unless another client of the vault folder is syncing (R-3.4.21): then
+    /// `Ok(None)` at once, with the status as it was, as that client pushes this folder's edits
+    /// too. The runner's rounds; [`SyncClient::sync`] waits instead.
+    ///
+    /// # Errors
+    /// The round failed; the status says how.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn try_sync(&self) -> Result<Option<SyncReport>, SyncError> {
+        super::block_on(self.try_sync_async())
+    }
+
+    /// [`SyncClient::try_sync`] as a future.
+    ///
+    /// # Errors
+    /// The round failed; the status says how.
+    pub async fn try_sync_async(&self) -> Result<Option<SyncReport>, SyncError> {
+        let round = self.lock_round_if(false).await;
+        let round = match round {
+            Ok(Some(round)) => round,
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                self.set_status(SyncStatus::Error {
+                    message: e.to_string(),
+                });
+                return Err(e);
+            }
+        };
+        let result = self.locked_round().await;
+        drop(round);
+        result.map(Some)
+    }
+
+    /// A round under the round lock, with its status (R-3.4.26).
+    async fn locked_round(&self) -> Result<SyncReport, SyncError> {
         self.set_status(SyncStatus::Syncing);
         let result = self.round().await;
-        match &result {
-            Ok(report) => self.set_status(SyncStatus::Synced { rev: report.rev }),
+        let status = match &result {
+            Ok(report) => SyncStatus::Synced { rev: report.rev },
             Err(SyncError::Transport(e)) if e.is_transient() => {
                 let pending = self
                     .state()
                     .and_then(|s| self.list_changes(&s.bases, false))
                     .map_or(0, |c| c.ops.len());
-                self.set_status(SyncStatus::Offline { pending });
+                SyncStatus::Offline { pending }
             }
-            Err(e) => self.set_status(SyncStatus::Error {
+            Err(SyncError::Transport(TransportError::Unauthorized)) => SyncStatus::SignedOut,
+            Err(SyncError::Transport(TransportError::Forbidden)) => SyncStatus::AccessLost,
+            Err(e) => SyncStatus::Error {
                 message: e.to_string(),
-            }),
-        }
+            },
+        };
+        self.set_status(status);
         result
     }
 
@@ -422,7 +623,7 @@ impl SyncClient {
                     }
                     continue;
                 }
-                outcome => outcome?,
+                outcome => outcome.map_err(refused_write)?,
             };
             match outcome {
                 PushOutcome::Committed(rev) => {
@@ -553,7 +754,12 @@ impl SyncClient {
         hashes.dedup();
         let mut refused = Vec::new();
         for chunk in hashes.chunks(1000) {
-            for hash in self.transport.missing_blobs(chunk).await? {
+            for hash in self
+                .transport
+                .missing_blobs(chunk)
+                .await
+                .map_err(refused_write)?
+            {
                 if let Some(content) = contents.get(&hash)
                     && !self.put_blob(&hash, content).await?
                 {
@@ -606,7 +812,7 @@ impl SyncClient {
                 lock(&self.too_large).insert(*hash);
                 Ok(false)
             }
-            Err(e) => Err(e.into()),
+            Err(e) => Err(refused_write(e)),
         }
     }
 

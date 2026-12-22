@@ -51,7 +51,14 @@ that understands tasks. Live co-editing sessions can be added later as an overla
    - Clients ignore op fields they do not know when they read changes, so a newer server does not
      stop older clients; the server refuses unknown fields in a push (R-3.4.20).
 4. **Notify:** clients keep a WebSocket or SSE connection open for `rev` announcements
-   and pull on each. Local edits are pushed after a short debounce (~1s).
+   and pull on each. Local edits are pushed after a short debounce (~1s). A stream silent
+   for twice the server's keep-alive interval is reopened, and a round runs at least every
+   5 minutes and when the app gains the focus or the computer wakes, in case a stream stalled
+   unnoticed (R-3.4.26). Of the clients on one folder (the app, the CLI, a local MCP agent),
+   only one syncs at a time, through a lock file (R-3.4.21).
+5. **Connect:** a folder meets a server vault once, by Upload, Open from server or a link; each is
+   one first sync that matches equal files by hash and is refused, writing nothing, when any file
+   differs on both sides (R-3.4.34). Every round is one trace, sent as `traceparent` (R-3.4.28).
 
 Remote MCP writes run on the server as a client with no local divergence: read the
 head, apply the edit, push with CAS, and retry on conflict.

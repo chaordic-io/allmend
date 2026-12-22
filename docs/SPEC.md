@@ -2138,7 +2138,15 @@ routes write the same way. Text output is English.
   a warning on stderr: the user's file `$XDG_CONFIG_HOME/allmend/credentials`, else
   `%APPDATA%\allmend\credentials` on Windows, else `~/.config/allmend/credentials` (an empty variable
   counts as unset). Never in a vault folder, where agents work, inside a vault or not. Lookup tries
-  the keychain, then the user's file. A `.allmend/local/credentials` an earlier version wrote into a
+  the keychain, then the user's file; a login kept in the keychain removes an older copy of that
+  server's entry from the file, and one kept in the file removes the keychain's older entry where
+  the keychain lets it; when both still hold one, the one of the device `accounts.json` lists
+  wins. A credentials file that cannot be read is an error and is never overwritten. The
+  credentials file and `accounts.json` change under a kernel lock on `accounts.lock` beside them,
+  so the CLI and the app never lose each other's changes (decision
+  2026-12-21-account-files-change-under-a-lock-file). The account (email, device id, device name) is also listed in
+  `accounts.json` beside the credentials file, which holds no token and is shared with the desktop
+  app (R-3.4.32). A `.allmend/local/credentials` an earlier version wrote into a
   vault is never imported or used (product owner 2026-12-03, app-sync §Q12 (a) as built; decision
   2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s): agents working in the
   vault can write it, so it may hold a token an agent planted for an account it controls. The
@@ -3008,7 +3016,15 @@ tests, and a runner thread for native clients.
   kept in `.allmend/local/sync/blobs/<hash>` for 3-way merges, and those no base refers to are
   removed. It also keeps the member's role as the server last reported it (`GET /vaults/{id}`,
   asked at the start of each round; a refusal of that request, as for an agent token, keeps the
-  last one), a local cache that never reaches a synced file, for R-3.3.72. It is written atomically after every pull. One client syncs a vault at a time.
+  last one), a local cache that never reaches a synced file, for R-3.3.72. It is written atomically after every pull. One client syncs a vault at a time, across processes: a
+  round or a confirmed write (R-3.4.30) holds the folder's sync lock for its whole length, a
+  kernel lock on `.allmend/local/sync/sync.lock` (as the write lock's `write.lock`, R-3.3.7, and
+  apart from it), so the app, `allmend watch`, `allmend sync` and a stdio MCP agent in one folder
+  never run rounds at once; storage only one client reaches (memory, the browser's, which its Web
+  Lock per vault guards, the server's store) grants it in process. `allmend sync` and a confirmed
+  write wait for it; the runner's round skips instead (R-3.4.26), as the holder pushes the
+  folder's edits too (decision
+  2026-12-21-one-client-syncs-a-folder-at-a-time-through-a-sync-lock-file).
 - **R-3.4.22** The local changes are the synced files that differ from their bases, found by a scan:
   a new file is a put with no base, a changed file a put with its base, a missing file a delete,
   and a delete plus a new file with the same content a rename. Synced files are those the watcher
@@ -3063,15 +3079,24 @@ tests, and a runner thread for native clients.
   2026-11-27-a-sync-round-lists-its-changes-once-and-reads-each-batch-as-).
 - **R-3.4.26** A round is pull, then push; rounds of one client never overlap. The status is idle,
   syncing, synced at a revision, offline with the pending count (the server cannot be reached, or
-  answers 5xx or 429), or error. A failed round changes no file and no state beyond what it
+  answers 5xx or 429), signed out (401: the token is no longer accepted; sign in again), access
+  lost (403 or 404: the vault was removed or is no longer shared to the token), or error; signed
+  out and access lost keep the files and their edits, and are not errors. A
+  failed round changes no file and no state beyond what it
   completed. The native runner syncs at start, on every `head`, `rev` or `resync` event, after a
-  local edit with a 1 s debounce, and after a failure a retry can mend (the server cannot be reached
+  local edit with a 1 s debounce, when the shell asks (`sync_now`: on window focus and when the
+  computer wakes), at least every 5 minutes (`RunnerOptions::interval`) in case the event stream
+  stalled unnoticed, and after a failure a retry can mend (the server cannot be reached
   or answers 5xx or 429, busy, or a local storage error) with a backoff from 1 s doubling to 60 s;
   an authentication, permission or protocol error, or any other refusal, is not retried until the
-  next edit or server event (decision
-  2026-11-27-the-sync-runner-retries-busy-and-local-io-failures); the
+  next edit, server event or `sync_now`, nor on the 5-minute round (decision
+  2026-11-27-the-sync-runner-retries-busy-and-local-io-failures). A runner round that finds
+  another client of the folder holding the sync lock (R-3.4.21) is skipped without a result and
+  with the status as it was, and tried again after the same backoff. The
   event stream reconnects after it ends, with a wait from 1 s doubling to 60 s that starts over
-  only after a stream delivered more than its opening `head` (an event or a keep-alive).
+  only after a stream delivered more than its opening `head` (an event or a keep-alive); a stream
+  that hears neither an event nor a keep-alive for 30 s, twice the 15 s keep-alive interval of
+  `allmend-server`'s stream (R-3.9.7), has stalled and ends, so it is reconnected the same way.
 - **R-3.4.27** Wire actors are `user:`, `device:` and `agent:`; local history adds `app`, `cli`,
   `system` and `external`. Pulled changes are recorded locally as their wire actor; the local-only
   kinds map to the pushing device, `device:<id>`, matching how the server records a device token's
@@ -3087,6 +3112,11 @@ tests, and a runner thread for native clients.
   natively a round runs on the calling thread (`block_on`), and the runner follows the event stream
   of the blocking transport. Rounds and confirmed writes of one client never overlap, also when
   several are awaited at once on one thread.
+  Each round, confirmed write (R-3.4.30) and link (R-3.4.34) is one trace: the client tells the
+  transport when one starts (`round_starts`), and the HTTP transport then sends every request of
+  it with a W3C `traceparent` (`00-<32 hex trace id>-<16 hex span id>-01`) under a new random
+  trace id, which `allmend-server` takes as the request's trace id (R-3.8.14); each event stream
+  opens under a trace of its own.
 - **R-3.4.29** Binary files sync whole: a clash keeps the winner at the path and the loser as the
   conflict copy, on every device.
 - **R-3.4.30** Server-confirmed claims (docs/decisions/2026-11-29-a-claim-is-one-compare-and-swap-re-checked-under-the-lock-an.md): in a vault with a sync server
@@ -3106,6 +3136,102 @@ tests, and a runner thread for native clients.
   With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (confirmed 2026-12-08).
   Without a server, claims are reliable in the one folder (R-3.3.79). The desktop app has no sync
   yet: its "Take this" is a local claim until app sync comes.
+- **R-3.4.32** Accounts in the desktop app (docs/proposals/app-sync.md §3.1; decisions
+  2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no- and
+  2026-12-21-accounts-live-in-vault-core-s-sync-account-shared-by-the-cli). The app and the CLI
+  share one sign-in per server on a computer, so they are one device: the token in the OS keychain
+  at the CLI's entry, else in the CLI's owner-only credentials file (R-3.3.61), never in a vault
+  folder; the account (email, device id, device name) and the accepted certificate (R-3.4.33) in
+  `accounts.json` in the same folder, which the app lists its accounts from (written to a new file
+  renamed over the old; a file that is not an accounts file is never overwritten; fields it does
+  not know are kept). The shell signs in (`POST /auth/login`, the device name defaulting to the
+  host name), signs up (`POST /auth/signup`, then signs in; a server that takes no more accounts
+  answers `signupClosed`, so the app offers only signing in), lists the account's devices (`GET
+  /me/devices`, this one marked) and revokes one (`DELETE /me/devices/{id}`; this computer's own is
+  signed out instead). Signing in again to a server replaces the sign-in and revokes the earlier
+  token, whether the app or `allmend login` signs in, and a sign-in that cannot be kept here
+  revokes the token it was given (one account per server per device, §Q9) *(assumed 2026-12-21,
+  not confirmed)*. Sign-out
+  revokes the token (`POST /auth/logout`) and forgets it here, keeping the accepted certificate;
+  a server that cannot be reached is not told, the sign-in is forgotten all the same, and the
+  device stays in the account's list until revoked from another device *(assumed 2026-12-21, not
+  confirmed)*; a sign-in `allmend login` made to a server the app may not reach (plain `http://`
+  to another computer, R-3.4.33) is signed out the same way, without telling it. A keychain that
+  does not answer (locked) keeps the sign-in, which the sign-out reports (`io`), rather than
+  forgetting it here while the token comes back once the keychain answers. A request the server answers 401 (the token signed out or revoked on the server)
+  forgets the sign-in the same way and answers `signedOut`, "Signed out on the server. Sign in
+  again". Signing out or being signed out never deletes files (§Q5, §Q6). All server traffic runs
+  in the shell; the password crosses the bridge once per sign-in and is never kept or logged
+  (R-3.8.3); tokens never appear in logs or debug output (R-3.4.28). Failures carry a code the UI
+  words (`invalidAddress`, `plainHttp`, `certificate`, `unavailable`, `invalidCredentials`,
+  `signupClosed`, `signedOut`, `notSignedIn`, `refused` with the field, `io`, `internal`).
+- **R-3.4.33** How the desktop app reaches a server (app-sync §3.11, §Q4 (b), owner 2026-12-19:
+  "For self-signed SSL: have to warn and user needs to accept it"; decision
+  2026-12-21-the-desktop-app-checks-server-certificates-with-its-own-rust). Over `https://` only;
+  plain `http://` only to this device (`localhost`, `127.0.0.1`, `::1`), as for a compose setup on
+  the same computer; no user name, query or fragment in the address; no redirects. This is
+  stricter than the CLI (R-3.3.62). Certificates are checked by the OS trust store. One the OS
+  does not trust is refused with what is wrong: expired or not valid yet, for another name, or
+  from an unknown issuer (install the organisation's CA in the OS, or use a publicly trusted
+  certificate). A self-signed certificate (the server sends one certificate whose issuer is its
+  subject) for the server's name and in date is shown with the server's address and its SHA-256
+  fingerprint (64 lowercase hex digits) to compare with the server's, and nothing is sent until the
+  user accepts it; accepted, its fingerprint is kept for that server in `accounts.json` (never in a
+  vault) and is the only certificate that server is trusted with, still checked for its name and
+  dates. Any other certificate later, an OS-trusted one included *(assumed 2026-12-21, not
+  confirmed)*, is refused as changed with both fingerprints until the new one is accepted; the
+  sign-in stays meanwhile. Accepting asks the server again and keeps the fingerprint only when the
+  certificate it shows now is the one the user saw. Settings → Accounts shows the accepted
+  fingerprint and can forget it, after which the next connection warns again. An expired
+  certificate or one for another name is never accepted this way, and there is no "ignore
+  certificate errors" setting.
+- **R-3.4.34** Connecting a vault in the desktop app (docs/proposals/app-sync.md §3.2, §3.2a;
+  decision 2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-). A vault
+  syncs with the server vault its `.allmend/local/remote.json` names (`{"server", "vault_id"}`,
+  the CLI's file, R-3.3.62; never a token); there are three ways to get one, each needing a
+  sign-in to the server (R-3.4.32; `notSignedIn` otherwise), and each refused for a vault that has
+  one already (`connected`):
+  - **Upload** (§3.2a row 1): `POST /vaults` makes a server vault named as the vault (or the name
+    given), and every file is pushed. The vault keeps its own id; `remote.json` carries the
+    server's.
+  - **Open from server** (§3.2a rows 2 and 6): lists the account's vaults (`GET /vaults`, with
+    name and role) and downloads one into a folder the user picked that is empty (`notEmpty`
+    otherwise, field `folder`), as `allmend clone` does (R-3.3.63) without copying any sign-in:
+    the server's `config.toml` first (a new one named as the server vault when it has none), then
+    the first sync, then the vault opens. A failure before the first sync is done leaves the
+    folder as it was: only the `.allmend` it made is removed, and only when the folder holds
+    nothing else. A server vault the account cannot reach is `accessLost`.
+  - **Link** a vault with files to a server vault with files (§3.2a row 7): files equal on both
+    sides (the same SHA-256) become synced with that content as their base, and files on one
+    side only go to the other. If any file differs on both sides the link is refused
+    (`filesDiffer`, with the sorted `paths`), and nothing is written on either side.
+  All three are one first sync (`SyncClient::link`): under the sync lock it compares the server's
+  files with the folder's, refuses when any differs, drops any sync state the folder still holds
+  from an earlier server (so nothing is deleted on the new one), and runs a round; `remote.json`
+  is written once that round reached the server. **Disconnect** stops the vault's sync, removes
+  `remote.json`, the sync state and its saved bases, and keeps every file; the server vault is
+  untouched, and the vault is on this device only (`notConnected` for one with no server).
+- **R-3.4.35** The sync of open vaults in the desktop app (app-sync §3.3, §3.4, §3.8, §3.9, §3.12).
+  Every open vault with a `remote.json` has its own runner (R-3.4.26), started when the vault
+  opens and stopped when it closes or disconnects, as this computer's device of that server
+  (R-3.4.32), over the app's TLS (R-3.4.33); the vault's watcher and the app's own writes count
+  as local edits. Window focus and a wake of the computer (a 15 s timer whose wall clock moved
+  more than 30 s further than it waited, as Tauri tells of no wake) ask every runner for a round.
+  Each change of a vault's state is a core event `{kind: "syncStatus", vault, status}`; the
+  status is `local` (no server), `syncing`, `synced`, `offline` with the count of waiting edits,
+  and `reason` `signedOut` (not signed in, or 401) or `accessLost` (403 or 404), or `error` with a
+  `message` and, where the app has one, a `code` (`certificate` for a certificate the app does
+  not trust (R-3.4.33), `remote` for a `remote.json` it cannot read); with `server`, the files
+  the last round skipped and found too large, and when it last reached the server (`lastSync`).
+  `core_sync_status` answers the state that needs the user most (error, access lost, signed out,
+  offline, syncing, synced, local) with the vault it is, and every open vault's own. Signed out,
+  a vault keeps its files and its edits, counted as they are made (§Q6); signing in again, a
+  certificate accepted or forgotten, or a sign-out starts the vaults of that server again, and
+  the waiting edits are pushed from the sync state the folder kept (§3.2a rows 4 and 5). A 401 to
+  a round forgets the sign-in as R-3.4.32 says, unless it was replaced meanwhile. A failed round
+  is logged with its trace id (R-3.4.28): at info for an expected state (offline, signed out,
+  access lost, busy), at warn otherwise, never at error. The app exports no traces or metrics
+  itself (as the CLI, R-3.3.67).
 
 ### 3.5 Server, storage, hosting and sharing
 [docs/spec/05-server.md](spec/05-server.md): `allmend-server`, storage, deployment, identity, sharing.
@@ -6063,6 +6189,10 @@ OIDC (05 "Identity and auth") comes later.
   and tab and is cut to 2,000 characters. Limited per device (`[limits] client_errors`, burst 20,
   then 10 a minute). Each report is logged once at error level with the request's trace id and
   counted in `allmend_server.client_errors` by `platform` and `code` only (R-3.8.14). Answers 204.
+  The desktop app's `reportError` (R-3.6.35) sends its `internal` errors here, to the server of
+  the first open vault on a server this computer is signed in to, on a thread of its own; with no
+  such vault, or when the server cannot take it, the error goes to the shell's log as before
+  *(assumed 2026-12-21, not confirmed: the first such vault, as an error is not tied to one)*.
 - **R-3.8.19** With `[web] dir` set to a folder holding the web app's build (its `index.html`;
   the server refuses to start otherwise), any GET or HEAD no API route matches is a file of that
   folder, `/` its `index.html`, never anything outside it. These answers also carry

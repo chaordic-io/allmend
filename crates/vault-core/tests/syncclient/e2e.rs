@@ -397,6 +397,22 @@ fn r_3_3_72_a_viewer_learns_its_role_and_leaves_the_guide_refresh_to_an_editor()
     v.sync.sync().unwrap();
     assert_eq!(v.text("AGENTS.md"), a.text("AGENTS.md"));
 
+    // A viewer's local edit (R-3.4.26; assumed 2026-12-21, not confirmed; review question
+    // vault-core-sync#2): allmend-server refuses its write after the pull succeeded, so the
+    // round fails as read-only, an error status, not access lost; the pull still brings the
+    // owner's change.
+    a.put("from-owner.md", "new\n");
+    a.sync.sync().unwrap();
+    v.put("viewer-edit.md", "mine\n");
+    assert_eq!(v.sync.sync(), Err(SyncError::ReadOnly));
+    assert_eq!(
+        v.sync.status(),
+        SyncStatus::Error {
+            message: SyncError::ReadOnly.to_string()
+        }
+    );
+    assert_eq!(v.text("from-owner.md"), "new\n");
+
     assert_eq!(
         server.error_lines(),
         Vec::<String>::new(),

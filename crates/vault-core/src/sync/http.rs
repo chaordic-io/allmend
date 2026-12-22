@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The HTTP transport to `allmend-server`'s sync API (R-3.4.28; endpoints in `docs/SPEC.md` 3.9):
-//! blocking `reqwest` with rustls, a device or agent token as `Authorization: Bearer`.
+//! blocking `reqwest` with rustls, a device or agent token as `Authorization: Bearer`, and a W3C
+//! `traceparent` on every request: one trace per round, so the server's spans and logs of a round
+//! share its trace id (R-3.4.28; docs/proposals/app-sync.md §3.12).
 
 use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -15,8 +19,13 @@ use super::transport::{
 };
 use super::wire::{BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId, VaultPath};
 
-/// How long one request may take (the event stream has no limit).
+/// How long one request may wait for its answer, and then for each read of its body.
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long the event stream may stay silent: twice the server's keep-alive interval (15 s).
+/// A stream that hears neither an event nor a keep-alive for this long has stalled unnoticed
+/// (a proxy, a network change) and ends, so the runner opens it again (R-3.4.26).
+pub const EVENT_SILENCE: Duration = Duration::from_secs(30);
 
 /// `allmend-server`'s sync API for one vault and one token.
 #[derive(Clone)]
@@ -25,6 +34,39 @@ pub struct HttpTransport {
     stream_client: Client,
     base: String,
     token: String,
+    /// The trace of the round in progress (32 lowercase hex digits), shared by the clones.
+    trace: Arc<Mutex<String>>,
+}
+
+/// `bytes` random bytes as lowercase hex, never all zeros (W3C Trace Context forbids an all-zero
+/// trace or parent id). Without the OS's randomness, a counter and the clock stand in: the ids
+/// only have to tell rounds apart.
+fn random_id(bytes: usize) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let mut raw = vec![0u8; bytes];
+    if getrandom::fill(&mut raw).is_err() || raw.iter().all(|b| *b == 0) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seed = (now ^ u128::from(COUNTER.fetch_add(1, Ordering::Relaxed))) | 1;
+        for (i, b) in raw.iter_mut().enumerate() {
+            *b = seed.to_le_bytes()[i % 16];
+        }
+    }
+    hex::encode(raw)
+}
+
+/// A new trace id: 32 lowercase hex digits, not all zeros.
+#[must_use]
+pub fn new_trace_id() -> String {
+    random_id(16)
+}
+
+/// The `traceparent` header of a request in trace `trace`: version 00, a new parent (span) id,
+/// sampled (W3C Trace Context).
+#[must_use]
+pub fn traceparent(trace: &str) -> String {
+    format!("00-{trace}-{}-01", random_id(8))
 }
 
 impl std::fmt::Debug for HttpTransport {
@@ -86,6 +128,18 @@ struct ErrorBody {
     missing: Vec<BlobHash>,
 }
 
+/// A blocking client whose `timeout` bounds each wait on its own: for the answer's headers,
+/// then for each read of the body. In reqwest's blocking client the client's timeout is that,
+/// not a deadline for the whole request, which a request's own `timeout` would be (it ends a
+/// healthy event stream after that long, R-3.4.26).
+fn client(timeout: Duration) -> Result<Client, TransportError> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(timeout)
+        .build()
+        .map_err(|e| TransportError::Protocol(e.to_string()))
+}
+
 fn offline(e: &reqwest::Error) -> TransportError {
     TransportError::Offline(e.to_string())
 }
@@ -101,34 +155,66 @@ impl HttpTransport {
     /// # Errors
     /// The HTTP client cannot be built (no TLS roots).
     pub fn new(server_url: &str, vault: &VaultId, token: &str) -> Result<Self, TransportError> {
-        let build = |timeout: Option<Duration>| {
-            let builder = Client::builder().connect_timeout(Duration::from_secs(15));
-            match timeout {
-                Some(t) => builder.timeout(t),
-                None => builder.timeout(None::<Duration>),
-            }
-            .build()
-            .map_err(|e| TransportError::Protocol(e.to_string()))
-        };
-        Ok(Self {
-            client: build(Some(TIMEOUT))?,
-            stream_client: build(None)?,
-            base: format!("{}/vaults/{vault}", server_url.trim_end_matches('/')),
-            token: token.to_owned(),
-        })
+        Ok(Self::with_clients(
+            server_url,
+            vault,
+            token,
+            client(TIMEOUT)?,
+            client(EVENT_SILENCE)?,
+        ))
     }
 
+    /// [`HttpTransport::new`] through clients the caller built: the desktop app's check the
+    /// server's certificate its own way (R-3.4.33). `client`'s timeout should bound each wait of
+    /// a request ([`TIMEOUT`]: 60 s), `stream_client`'s each read of the event stream
+    /// ([`EVENT_SILENCE`]).
+    #[must_use]
+    pub fn with_clients(
+        server_url: &str,
+        vault: &VaultId,
+        token: &str,
+        client: Client,
+        stream_client: Client,
+    ) -> Self {
+        Self {
+            client,
+            stream_client,
+            base: format!("{}/vaults/{vault}", server_url.trim_end_matches('/')),
+            token: token.to_owned(),
+            trace: Arc::new(Mutex::new(new_trace_id())),
+        }
+    }
+
+    /// The trace id of the round in progress, or of the last one: what the shell logs with a
+    /// round that failed (docs/proposals/app-sync.md §3.12).
+    #[must_use]
+    pub fn trace_id(&self) -> String {
+        self.trace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The same transport with a stream that ends after `silence` without a byte.
+    #[cfg(test)]
+    fn with_event_silence(mut self, silence: Duration) -> Self {
+        self.stream_client = client(silence).unwrap_or(self.stream_client);
+        self
+    }
+
+    /// The request with the token and a `traceparent` in the round's trace.
     fn auth(&self, request: RequestBuilder) -> RequestBuilder {
-        request.bearer_auth(&self.token)
+        self.auth_in(request, &self.trace_id())
+    }
+
+    fn auth_in(&self, request: RequestBuilder, trace: &str) -> RequestBuilder {
+        request
+            .bearer_auth(&self.token)
+            .header("traceparent", traceparent(trace))
     }
 
     fn send(&self, request: RequestBuilder) -> Result<Response, TransportError> {
-        let response = self.auth(request).send().map_err(|e| offline(&e))?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        Err(error_of(status, response))
+        send_authed(self.auth(request))
     }
 
     fn json<T: for<'de> Deserialize<'de>>(
@@ -139,6 +225,16 @@ impl HttpTransport {
             .json()
             .map_err(|e| TransportError::Protocol(e.to_string()))
     }
+}
+
+/// Sends a request that carries its token and trace already.
+fn send_authed(request: RequestBuilder) -> Result<Response, TransportError> {
+    let response = request.send().map_err(|e| offline(&e))?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    Err(error_of(status, response))
 }
 
 fn error_of(status: StatusCode, response: Response) -> TransportError {
@@ -247,10 +343,17 @@ impl SyncTransport for HttpTransport {
     }
 
     fn events(&self) -> Result<EventStream, TransportError> {
-        let response = self.send(
-            self.stream_client
-                .get(format!("{}/events", self.base))
-                .header("accept", "text/event-stream"),
+        // The stream client's timeout bounds the answer's headers and then each read of the
+        // stream, not the stream as a whole: a stream silent for longer ends with an error,
+        // one that keeps hearing keep-alives stays open (R-3.4.26).
+        // The stream is no part of a round: it has a trace of its own.
+        let response = send_authed(
+            self.auth_in(
+                self.stream_client
+                    .get(format!("{}/events", self.base))
+                    .header("accept", "text/event-stream"),
+                &new_trace_id(),
+            ),
         )?;
         Ok(Box::new(SseEvents {
             lines: BufReader::new(response).lines(),
@@ -260,6 +363,10 @@ impl SyncTransport for HttpTransport {
     fn role(&self) -> Result<Option<MemberRole>, TransportError> {
         let body: VaultBody = self.json(self.client.get(&self.base))?;
         Ok(MemberRole::parse(&body.vault.role))
+    }
+
+    fn round_starts(&self) {
+        *self.trace.lock().unwrap_or_else(PoisonError::into_inner) = new_trace_id();
     }
 }
 
@@ -342,9 +449,16 @@ mod tests {
     /// line and body): for the answers a real allmend-server cannot be made to give on purpose (a 5xx,
     /// a body that is not JSON). Everything allmend-server can answer is tested against it (e2e).
     fn stub(responses: Vec<(&'static str, String)>) -> String {
+        stub_recording(responses).0
+    }
+
+    /// [`stub`], and the head of every request it answered (lowercased), in order.
+    fn stub_recording(responses: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let heads = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&heads);
         std::thread::spawn(move || {
             for (status, body) in responses {
                 let (mut stream, _) = listener.accept().unwrap();
@@ -355,6 +469,7 @@ mod tests {
                     request.push(byte[0]);
                 }
                 let head = String::from_utf8_lossy(&request).to_lowercase();
+                seen.lock().unwrap().push(head.clone());
                 let length = head
                     .lines()
                     .find_map(|l| l.strip_prefix("content-length:"))
@@ -369,7 +484,75 @@ mod tests {
                 .unwrap();
             }
         });
-        url
+        (url, heads)
+    }
+
+    /// The `traceparent` of a request head, split into its trace and parent ids.
+    fn trace_of(head: &str) -> (String, String) {
+        let value = head
+            .lines()
+            .find_map(|l| l.strip_prefix("traceparent:"))
+            .unwrap()
+            .trim()
+            .to_owned();
+        let parts: Vec<&str> = value.split('-').collect();
+        assert_eq!(parts.len(), 4, "{value}");
+        assert_eq!((parts[0], parts[3]), ("00", "01"), "{value}");
+        (parts[1].to_owned(), parts[2].to_owned())
+    }
+
+    fn is_id(id: &str, digits: usize) -> bool {
+        id.len() == digits
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && id.bytes().any(|b| b != b'0')
+    }
+
+    #[test]
+    fn r_3_4_28_each_round_is_one_trace_sent_as_traceparent() {
+        // R-3.4.28, app-sync §3.12: every request of a round carries a `traceparent` in that
+        // round's trace, each with its own parent id; the next round has a new trace, which the
+        // transport tells for the shell's log.
+        let ok = || ("200 OK", "{\"rev\":1}".to_owned());
+        let (url, heads) = stub_recording(vec![ok(), ok(), ok()]);
+        let t = HttpTransport::new(&url, &"v1".parse().unwrap(), "token").unwrap();
+        t.round_starts();
+        let first = t.trace_id();
+        t.head().unwrap();
+        t.head().unwrap();
+        t.round_starts();
+        let second = t.trace_id();
+        t.head().unwrap();
+        let heads = heads.lock().unwrap().clone();
+        let traces: Vec<(String, String)> = heads.iter().map(|h| trace_of(h)).collect();
+        assert_eq!(traces[0].0, first);
+        assert_eq!(traces[1].0, first);
+        assert_eq!(traces[2].0, second);
+        assert_ne!(first, second);
+        assert_ne!(traces[0].1, traces[1].1);
+        for (trace, parent) in &traces {
+            assert!(is_id(trace, 32) && is_id(parent, 16), "{trace} {parent}");
+        }
+        // The token is sent as before.
+        assert!(heads[0].contains("authorization: bearer token"));
+    }
+
+    proptest::proptest! {
+        /// W3C Trace Context: version 00, the trace id as given, a parent id of 16 lowercase hex
+        /// digits that is not all zeros, sampled; a new trace id is 32 such digits.
+        #[test]
+        fn r_3_4_28_a_traceparent_is_well_formed(_round in 0u8..=255) {
+            let trace = new_trace_id();
+            proptest::prop_assert!(is_id(&trace, 32), "{}", trace);
+            let header = traceparent(&trace);
+            let parts: Vec<&str> = header.split('-').collect();
+            proptest::prop_assert_eq!(parts.len(), 4);
+            proptest::prop_assert_eq!(parts[0], "00");
+            proptest::prop_assert_eq!(parts[1], trace.as_str());
+            proptest::prop_assert!(is_id(parts[2], 16), "{}", header);
+            proptest::prop_assert_eq!(parts[3], "01");
+        }
     }
 
     #[test]
@@ -436,6 +619,90 @@ mod tests {
         )]);
         let t = HttpTransport::new(&url, &"v1".parse().unwrap(), "token").unwrap();
         assert_eq!(t.role(), Ok(None));
+    }
+
+    /// A transport whose event stream ends after 300 ms without a byte, to a local server that
+    /// answers the one stream request with the stream's headers and then runs `then` on the
+    /// open connection.
+    fn event_server(then: impl FnOnce(&mut std::net::TcpStream) + Send + 'static) -> HttpTransport {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                request.push(byte[0]);
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+            stream.flush().unwrap();
+            then(&mut stream);
+        });
+        HttpTransport::new(&url, &"v1".parse().unwrap(), "token")
+            .unwrap()
+            .with_event_silence(Duration::from_millis(300))
+    }
+
+    #[test]
+    fn r_3_4_26_an_event_stream_silent_for_too_long_ends() {
+        // R-3.4.26: a stream that hears neither an event nor a keep-alive for twice the
+        // server's keep-alive interval has stalled and ends, so the runner reopens it. Without
+        // the timeout the read waits for as long as the connection stays open.
+        use std::io::Write;
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        // One keep-alive, then silence on an open connection until the test ends.
+        let t = event_server(move |stream| {
+            stream.write_all(b": keep-alive\n\n").unwrap();
+            stream.flush().unwrap();
+            let _ = done_rx.recv_timeout(Duration::from_secs(30));
+        });
+        let started = std::time::Instant::now();
+        let mut events = t.events().unwrap();
+        assert_eq!(events.next(), Some(Ok(ServerEvent::KeepAlive)));
+        assert!(matches!(
+            events.next(),
+            Some(Err(TransportError::Offline(_)))
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the silent stream ended only after {:?}",
+            started.elapsed()
+        );
+        drop(done_tx);
+        assert_eq!(EVENT_SILENCE, Duration::from_secs(2 * 15));
+    }
+
+    #[test]
+    fn r_3_4_26_an_event_stream_that_hears_keep_alives_stays_open() {
+        // R-3.4.26: the silence limit bounds each wait for the stream, not the stream as a
+        // whole. Regression: it was a deadline for the whole request, so every healthy stream
+        // ended after 30 s and the runner ran a full round each time it reopened it.
+        use std::io::Write;
+        // A keep-alive every 100 ms until the client goes away.
+        let t = event_server(|stream| {
+            while stream
+                .write_all(b": keep-alive\n\n")
+                .and_then(|()| stream.flush())
+                .is_ok()
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let started = std::time::Instant::now();
+        let mut events = t.events().unwrap();
+        while started.elapsed() < Duration::from_millis(1200) {
+            assert_eq!(
+                events.next(),
+                Some(Ok(ServerEvent::KeepAlive)),
+                "the stream ended after {:?}",
+                started.elapsed()
+            );
+        }
     }
 
     #[test]

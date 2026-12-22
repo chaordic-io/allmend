@@ -738,3 +738,25 @@ fn r_3_4_30_offline_a_release_with_nothing_to_push_is_still_refused() {
     let at = bug(&a.session);
     assert!(a.session.hold(&at.path, at.index).is_some());
 }
+
+#[test]
+fn r_3_4_30_a_viewer_s_confirmed_write_is_put_back_as_read_only() {
+    // R-3.4.30, R-3.4.26 (assumed 2026-12-21, not confirmed; review question
+    // vault-core-sync#2): the server refuses a viewer's write after the pull succeeded; it
+    // does not count, is put back, and fails as read-only, not as access lost.
+    let (_server, a, _b) = two_devices();
+    a.transport.set_role(Some(crate::sync::MemberRole::Viewer));
+    let vault = a.session.vault().clone();
+    let err = a
+        .client
+        .confirmed(&mut || {
+            let out = write_text(&vault, "# Inbox\n")?;
+            Ok::<_, crate::vault::VaultError>(((), out.change().cloned()))
+        })
+        .unwrap_err();
+    assert!(
+        matches!(err, ConfirmError::Sync(SyncError::ReadOnly)),
+        "{err:?}"
+    );
+    assert_eq!(inbox(&a), TASKS);
+}

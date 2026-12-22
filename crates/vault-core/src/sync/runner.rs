@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Keeps a [`SyncClient`] going (native; R-3.4.26): pulls on every server announcement, pushes
-//! local edits after a short debounce, and retries with backoff after a round failed in a way a
-//! retry can mend ([`SyncError::is_retried`]). Plain threads, no async runtime.
+//! local edits after a short debounce, runs a round at least every few minutes in case the
+//! event stream stalled unnoticed, and retries with backoff after a round failed in a way a
+//! retry can mend ([`SyncError::is_retried`]) or found another client of the folder syncing
+//! (R-3.4.21). Plain threads, no async runtime.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +23,9 @@ pub struct RunnerOptions {
     pub min_backoff: Duration,
     /// The longest wait between retries.
     pub max_backoff: Duration,
+    /// The longest time without a round: a round runs when this long passed since the last
+    /// one, whatever the event stream said (R-3.4.26: 5 minutes).
+    pub interval: Duration,
 }
 
 impl Default for RunnerOptions {
@@ -29,6 +34,7 @@ impl Default for RunnerOptions {
             debounce: Duration::from_secs(1),
             min_backoff: Duration::from_secs(1),
             max_backoff: Duration::from_secs(60),
+            interval: Duration::from_mins(5),
         }
     }
 }
@@ -84,12 +90,14 @@ impl SyncRunner {
         let _ = self.tx.send(Signal::Local);
     }
 
-    /// Asks for a round now.
+    /// Asks for a round now: what the shell calls when its window gains the focus and when the
+    /// computer wakes (R-3.4.26).
     pub fn sync_now(&self) {
         let _ = self.tx.send(Signal::Now);
     }
 
-    /// The outcome of every round, in order.
+    /// The outcome of every round, in order. A round skipped because another client of the
+    /// folder was syncing (R-3.4.21) has none: it is tried again after the backoff.
     #[must_use]
     pub fn rounds(&self) -> &Receiver<Result<SyncReport, SyncError>> {
         &self.rounds
@@ -159,9 +167,20 @@ fn run(
 ) {
     let mut due: Option<Instant> = None;
     let mut backoff = options.min_backoff;
+    let mut last = Instant::now();
+    // Whether the interval's round runs: not after a failure a retry cannot mend (signed out,
+    // access lost), which waits for the next edit, event or `sync_now` (R-3.4.26).
+    let mut on_interval = true;
     loop {
-        let wait = due.map_or(Duration::from_secs(3600), |d| {
-            d.saturating_duration_since(Instant::now())
+        // The interval's round, unless another is due sooner; `None` when it is too far off to
+        // be told as an instant (an interval of years), so only signals start a round.
+        let periodic = last.checked_add(options.interval).filter(|_| on_interval);
+        let next = match (due, periodic) {
+            (Some(d), Some(p)) => Some(d.min(p)),
+            (d, p) => d.or(p),
+        };
+        let wait = next.map_or(Duration::from_secs(3600), |n| {
+            n.saturating_duration_since(Instant::now())
         });
         match rx.recv_timeout(wait) {
             Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => return,
@@ -174,22 +193,37 @@ fn run(
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if due.is_some_and(|d| d <= Instant::now()) {
-            let result = client.sync();
+        let now = Instant::now();
+        if due.is_none() && periodic.is_some_and(|p| p <= now) {
+            due = Some(now);
+        }
+        if due.is_some_and(|d| d <= now) {
+            let result = client.try_sync();
+            last = Instant::now();
+            on_interval = !matches!(&result, Err(e) if !e.is_retried());
             due = match &result {
-                Err(e) if e.is_retried() => {
-                    let retry = Instant::now() + backoff;
-                    backoff = (backoff * 2).min(options.max_backoff);
-                    Some(retry)
-                }
+                // Another client of the folder is syncing (R-3.4.21): it pushes these edits
+                // too; try again after the backoff, with the status as it was.
+                Ok(None) => Some(retry(&mut backoff, options)),
+                Err(e) if e.is_retried() => Some(retry(&mut backoff, options)),
                 _ => {
                     backoff = options.min_backoff;
                     None
                 }
+            };
+            let Some(result) = result.transpose() else {
+                continue;
             };
             if rounds.send(result).is_err() {
                 return;
             }
         }
     }
+}
+
+/// When to try again after a round that failed or was skipped, doubling the next wait.
+fn retry(backoff: &mut Duration, options: RunnerOptions) -> Instant {
+    let at = Instant::now() + *backoff;
+    *backoff = (*backoff * 2).min(options.max_backoff);
+    at
 }

@@ -155,11 +155,18 @@ pub fn log_client_error(code: &str, operation: &str, detail: &str) {
     );
 }
 
-/// An internal error the UI hit (`PlatformApi.reportError`), into the shell's log (R-3.6.35).
+/// An internal error the UI hit (`PlatformApi.reportError`, R-3.6.35): to the server of the first
+/// open vault on a server this computer is signed in to (R-3.8.18), else into the shell's log
+/// (`crate::sync::report_client_error`).
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
-pub fn report_client_error(code: String, operation: String, detail: String) {
-    log_client_error(&code, &operation, &detail);
+pub fn report_client_error<R: Runtime>(
+    app: AppHandle<R>,
+    code: String,
+    operation: String,
+    detail: String,
+) {
+    crate::sync::report_client_error(&app, &code, &operation, &detail);
 }
 
 #[cfg(test)]

@@ -370,7 +370,29 @@ pub trait Fs: Send + Sync {
     /// # Errors
     /// The lock cannot be taken, or `f` failed.
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError>;
+
+    /// Takes the vault's sync lock (R-3.4.21), which a sync client holds for a whole round or
+    /// confirmed write, so that of all the clients on one folder (the app, `allmend watch`,
+    /// `allmend sync`, a stdio MCP agent, in any process) only one syncs at a time. With `wait`
+    /// it blocks until the lock is free; without, it answers `Ok(None)` when another holds it.
+    /// The lock is held while the returned guard lives; dropping it releases the lock. Not
+    /// re-entrant. It is apart from the write lock ([`Fs::with_lock`]), which a round takes for
+    /// each of its writes inside it.
+    ///
+    /// The default grants it at once: a storage that only one client reaches (the server's
+    /// store; the browser's, which a Web Lock per vault guards) needs no lock of its own.
+    ///
+    /// # Errors
+    /// The lock cannot be taken (its file cannot be made or locked).
+    fn sync_lock(&self, wait: bool) -> Result<Option<SyncLockGuard<'_>>, FsError> {
+        let _ = wait; // granted either way
+        Ok(Some(Box::new(())))
+    }
 }
+
+/// The vault's sync lock while held ([`Fs::sync_lock`]): whatever keeps it (a locked file, a
+/// guard); dropping it releases the lock.
+pub type SyncLockGuard<'a> = Box<dyn Send + Sync + 'a>;
 
 /// Whether a path is under `.allmend/local/` (R-3.3.1), ignoring letter case and Unicode
 /// normalisation as the case key does: on a case-insensitive filesystem (macOS, Windows)

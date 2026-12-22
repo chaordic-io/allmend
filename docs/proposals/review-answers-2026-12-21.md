@@ -96,7 +96,7 @@ configs (docs/SPEC.md section 0: never lose an edit, agents and people on the sa
 **Answer (owner, 2026-12-21):** Follow the note across renames and moves of the note as a whole: carry on along the rename record's `path`, and look up claim notes by task id across the note's former paths. A task moved to another note still ends the claim.
 
 **Q9.** [vault-core-format] Without statuses, a claim by the app's person (no handle) writes nothing to the line, and only closing the task ends it (crates/vault-core/src/ops/claim.rs:190)
-   unclear: With `statuses = []`, a claim by `Claimant { by: None, .. }` (the local app's "Take this", or `mimirbase claim` without `--as`) plans `status: None, assign: None`. It writes at most an `@id`, plus a claim note in history. `still_stands` then checks only `task.status == Open`, because there is no claim status and no claimant to stay assigned. So any later edit of the task (retitling it, assigning someone else, setting a date) leaves the claim standing. Every agent is refused with `held by someone (nobody is assigned)` until a person releases it or the task is closed. Nothing in the file shows the hold. R-3.3.79 says a person's edit in between ends a standing claim, but its test (keeps the task open, in the claim status, with the claimant assigned) cannot fail for an anonymous claimant in a vault without statuses. The no-status claim is itself assumed (2026-11-29, not confirmed), and the spec does not say how it applies to a claimant without a handle.
+   unclear: With `statuses = []`, a claim by `Claimant { by: None, .. }` (the local app's "Take this", or `allmend claim` without `--as`) plans `status: None, assign: None`. It writes at most an `@id`, plus a claim note in history. `still_stands` then checks only `task.status == Open`, because there is no claim status and no claimant to stay assigned. So any later edit of the task (retitling it, assigning someone else, setting a date) leaves the claim standing. Every agent is refused with `held by someone (nobody is assigned)` until a person releases it or the task is closed. Nothing in the file shows the hold. R-3.3.79 says a person's edit in between ends a standing claim, but its test (keeps the task open, in the claim status, with the claimant assigned) cannot fail for an anonymous claimant in a vault without statuses. The no-status claim is itself assumed (2026-11-29, not confirmed), and the spec does not say how it applies to a claimant without a handle.
    - option: Current: the claim is allowed and stands until the task is closed or released, with nothing shown in the file
    - option: Refuse a claim by a person without a handle when the vault has no statuses (there is nothing to write)
    - option: Let any change to the task's line or description after the claim end a standing claim that has no claimant
@@ -162,7 +162,7 @@ configs (docs/SPEC.md section 0: never lose an edit, agents and people on the sa
 **Answer (owner, 2026-12-21):** Put a blank line before the Outcome when the line above is in a table or block quote (the parse's `blocks` says so), and add 'blocks unchanged apart from the new line' to the read-back check.
 
 **Q16.** [vault-core-format] A line outside the item right below the description makes the whole completion fail, instead of the Outcome being separated by a trailing blank line (crates/vault-core/src/format/outcome.rs:163)
-   unclear: The new `descriptions_kept` check refuses an Outcome when a non-indented line directly follows the description and the new line would take it in as a lazy continuation. This happens after a table (`- [ ] Q\n  | a |\n  | - |\nParagraph`), after a rule (`  ---`) or after a closing fence. `ops::task::complete` propagates the error with `?`, so `mimirbase done <id> --outcome ...` or MCP `complete_task` with `outcome` also does not mark the task done. The user gets `invalid` for a note layout they cannot easily see as the cause. SPEC R-3.1.71 marks this refusal `(assumed 2026-11-29, not confirmed)`, and no decision covers it. A blank line after the inserted line would keep `Paragraph` out of the item, at the cost of one more inserted line.
+   unclear: The new `descriptions_kept` check refuses an Outcome when a non-indented line directly follows the description and the new line would take it in as a lazy continuation. This happens after a table (`- [ ] Q\n  | a |\n  | - |\nParagraph`), after a rule (`  ---`) or after a closing fence. `ops::task::complete` propagates the error with `?`, so `allmend done <id> --outcome ...` or MCP `complete_task` with `outcome` also does not mark the task done. The user gets `invalid` for a note layout they cannot easily see as the cause. SPEC R-3.1.71 marks this refusal `(assumed 2026-11-29, not confirmed)`, and no decision covers it. A blank line after the inserted line would keep `Paragraph` out of the item, at the cost of one more inserted line.
    - option: Refuse with `invalid`, so the completion is not written either (current behaviour)
    - option: Add a blank line after the Outcome when the line below would otherwise be taken in, and write it
    - option: Refuse only the Outcome, still complete the task, and report the Outcome as not written
@@ -245,6 +245,13 @@ configs (docs/SPEC.md section 0: never lose an edit, agents and people on the sa
    recommended: Add the handle to an option only when its shown label clashes with another option's ("Claude (agent) · agent:bot"), and sort the options by their shown text with the locale's collation.
 
 **Answer (owner, 2026-12-21):** Add the handle to an option only when its shown label clashes with another option's ("Claude (agent) · agent:bot"), and sort the options by their shown text with the locale's collation.
+
+### A bug the owner reported the same day
+
+**Tables:** "in the visual editor of tables, it seems when cursor is outside table, it is not possible
+to click into the last row, nor last column of a table to edit. I have this after creating a 3x3
+table, then adding a row and a column (could also be the column/row add?)" (product owner,
+2026-12-21). Fixed by task 09, with a regression test.
 
 ## Build steps
 

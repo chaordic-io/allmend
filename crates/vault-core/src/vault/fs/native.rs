@@ -19,8 +19,8 @@ use crate::vault::hash::ContentHash;
 
 use super::lease::{self, LeaseConfig};
 use super::{
-    Fs, FsError, LOCAL_DIR, Listing, SkipReason, SkippedPath, Stamp, SwapOutcome, TEMP_MARKER,
-    is_local, is_temp_name,
+    Fs, FsError, LOCAL_DIR, Listing, SkipReason, SkippedPath, Stamp, SwapOutcome, SyncLockGuard,
+    TEMP_MARKER, is_local, is_temp_name,
 };
 
 /// How many times a swap that met another writer tries to put the newest content back.
@@ -29,6 +29,13 @@ const MAX_RESTORE_ROUNDS: usize = 8;
 /// The lock file every writer of a vault holds around its writes (R-3.3.7), and with it the
 /// lock folder ([`lease`]), which also holds across a VM's shared folder.
 const LOCK_FILE: &str = "write.lock";
+
+/// The folder of the sync lock file, `.allmend/local/sync/` (R-3.4.21).
+const SYNC_LOCK_DIR: &str = concat!(vault_dir!(), "/local/sync");
+
+/// The lock file a sync client holds for a whole round or confirmed write (R-3.4.21): a kernel
+/// lock, so one client of the folder syncs at a time whatever process it runs in.
+const SYNC_LOCK_FILE: &str = "sync.lock";
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -784,6 +791,36 @@ impl Fs for NativeFs {
         let _ = file.unlock(); // closing the file releases the lock as well
         result
     }
+    /// A kernel lock on `.allmend/local/sync/sync.lock` (`flock`, `LockFileEx`), released when
+    /// the guard closes the file, or when the process ends (R-3.4.21). Each call opens the file
+    /// anew, so two clients in one process on one folder exclude each other as two processes do.
+    ///
+    /// Refused, with nothing made, when a part of `.allmend/local/sync/` is a symbolic link or
+    /// a file: the folder and the lock file would be made where it points (R-3.3.1), as the
+    /// sync state beside them is refused.
+    fn sync_lock(&self, wait: bool) -> Result<Option<SyncLockGuard<'_>>, FsError> {
+        let dir = real_folder(&self.root, SYNC_LOCK_DIR.split('/')).ok_or_else(|| {
+            let path = format!("{SYNC_LOCK_DIR}/{SYNC_LOCK_FILE}");
+            VaultPath::new(&path).map_or_else(
+                |e| FsError::io("lock", &path, &std::io::Error::other(e.to_string())),
+                FsError::Symlink,
+            )
+        })?;
+        let file = self.open_lock_at(&dir, SYNC_LOCK_FILE)?;
+        if wait {
+            file.lock()
+                .map_err(|e| FsError::io("lock", SYNC_LOCK_FILE, &e))?;
+        } else {
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(FsError::io("lock", SYNC_LOCK_FILE, &e));
+                }
+            }
+        }
+        Ok(Some(Box::new(file)))
+    }
 }
 
 /// What a writer found when it tried the vault's write lock without waiting, while another
@@ -808,9 +845,14 @@ impl NativeFs {
     /// for want of permission where the vault's files belong to another user, the error says so
     /// and how to fix it (R-3.3.94).
     fn open_lock_file(&self) -> Result<File, FsError> {
-        let dir = self.lock_home();
-        let lock_path = dir.join(LOCK_FILE);
-        fs::create_dir_all(&dir)
+        self.open_lock_at(&self.lock_home(), LOCK_FILE)
+    }
+
+    /// Opens (creating it and its folder) the lock file `name` in `dir`, with the fix in the
+    /// error where the vault's files belong to another user (R-3.3.94).
+    fn open_lock_at(&self, dir: &Path, name: &'static str) -> Result<File, FsError> {
+        let lock_path = dir.join(name);
+        fs::create_dir_all(dir)
             .and_then(|()| {
                 OpenOptions::new()
                     .create(true)
@@ -819,9 +861,9 @@ impl NativeFs {
                     .open(&lock_path)
             })
             .map_err(|e| {
-                let mut error = FsError::io("lock", LOCK_FILE, &e);
+                let mut error = FsError::io("lock", name, &e);
                 if e.kind() == ErrorKind::PermissionDenied
-                    && owned_by_another(&[&lock_path, &dir, &self.root])
+                    && owned_by_another(&[&lock_path, dir, &self.root])
                     && let FsError::Io { message, .. } = &mut error
                 {
                     message.push_str("; ");
@@ -1339,6 +1381,36 @@ mod tests {
         assert_eq!(*kind, ErrorKind::PermissionDenied);
         assert!(message.ends_with(NOT_OWNER_HINT), "{message}");
         assert!(!NativeFs::new(dir.path()).lock_file_writable().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn r_3_3_1_the_sync_lock_is_never_made_through_a_symbolic_link() {
+        // R-3.3.1, R-3.4.21 (decision 2026-11-27-paths-through-a-symlink-are-refused): a
+        // `.allmend/local/sync` or `.allmend/local` that is a symbolic link is refused, and
+        // nothing is made where it points. Regression: the lock followed the link.
+        let lock = format!("{SYNC_LOCK_DIR}/{SYNC_LOCK_FILE}");
+        for linked in [SYNC_LOCK_DIR, LOCAL_DIR] {
+            let dir = tempfile::tempdir().unwrap();
+            let target = tempfile::tempdir().unwrap();
+            let link = dir.path().join(linked);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(target.path(), &link).unwrap();
+            let fs_impl = NativeFs::new(dir.path());
+            for wait in [true, false] {
+                let err = fs_impl.sync_lock(wait).err().unwrap();
+                assert_eq!(err, FsError::Symlink(VaultPath::new(&lock).unwrap()));
+            }
+            assert_eq!(
+                fs::read_dir(target.path()).unwrap().count(),
+                0,
+                "made through {linked}"
+            );
+        }
+        // A real folder still works, made where it is missing.
+        let dir = tempfile::tempdir().unwrap();
+        assert!(NativeFs::new(dir.path()).sync_lock(true).unwrap().is_some());
+        assert!(dir.path().join(&lock).is_file());
     }
 
     #[test]

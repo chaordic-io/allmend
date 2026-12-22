@@ -150,6 +150,12 @@ pub trait SyncTransport: Send + Sync {
     fn role(&self) -> Result<Option<MemberRole>, TransportError> {
         Ok(None)
     }
+
+    /// A round (or a confirmed write) starts: the calls up to the next one belong to it. The HTTP
+    /// transport starts a new trace for it, sent as `traceparent` with each request, so the
+    /// server's spans and logs of one round share one trace id (R-3.4.28). The default does
+    /// nothing.
+    fn round_starts(&self) {}
 }
 
 /// What an [`AsyncTransport`] call answers: a future that may wait for the network. Not `Send`:
@@ -191,6 +197,8 @@ pub trait AsyncTransport: MaybeSendSync {
     fn push<'a>(&'a self, ops: &'a [Op], change_id: &'a str) -> TransportFuture<'a, PushOutcome>;
     /// [`SyncTransport::role`].
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>>;
+    /// [`SyncTransport::round_starts`]; the default does nothing.
+    fn round_starts(&self) {}
 }
 
 /// A blocking [`SyncTransport`] as an [`AsyncTransport`]: each call runs when its future is made,
@@ -233,6 +241,9 @@ impl AsyncTransport for Blocking {
     }
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
         ready(self.0.role())
+    }
+    fn round_starts(&self) {
+        self.0.round_starts();
     }
 }
 
@@ -341,8 +352,20 @@ pub struct MemoryTransport {
 
 impl MemoryTransport {
     /// Reports `role` as the caller's role from now on (`None`, the default: not reported).
+    /// A viewer's writes (a push, a blob upload, the question which blobs are missing) are
+    /// refused as forbidden from then on, as `allmend-server` refuses them.
     pub fn set_role(&self, role: Option<MemberRole>) {
         *self.role.lock().unwrap_or_else(PoisonError::into_inner) = role;
+    }
+
+    /// Refuses a write of a caller whose role is viewer, as `allmend-server` does (403); offline
+    /// first, as a request that never reaches the server.
+    fn writable(&self) -> Result<(), TransportError> {
+        drop(self.check()?);
+        if *self.role.lock().unwrap_or_else(PoisonError::into_inner) == Some(MemberRole::Viewer) {
+            return Err(TransportError::Forbidden);
+        }
+        Ok(())
     }
 
     /// Switches the connection on or off; while off every call fails as
@@ -510,6 +533,7 @@ impl SyncTransport for MemoryTransport {
     }
 
     fn missing_blobs(&self, hashes: &[BlobHash]) -> Result<Vec<BlobHash>, TransportError> {
+        self.writable()?;
         let state = self.check()?;
         Ok(hashes
             .iter()
@@ -519,6 +543,7 @@ impl SyncTransport for MemoryTransport {
     }
 
     fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<(), TransportError> {
+        self.writable()?;
         if BlobHash::of(content) != *hash {
             return Err(TransportError::Server {
                 status: 422,
@@ -537,6 +562,7 @@ impl SyncTransport for MemoryTransport {
     }
 
     fn push(&self, ops: &[Op], change_id: &str) -> Result<PushOutcome, TransportError> {
+        self.writable()?;
         self.commit(ops, change_id, true)
     }
 
