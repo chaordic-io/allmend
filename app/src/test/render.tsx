@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { App } from "../App";
 import type { NotePath, VaultId, VaultScope, VaultSummary } from "../core/types";
 import type { PlatformApi, ShellMenu } from "../platform/api";
+import type { OfflineUse } from "../pwa/register";
 import type { Platform } from "../shortcuts/keymap";
 import type { FakeAccounts } from "./fakeAccounts";
 import { createFakeAgents, type FakeAgents } from "./fakeAgents";
@@ -12,7 +13,7 @@ import { settle } from "./settle";
 import type { AppState } from "../shell/AppState";
 import en from "../i18n/locales/en-US.json";
 
-export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage" | "agents" | "accounts"> {
+export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemoteImage" | "agents" | "accounts" | "offlineUse"> {
   picked: string | null;
   /** Desktop only: a test sets it to see which files were opened in the system app. */
   openFile?: (vault: VaultId, path: NotePath) => Promise<void>;
@@ -22,6 +23,8 @@ export interface FakePlatform extends Omit<PlatformApi, "openFile" | "loadRemote
   agents?: FakeAgents;
   /** Desktop only, set by a test: accounts on sync servers and the vaults' connections (R-3.4.32 to R-3.4.34). */
   accounts?: FakeAccounts;
+  /** Web only, set by a test: whether the browser keeps the app's files for use offline (R-3.12.13). */
+  offlineUse?: () => Promise<OfflineUse>;
   /** The web addresses `openWebLink` was asked to open, in order. */
   readonly openedLinks: string[];
   /** Desktop only: how often the third-party notices were opened (R-3.6.145). */

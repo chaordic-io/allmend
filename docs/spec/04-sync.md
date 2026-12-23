@@ -39,7 +39,9 @@ that understands tasks. Live co-editing sessions can be added later as an overla
    `POST /vaults/:id/changes` with ops that each carry their `base_hash`.
    - Each push is one actor's: a local agent's own work goes as `agent:<name>`, which the device
      vouches for and the server records with the device; the rest as the device's person
-     (SPEC R-3.4.27, R-3.9.14).
+     (SPEC R-3.4.27, R-3.9.14). An agent given its own sign-in on this computer pushes its work
+     with its own agent token instead, recorded with no device; that token refused, the agent's
+     push is refused, never sent with the device's token (SPEC R-3.4.36).
    - The server checks each op against the head manifest: an op is accepted only if its
      `base_hash` matches the head content for that path (**per-file CAS**).
    - If every op is accepted, the server commits a new rev by creating its log object in the
@@ -156,8 +158,34 @@ and stdio MCP. A local vault can later be attached to a server with `allmend rem
 On every platform the working copy is plain markdown on local disk where the platform allows it
 (docs/decisions/2026-11-25-clients-keep-vaults-as-real-folders-on-local-disk.md).
 
-## Later: live co-editing
+## Live co-editing
 
-When two people have the same note open, the app can start a short-lived CRDT session
-(Yjs) for character-level real-time editing and cursors. It writes the resulting
-markdown through the normal sync path. The CRDT state is temporary and never the truth.
+Built in app-sync step 14 (docs/proposals/app-sync.md §3.15; SPEC R-3.6.176 to R-3.6.178,
+R-3.9.15 to R-3.9.18). When two people have the same note open in the web app, it starts a
+short-lived CRDT session (Yjs) for character-level real-time editing and cursors. It writes the
+resulting markdown through the normal sync path. The CRDT state is temporary and never the truth.
+
+- **Presence** rides the vault's event stream, opt in (`?live=<participant>`), and is said with
+  `POST /vaults/{id}/presence` every 15 s; the server keeps it in memory only.
+- **The relay** (`POST /vaults/{id}/relay`) passes opaque messages to the note's other editors:
+  the Yjs sync steps and updates, cursors as Yjs relative positions, and the writer's word of
+  what its last write held (the file's hash and the session's state vector). A writer that
+  starts (or starts again) says first that its session document is new; the others, whose
+  documents came from an earlier one, end their session and join afresh, so no editor merges two
+  documents' seeds and shows the text twice.
+- **The writer** (who opened the note first) writes the session's text through the normal save;
+  the others write nothing until the session ends, when one whose typing the writer's last write
+  didn't hold saves it as a normal change.
+- **The bridge:** a change from outside the session (sync bringing another device's or an
+  agent's change into the writer's file) is mapped through what the session changed since the
+  writer's last write (`outside.map(since)`; `since` becomes `since.map(outside)`) and applied
+  into the Yjs document, so the next write keeps it; where both inserted at one place, the
+  file's insertion goes first, so its whole lines never run on after what was typed. Its property test: any outside change on any
+  line, while both type, is in the file after the next write, and no typed character is lost
+  (app/src/shell/editor/liveText.test.ts, liveSession.test.ts).
+- **Ending:** one participant left, a lost live stream or relay, sharing turned off or the note
+  closed; offline nobody is ever in a session, and a session never blocks editing. A `resync` on
+  the live stream (relays may have been lost) ends the session and starts it again *(assumed
+  2026-12-22, not confirmed; R-3.9.16)*. The writer that closes the note tells the others what its
+  last write holds before its presence ends, and text a closing editor can't write is kept for
+  when the note opens again.

@@ -42,6 +42,7 @@
 //! snapshot_every = 100          # a snapshot at every 100th revision
 //! max_blob_bytes = 33554432     # 32 MiB
 //! events_recheck_secs = 60      # an open event stream re-checks the caller's access this often
+//! presence_expires_secs = 45    # a live presence not repeated this long is gone (R-3.9.15)
 //! max_import_history_bytes = 134217728  # 128 MiB of changes one history import holds (R-3.8.24)
 //!
 //! [gc]                          # background blob GC under the store's lease, and the purge
@@ -341,6 +342,10 @@ pub struct SyncConfig {
     /// the access is gone (R-3.9.7).
     #[serde(default = "default_events_recheck_secs")]
     pub events_recheck_secs: u64,
+    /// How long a live co-editing presence lasts without its heartbeat, in seconds (R-3.9.15:
+    /// 45, three of the apps' 15 s heartbeats); swept every few seconds, at most every half of it.
+    #[serde(default = "default_presence_expires_secs")]
+    pub presence_expires_secs: u64,
     /// The most bytes of change lines one history-archive import holds while it reads the
     /// archive (R-3.8.24); a larger history is refused with 413.
     #[serde(default = "default_max_import_history_bytes")]
@@ -353,6 +358,7 @@ impl Default for SyncConfig {
             snapshot_every: default_snapshot_every(),
             max_blob_bytes: default_max_blob_bytes(),
             events_recheck_secs: default_events_recheck_secs(),
+            presence_expires_secs: default_presence_expires_secs(),
             max_import_history_bytes: default_max_import_history_bytes(),
         }
     }
@@ -360,6 +366,10 @@ impl Default for SyncConfig {
 
 const fn default_events_recheck_secs() -> u64 {
     60
+}
+
+const fn default_presence_expires_secs() -> u64 {
+    crate::live::EXPIRES.as_secs()
 }
 
 const fn default_snapshot_every() -> u64 {
@@ -667,6 +677,11 @@ impl Config {
                 "sync.events_recheck_secs must be at least 1",
             ));
         }
+        if self.sync.presence_expires_secs == 0 {
+            return Err(ConfigError::Invalid(
+                "sync.presence_expires_secs must be at least 1",
+            ));
+        }
         if self.gc.interval_secs == 0 || self.gc.lease_ttl_secs == 0 {
             return Err(ConfigError::Invalid(
                 "gc.interval_secs and gc.lease_ttl_secs must be at least 1",
@@ -826,6 +841,7 @@ mod tests {
         assert_eq!(s3.region, "us-east-1");
         assert_eq!(c.sync.snapshot_every, 100);
         assert_eq!(c.sync.events_recheck_secs, 60);
+        assert_eq!(c.sync.presence_expires_secs, 45);
         assert_eq!(c.sync.max_import_history_bytes, 128 * 1024 * 1024);
         assert_eq!(c.gc.retention_days, 30);
         assert!(c.gc.enabled);
@@ -941,6 +957,7 @@ mod tests {
             format!("{MINIMAL}\n[telemetry]\nmetrics_interval_secs = 0"),
             format!("{MINIMAL}\n[limits]\nlogin = {{ burst = 0, per_minute = 1 }}"),
             format!("{MINIMAL}\n[sync]\nevents_recheck_secs = 0"),
+            format!("{MINIMAL}\n[sync]\npresence_expires_secs = 0"),
             format!("{MINIMAL}\n[limits]\noauth_token = {{ burst = 1, per_minute = 0 }}"),
             format!("{MINIMAL}\n[limits]\noauth_register = {{ burst = 0, per_minute = 1 }}"),
             "not toml".to_owned(),

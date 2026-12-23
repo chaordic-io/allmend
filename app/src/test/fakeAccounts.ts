@@ -2,7 +2,7 @@
 // The desktop shell's accounts and vault connections as the tests see them (R-3.4.32 to
 // R-3.4.34): servers in memory, a record of every call, and the refusals a test sets up, raised as
 // the Tauri adapter raises the shell's.
-import { AccountsFailure, NO_SYNC_PEOPLE, type AccountDevice, type AccountsApi, type AccountView, type CertificateProblem, type ServerVault, type SignInRequest, type SyncPeople } from "../platform/accounts";
+import { AccountsFailure, NO_SYNC_PEOPLE, type AccountDevice, type AccountsApi, type AccountView, type AgentTokenView, type CertificateProblem, type ServerVault, type SignInRequest, type SyncPeople } from "../platform/accounts";
 
 export interface FakeAccounts extends AccountsApi {
   /** The servers Accounts lists, in order. */
@@ -11,6 +11,8 @@ export interface FakeAccounts extends AccountsApi {
   readonly devicesData: Map<string, AccountDevice[]>;
   /** Each server's vaults for the account. */
   readonly vaultsData: Map<string, ServerVault[]>;
+  /** Each server's agent tokens (R-3.8.7), as Settings → Agents lists them. */
+  readonly agentTokensData: Map<string, AgentTokenView[]>;
   /** Who is who in each open vault on a server, by vault id (none: nobody known). */
   readonly peopleData: Map<string, SyncPeople>;
   /** A server's certificate the app does not trust yet, by server; an accepted one is removed. */
@@ -23,6 +25,11 @@ export interface FakeAccounts extends AccountsApi {
   openedVault: string;
   /** Every call, by method and arguments (no password: it is never kept). */
   readonly calls: { readonly method: keyof AccountsApi; readonly args: unknown }[];
+}
+
+/** An agent token named `name` on a server: the server's (`keptHere` false) unless `extra` says otherwise. */
+export function agentToken(name: string, extra: Partial<AgentTokenView> = {}): AgentTokenView {
+  return { id: `tok-${name}`, name, role: "editor", vaultIds: ["v1"], createdAt: "2026-12-20T10:00:00Z", lastUsedAt: null, keptHere: false, refused: false, ...extra };
 }
 
 /** One account signed in to `server`. */
@@ -56,6 +63,7 @@ export function createFakeAccounts(): FakeAccounts {
   const fake: FakeAccounts = {
     accountsData: [],
     devicesData: new Map(),
+    agentTokensData: new Map(),
     vaultsData: new Map(),
     peopleData: new Map(),
     certificates: new Map(),
@@ -96,6 +104,22 @@ export function createFakeAccounts(): FakeAccounts {
     open: (server, vaultId, folder) => answer("open", { server, vaultId, folder }, () => fake.openedVault),
     disconnect: (vault) => answer("disconnect", { vault }, () => undefined),
     people: (vault) => answer("people", { vault }, () => fake.peopleData.get(vault) ?? NO_SYNC_PEOPLE),
+    agentTokens: (server) => answer("agentTokens", { server }, () => fake.agentTokensData.get(server) ?? []),
+    revokeAgentToken: (server, id) =>
+      answer("revokeAgentToken", { server, id }, () => {
+        // One kept here stays, refused; the server's own is gone.
+        const tokens = fake.agentTokensData.get(server) ?? [];
+        fake.agentTokensData.set(
+          server,
+          tokens.filter((t) => t.id !== id || t.keptHere).map((t) => (t.id === id ? { ...t, refused: true, createdAt: null } : t)),
+        );
+      }),
+    issueAgentToken: (vault, agent, readOnly) => answer("issueAgentToken", { vault, agent, readOnly }, () => agentToken(agent, { role: readOnly ? "viewer" : "editor", keptHere: true })),
+    forgetAgentToken: (server, agent) =>
+      answer("forgetAgentToken", { server, agent }, () => {
+        fake.agentTokensData.set(server, (fake.agentTokensData.get(server) ?? []).filter((t) => t.name !== agent));
+        return true;
+      }),
   };
   return fake;
 }

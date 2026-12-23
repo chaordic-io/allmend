@@ -43,6 +43,12 @@ as well as a coordination tool for humans and agents collaborating." (product ow
 - **When:** last in the queue, after app sync and the sync server work; it needs agent identities,
   the decision handoff and waking on events (docs/proposals/agent-collaboration.md), review mode, and
   passkeys on the server. About 4–5 build days (§6).
+- **App sync is built** (2026-12-23, docs/proposals/app-sync.md "Built"): a person signs in to the
+  server from the desktop and web apps, a claim in a synced vault is confirmed by the server
+  (R-3.4.30), and a local agent's synced change reaches the server as that agent, vouched for by
+  its device (R-3.9.14). Still before this proposal: review mode and waking on events
+  (agent-collaboration step 6), passkeys on the server, and per-agent server tokens for local
+  agents (app-sync task 17), which a server-enforced approval of a local agent's action needs.
 
 ## Assumptions
 

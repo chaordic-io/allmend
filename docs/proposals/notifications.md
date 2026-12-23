@@ -40,6 +40,15 @@ created and assigned to us, but not made by us - do we have a way of dealing wit
 - **Settings:** each kind on or off per vault, the digest time, quiet hours, the names that count
   as you.
 - **When:** after app sync (it builds on the server's events and push). About 2–2.5 days.
+- **App sync is built** (2026-12-23, docs/proposals/app-sync.md "Built"; its task app-sync/17,
+  per-agent tokens, is still to come and doesn't block this): the desktop and web apps sign in to
+  `allmend-server` (one account per server, a device token in the keychain, a cookie on the web),
+  every synced vault has a runner on the vault's event stream (`GET /vaults/{id}/events`, R-3.9.7),
+  and "you" in a synced vault is the account's member handle (R-3.6.68, app-sync §Q7). What this
+  proposal needs and app sync didn't build: push to devices (APNs, FCM, web push), running in the
+  background with the window closed (app-sync §3.3 leaves it to this proposal's §Q2), and an event
+  for "assigned to you" or "waiting on your decision" (the stream says which files changed, not
+  why).
 
 ## Q. Questions for the user (answered: as recommended)
 

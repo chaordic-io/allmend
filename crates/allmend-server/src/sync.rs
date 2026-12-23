@@ -170,18 +170,51 @@ pub enum PushError {
 struct VaultEntry {
     head: tokio::sync::Mutex<Option<Head>>,
     events: broadcast::Sender<Announcement>,
+    /// Live co-editing's presence and relay (R-3.9.15, R-3.9.16), on a channel of their own so a
+    /// burst of typing never makes the revisions' streams fall behind.
+    live: broadcast::Sender<Announcement>,
     /// When it was last used, for evicting idle vaults.
     used: Mutex<std::time::Instant>,
 }
 
-/// What an event stream hears (R-3.9.7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What an event stream hears (R-3.9.7; the live ones only on a live stream, R-3.9.15).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Announcement {
     /// A new revision.
     Rev(Rev),
     /// Some revisions may have gone unannounced (the relay lost its connection): pull.
     Resync,
+    /// Who has which note open changed in the vault (R-3.9.15).
+    Presence,
+    /// A live session's message for the participants of one note (R-3.9.16).
+    Relay(Arc<Relayed>),
 }
+
+/// A live session's message, passed on unread (R-3.9.16).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Relayed {
+    /// The note whose participants it is for.
+    pub note: String,
+    /// The participant it comes from, which does not hear it back.
+    pub from: String,
+    /// The message (base64).
+    pub data: String,
+}
+
+/// Why a presence or a relay request failed.
+#[derive(Debug, thiserror::Error)]
+pub enum LiveFailure {
+    /// Refused (R-3.9.15, R-3.9.16).
+    #[error(transparent)]
+    Refused(#[from] crate::live::LiveError),
+    /// The grant is for another action (a bug).
+    #[error(transparent)]
+    WrongGrant(#[from] WrongGrant),
+}
+
+/// How many live announcements a vault's channel holds for a stream that reads slowly: a burst
+/// of typing in several notes; one that falls further behind hears `resync` (R-3.9.16).
+const LIVE_CHANNEL_CAPACITY: usize = 256;
 
 /// How many vaults the head cache keeps before it evicts idle ones. A cached head holds the
 /// vault's whole manifest; an evicted one is rebuilt from the store when needed.
@@ -195,7 +228,11 @@ fn evict_idle(vaults: &mut HashMap<String, Arc<VaultEntry>>, keep: usize) {
     }
     let mut idle: Vec<(std::time::Instant, String)> = vaults
         .iter()
-        .filter(|(_, e)| Arc::strong_count(e) == 1 && e.events.receiver_count() == 0)
+        .filter(|(_, e)| {
+            Arc::strong_count(e) == 1
+                && e.events.receiver_count() == 0
+                && e.live.receiver_count() == 0
+        })
         .map(|(k, e)| {
             let used = *e
                 .used
@@ -224,6 +261,14 @@ pub struct Sync {
     relay: Option<crate::db::Db>,
     /// Whether the relay listens (for callers that must not miss an announcement, e.g. tests).
     listening: watch::Sender<bool>,
+    /// Who has which note open, per vault (R-3.9.15).
+    rooms: Mutex<crate::live::Rooms>,
+    /// Other replicas' cut live messages, waiting for their parts (R-3.9.18).
+    parts: Mutex<crate::live::Parts>,
+    /// The last `since` given, so notes opened on this replica are ordered as they were opened.
+    last_since: std::sync::atomic::AtomicU64,
+    /// Whether sharing live messages with the other replicas fails (logged once, E9).
+    live_outage: Mutex<Outage>,
 }
 
 /// Whether a dependency is failing, so an outage is logged at error level once, where it
@@ -309,6 +354,10 @@ impl Sync {
             instance: format!("allmend-server-{}", crate::ids::VaultId::random()),
             relay,
             listening: watch::channel(false).0,
+            rooms: Mutex::new(crate::live::Rooms::default()),
+            parts: Mutex::new(crate::live::Parts::default()),
+            last_since: std::sync::atomic::AtomicU64::new(0),
+            live_outage: Mutex::new(Outage::default()),
         }
     }
 
@@ -418,7 +467,11 @@ impl Sync {
                 let lost = tokio::select! {
                     got = listener.try_recv() => match got {
                         Ok(Some(n)) => {
-                            self.deliver(n.payload());
+                            if n.channel() == crate::db::LIVE_CHANNEL {
+                                self.deliver_live(n.payload());
+                            } else {
+                                self.deliver(n.payload());
+                            }
                             continue;
                         }
                         Ok(None) => "the connection closed".to_owned(),
@@ -438,6 +491,276 @@ impl Sync {
         }
     }
 
+    fn rooms(&self) -> std::sync::MutexGuard<'_, crate::live::Rooms> {
+        self.rooms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Tells this process's live event streams of the vault, if it has any (no entry is made).
+    fn tell(&self, vault: &str, announcement: Announcement) {
+        let entry = self
+            .vaults
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(vault)
+            .cloned();
+        if let Some(entry) = entry {
+            // No receivers is fine.
+            let _ = entry.live.send(announcement);
+        }
+    }
+
+    /// Milliseconds since the Unix epoch, after every `since` given here before.
+    fn since_ms(&self) -> u64 {
+        let now = jiff::Timestamp::now().as_millisecond();
+        let now = u64::try_from(now).unwrap_or(0);
+        let mut last = self.last_since.load(std::sync::atomic::Ordering::Relaxed);
+        loop {
+            let next = now.max(last + 1);
+            match self.last_since.compare_exchange_weak(
+                last,
+                next,
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+            ) {
+                Ok(_) => return next,
+                Err(seen) => last = seen,
+            }
+        }
+    }
+
+    /// Shares a live message with the other replicas (Postgres `NOTIFY`, R-3.9.18). A failure is
+    /// logged once per outage: the other replicas' members miss it until the next heartbeat.
+    async fn share(&self, wire: &crate::live::Wire) {
+        let Some(db) = &self.relay else { return };
+        let Ok(message) = serde_json::to_string(wire) else {
+            return;
+        };
+        let id = crate::ids::VaultId::random();
+        let mut failed = None;
+        for payload in crate::live::notify_payloads(&self.instance, id.as_str(), &message) {
+            if let Err(e) = db.notify(crate::db::LIVE_CHANNEL, &payload).await {
+                failed = Some(e);
+                break;
+            }
+        }
+        let mut outage = self
+            .live_outage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match failed {
+            Some(e) if outage.failed() => {
+                tracing::error!(error = %e, "sharing live co-editing with other replicas failed");
+            }
+            Some(e) => tracing::debug!(error = %e, "sharing live co-editing still fails"),
+            None => {
+                if outage.recovered() {
+                    tracing::info!("sharing live co-editing with other replicas again");
+                }
+            }
+        }
+    }
+
+    /// Takes in another replica's live message (R-3.9.18).
+    fn deliver_live(&self, payload: &str) {
+        let taken = self
+            .parts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(payload, std::time::Instant::now());
+        let Some(notified) = taken else { return };
+        if notified.instance == self.instance {
+            return;
+        }
+        let Ok(wire) = serde_json::from_str::<crate::live::Wire>(&notified.message) else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        match wire {
+            crate::live::Wire::Presence { vault, presence } => {
+                let participant = presence.participant.clone();
+                if self
+                    .rooms()
+                    .replicate(&vault, &participant, Some(presence), now)
+                {
+                    self.tell(&vault, Announcement::Presence);
+                }
+            }
+            crate::live::Wire::Left { vault, participant } => {
+                let changed = {
+                    let mut rooms = self.rooms();
+                    // Its stale stream on another replica closed late, but it reconnected here:
+                    // its open stream here keeps it (R-3.9.17: it goes with its *last* stream).
+                    !rooms.has_stream(&vault, &participant)
+                        && rooms.replicate(&vault, &participant, None, now)
+                };
+                if changed {
+                    self.tell(&vault, Announcement::Presence);
+                }
+            }
+            crate::live::Wire::Relay {
+                vault,
+                note,
+                from,
+                data,
+            } => self.tell(
+                &vault,
+                Announcement::Relay(Arc::new(Relayed { note, from, data })),
+            ),
+        }
+    }
+
+    /// Sets a participant's presence in the grant's vault (R-3.9.15): the note it has open, or
+    /// none. Members' live event streams hear of a change; the other replicas of every heartbeat.
+    ///
+    /// # Errors
+    /// [`LiveFailure::Refused`]: another person's participant, or a full vault.
+    pub async fn announce_presence(
+        &self,
+        grant: &Grant,
+        request: crate::live::Announce,
+    ) -> Result<(), LiveFailure> {
+        require(grant, &Action::Read)?;
+        let vault = grant.vault_id().as_str();
+        let participant = request.participant.clone();
+        let since = self.since_ms();
+        let (now, changed) = {
+            let mut rooms = self.rooms();
+            let before = rooms.snapshot(vault);
+            let now = rooms.announce(vault, request, since, std::time::Instant::now())?;
+            let changed = rooms.snapshot(vault) != before;
+            (now, changed)
+        };
+        if changed {
+            self.tell(vault, Announcement::Presence);
+        }
+        let wire = match now {
+            Some(presence) => crate::live::Wire::Presence {
+                vault: vault.to_owned(),
+                presence,
+            },
+            None => crate::live::Wire::Left {
+                vault: vault.to_owned(),
+                participant,
+            },
+        };
+        self.share(&wire).await;
+        Ok(())
+    }
+
+    /// Relays a live session's message from `participant` (the caller's, with `note` open) to the
+    /// note's other participants (R-3.9.16), on every replica.
+    ///
+    /// # Errors
+    /// [`LiveFailure::Refused`] with [`crate::live::LiveError::NotYours`] when the participant is
+    /// another person's, and [`crate::live::LiveError::NotOpen`] when it is not an editor or does
+    /// not have the note open.
+    pub async fn relay_message(
+        &self,
+        grant: &Grant,
+        actor: &str,
+        relayed: Relayed,
+    ) -> Result<(), LiveFailure> {
+        require(grant, &Action::Write)?;
+        let vault = grant.vault_id().as_str();
+        {
+            let rooms = self.rooms();
+            if rooms
+                .owner(vault, &relayed.from)
+                .is_some_and(|owner| owner != actor)
+            {
+                return Err(crate::live::LiveError::NotYours.into());
+            }
+            if !rooms.in_session(vault, &relayed.from, &relayed.note, Some(actor)) {
+                return Err(crate::live::LiveError::NotOpen.into());
+            }
+        }
+        let wire = crate::live::Wire::Relay {
+            vault: vault.to_owned(),
+            note: relayed.note.clone(),
+            from: relayed.from.clone(),
+            data: relayed.data.clone(),
+        };
+        self.tell(vault, Announcement::Relay(Arc::new(relayed)));
+        self.share(&wire).await;
+        Ok(())
+    }
+
+    /// Who has which note open in the grant's vault (R-3.9.15).
+    #[must_use]
+    pub fn presence(&self, grant: &Grant) -> Vec<crate::live::Presence> {
+        if !grant.permits(&Action::Read) {
+            return Vec::new();
+        }
+        self.rooms().snapshot(grant.vault_id().as_str())
+    }
+
+    /// Whether a relay of `note` reaches `participant` of the vault, the stream of `actor`
+    /// (R-3.9.16): only a participant that is the stream's opener's, an editor with the note open.
+    #[must_use]
+    pub fn hears_relay(&self, vault: &VaultId, participant: &str, actor: &str, note: &str) -> bool {
+        self.rooms()
+            .in_session(vault.as_str(), participant, note, Some(actor))
+    }
+
+    /// A live event stream opened for `participant` by `actor` (R-3.9.15).
+    ///
+    /// # Errors
+    /// [`crate::live::LiveError::NotYours`] when the participant is another person's.
+    pub fn live_stream_opened(
+        &self,
+        vault: &VaultId,
+        participant: &str,
+        actor: &str,
+    ) -> Result<(), crate::live::LiveError> {
+        self.rooms()
+            .stream_opened(vault.as_str(), participant, actor)
+    }
+
+    /// A live event stream `actor` opened for `participant` closed: with the participant's last
+    /// one here, its presence ends (a lost connection ends a session, R-3.9.17); another person's
+    /// stream never ends it.
+    pub fn live_stream_closed(self: &Arc<Self>, vault: &VaultId, participant: &str, actor: &str) {
+        let removed = {
+            let mut rooms = self.rooms();
+            rooms.stream_closed(vault.as_str(), participant, actor)
+                && rooms.remove(vault.as_str(), participant)
+        };
+        if !removed {
+            return;
+        }
+        self.tell(vault.as_str(), Announcement::Presence);
+        let wire = crate::live::Wire::Left {
+            vault: vault.as_str().to_owned(),
+            participant: participant.to_owned(),
+        };
+        // Closed while the runtime runs (it is not when the server has stopped).
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let sync = Arc::clone(self);
+            runtime.spawn(async move { sync.share(&wire).await });
+        }
+    }
+
+    /// Ends the presence not repeated within `[sync] presence_expires_secs` (45 s,
+    /// [`crate::live::EXPIRES`]), every few seconds, until the server shuts down (R-3.9.15). Each
+    /// replica ends what it heard of on its own.
+    pub async fn live_sweep(self: Arc<Self>) {
+        let expires = std::time::Duration::from_secs(self.config.presence_expires_secs);
+        let every = std::time::Duration::from_secs(5).min(expires / 2);
+        let mut closing = self.closing();
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep(every) => {}
+                _ = closing.changed() => return,
+            }
+            let gone = self.rooms().expire(std::time::Instant::now(), expires);
+            for (vault, _) in gone {
+                self.tell(&vault, Announcement::Presence);
+            }
+        }
+    }
+
     fn entry(&self, id: &VaultId) -> Arc<VaultEntry> {
         let mut vaults = self
             .vaults
@@ -450,6 +773,7 @@ impl Sync {
             Arc::new(VaultEntry {
                 head: tokio::sync::Mutex::new(None),
                 events: broadcast::channel(64).0,
+                live: broadcast::channel(LIVE_CHANNEL_CAPACITY).0,
                 used: Mutex::new(std::time::Instant::now()),
             })
         }));
@@ -602,6 +926,19 @@ impl Sync {
     pub fn subscribe(&self, grant: &Grant) -> Result<broadcast::Receiver<Announcement>, SyncError> {
         require(grant, &Action::Read)?;
         Ok(self.entry(grant.vault_id()).events.subscribe())
+    }
+
+    /// Subscribes to the vault's live co-editing announcements: presence and relays (R-3.9.15,
+    /// R-3.9.16).
+    ///
+    /// # Errors
+    /// [`SyncError::WrongGrant`] for a grant that does not read.
+    pub fn subscribe_live(
+        &self,
+        grant: &Grant,
+    ) -> Result<broadcast::Receiver<Announcement>, SyncError> {
+        require(grant, &Action::Read)?;
+        Ok(self.entry(grant.vault_id()).live.subscribe())
     }
 
     /// Completes when the server shuts down (event streams end then).
@@ -966,6 +1303,7 @@ mod tests {
         Arc::new(VaultEntry {
             head: tokio::sync::Mutex::new(None),
             events: broadcast::channel(4).0,
+            live: broadcast::channel(4).0,
             used: Mutex::new(used),
         })
     }

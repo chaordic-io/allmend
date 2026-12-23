@@ -21,6 +21,7 @@ import { formatInstant, GLYPHS } from "../format";
 import { useLoad } from "../useLoad";
 import { accountsErrorKey } from "./accountErrors";
 import { ServerPanel } from "./ServerPanel";
+import { LiveSharing } from "./LiveSharing";
 
 /** A refusal in the UI's words, as an alert. */
 export function AccountsErrorMessage({ failure }: { readonly failure: AccountsFailure }) {
@@ -124,6 +125,7 @@ function Accounts({ api }: { readonly api: AccountsApi }) {
           }}
         />
       )}
+      <LiveSharing />
     </section>
   );
 }

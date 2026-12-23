@@ -756,3 +756,11 @@ R-3.3.88, R-3.6.17, R-3.6.18, R-3.6.68, R-3.6.78 and R-3.7.9 amended.
   through the picker.
 - **e2e:** the journeys in `app/src/test/e2e/people.e2e.ts` (connect then assign by typing,
   add a collaborator from the picker, capture `@agent:claude`), on web and desktop.
+
+**The "(app sync)" row (2026-12-23, docs/proposals/app-sync.md "Built").** The member cache is
+written: a sync round replaces `.allmend/local/sync/members.json` from `GET /vaults/{id}/members`
+once it is a minute old, for the desktop, the web and the CLI alike (task app-sync/18; decision
+2026-12-22-a-sync-round-replaces-the-device-s-member-cache-from-the-ser; real-server tests in
+crates/vault-wasm/src/sync.rs). Signed in, "Me" and "Take this" use the member handle (app-sync §Q7,
+R-3.6.68); Settings shows a synced vault's members read-only (R-3.6.170). Still not built:
+`retire_members_file` on first connection, and agent tokens as list entries (phase 4).

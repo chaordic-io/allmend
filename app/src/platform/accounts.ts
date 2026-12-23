@@ -31,6 +31,26 @@ export interface AccountDevice {
   readonly current: boolean;
 }
 
+/**
+ * An agent token of the account on a server (`GET /agent-tokens`, R-3.8.7; accounts::agents
+ * `AgentTokenView`), with whether this computer pushes a local agent's work with it (R-3.4.36).
+ */
+export interface AgentTokenView {
+  readonly id: string;
+  /** The agent's name (`agent:<name>`). */
+  readonly name: string;
+  /** `viewer` or `editor`. */
+  readonly role: string;
+  readonly vaultIds: readonly string[];
+  /** RFC 3339; null for one only this computer still lists. */
+  readonly createdAt: string | null;
+  readonly lastUsedAt: string | null;
+  /** This computer pushes its agent's work with it. */
+  readonly keptHere: boolean;
+  /** Kept here, and the server no longer takes it: the agent's work waits until it is renewed in Connect or its use is stopped. */
+  readonly refused: boolean;
+}
+
 /** A server vault the account is a member of (`GET /vaults`). */
 export interface ServerVault {
   readonly id: string;
@@ -96,6 +116,7 @@ export const ACCOUNTS_ERROR_CODES = [
   "notEmpty",
   "notFound",
   "invalid",
+  "agentSignIn",
 ] as const;
 export type AccountsErrorCode = (typeof ACCOUNTS_ERROR_CODES)[number];
 
@@ -223,6 +244,17 @@ export interface AccountsApi {
    * cancelled.
    */
   exportVaultFile?(server: string, vaultId: string, fileName: string): Promise<boolean>;
+  /** The account's agent tokens on a server (R-3.8.7, §Q11 (a)), where the platform can (the desktop app). */
+  agentTokens?(server: string): Promise<readonly AgentTokenView[]>;
+  /** Revokes one; one this computer keeps stays kept, refused, so its agent's work waits. */
+  revokeAgentToken?(server: string, id: string): Promise<void>;
+  /**
+   * Gives a local agent its own token on an open vault's server (R-3.4.36, §Q22 (b)), `viewer` when
+   * `readOnly`, kept on this computer for the agent's pushes; renews a refused one.
+   */
+  issueAgentToken?(vault: string, agent: string, readOnly: boolean): Promise<AgentTokenView>;
+  /** Stops using the token kept for `agent`: revoked on the server, forgotten here, and the device vouches for the agent again; whether the server was told. */
+  forgetAgentToken?(server: string, agent: string): Promise<boolean>;
   /** Imports a history archive as a new vault of this account (R-3.8.24), named as the archive says unless `name`. */
   importVault?(server: string, archive: Blob, name?: string): Promise<ImportedVault>;
   /**
@@ -268,6 +300,10 @@ export const ACCOUNT_COMMANDS = {
   serverPage: "accounts_server_page",
   exportVaultFile: "accounts_export_vault",
   importVaultFile: "accounts_import_vault",
+  agentTokens: "accounts_agent_tokens",
+  revokeAgentToken: "accounts_revoke_agent_token",
+  issueAgentToken: "accounts_issue_agent_token",
+  forgetAgentToken: "accounts_forget_agent_token",
 } as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -328,6 +364,23 @@ const isCount = (value: unknown): value is number => typeof value === "number" &
 export function decodeInfo(raw: unknown): ServerInfo | null {
   if (raw === null || raw === undefined) return null;
   return decodeServerInfo(raw) ?? fail(ACCOUNT_COMMANDS.info, "not a server's info");
+}
+
+/** Checks one `AgentTokenView`. */
+export function decodeAgentToken(raw: unknown, command: string = ACCOUNT_COMMANDS.issueAgentToken): AgentTokenView {
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { id, name, role, vaultIds, createdAt, lastUsedAt, keptHere, refused } = raw;
+  if (typeof id !== "string" || typeof name !== "string" || typeof role !== "string") fail(command, "id, name or role");
+  if (!isStrings(vaultIds)) fail(command, "vaultIds");
+  if (!optionalString(createdAt) || !optionalString(lastUsedAt)) fail(command, "createdAt or lastUsedAt");
+  if (typeof keptHere !== "boolean" || typeof refused !== "boolean") fail(command, "keptHere or refused");
+  return { id, name, role, vaultIds: [...vaultIds], createdAt: createdAt ?? null, lastUsedAt: lastUsedAt ?? null, keptHere, refused };
+}
+
+export function decodeAgentTokens(raw: unknown): readonly AgentTokenView[] {
+  const command = ACCOUNT_COMMANDS.agentTokens;
+  if (!Array.isArray(raw)) fail(command, "not a list");
+  return raw.map((item: unknown) => decodeAgentToken(item, command));
 }
 
 /** Checks the shell's Server page (accounts::server `ServerPage`, R-3.6.175). */

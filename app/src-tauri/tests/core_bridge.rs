@@ -1704,8 +1704,10 @@ fn every_account_command_the_ui_calls_is_registered_and_its_codes_known() {
     let names = quoted_in(accounts_ts, "accounts.ts", "ACCOUNT_COMMANDS", "{", "}");
     // 15 with `sync_people` (app sync step 7, R-3.6.23: who is who in a vault on a server); 21
     // with the hosting commands (task app-sync/20: finding a server, its info, accepting an
-    // invite, the Server page and a vault's history archive; R-3.8.22, R-3.6.174, R-3.6.175).
-    assert_eq!(names.len(), 21, "{names:?}");
+    // invite, the Server page and a vault's history archive; R-3.8.22, R-3.6.174, R-3.6.175); 25
+    // with the agent tokens (task app-sync/17: list, revoke, issue and forget a local agent's own
+    // token; R-3.4.36, R-3.8.7).
+    assert_eq!(names.len(), 25, "{names:?}");
     for name in &names {
         assert!(
             name.starts_with("accounts_") || name.starts_with("sync_"),

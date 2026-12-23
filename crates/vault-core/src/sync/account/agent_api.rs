@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The server's agent tokens as the desktop app asks for them (R-3.8.7; docs/proposals/app-sync.md
+//! §3.17, §Q22 (b), §Q11 (a)): listing and revoking the account's tokens (Settings → Agents), and
+//! issuing one for a local agent, kept on this computer for that agent's pushes (R-3.4.36).
+
+use std::collections::BTreeMap;
+
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::agents::{KeptAgent, agent_token_name_ok};
+use super::api::{AccountApi, ApiFailure};
+use super::{AccountError, AccountStore};
+
+/// An agent token of the account, as `GET /agent-tokens` lists it (R-3.8.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
+pub struct AgentToken {
+    /// The token's id.
+    pub id: String,
+    /// Its name, the agent's (`agent:<name>` in history).
+    pub name: String,
+    /// `viewer` or `editor`.
+    pub role: String,
+    /// When it was created (RFC 3339).
+    pub created_at: String,
+    /// When it was last used (RFC 3339), if ever.
+    pub last_used_at: Option<String>,
+    /// The server vaults it is scoped to.
+    pub vault_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct AgentTokens {
+    agent_tokens: Vec<AgentToken>,
+}
+
+#[derive(Deserialize)]
+struct Created {
+    agent_token: AgentToken,
+    token: String,
+}
+
+impl AccountApi {
+    /// `GET /agent-tokens` (R-3.8.7): the account's own active agent tokens.
+    ///
+    /// # Errors
+    /// As [`super::send_json`]; [`ApiFailure::Protocol`] when the answer is not a token list.
+    pub fn agent_tokens(&self, token: &str) -> Result<Vec<AgentToken>, ApiFailure> {
+        let v = self.send(Method::GET, "/agent-tokens", Some(token), None)?;
+        serde_json::from_value::<AgentTokens>(v)
+            .map(|t| t.agent_tokens)
+            .map_err(|e| ApiFailure::Protocol(e.to_string()))
+    }
+
+    /// `POST /agent-tokens` (R-3.8.7): a new agent token named `name` with `role` in
+    /// `vault_ids`, and its secret, which the server shows only now.
+    ///
+    /// # Errors
+    /// As [`super::send_json`] (a name in use is 409 `token_name_taken`); [`ApiFailure::Protocol`]
+    /// when the answer is not the token.
+    pub fn create_agent_token(
+        &self,
+        token: &str,
+        name: &str,
+        role: &str,
+        vault_ids: &[String],
+    ) -> Result<(AgentToken, String), ApiFailure> {
+        let body = json!({ "name": name, "role": role, "vault_ids": vault_ids });
+        let v = self.send(Method::POST, "/agent-tokens", Some(token), Some(&body))?;
+        serde_json::from_value::<Created>(v)
+            .map(|c| (c.agent_token, c.token))
+            .map_err(|e| ApiFailure::Protocol(e.to_string()))
+    }
+
+    /// `DELETE /agent-tokens/{id}` (R-3.8.7): revokes the agent token `id` in every vault of its
+    /// scope.
+    ///
+    /// # Errors
+    /// As [`super::send_json`]: 404 for a token that is gone or not the caller's to revoke.
+    pub fn delete_agent_token(&self, token: &str, id: &str) -> Result<(), ApiFailure> {
+        // Only an id the server could have made reaches the path.
+        super::hosting::path_segment(id, "agent token")?;
+        self.send(
+            Method::DELETE,
+            &format!("/agent-tokens/{id}"),
+            Some(token),
+            None,
+        )
+        .map(drop)
+    }
+}
+
+/// Why an agent token could not be issued, revoked or kept.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentTokenError {
+    /// The agent's name cannot be a token's (R-3.8.7: 1 to 64 of `A-Z a-z 0-9 . - _`).
+    #[error("`{0}` cannot name an agent token: 1 to 64 of A-Z, a-z, 0-9, '.', '-' and '_'")]
+    Name(String),
+    /// The role is not `viewer` or `editor`.
+    #[error("the role must be viewer or editor, not `{0}`")]
+    Role(String),
+    /// The server refused or could not be reached.
+    #[error(transparent)]
+    Api(#[from] ApiFailure),
+    /// The token could not be kept, or `accounts.json` read.
+    #[error(transparent)]
+    Store(#[from] AccountError),
+}
+
+/// Whether the server's answer says the token is gone already (404): revoked, or never there.
+fn gone(e: &ApiFailure) -> bool {
+    matches!(e, ApiFailure::Refused { status: 404, .. })
+}
+
+/// Issues the local agent `agent` its own token on `api`'s server for the server vault
+/// `vault_id` with `role`, and keeps it on this computer for that agent's pushes (R-3.4.36;
+/// docs/proposals/app-sync.md §3.17, §Q22 (b)). `device_token` is this computer's sign-in.
+///
+/// One token per agent and server: a token kept for the agent that already reaches the vault
+/// with the role, and is not refused, is kept as it is; any other is revoked first (a name is
+/// unique among the account's active tokens, R-3.8.7) and the new one reaches its vaults and this
+/// one. When the new one then cannot be made, the old one stays kept but refused, so the agent's
+/// pushes are refused rather than vouched for until it is renewed or forgotten. A new token that
+/// cannot be kept is revoked again (best effort).
+///
+/// # Errors
+/// [`AgentTokenError::Name`], [`AgentTokenError::Role`]; the server's refusal (a name the account
+/// uses for another token is 409 `token_name_taken`); a store that cannot keep it.
+pub fn issue_agent_token(
+    store: &AccountStore,
+    api: &AccountApi,
+    device_token: &str,
+    vault_id: &str,
+    agent: &str,
+    role: &str,
+) -> Result<KeptAgent, AgentTokenError> {
+    if !agent_token_name_ok(agent) {
+        return Err(AgentTokenError::Name(agent.to_owned()));
+    }
+    if role != "viewer" && role != "editor" {
+        return Err(AgentTokenError::Role(role.to_owned()));
+    }
+    let server = api.server();
+    let before = store.agent(server, agent)?;
+    let mut vault_ids = vec![vault_id.to_owned()];
+    if let Some(old) = &before {
+        let usable = store.agent_secret(server, agent).is_some();
+        if !old.refused && old.role == role && old.vault_ids.iter().any(|v| v == vault_id) && usable
+        {
+            return Ok(old.clone());
+        }
+        for v in &old.vault_ids {
+            if !vault_ids.contains(v) {
+                vault_ids.push(v.clone());
+            }
+        }
+        match api.delete_agent_token(device_token, &old.token_id) {
+            Ok(()) => {}
+            Err(e) if gone(&e) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let created = api.create_agent_token(device_token, agent, role, &vault_ids);
+    let (token, secret) = match created {
+        Ok(made) => made,
+        Err(e) => {
+            if before.is_some() {
+                // The old token is revoked: its agent's pushes are refused, not vouched for.
+                store.mark_agent_refused(server, agent)?;
+            }
+            return Err(e.into());
+        }
+    };
+    let kept = KeptAgent {
+        name: token.name,
+        token_id: token.id,
+        role: token.role,
+        vault_ids: token.vault_ids,
+        refused: false,
+        other: before.map_or_else(BTreeMap::new, |b| b.other),
+    };
+    if let Err(e) = store.keep_agent(server, &kept, &secret) {
+        let _ = api.delete_agent_token(device_token, &kept.token_id); // Best effort, as above.
+        return Err(e.into());
+    }
+    Ok(kept)
+}
+
+/// Revokes the account's agent token `id` on `api`'s server (Settings → Agents, §Q11 (a)). A
+/// token kept here for an agent stays kept, marked refused, so that agent's pushes are refused
+/// as for a token revoked elsewhere, not vouched for by the device, until it is renewed or its
+/// use stopped ([`forget_agent_token`]). A token already gone counts as revoked.
+///
+/// # Errors
+/// The server's refusal; a store that cannot forget it.
+pub fn revoke_agent_token(
+    store: &AccountStore,
+    api: &AccountApi,
+    device_token: &str,
+    id: &str,
+) -> Result<(), AgentTokenError> {
+    match api.delete_agent_token(device_token, id) {
+        Ok(()) => {}
+        Err(e) if gone(&e) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let kept: Vec<String> = store
+        .agents(api.server())?
+        .into_values()
+        .filter(|k| k.token_id == id)
+        .map(|k| k.name)
+        .collect();
+    for name in kept {
+        store.mark_agent_refused(api.server(), &name)?;
+    }
+    Ok(())
+}
+
+/// Stops using the agent token kept for `agent` on `api`'s server: the server revokes it, then
+/// this computer forgets it, and the device vouches for the agent's pushes again (R-3.9.14).
+/// Returns whether the server was told; a server that cannot be reached leaves the token listed
+/// in Settings → Agents, to revoke later, and it is forgotten here all the same.
+///
+/// # Errors
+/// A store that cannot forget it.
+pub fn forget_agent_token(
+    store: &AccountStore,
+    api: &AccountApi,
+    device_token: &str,
+    agent: &str,
+) -> Result<bool, AccountError> {
+    let Some(kept) = store.agent(api.server(), agent)? else {
+        return Ok(true);
+    };
+    let told = match api.delete_agent_token(device_token, &kept.token_id) {
+        Ok(()) => true,
+        Err(e) => gone(&e),
+    };
+    store.forget_agent(api.server(), agent)?;
+    Ok(told)
+}

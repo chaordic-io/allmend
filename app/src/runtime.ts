@@ -11,7 +11,9 @@ import { canKeepFiles } from "@vault-wasm/js/src/storage";
 import { createWebPlatform } from "./platform/web";
 import { createWebServer, webHeaders, type ClientErrorReport, type WebServer } from "./core/webServer";
 import { createWebSync } from "./core/webSync";
+import { createLive } from "./core/live";
 import { createWebAccounts } from "./platform/webAccounts";
+import { keepForOffline, type OfflineUse } from "./pwa/register";
 
 const SERVED = "web-served-by-server";
 
@@ -69,20 +71,30 @@ export async function servedByServer(fetchFn: (input: string, init: RequestInit)
 }
 
 /**
+ * The web app's offline start (R-3.12.13, R-3.12.15): in a production build only, as a development
+ * server has no service worker to register.
+ */
+function startOffline(keepsFiles: boolean): Promise<OfflineUse> | undefined {
+  return import.meta.env.PROD ? keepForOffline(window, keepsFiles) : undefined;
+}
+
+/**
  * Picks the adapters for where the app runs: inside a Tauri shell, or in a browser, after asking
- * the browser whether its own storage keeps files (R-3.12.7).
+ * the browser whether its own storage keeps files (R-3.12.7). In a browser it also starts keeping
+ * the app's files for offline use (`offline`), which nothing waits for.
  */
 export async function createRuntime(
   inShell: boolean = isTauri(),
   keepsFiles: () => Promise<boolean> = canKeepFiles,
   loadWasm?: () => Promise<WasmModule>,
   server: () => Promise<WebServer | null> = async () => ((await servedByServer()) ? createWebServer() : null),
+  offline: (keepsFiles: boolean) => Promise<OfflineUse> | undefined = startOffline,
 ): Promise<{ core: CoreApi; platform: PlatformApi }> {
   // The probe of the server and the storage check side by side: neither waits for the other.
   const [web, keeps] = inShell ? [null, false] : await Promise.all([server(), keepsFiles()]);
   const sync = web === null ? undefined : createWebSync(web);
-  const served = web === null || sync === undefined ? undefined : { accounts: createWebAccounts(web, sync), report: (r: ClientErrorReport) => web.reportError(r) };
-  const platform = inShell ? createTauriPlatform() : createWebPlatform(keeps, undefined, served);
+  const served = web === null || sync === undefined ? undefined : { accounts: createWebAccounts(web, sync), report: (r: ClientErrorReport) => web.reportError(r), live: createLive(sync) };
+  const platform = inShell ? createTauriPlatform() : createWebPlatform(keeps, undefined, served, offline(keeps));
   // Internal errors go to the platform's report (R-3.6.35): the calls the UI makes, and the web
   // core's own refreshes, which no caller sees.
   const report: ErrorReport = (error, operation) => {

@@ -278,6 +278,103 @@ fn r_3_4_32_sign_up_in_and_out_and_the_devices_against_a_real_server() {
     );
 }
 
+/// R-3.4.36, R-3.8.7 (§Q11 (a), §Q22 (b)): Settings → Agents lists the account's agent tokens
+/// on a server, marked where this computer keeps one for a local agent; revoking one kept here
+/// leaves it kept but refused, so that agent's work waits; stopping its use forgets it; a
+/// vault that is not open gets no token.
+#[test]
+fn r_3_4_36_agent_tokens_listed_revoked_and_stopped_against_a_real_server() {
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, "agent-tokens");
+    let url = server.url.clone();
+    let (_, vault_id) = test_support::owner_with_vault(&url, EMAIL, PASSWORD, "Shared");
+    let home = tempfile::tempdir().unwrap();
+    let shell = Shell::new(&home.path().join("allmend"));
+    shell.sign_in(&url, "laptop");
+    assert_eq!(
+        shell.ok("accounts_agent_tokens", json!({"server": url})),
+        json!([])
+    );
+
+    // One token from the CLI (`allmend token create`), one Connect keeps for claude.
+    let accounts = AccountStore::new(None, Some(home.path().join("allmend")));
+    let device = accounts.load(&url).unwrap().0;
+    let api = vault_core::sync::account::AccountApi::new(
+        &url,
+        vault_core::sync::account::AccountApi::default_client().unwrap(),
+    );
+    api.create_agent_token(
+        &device.token,
+        "ci",
+        "viewer",
+        std::slice::from_ref(&vault_id),
+    )
+    .unwrap();
+    let claude = vault_core::sync::account::issue_agent_token(
+        &accounts,
+        &api,
+        &device.token,
+        &vault_id,
+        "claude",
+        "editor",
+    )
+    .unwrap();
+    let listed = shell.ok("accounts_agent_tokens", json!({"server": url}));
+    let rows: Vec<(&str, &str, bool, bool)> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap(),
+                t["role"].as_str().unwrap(),
+                t["keptHere"].as_bool().unwrap(),
+                t["refused"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("ci", "viewer", false, false),
+            ("claude", "editor", true, false)
+        ]
+    );
+    assert_eq!(listed[1]["vaultIds"], json!([vault_id]));
+
+    // Revoked here: gone from the server, kept here as refused.
+    shell.ok(
+        "accounts_revoke_agent_token",
+        json!({"server": url, "id": claude.token_id}),
+    );
+    let listed = shell.ok("accounts_agent_tokens", json!({"server": url}));
+    assert_eq!(listed[1]["name"], "claude");
+    assert_eq!(listed[1]["refused"], true);
+    assert_eq!(listed[1]["createdAt"], Value::Null);
+    // Stopping its use forgets it; the server had nothing left to revoke.
+    assert_eq!(
+        shell.ok(
+            "accounts_forget_agent_token",
+            json!({"server": url, "agent": "Claude"}),
+        ),
+        true
+    );
+    assert_eq!(
+        shell
+            .ok("accounts_agent_tokens", json!({"server": url}))
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let refused = shell.err(
+        "accounts_issue_agent_token",
+        json!({"vault": "not-open", "agent": "claude", "readOnly": false}),
+    );
+    assert_eq!(refused["code"], "notFound");
+    server.assert_no_error_lines();
+}
+
 /// R-3.4.32, R-3.4.33: a sign-in `allmend login` made to a plain `http://` server on another
 /// computer, which the app may not talk to, is signed out here all the same (the server is not
 /// told), from Sign out and from revoking this computer's own device.

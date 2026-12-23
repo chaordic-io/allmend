@@ -3,16 +3,19 @@
 // (app/src/test/fakeAgents.ts).
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
+import { AccountsFailure } from "../../platform/accounts";
 import { createDemoCore } from "../../test/demoData";
+import { accountCalls, createFakeAccounts, signedIn } from "../../test/fakeAccounts";
 import { callsOf, type FakeAgents } from "../../test/fakeAgents";
 import { agentOf, VAULT, type FakeCore } from "../../test/fakeCore";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
 import { lastCheck } from "../agents/sandboxChecks";
-import { CHECK_POLL_MS, HINT_AFTER_MS, POLL_MS } from "./ConnectDialog";
+import { CHECK_POLL_MS, HINT_AFTER_MS, POLL_MS, tokenNameOk } from "./ConnectDialog";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -748,5 +751,81 @@ describe("R-3.6.79: the live check", () => {
     await advance(POLL_MS * 2);
     expect(callsOf(agents, "presence").length).toBeGreaterThan(polled);
     expect(within(dialog).getByRole("heading", { name: "Waiting for Cursor…" })).toBeInTheDocument();
+  });
+});
+
+describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 (b))", () => {
+  const SERVER = "https://sync.example.com";
+  const own = (agent: string) => `Give agent:${agent} its own sign-in on ${SERVER}`;
+
+  function syncing(accounts = createFakeAccounts()) {
+    const platform = createFakePlatform("desktop");
+    accounts.accountsData = [signedIn(SERVER)];
+    platform.accounts = accounts;
+    return {
+      accounts,
+      platform,
+      prepare: (core: FakeCore) => {
+        core.data.sync = { state: "synced", server: SERVER };
+      },
+    };
+  }
+
+  it("is offered only for a vault on a server, and asks the shell for the token before the setup", async () => {
+    const { accounts, platform, prepare } = syncing();
+    const { dialog, user, agents } = await openConnect({ platform, prepare });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    const box = await within(dialog).findByRole("checkbox", { name: own("cursor") });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(en["connect.ownToken.hint"]);
+    await user.click(box);
+    await user.click(within(dialog).getByRole("radio", { name: en["agents.access.read"] }));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    expect(accountCalls(accounts, "issueAgentToken")).toEqual([{ vault: VAULT.id, agent: "cursor", readOnly: true }]);
+    expect(callsOf(agents, "plan")).toEqual([PLAN_REQUEST("cursor", "cursor", true)]);
+  });
+
+  it("is not offered for a vault on this device only", async () => {
+    const accounts = createFakeAccounts();
+    const platform = createFakePlatform("desktop");
+    platform.accounts = accounts;
+    const { dialog, user } = await openConnect({ platform });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("can't be chosen for a name a token can't have, and says why", async () => {
+    const { platform, prepare } = syncing();
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    await user.clear(name);
+    await user.type(name, "x".repeat(65));
+    const box = within(dialog).getByRole("checkbox", { name: own("x".repeat(65)) });
+    expect(box).toBeDisabled();
+    expect(box).toHaveAccessibleDescription(en["connect.ownToken.badName"]);
+  });
+
+  it("stays on the step when the server refuses, a taken name worded as such", async () => {
+    const { accounts, platform, prepare } = syncing();
+    accounts.failNext("issueAgentToken", new AccountsFailure("refused", "taken", { serverCode: "token_name_taken" }));
+    const { dialog, user, agents } = await openConnect({ platform, prepare });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.click(await within(dialog).findByRole("checkbox", { name: own("cursor") }));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["connect.ownToken.nameTaken"].replace("{agent}", "agent:cursor"));
+    expect(within(dialog).getByRole("heading", { name: en["connect.step.details"] })).toBeInTheDocument();
+    expect(callsOf(agents, "plan")).toEqual([]);
+  });
+});
+
+describe("tokenNameOk", () => {
+  it("accepts exactly the server's token names: 1 to 64 of A-Z a-z 0-9 . - _", () => {
+    const allowed = fc.constantFrom(..."abcXYZ019.-_".split(""));
+    fc.assert(fc.property(fc.array(allowed, { minLength: 1, maxLength: 64 }), (chars) => tokenNameOk(chars.join(""))));
+    fc.assert(fc.property(fc.array(allowed, { minLength: 65, maxLength: 80 }), (chars) => !tokenNameOk(chars.join(""))));
+    fc.assert(fc.property(fc.string(), fc.constantFrom(" ", "/", "é", ":", "@"), fc.string(), (a, bad, b) => !tokenNameOk(a + bad + b)));
+    expect(tokenNameOk("")).toBe(false);
   });
 });

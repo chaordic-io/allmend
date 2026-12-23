@@ -3,7 +3,7 @@ title: App sync — the desktop and web apps sign in to a sync server and keep t
 status: building             # proposal | accepted | building | built | dropped
 date: 2026-11-29
 area: [sync, ux]
-decisions: [2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md, 2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-.md]
+decisions: [2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md, 2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-.md, 2026-12-23-app-sync-live-co-editing-as-its-own-step-after-the-rest-pres.md, 2026-12-23-app-sync-s-last-conventions-a-device-token-reaches-the-whole.md]
 ---
 
 > Points marked *(convention)* are settled here without asking. The
@@ -1003,49 +1003,49 @@ client errors). Steps 8–10 come after 7, but step 8 can run in parallel with 4
     - (b) Desktop and web together.
     - (c) Desktop only for now.
 
-14. **Live co-editing: when.** (§3.15)
+14. **Live co-editing: when.** *answered 2026-12-01: (a)* (§3.15)
     - (a) *(recommended)* Right after this proposal's steps, as its own step: ship sync with merge
       and conflict cards first (they lose nothing), then add sessions once presence and the event
       stream have run for real.
     - (b) In this round, as steps 12–14.
     - (c) Later, after notifications.
-15. **Live co-editing: presence and privacy.** (§3.15)
+15. **Live co-editing: presence and privacy.** *answered 2026-12-01: (a)* (§3.15)
     - (a) *(recommended)* Members of a vault see who has a note open (names on the note and in the
       tree); a person can turn off sharing their presence, and then never joins a session (their
       edits merge as today).
     - (b) Presence always on for members.
     - (c) Presence only inside a session, never "who has what open" in the tree.
-16. **Live co-editing: attribution and undo.** (§3.15)
+16. **Live co-editing: attribution and undo.** *answered 2026-12-01: (a)* (§3.15)
     - (a) *(recommended)* A session's writes record every participant as authors of that change
       ("ana and sam"), each person's Ctrl+Z undoes only their own typing (Yjs's per-user undo), and
       the Changes feed can undo the session's change as a whole.
     - (b) The writer is recorded alone.
     - (c) Each participant's edits written as separate changes (more history, exact authorship).
-17. **Hosting: how the app offers servers.** (§3.16)
+17. **Hosting: how the app offers servers.** *answered 2026-12-01: (a)* (§3.16)
     - (a) *(recommended)* Two doors on sign-in: "Allmend Cloud" (our URL, from configuration) and
       "Your own server".
     - (b) A URL field only (the cloud URL typed like any other).
     - (c) Cloud only in store builds, own server only in direct downloads.
-18. **Hosting: where the SaaS-only parts live.** (§3.16)
+18. **Hosting: where the SaaS-only parts live.** *answered 2026-12-01: (a)* (§3.16)
     - (a) *(recommended)* The open server has the generic hooks (quotas, an admin API) behind
       configuration; anything only the hosted service needs lives in a small separate service of ours.
     - (b) Everything in the open server behind configuration.
     - (c) A separate SaaS fork of the server.
-19. **Hosting: finding a self-hosted server.** (§3.16)
+19. **Hosting: finding a self-hosted server.** *answered 2026-12-01: (a)* (§3.16)
     - (a) *(recommended)* Invite links carry the server's URL, and `/.well-known/allmend` on a
       company's domain lets people sign in with just their email.
     - (b) Invite links only.
     - (c) A typed URL only.
-20. **Hosting: administering a self-hosted server.** (§3.16)
+20. **Hosting: administering a self-hosted server.** *answered 2026-12-01: (a)* (§3.16)
     - (a) *(recommended)* A "Server" page in the app for the operator (accounts, invites, sign-up
       mode, storage use), plus the CLI.
     - (b) The CLI and config file only.
-21. **Hosting: moving a vault between SaaS and self-hosted.** (§3.16)
+21. **Hosting: moving a vault between SaaS and self-hosted.** *answered 2026-12-01: (a)* (§3.16)
     - (a) *(recommended)* Supported both ways with history, from the app (export, then Upload),
       tested in the smoke run.
     - (b) Export of the files only; history stays behind.
 
-22. **Local agents' changes on the server.** (§3.17)
+22. **Local agents' changes on the server.** *answered 2026-12-01: (a)* (§3.17)
     - (a) *(recommended)* The device vouches for its agents: pushes carry the actor, and the
       server records `agent:<name>` with the device and user who vouched; plus (b) offered in
       Connect for agents that should be held to a role on the server.
@@ -1119,4 +1119,120 @@ desktop layout."
 §Q24 (where the server runs), 2026-12-19: (b). The product owner: "I will probably run the server
 on my homeserver with Tailscale for now. Then next step is a subdomain on allmend.app with SaaS."
 (§3.20.)
+
+§Q14 to §Q22 are recorded in decision
+2026-12-23-app-sync-live-co-editing-as-its-own-step-after-the-rest-pres (at the wrap-up; until
+then only the technical decisions of 2026-12-22 cited them, the live co-editing one as §Q14 (b),
+now corrected: it was built as its own step after the others, (a)).
+
 ## Built
+
+Built 2026-12-21 to 2026-12-23 as tasks app-sync/01 to /20 (`discipline tasks list --proposal
+app-sync`; each task file's "Built" lists its spec rules, decisions and conventions). Steps 8 and 3
+first (dab4780, b7c921b), then the rest through the build loop. The status stays `building`: task
+app-sync/17, per-agent tokens from Connect (§3.17, §Q22's second half), is not built yet, and a
+proposal set to `built` takes no more tasks.
+
+**What is built, by step (§6):**
+
+- **1 (task 01):** the sync lock across processes (`.allmend/local/sync/sync.lock`; the runner
+  skips, explicit syncs wait), the 5-minute round, focus and wake rounds, the stalled stream
+  reopened, the states signed out and access lost (R-3.4.21, R-3.4.26).
+- **2 (02):** `Session::conflicts`, `Op::ResolveConflict` (Keep mine, theirs, both), the callout's
+  local text in the merge's history record, property tests (R-3.4.24, R-3.6.24).
+- **3 (commit b7c921b):** the cookie session with `X-Allmend-Client`, `POST
+  /client-errors`, the web build served from `[web] dir` (R-3.8.17 to R-3.8.19).
+- **8 (commit dab4780):** the round async over an `AsyncTransport`, run natively by `block_on` on
+  the calling thread; every sync test unchanged and green (R-3.4.28).
+- **4 (03):** accounts in `vault_core::sync::account`, shared with the CLI; sign-in, sign-up,
+  sign-out, devices; HTTPS only but to this device; the OS trust store or one accepted self-signed
+  fingerprint (R-3.4.32, R-3.4.33, R-3.3.61).
+- **5 (04):** Upload, Open from server, the link when no file differs and its refusal (§3.2a row
+  7), Disconnect; a runner per open vault; status events; `traceparent` per round; client errors
+  (R-3.4.34, R-3.4.35, R-3.4.28, R-3.8.18).
+- **6 (05):** Settings → Accounts and Vaults, the sync indicator and its popover, skipped files,
+  the conflicts page and cards; twelve catalogues (R-3.6.9, R-3.6.24, R-3.6.25, R-3.6.169,
+  R-3.6.170). Not the server tokens in Settings → Agents (below).
+- **7 (06):** claims confirmed by the server in the app, the member handle as the app's person,
+  names from the server in Changes; desktop journeys 1–6 (R-3.4.30, R-3.6.68, R-3.6.70, R-3.6.23).
+- **9 (07):** the web's fetch transport and event stream in `vault-wasm`, sign-in by cookie, the
+  server's vault list (§Q25), Upload, Open, status, conflicts, claims, a Web Lock per vault
+  (R-3.12.8 to R-3.12.12).
+- **10 (08):** journeys 1–6 on the web in Chromium and WebKit, one set with the desktop's; smoke:
+  the served web app, a cookie round, an agent through `/mcp`.
+- **17 (09):** the phone layout: the bottom bar, Today first, capture above the bar, swipes, the
+  toolbar on touch, safe areas, tablets on the desktop layout (R-3.6.2, R-3.6.11, R-3.6.50,
+  R-3.6.171, R-3.6.172).
+- **18 (10):** installable and offline: manifest, our own service worker, persistent storage, iOS
+  icons; the home-server-on-Tailscale guide (docs/guides/home-server-on-tailscale.md;
+  R-3.12.13 to R-3.12.16).
+- **12 (11, 20):** `GET /info`, the two doors, invite links with the server's address,
+  `/.well-known/allmend` (the desktop looks up an email or a domain), `[hosted]` quotas (R-3.6.173,
+  R-3.6.174, R-3.8.20 to R-3.8.22).
+- **13 (12, 20):** the operator's Server page (web and desktop), a vault moved between servers with
+  its history as a JSON Lines archive, in the smoke run (R-3.6.175, R-3.8.23, R-3.8.24).
+- **16 (13):** rate limits, MCP sessions and web sessions in Postgres; the two-replica smoke run.
+- **15 (14):** a device vouches for its agents in a push (R-3.4.27, R-3.9.14). Not built: per-agent
+  tokens (task 17).
+- **14 (15):** live co-editing in the web app: presence on the event stream, the relay, Yjs
+  sessions, the outside-edit bridge with property tests (R-3.6.176 to R-3.6.178, R-3.9.15 to
+  R-3.9.18).
+- **Fixes found on the way:** members who join later are named and the members cache is written
+  by every sync round (18); a coverage run in its own target folder, an e2e server exit recorded
+  (19).
+- **11 (16, this wrap-up):** decisions for §Q14 to §Q22 and the last conventions (below); the
+  notes in the proposals app sync unblocks (notifications, agent-collaboration, approvals,
+  version-history, people-and-agents-list, and headless-sync, which was not built with it);
+  `.agents/STATUS.md`; SPEC §7.
+
+**Decisions:** the product ones of 2026-12-19 and 2026-12-23 (above), and the technical ones of
+2026-12-21 and 2026-12-22 (`discipline decisions search app sync`): the async round, the sync lock,
+accounts in vault-core, the certificate verifier, the first-sync link, a link thread per vault, one
+trace per round, the web's server side, the conflict side in history, claims and names in the
+desktop, the members cache and its refresh, the web transport, the service worker, the server
+image, the phone bar, hosting, vault moves and their bounded import, replicas, vouching, live
+co-editing, the journeys. The proposal's conventions not in those are in decision
+2026-12-23-app-sync-s-last-conventions-a-device-token-reaches-the-whole: the device token's scope,
+the real-phone check before a release that changes the phone layout, and the wake by the clock.
+
+**Built differently from §3, or not at all** (each an assumption in docs/assumptions/app-sync.md,
+121 open for the owner):
+
+- **Not built, though answered:** §Q11 (a)'s list and revoke of the account's agent tokens in
+  Settings → Agents (§3.13a; it was in task 05's brief, and nothing in the app calls
+  `/agent-tokens`), and §3.13a's "Connect by URL" for cloud agents (the server's `/mcp` address and
+  its OAuth consent offered from the Agents page). Both need a task owning app/src (and
+  app/src-tauri for the desktop's calls); the server's endpoints exist (R-3.8.7, SPEC 3.11). Until
+  then agent tokens are created with `allmend token create` (R-3.3.66) and listed and revoked
+  only through the server's API (`GET /agent-tokens`, `DELETE /agent-tokens/{id}`).
+- No "Uploading N of M files" (§3.2; A15, A38, A43).
+- §Q16 (a): co-authors on a session's writes and undo of a session as a whole are not built; the
+  writer is recorded alone (A116). The desktop app takes no part in live co-editing (A115).
+- Sign-up is offered from `GET /info` where the app can ask it, not by trying a sign-up (§3.1;
+  R-3.6.173).
+- The phone and tablet journeys run in the web projects with touch on, not in Playwright's device
+  profiles (A69); a real phone is the check before a release (decision of 2026-12-23).
+- The R-3.6.24 desktop journey in app/src/test/e2e/vault.e2e.ts is still marked `needsCoreApi`,
+  though the API is built; journey 2 covers the cards on both clients. Left for a task owning
+  app/src/test.
+
+**The "(verify)" points of §2 and §3:**
+
+- Checked from the locked sources (2026-12-23): Tauri's `WindowEvent::Focused(bool)` and no desktop
+  sleep or wake event (tauri 2.12.7, tauri-runtime 2.12.4; A16); `CRED_MAX_CREDENTIAL_BLOB_SIZE` is
+  2,560 (windows-sys); reqwest 0.13.5's `rustls` feature verifies through
+  `rustls-platform-verifier`, which the app's own verifier also uses (decision
+  2026-12-21-the-desktop-app-checks-server-certificates-with-its-own-rust); y-codemirror.next and
+  Yjs are MIT (task 15, `make app-licences`); the history archive's import (§3.16) was built and
+  tested (task 12).
+- Exercised, not read in the primary sources: the cookie's `HttpOnly; Secure; SameSite=Strict`
+  on the same origin and the streamed `fetch` of `/events` (the web journeys in Chromium and
+  WebKit). The web's focus round listens for the window's `focus` event, not the Page Visibility
+  API's `visibilitychange` that §2 names (app/src/core/wasm.ts).
+- Not verifiable here, open as assumptions: iOS Safari's home-screen limits (A111, on a real
+  phone), service workers behind an untrusted certificate (A112, per browser), `tailscale serve`
+  (A113). The Android Keystore and Stronghold are phase 3 or turned down, not used.
+
+**Left for the main session and the owner:** the review loop over the changed units and the slow
+suites (`make app-e2e-web`, `make app-e2e-desktop`, `make smoke` with the two-replica run) after
+the build loop; Windows and macOS keychain behaviour in CI's builds.

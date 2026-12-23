@@ -62,5 +62,5 @@ export function remembered<T>(key: string, fallback: T, parse: (stored: string |
     };
   };
   const use = (): [T, (value: T) => void] => [useSyncExternalStore(subscribe, () => (unstored === null ? read() : unstored.value)), write];
-  return { read, write, use };
+  return { read, write, use, subscribe };
 }

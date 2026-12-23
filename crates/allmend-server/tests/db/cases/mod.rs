@@ -7,6 +7,7 @@ mod agent_tokens;
 mod health;
 mod hosting;
 mod isolation;
+mod live;
 mod mcp;
 mod mcp_http;
 mod members;
@@ -69,6 +70,20 @@ pub fn all() -> Vec<(String, CaseFn)> {
         agent_attribution::a_retry_is_the_same_push_only_as_the_same_actor,
         agent_attribution::vouching_never_crosses_vaults,
         agent_attribution::a_round_pushes_a_local_agent_s_work_as_the_agent,
+    ]);
+    // docs/proposals/app-sync.md step 14: live co-editing (R-3.9.15 to R-3.9.18).
+    all.extend(cases![
+        live::presence_reaches_members_live_streams_only,
+        live::the_relay_reaches_the_note_s_other_editors,
+        live::agents_never_join_and_the_web_session_does,
+        live::a_closed_stream_ends_the_presence,
+        live::live_co_editing_never_crosses_vaults,
+        live::live_co_editing_reaches_other_replicas,
+        live::a_live_stream_under_another_s_participant_hears_nothing,
+        live::a_live_participant_s_presence_ends_with_its_access,
+        live::a_presence_not_repeated_expires,
+        live::a_stale_stream_on_another_replica_leaves_the_presence,
+        live::a_live_sharing_outage_is_logged_once,
     ]);
     // docs/proposals/app-sync.md step 16: stateless replicas (R-3.8.10, R-3.13.9).
     all.extend(cases![

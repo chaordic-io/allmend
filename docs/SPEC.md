@@ -3271,7 +3271,8 @@ tests, and a runner thread for native clients.
   status is `local` (no server), `syncing`, `synced`, `offline` with the count of waiting edits,
   and `reason` `signedOut` (not signed in, or 401) or `accessLost` (403 or 404), or `error` with a
   `message` and, where the app has one, a `code` (`certificate` for a certificate the app does
-  not trust (R-3.4.33), `remote` for a `remote.json` it cannot read); with `server`, the files
+  not trust (R-3.4.33), `remote` for a `remote.json` it cannot read, `agentSignIn` for a local
+  agent's own token the server refused (R-3.4.36)); with `server`, the files
   the last round skipped and found too large, and when it last reached the server (`lastSync`).
   `core_sync_status` answers the state that needs the user most (error, access lost, signed out,
   offline, syncing, synced, local) with the vault it is, and every open vault's own. Signed out,
@@ -3282,6 +3283,36 @@ tests, and a runner thread for native clients.
   is logged with its trace id (R-3.4.28): at info for an expected state (offline, signed out,
   access lost, busy), at warn otherwise, never at error. The app exports no traces or metrics
   itself (as the CLI, R-3.3.67).
+- **R-3.4.36** A local agent's own sign-in (docs/proposals/app-sync.md §3.17, §Q22 (b), §Q11 (a);
+  R-3.8.7, R-3.9.8, R-3.9.14). On a vault that syncs, Connect offers to give the agent its own
+  sign-in on the vault's server (R-3.6.78): the desktop app then asks the server for an agent token
+  named as the agent (`POST /agent-tokens`, the role from the access chosen, viewer or editor,
+  scoped to the vault) with this computer's sign-in, and keeps it beside the account: the secret in
+  the keychain under `<server> agent:<name folded>` (or the credentials file where the account is,
+  R-3.4.32), its name, id, role and vaults in `accounts.json` under the server's `agents`, never in
+  the vault. A name that cannot be a token's name (R-3.8.7) gets none; the agent stays vouched for.
+  One token per agent and server: connecting the agent for another vault of that server, or with
+  other access, replaces the token by one whose scope is both vaults and whose role is the one
+  chosen last (assumed 2026-12-23, not confirmed); the same agent, vault and access again keeps the
+  token it has. Every sync on this computer (the app's runners, `allmend sync`, `allmend watch`
+  and the confirmed claims of `allmend mcp`, R-3.4.30) then pushes that agent's work (R-3.4.27)
+  with the agent's own token, stating its name, so the server records the agent with no device
+  (R-3.9.8) and holds it to its token's role; an agent without a kept token for the vault stays
+  vouched for by the device (R-3.9.14). When the server refuses the agent's token (401: revoked or
+  ended; 403: its role may not write), or its secret cannot be read, that agent's push is refused
+  and never sent with the device's token instead; the round stops there, so its changes and those
+  the round had not pushed yet wait (assumed 2026-12-23, not confirmed); the kept token is marked
+  refused, and every later round refuses the agent's push at once until it is renewed or no longer
+  used. The app reports it as the error `agentSignIn` (R-3.4.35), `allmend sync` exits 1 naming
+  the agent and Settings → Agents, and a claim through the MCP fails with the server's refusal. In
+  Settings → Agents (R-3.6.78) the app lists, for every server this computer is signed in to, the
+  account's agent tokens there (`GET /agent-tokens`: name, access, vault count, last used), marks
+  the ones kept here and adds kept ones the server no longer lists, as refused; Revoke ends a token
+  on the server (`DELETE /agent-tokens/{id}`; a token kept here stays kept and refused, so the
+  agent's changes wait rather than go as the device's, assumed 2026-12-23, not confirmed), and
+  "Stop using" revokes the agent's token and forgets it here, after which the device vouches for
+  the agent again. Renewing is connecting the agent again with its own sign-in. Signing out of the
+  server leaves the kept agent tokens (assumed 2026-12-23, not confirmed).
 
 ### 3.5 Server, storage, hosting and sharing
 [docs/spec/05-server.md](spec/05-server.md): `allmend-server`, storage, deployment, identity, sharing.
@@ -4831,6 +4862,52 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   says when the file isn't an archive, and words a quota as R-3.6.169 does. While an export or
   import is under way, the row's **Server** button and **Sign out** wait for it, so its outcome
   is always shown and an import is never asked twice by not knowing.
+- **R-3.6.176** Live co-editing (docs/proposals/app-sync.md §3.15, §Q14 (a), §Q15 (a), §Q16 (a);
+  docs/spec/04-sync.md "Live co-editing"): in the web app served by a sync server, the note shown
+  in the active pane of a vault that syncs with it is the page's presence in that vault (one
+  participant per page and vault, a random id per page); while a second participant who may edit
+  has the same note open, the two (or more) edit it in one live session: a Yjs document whose
+  text the editor shows, what each types relayed to the others (R-3.9.16) and shown at once,
+  each one's cursor and selection shown to the others in one of six colours with their name, and
+  each person's Ctrl+Z (Ctrl+Shift+Z, Ctrl+Y to redo) undoing only their own typing in the
+  session. The participant who opened the note first (the earliest by the server's clock, then
+  by id) seeds the document with the text its editor holds, saved first, and is the **writer**;
+  the others join it, their own unsaved text saved first, and show the writer's text from then
+  on. The same note in two panes of one page *(assumed 2026-12-22, not confirmed: no session
+  then, each edit merges as before)*, a viewer (R-2.6, who sees the presence but never joins)
+  and an agent never take part. The desktop app takes part in none yet *(assumed 2026-12-22,
+  not confirmed: until its shell carries the live stream and the relay)*; its edits merge as
+  before.
+- **R-3.6.177** The file stays the truth in a session (§3.15): the writer writes the session's
+  text through the normal save (R-3.6.109, so sync pushes it with compare-and-swap) at most
+  2 s after a change in the session *(assumed 2026-12-22, not confirmed: 2 s)*, and when the
+  session ends; the others write nothing while it runs. A change that reaches the writer's copy
+  of the note from outside the session (sync bringing another device's or an agent's change)
+  is mapped through what the session changed since its last write and applied into the Yjs
+  document as edits (before what the session typed at the same place, so lines added from
+  outside stay whole), so every participant sees it and the writer's next write keeps it (never
+  overwritten); on a follower's device such a change waits for the writer's write, which
+  carries it. The writer tells the others which file version and which part of the session its
+  write holds. A session ends when one participant is left, when this page's live stream or a
+  relay fails, when sharing is turned off (R-3.6.178) or when the note is closed: then the
+  editor is back to the normal save and merge, and a follower whose typing the writer's last
+  write didn't hold saves it as a normal change, merged as any edit is (R-3.10.6), so nothing
+  typed is lost. When the writer leaves, the next participant becomes the writer and writes what
+  its document holds. A session's writes are recorded under the writer's actor alone *(assumed
+  2026-12-22, not confirmed: §Q16 (a)'s co-authors and the Changes feed's undo of a session as a
+  whole need a co-author field in history, not built yet)*.
+- **R-3.6.178** Presence (§Q15 (a)): under a note's title, after "Last edited by", a line names
+  the others with it open ("ana also has this note open"; "Starting to edit live with ana…"
+  while joining; "Editing live with ana" in a session, and then also who has it open without
+  editing: "Editing live with ana; bo also has it open" *(assumed 2026-12-22, not confirmed:
+  viewers still named during a session)*), each person once, in the language's own list form, by
+  their member handle (R-3.6.23), and those the member list doesn't name yet counted and worded
+  for their place in the sentence ("ana and someone else", "2 other people"); the notes tree marks a note others have open with
+  a dot whose description names them ("Open now: ana"). Settings → Accounts in the web app has
+  **Show others which note I have open**, on by default *(assumed 2026-12-22, not confirmed: on
+  by default)* and kept per browser: off, the page tells the server it has no note open, so
+  nobody sees it, and it never joins a session (its edits sync and merge as before); it still
+  sees the others.
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
   window itself (`tauri.conf.json` marks it `create: false`), and if the window or its web view
   can't be created it shows a native message box (GTK, AppKit or the Windows message box), as
@@ -5219,7 +5296,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   vault when several are open, the agent's name (`agent:` and the editable default) and access
   ("Can edit", "Can only read"), then review the planned change and connect. It is a modal
   dialog: focus moves into it and stays there, Escape closes it, every step has a heading and its
-  controls are labelled, the diff is text a screen reader reads. The web build shows "Connect
+  controls are labelled, the diff is text a screen reader reads. On a vault that syncs, the name
+  and access step also offers "Give agent:<name> its own sign-in on <server>" (off; disabled,
+  with the reason, for a name a token cannot have), which asks the server for the agent's token
+  before the change is planned; a refusal (a token of that name already on the account: 409
+  `token_name_taken`) is shown there and nothing is planned (R-3.4.36). Below the connected
+  agents, "Server tokens" lists and revokes the account's agent tokens on each server (R-3.4.36).
+  The web build shows "Connect
   agents from the desktop app; connecting from here comes with sync." instead. Product names,
   commands and file contents are never translated. Connecting records the agent in the vault
   (R-3.6.124).
@@ -6663,8 +6746,47 @@ use a device token or an agent token.
   `validation_failed` on `actor`, committing nothing. Stating an actor grants nothing: the push
   needs R-3.9.8's role as any other (a viewer's device and a viewer agent token are refused with
   403), and reaches only the path's vault (R-3.9.12). A retried push (R-3.9.13) is a replay only
-  with the same recorded actor. Without (b) of §Q22, the server cannot hold a local agent to
-  read-only: the local MCP enforces the agent's role on its device (R-3.3.42).
+  with the same recorded actor. A vouched-for agent is held to read-only only by the local MCP on
+  its device (R-3.3.42); an agent given its own sign-in (§Q22 (b), R-3.4.36) pushes with its own
+  agent token, so the server holds it to the token's role.
+- **R-3.9.15** Presence (docs/proposals/app-sync.md §3.15, §Q15 (a); R-3.6.176):
+  `GET /vaults/{id}/events?live=<participant>` (16 to 64 of `A-Z a-z 0-9 _ -`, else 422
+  `validation_failed` on `live`) is the event stream of R-3.9.7 that also hears the vault's live
+  events, opt in so clients that read every unknown event as `resync` never see them; only a
+  person's device or web session may open it (an agent token is refused with 403
+  `user_token_required`), and only for a participant of its own (another person's present
+  participant is refused with 422 `validation_failed` on `live`; a stream opened under a
+  participant before another person announced it hears none of that participant's relay and
+  never ends its presence). It opens with `presence` after `head` and sends `presence`
+  `{"open":[{participant, actor, note, since, editor}]}` (sorted by note, then `since`, the
+  server's clock in ms, then participant) whenever who has which note open changes, and `relay`
+  messages (R-3.9.16) for the participant. `POST /vaults/{id}/presence {participant, note}` (any
+  member, a person only; `note` a vault path of at most 1024 bytes, or null for none) says which
+  note the participant has open, for 45 s; a participant says it again every 15 s, and one not
+  heard from for 45 s (`[sync] presence_expires_secs`), or whose last live stream closed, is gone. `editor` is whether its role
+  may write. At most 256 participants per vault (then 422 `validation_failed` on `participant`,
+  as is a participant id another person already uses). Presence lives in the
+  server's memory only, never in the vault, history or the database, and is the vault's own
+  (R-3.9.12): a stream hears only its path's vault.
+- **R-3.9.16** The relay: `POST /vaults/{id}/relay {participant, note, data}` (an editor or
+  owner, a person only; `data` base64 of at most 1 MiB in all) sends `data` as `relay`
+  `{note, from, data}` to every other participant with `note` open whose role may write, in the
+  order sent; it is refused with 422 `validation_failed` on `note` when the participant doesn't
+  have `note` open as an editor, and on `participant` when the participant is another person's. The server reads nothing in `data` and keeps none of it.
+  Presence and relays travel on a channel of their own per vault, so typing never makes the
+  revisions' streams fall behind; a live stream that falls behind on either hears `resync`, then a
+  fresh `presence`, and a `resync` on a live stream means relays may have been lost: the app ends
+  its session and starts it again from the presence *(assumed 2026-12-22, not confirmed: resync
+  then presence, and the session restarted)*.
+- **R-3.9.17** A participant's presence goes when its last live stream closes or its access goes
+  (R-3.9.7's re-check ends the stream); the others' streams hear the new `presence`. With
+  replicas, its stream closing late on one replica does not end it while it has a live stream
+  open on another.
+- **R-3.9.18** With a Postgres account database, replicas share presence and relay messages
+  through `LISTEN`/`NOTIFY` on `allmend_live` as they do revisions (R-3.9.7), a message larger
+  than one notification cut into parts each replica puts back together (parts of one message not
+  all come within 30 s are dropped); a replica that can't notify logs it once per outage and its
+  own streams keep working. With SQLite one process serves.
 
 ### 3.10 Session
 `crates/vault-core/src/session/` is one open vault as every client uses it: the desktop and mobile
@@ -7627,6 +7749,44 @@ through `AsyncTransport` over `fetch` (`crates/vault-wasm/src/sync.rs`; the port
   opens as it is from Open from server, its notes kept and not syncing until linked (assumed
   2026-12-22, not confirmed).
 
+Installable and offline (docs/proposals/app-sync.md §3.19, §3.2a row 3; step 18;
+docs/decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-of-its.md).
+
+- **R-3.12.13** The web app keeps its own files for use offline with a service worker, `/sw.js`
+  (scope `/`), which a production build registers once the page has loaded; a development server
+  and the desktop shell register none. It keeps every file of the build but source maps and
+  itself, downloaded whole when it installs (any file that fails fails the install, which the
+  browser tries again later), in a cache named after the build's version, a digest of every kept
+  file's name and content. It answers a GET on its own origin for one of those files, and a page's
+  navigation to `/` or `/index.html` with the kept `index.html`, from that cache, and from the
+  network only for a file the browser dropped. Every other request (the API, the event stream,
+  the server's own pages, other origins) goes to the network untouched: the worker keeps nothing
+  of the server's, no vault, account or answer. A new build's worker installs beside the old one
+  and takes over only once no page of the app is open, so an open page keeps loading the code it
+  started with; it then removes the older versions' caches. The browser looks for a new worker on
+  each start, past its HTTP cache. So the app opens offline, its vaults in the browser's storage
+  (R-3.12.1), and syncs when the server is back (R-3.12.10). Where a browser registers no worker
+  (outside a secure context; on a page whose certificate it doesn't trust, app-sync §3.11), the
+  app opens only while its server answers.
+- **R-3.12.14** The web app installs to a home screen: `index.html` links `/manifest.webmanifest`
+  (`id`, `start_url` and `scope` `/`, `display: standalone`, named Allmend, the colours of the
+  default scheme's light background), whose icons are PNGs at 192 and 512 px (`any`), a 512 px
+  `maskable` one and the SVG; and for iOS Safari an Apple touch icon (180 px), the home screen's
+  title and `apple-mobile-web-app-capable`. The PNGs are drawn from `app/public/icon.svg` when the
+  app is built, the `maskable` and the Apple touch icon square to the edges, with no transparency;
+  the page's `theme-color` follows the system's light or dark mode.
+- **R-3.12.15** Once the page has loaded, the web app asks the browser to keep its storage
+  (`navigator.storage.persist()`) unless it does already, on each start in a browser that keeps
+  files (R-3.12.7) *(assumed 2026-12-22, not confirmed: asked at every start, not first when a
+  vault is put in the browser)*. The browser decides, and some ask the user; the answer changes
+  nothing in the app. A browser whose storage was cleared all the same (cleared site data,
+  Safari's 7-day rule, a new browser) has no vault and is signed out once its cookie went too:
+  signing in again and Open from server download the vaults again (R-3.12.12), and edits that
+  waited only in that browser are gone with it (app-sync §3.2a row 3).
+- **R-3.12.16** Where the browser keeps no worker for the app (R-3.12.13), Settings → Vaults says
+  that the app won't open offline in this browser and that browsers keep its files only from a
+  server with a trusted HTTPS certificate (app-sync §3.11); otherwise it says nothing of it.
+
 ### 3.13 Remote MCP: server-side sessions
 `allmend-server` serves the MCP tools at `<public_url>/mcp` on the server's copy of each vault (code in
 `crates/allmend-server/src/mcp/`; the tools are `crates/vault-mcp`'s, the session 3.10's).
@@ -7761,10 +7921,12 @@ timing tests): its shared runners are slower and vary from run to run (decisions
    folder.
 2. **Sync server:** `allmend-server` with the vault store on S3-compatible storage (authoritative) and SQLite for
    accounts; device and agent tokens; web client; history; change feed
-   (docs/proposals/sync-server.md).
+   (docs/proposals/sync-server.md). Then app sync (docs/proposals/app-sync.md): the desktop and web
+   apps sign in and keep their vaults in sync, the phone through the installed web app until the
+   native apps, hosting as configuration, replicas with no state of their own.
 3. **Mobile:** iOS and Android shells, quick capture, widgets, local notifications.
 4. **Sharing:** members, roles, `@assign`, Today across vaults, Postgres, SaaS deployment.
-5. **Later:** direct client-to-store sync without a server (same layout), live co-editing sessions, comments (inline in the files), a read-only ICS calendar feed,
+5. **Later:** direct client-to-store sync without a server (same layout), live co-editing sessions (in the web app since app sync, R-3.6.176; the desktop and mobile apps later), comments (inline in the files), a read-only ICS calendar feed,
    E2EE vaults, a web clipper (browser extension and agent tools; docs/proposals/web-clipper.md), a calendar view
    of tasks and then two-way calendar sync with Google and Microsoft (docs/proposals/calendar.md).
    Reminders are local notifications in v1.

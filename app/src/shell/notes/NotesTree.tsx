@@ -38,6 +38,7 @@ import { useLayoutActions, wantsNewTab } from "../layout/useLayout";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import type { Route } from "../../routing/routes";
 import { indentOf, rowTooltip, splitName } from "./treeName";
+import { LiveMark, useLivePresence } from "../editor/LiveHere";
 
 /** What a row's menu, or a dialog, acts on: a row, or a folder to make something in. */
 interface Target {
@@ -244,6 +245,7 @@ export function NotesTree({
     const project = projectAt.get(folder);
     return project === undefined ? null : formatHash({ section: "projects", key: project.key, ...inVault(vault.id) });
   };
+  const openElsewhere = useLivePresence(vault.id);
   const [focused, setFocused] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [dialog, setDialog] = useState<Dialogs | null>(null);
@@ -782,6 +784,9 @@ export function NotesTree({
             const target = targetOf(row);
             // A closed project's folder, shown when the Notes menu says so, is labelled (R-3.6.60).
             const closedStatus = row.kind === "folder" ? closed.get(row.path) : undefined;
+            // Who else has the note open (R-3.6.178): a mark that describes the row.
+            const others = row.kind === "note" ? openElsewhere.filter((p) => p.note === row.path) : [];
+            const liveId = `${id}-${String(index)}-live`;
             return (
               <li
                 key={`${row.kind}:${row.path}`}
@@ -794,6 +799,7 @@ export function NotesTree({
                 aria-level={row.depth + 1}
                 aria-expanded={row.kind === "folder" ? row.expanded : undefined}
                 aria-selected={isActive}
+                aria-describedby={others.length > 0 ? liveId : undefined}
                 aria-current={(row.kind === "folder" ? row.index : row.path) === current ? "page" : undefined}
                 tabIndex={isActive ? 0 : -1}
                 className={`tree__row${dropTarget === row.path && row.kind === "folder" ? " tree__row--drop" : ""}${dimmed(row.path) ? " tree__row--closed" : ""}`}
@@ -845,6 +851,7 @@ export function NotesTree({
                 )}
                 <RowIcon kind={row.kind === "file" ? row.fileKind : row.kind} />
                 <RowName name={row.name} path={row.path} />
+                <LiveMark people={others} id={liveId} />
                 {closedStatus !== undefined && (
                   <>
                     {" "}

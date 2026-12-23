@@ -7334,6 +7334,42 @@ svg {
   font-size: 0.875rem;
 }
 
+/* Who else has the note open, and whether it is edited live with them (R-3.6.176, R-3.6.178). */
+.note__live {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.note__live-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+}
+
+.note__live--on {
+  color: var(--text);
+}
+
+.note__live--on .note__live-dot {
+  background: var(--accent);
+}
+
+/* A note someone else has open, in the notes tree (R-3.6.178). */
+.tree__live {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-inline-start: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .change-group__title .agent-mark {
   margin-right: 6px;
   vertical-align: middle;

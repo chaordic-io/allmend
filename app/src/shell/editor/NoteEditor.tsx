@@ -62,6 +62,8 @@ import { editorShadow } from "./shadow";
 import { changeOf, useCompletionToast } from "../tasks/useTaskActions";
 import { buildSpecs, taskId } from "./specs";
 import { acquireNote, asEditorText, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
+import { LiveSession, type LiveState } from "./liveSession";
+import { LiveHere } from "./LiveHere";
 import { PaneProvider, usePane, type PaneInfo } from "../layout/pane";
 import { NoteSideHandle } from "../layout/PanelHandles";
 import { DateFormatBridge, useDateFormat, type DateFormatState } from "../../i18n/I18nProvider";
@@ -369,6 +371,12 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   }, [intl, dateFormat]);
   /** The text's accessible name, reconfigured as the language or the title changes. */
   const labelCompartment = useRef(new Compartment());
+  /** A live session's extensions while one runs (R-3.6.176): Yjs, its undo and others' cursors. */
+  const liveCompartment = useRef(new Compartment());
+  /** The note's live session in this editor, once the editor is made (R-3.6.176). */
+  const liveSession = useRef<LiveSession | null>(null);
+  const [liveState, setLiveState] = useState<LiveState>({ kind: "off" });
+  const [liveReady, setLiveReady] = useState(false);
   const widgets = useRef(new Map<number, QueryWidgetRoot>());
   const statsWidgets = useRef(new Map<number, StatsWidgetRoot>());
   const embeds = useRef(new Map<number, EmbedWidgetRoot>());
@@ -963,6 +971,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               keymap.of([...defaultKeymap, ...historyKeymap]),
               EditorView.lineWrapping,
               labelCompartment.current.of(EditorView.contentAttributes.of({ "aria-label": tRef.current("editor.label", { title: note.parsed.title }) })),
+              liveCompartment.current.of([]),
               livePreview(
                 {
                   onToggleTask: (task, at) => {
@@ -1233,6 +1242,17 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         });
         view.current = editor;
         one.viewMade();
+        liveSession.current = new LiveSession({
+          note: one,
+          view: () => view.current,
+          compartment: liveCompartment.current,
+          onState: setLiveState,
+          report: (raw) => {
+            reportErrorRef.current(raw);
+          },
+          unnamed: tRef.current("live.someone"),
+        });
+        setLiveReady(true);
         followOutline(editor, note.parsed.headings);
         void requestParse(editor, reparse);
         // Text that couldn't be saved when the note was last left comes back as an edit, saved
@@ -1274,6 +1294,9 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
         ?.then((saved) => {
           if (!saved) leftUnsaved(one.lastSaveError?.code ?? "io");
         });
+      // A live session the leave didn't end (none ran, or another editor of the note stays) stops here.
+      liveSession.current?.dispose();
+      liveSession.current = null;
       shared.current = null;
       view.current?.destroy();
       view.current = null;
@@ -1281,6 +1304,19 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     // The editor is created once per note; hooks read the latest callbacks through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- recreating it would drop the cursor and undo history
   }, [core, vault.id, path]);
+
+  // The note this pane shows, while it is the active one, is this page's presence in the vault,
+  // and its live session's (R-3.6.176, R-3.6.178): another pane's note takes over when it is.
+  const live = platform.live;
+  const liveShown = liveReady && pane.active && pane.shown;
+  useEffect(() => {
+    const session = liveSession.current;
+    if (live === undefined || session === null || !liveShown) return;
+    session.connect(live.show(vault.id, path, session));
+    return () => {
+      session.connect(null);
+    };
+  }, [live, liveShown, vault.id, path]);
 
   // Mod+F anywhere on the note's page opens its find bar (R-3.6.56); the editor's own keymap
   // takes it first while the text has focus.
@@ -1535,6 +1571,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
           </div>
         )}
         {state === "ready" && <EditedBy vault={vault.id} path={path} />}
+        {state === "ready" && <LiveHere vault={vault.id} path={path} state={liveState} />}
         {state === "loading" && <p className="section__status">{t("list.loading")}</p>}
         {saveError !== null && (
           <p className="section__status section__status--error" role="alert">

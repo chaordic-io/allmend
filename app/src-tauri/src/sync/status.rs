@@ -47,10 +47,23 @@ pub enum State {
         /// What failed, in English (the UI words it by `code` where there is one).
         message: String,
         /// `certificate` when the server's certificate is refused (R-3.4.33), `remote` when the
-        /// vault's `remote.json` cannot be read.
+        /// vault's `remote.json` cannot be read, `agentSignIn` when the server refused a local
+        /// agent's own token (R-3.4.36).
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'static str>,
     },
+}
+
+/// `agentSignIn` for a round the server refused because of a local agent's own token
+/// (R-3.4.36): its sign-in needs renewing in Settings → Agents. The client's status keeps only
+/// the error's words, which name the refusal's code.
+fn agent_sign_in(message: &str) -> Option<&'static str> {
+    message
+        .contains(&format!(
+            "`{}`",
+            vault_core::sync::account::AGENT_TOKEN_REFUSED
+        ))
+        .then_some("agentSignIn")
 }
 
 /// One vault's sync as the UI shows it.
@@ -120,7 +133,7 @@ impl SyncView {
             },
             SyncStatus::Error { message } => State::Error {
                 message: message.clone(),
-                code: None,
+                code: agent_sign_in(message),
             },
         };
         let mut view = Self::of(state, Some(server.to_owned()));
@@ -217,6 +230,7 @@ pub fn woke(tick: Duration, monotonic: Duration, wall: Option<Duration>) -> bool
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
     use super::*;
+    use vault_core::sync::TransportError;
     use vault_core::sync::wire::Rev;
 
     fn named(vault: &str, state: State) -> VaultSync {
@@ -299,6 +313,37 @@ mod tests {
         );
         assert_eq!(full.skipped, vec!["a:b.md".to_owned()]);
         assert_eq!(full.last_sync, Some(5));
+    }
+
+    /// R-3.4.36: a round the server refused for a local agent's own token is an error the UI
+    /// words as that agent's sign-in to renew; any other error has no code.
+    #[test]
+    fn r_3_4_36_a_refused_agent_token_is_the_agent_s_sign_in() {
+        let refused = vault_core::sync::SyncError::Transport(TransportError::Server {
+            status: 401,
+            code: vault_core::sync::account::AGENT_TOKEN_REFUSED.to_owned(),
+        });
+        let view = |message: String| {
+            SyncView::from_client(
+                &SyncStatus::Error { message },
+                "https://s",
+                None,
+                None,
+                || 0,
+            )
+            .state
+        };
+        assert!(matches!(
+            view(refused.to_string()),
+            State::Error {
+                code: Some("agentSignIn"),
+                ..
+            }
+        ));
+        assert!(matches!(
+            view("the server answered 422 `invalid_path`".to_owned()),
+            State::Error { code: None, .. }
+        ));
     }
 
     /// §3.4, §Q8: one indicator, the most urgent state across the vaults.

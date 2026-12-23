@@ -24,6 +24,7 @@ const MESSAGES: Readonly<Record<AccountsErrorCode, MessageKey>> = {
   notEmpty: "accounts.error.notEmpty",
   notFound: "accounts.error.notFound",
   invalid: "accounts.error.invalid",
+  agentSignIn: "accounts.error.agentSignIn",
 };
 
 /** What a refused certificate needs (R-3.4.33): the ones that can be accepted are asked about instead. */

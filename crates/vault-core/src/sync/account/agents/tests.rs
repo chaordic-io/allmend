@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Agent tokens kept for local agents and the transport that pushes with them (R-3.4.36;
+//! docs/proposals/app-sync.md §3.17, §Q22 (b)).
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use proptest::prelude::*;
+
+use super::*;
+use crate::sync::account::tests::MemoryKeychain;
+use crate::sync::transport::{MemoryServer, MemoryTransport};
+use crate::sync::wire::{DeviceId, VaultPath};
+
+const SERVER: &str = "https://sync.example.org";
+const VAULT: &str = "vault1";
+
+fn kept(name: &str, vaults: &[&str]) -> KeptAgent {
+    KeptAgent {
+        name: name.to_owned(),
+        token_id: format!("tok-{name}"),
+        role: "editor".to_owned(),
+        vault_ids: vaults.iter().map(|v| (*v).to_owned()).collect(),
+        refused: false,
+        other: BTreeMap::new(),
+    }
+}
+
+/// A store over a keychain in memory (or none) in a folder of its own.
+fn store(keychain: Option<Arc<MemoryKeychain>>) -> (tempfile::TempDir, AccountStore) {
+    let dir = tempfile::tempdir().unwrap();
+    let keychain = keychain.map(|k| k as Arc<dyn super::super::Keychain>);
+    let store = AccountStore::new(keychain, Some(dir.path().join("allmend")));
+    (dir, store)
+}
+
+/// R-3.4.36, R-3.3.61: an agent's token is kept like a device's, in the keychain or else the
+/// owner-only file, never in `accounts.json`, which lists the rest under the name folded.
+#[test]
+fn r_3_4_36_an_agent_token_is_kept_beside_the_account_and_never_in_accounts_json() {
+    for keychain in [None, Some(Arc::new(MemoryKeychain::default()))] {
+        let in_keychain = keychain.is_some();
+        let (dir, store) = store(keychain);
+        let stored = store
+            .keep_agent(SERVER, &kept("Claude", &[VAULT]), "vlt_agt_secret")
+            .unwrap();
+        assert_eq!(stored == Stored::Keychain, in_keychain);
+        // Any letter case finds it (R-3.3.88).
+        assert_eq!(
+            store.agent(SERVER, "claude").unwrap().unwrap().name,
+            "Claude"
+        );
+        assert_eq!(
+            store.agent_secret(SERVER, "CLAUDE").as_deref(),
+            Some("vlt_agt_secret")
+        );
+        let listed =
+            std::fs::read_to_string(dir.path().join("allmend").join(super::super::ACCOUNTS_FILE))
+                .unwrap();
+        assert!(!listed.contains("vlt_agt_secret"), "{listed}");
+        assert!(listed.contains("tok-Claude"), "{listed}");
+        // The device's own sign-in is another entry, untouched.
+        assert!(store.load(SERVER).is_none());
+
+        assert!(store.mark_agent_refused(SERVER, "claude").unwrap());
+        assert!(store.agent(SERVER, "claude").unwrap().unwrap().refused);
+        assert!(!store.mark_agent_refused(SERVER, "other").unwrap());
+
+        store.forget_agent(SERVER, "claude").unwrap();
+        assert_eq!(store.agent(SERVER, "claude").unwrap(), None);
+        assert_eq!(store.agent_secret(SERVER, "claude"), None);
+        // Nothing is left of the server's entry once its only agent is forgotten.
+        assert!(store.servers().unwrap().servers.is_empty());
+    }
+}
+
+/// R-3.4.36: what a newer version keeps with a kept agent survives a mark.
+#[test]
+fn r_3_4_36_a_kept_agent_keeps_fields_a_newer_version_wrote() {
+    let (_dir, store) = store(None);
+    let mut agent = kept("claude", &[VAULT]);
+    agent.other.insert("later".to_owned(), serde_json::json!(1));
+    store.keep_agent(SERVER, &agent, "s").unwrap();
+    store.mark_agent_refused(SERVER, "claude").unwrap();
+    let back = store.agent(SERVER, "claude").unwrap().unwrap();
+    assert_eq!(back.other.get("later"), Some(&serde_json::json!(1)));
+}
+
+/// The device's side of a memory server, and the connections the transport made for agents.
+struct Rig {
+    server: MemoryServer,
+    device: DeviceId,
+    connected: Arc<AtomicUsize>,
+    /// What the agent's own connection answers instead of pushing, when set.
+    refuse: Arc<Mutex<Option<TransportError>>>,
+    /// The agent's own connection's role.
+    viewer: Arc<Mutex<bool>>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self {
+            server: MemoryServer::new(),
+            device: "dev1".parse().unwrap(),
+            connected: Arc::new(AtomicUsize::new(0)),
+            refuse: Arc::new(Mutex::new(None)),
+            viewer: Arc::new(Mutex::new(false)),
+        }
+    }
+
+    fn transport(&self, store: &AccountStore) -> AgentTokens {
+        let device = self.server.connect(
+            Actor::new(ActorKind::User, "u1").unwrap(),
+            Some(self.device.clone()),
+        );
+        let server = self.server.clone();
+        let connected = Arc::clone(&self.connected);
+        let refuse = Arc::clone(&self.refuse);
+        let viewer = Arc::clone(&self.viewer);
+        let connect: ConnectAgent = Arc::new(move |secret: &str| {
+            connected.fetch_add(1, Ordering::SeqCst);
+            // The memory server knows the agent by its token: the secret names it here.
+            let name = secret.strip_prefix("vlt_agt_").unwrap();
+            let own = server.connect(Actor::new(ActorKind::Agent, name).unwrap(), None);
+            if *viewer.lock().unwrap() {
+                own.set_role(Some(MemberRole::Viewer));
+            }
+            let refusal = refuse.lock().unwrap().clone();
+            Ok(Arc::new(Refusing(own, refusal)) as Arc<dyn SyncTransport>)
+        });
+        AgentTokens::new(Arc::new(device), store.clone(), SERVER, VAULT, connect)
+    }
+
+    /// Pushes a new file `path` as `actor`.
+    fn push(
+        t: &AgentTokens,
+        path: &str,
+        actor: Option<&str>,
+    ) -> Result<PushOutcome, TransportError> {
+        let content = path.as_bytes();
+        let hash = BlobHash::of(content);
+        t.put_blob(&hash, content).unwrap();
+        let op = Op::Put {
+            path: path.parse::<VaultPath>().unwrap(),
+            hash,
+            base_hash: None,
+        };
+        let actor = actor.map(|a| a.parse::<Actor>().unwrap());
+        t.push_as(&[op], &format!("c-{path}"), actor.as_ref())
+    }
+
+    /// Who the server recorded the last change as, and with which device.
+    fn last(&self) -> (String, Option<String>) {
+        let change = self.server.log().pop().unwrap();
+        (
+            change.actor.to_string(),
+            change.device.map(|d| d.to_string()),
+        )
+    }
+}
+
+/// A memory connection that answers `.1` to every push instead, as a server that no longer
+/// takes the token does.
+struct Refusing(MemoryTransport, Option<TransportError>);
+
+impl SyncTransport for Refusing {
+    fn head(&self) -> Result<Rev, TransportError> {
+        self.0.head()
+    }
+    fn changes(&self, since: Rev, limit: usize) -> Result<ChangesPage, TransportError> {
+        self.0.changes(since, limit)
+    }
+    fn manifest(&self, rev: Option<Rev>) -> Result<(Rev, Manifest), TransportError> {
+        self.0.manifest(rev)
+    }
+    fn get_blob(&self, hash: &BlobHash) -> Result<Vec<u8>, TransportError> {
+        self.0.get_blob(hash)
+    }
+    fn missing_blobs(&self, hashes: &[BlobHash]) -> Result<Vec<BlobHash>, TransportError> {
+        self.0.missing_blobs(hashes)
+    }
+    fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<(), TransportError> {
+        self.0.put_blob(hash, content)
+    }
+    fn push_as(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+        actor: Option<&Actor>,
+    ) -> Result<PushOutcome, TransportError> {
+        match &self.1 {
+            Some(e) => Err(e.clone()),
+            None => self.0.push_as(ops, change_id, actor),
+        }
+    }
+    fn events(&self) -> Result<EventStream, TransportError> {
+        self.0.events()
+    }
+}
+
+/// R-3.4.36, R-3.9.14, R-3.9.8: an agent with a token kept for the vault pushes with it and is
+/// recorded as itself with no device; one without, or with one for another vault, or a name no
+/// token can have, is vouched for by the device; the device's own push stays the device's.
+#[test]
+fn r_3_4_36_an_agent_with_a_kept_token_pushes_with_it() {
+    let (_dir, store) = store(None);
+    store
+        .keep_agent(SERVER, &kept("claude", &[VAULT]), "vlt_agt_claude")
+        .unwrap();
+    store
+        .keep_agent(SERVER, &kept("elsewhere", &["vault2"]), "vlt_agt_elsewhere")
+        .unwrap();
+    let rig = Rig::new();
+    let t = rig.transport(&store);
+
+    Rig::push(&t, "a.md", None).unwrap();
+    assert_eq!(rig.last(), ("user:u1".to_owned(), Some("dev1".to_owned())));
+
+    // The stated name in another letter case is recorded under the token's (R-3.3.88).
+    Rig::push(&t, "b.md", Some("agent:Claude")).unwrap();
+    assert_eq!(rig.last(), ("agent:claude".to_owned(), None));
+    assert_eq!(rig.connected.load(Ordering::SeqCst), 1);
+
+    for (path, agent) in [
+        ("c.md", "agent:codex"),
+        ("d.md", "agent:elsewhere"),
+        ("e.md", "agent:clöde"),
+    ] {
+        Rig::push(&t, path, Some(agent)).unwrap();
+        assert_eq!(
+            rig.last(),
+            (agent.to_owned(), Some("dev1".to_owned())),
+            "{agent}"
+        );
+    }
+    assert_eq!(rig.connected.load(Ordering::SeqCst), 1);
+}
+
+/// R-3.4.36 (assumed 2026-12-23, not confirmed): a token the server refuses (revoked, 401; a role
+/// that may not write, 403) refuses the agent's push, marks the token refused, and is never
+/// pushed with the device's token instead; later pushes of the agent are refused without asking
+/// the server, other actors' go on.
+#[test]
+fn r_3_4_36_a_refused_agent_token_is_never_replaced_by_the_device_s() {
+    for (refusal, status) in [
+        (Some(TransportError::Unauthorized), 401),
+        (Some(TransportError::Forbidden), 403),
+        (None, 403),
+    ] {
+        let (_dir, store) = store(None);
+        store
+            .keep_agent(SERVER, &kept("claude", &[VAULT]), "vlt_agt_claude")
+            .unwrap();
+        let rig = Rig::new();
+        // Without a refusal of its own, the memory server refuses a viewer's push (403).
+        *rig.viewer.lock().unwrap() = refusal.is_none();
+        *rig.refuse.lock().unwrap() = refusal;
+        let t = rig.transport(&store);
+
+        let e = Rig::push(&t, "a.md", Some("agent:claude")).unwrap_err();
+        assert!(is_agent_token_refused(&e), "{e:?}");
+        assert!(matches!(e, TransportError::Server { status: s, .. } if s == status));
+        assert_eq!(rig.server.log(), Vec::new(), "nothing was committed");
+        assert!(store.agent(SERVER, "claude").unwrap().unwrap().refused);
+
+        let e = Rig::push(&t, "b.md", Some("agent:claude")).unwrap_err();
+        assert!(is_agent_token_refused(&e));
+        assert_eq!(rig.connected.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.server.log(), Vec::new());
+
+        Rig::push(&t, "c.md", None).unwrap();
+        assert_eq!(rig.last().0, "user:u1");
+    }
+}
+
+/// R-3.4.36: a kept token whose secret cannot be read (a keychain that does not answer) refuses
+/// the agent's push without marking it, so an unlocked keychain lets it through again.
+#[test]
+fn r_3_4_36_an_unreadable_agent_token_refuses_without_marking() {
+    let keychain = Arc::new(MemoryKeychain::default());
+    let (_dir, store) = store(Some(Arc::clone(&keychain)));
+    store
+        .keep_agent(SERVER, &kept("claude", &[VAULT]), "vlt_agt_claude")
+        .unwrap();
+    let rig = Rig::new();
+    let t = rig.transport(&store);
+    keychain.broken.store(true, Ordering::SeqCst);
+    let e = Rig::push(&t, "a.md", Some("agent:claude")).unwrap_err();
+    assert!(is_agent_token_refused(&e));
+    assert!(!store.agent(SERVER, "claude").unwrap().unwrap().refused);
+    assert_eq!(rig.server.log(), Vec::new());
+    keychain.broken.store(false, Ordering::SeqCst);
+    Rig::push(&t, "a.md", Some("agent:claude")).unwrap();
+    assert_eq!(rig.last(), ("agent:claude".to_owned(), None));
+}
+
+/// R-3.4.36: an `accounts.json` that cannot be read refuses an agent's push (whether it has a
+/// token is unknown), and only an agent's.
+#[test]
+fn r_3_4_36_unreadable_accounts_refuse_only_agents_pushes() {
+    let (dir, store) = store(None);
+    std::fs::create_dir_all(dir.path().join("allmend")).unwrap();
+    std::fs::write(
+        dir.path().join("allmend").join(super::super::ACCOUNTS_FILE),
+        "not json",
+    )
+    .unwrap();
+    let rig = Rig::new();
+    let t = rig.transport(&store);
+    let e = Rig::push(&t, "a.md", Some("agent:claude")).unwrap_err();
+    assert!(is_agent_token_refused(&e));
+    Rig::push(&t, "b.md", None).unwrap();
+}
+
+proptest! {
+    /// R-3.8.7: the names an agent token can have are exactly the server's: 1 to 64 of
+    /// `A-Z a-z 0-9 . - _`.
+    #[test]
+    fn r_3_8_7_agent_token_names_are_the_server_s(name in "\\PC{0,70}") {
+        let expected = !name.is_empty()
+            && name.len() <= 64
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        prop_assert_eq!(agent_token_name_ok(&name), expected);
+    }
+
+    /// R-3.4.36: an agent's secret is never kept under a server's own key, whatever its name:
+    /// the key has a space after the server's URL, which a URL never has; and it is one key for
+    /// every letter case of the name (R-3.3.88).
+    #[test]
+    fn r_3_4_36_an_agent_s_key_is_never_a_server_s(name in "[A-Za-z0-9._-]{1,64}") {
+        let key = secret_key(SERVER, &name);
+        let prefix = SERVER.to_owned() + " agent:";
+        prop_assert!(key.starts_with(&prefix));
+        prop_assert!(key != SERVER);
+        prop_assert_eq!(key, secret_key(SERVER, &name.to_uppercase()));
+    }
+
+    /// R-3.8.7: valid names also pass the generated ASCII strings, so the property above sees
+    /// both sides.
+    #[test]
+    fn r_3_8_7_every_server_name_is_accepted(name in "[A-Za-z0-9._-]{1,64}") {
+        prop_assert!(agent_token_name_ok(&name));
+    }
+}

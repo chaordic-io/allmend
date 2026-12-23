@@ -103,7 +103,7 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Other:
 
 - [ ] **A16. How is a wake of the computer detected?** — built (task app-sync/04 · app/src-tauri/src/sync/status.rs woke, sync/mod.rs watch_wakes)
-  The proposal says Tauri has no sleep/wake event (verify). Not checked against Tauri's docs here.
+  The proposal says Tauri has no sleep/wake event (verify). Checked 2026-12-23 (task app-sync/16) in the locked Tauri's source (tauri 2.12.7 src/app.rs, tauri-runtime 2.12.4 src/window.rs): `WindowEvent::Suspended`/`Resumed` are mobile-only, "Linux / macOS / Windows: Unsupported", so there is none on the desktop; decision 2026-12-23-app-sync-s-last-conventions-….
   - [x] A 15 s timer tick whose wall clock moved more than 30 s further than it waited _(recommended, built)_
   - [ ] A platform sleep/wake API per OS
   - [ ] Other:
@@ -676,6 +676,196 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [x] One hour from the first byte sent to the server's answer (IMPORT_TIMEOUT); exports have no total limit, only a 30-second wait per read _(recommended, built)_
   - [ ] Use the account client's 30-second limit
   - [ ] No limit at all
+  - [ ] Other:
+
+- [ ] **A103. Does the self-hosted compose stack serve the web app at / by default?** — built (task app-sync/08 · deploy/compose.yml, deploy/allmend-server/Dockerfile; docs/assumptions/app-sync.md#a63)
+  The proposal says the image ships the web build but not whether the default compose stack turns it on. Already recorded as an open assumption by the earlier build.
+  - [x] Yes: deploy/compose.yml sets `[web] dir` to the image's web build _(recommended, built)_
+  - [ ] No: serving the web app is opt-in configuration
+  - [ ] Other:
+
+- [ ] **A104. Should the server image ship a third-party notices file for the web app's npm packages (and the server's crates)?** — built (task app-sync/08 · deploy/allmend-server/Dockerfile; docs/assumptions/app-sync.md#a64)
+  The desktop bundles carry a notices file (R-3.6.145), but nothing in the spec says the server image must. Already recorded as an open assumption.
+  - [x] Not yet: the image ships the web build without a notices file _(recommended, built)_
+  - [ ] Generate and ship THIRD-PARTY-NOTICES in the image, as the desktop bundles do
+  - [ ] Other:
+
+- [ ] **A105. When does the web app ask the browser to keep its storage (navigator.storage.persist())?** — built (task app-sync/10 · app/src/pwa/register.ts (keepForOffline); docs/SPEC.md R-3.12.15)
+  §3.19 says the app asks, not when. Firefox shows a prompt, so asking on a first visit, before anything is stored, may surprise.
+  - [x] At every start, once the page has loaded, in a browser that keeps files, unless the storage is persistent already _(recommended, built)_
+  - [ ] Only when a vault is first put in the browser's storage (Open from server, a new browser vault)
+  - [ ] Only when the user asks, from a button in Settings
+  - [ ] Other:
+
+- [ ] **A106. Does the web app show an Install prompt of its own?** — built (task app-sync/10 · docs/spec/06-ux.md "Web specifics")
+  06 said 'Prompt to install as a PWA', but step 18 doesn't name a prompt, and one would need 12 catalogues and an iOS-specific hint.
+  - [x] No: people use the browser's own Install / Add to Home Screen, and the Tailscale guide says where to find it _(recommended, built)_
+  - [ ] Yes: an Install button (Chromium's beforeinstallprompt) and a hint for iOS's Share → Add to Home Screen
+  - [ ] Other:
+
+- [ ] **A107. When does a new version of the web app take over?** — built (task app-sync/10 · app/src/pwa/serviceWorker.ts (serve); docs/SPEC.md R-3.12.13)
+  Taking over at once breaks an open page that still loads the old build's code chunks. Waiting means a home-screen app updates only after it has been closed once.
+  - [x] Once no page of the app is open (no skipWaiting); an open page keeps the code it started with _(recommended, built)_
+  - [ ] At once (skipWaiting), with a 'Reload for the new version' notice
+  - [ ] Other:
+
+- [ ] **A108. Which files does the service worker keep?** — built (task app-sync/10 · app/vite.config.ts (installableWeb); app/src/pwa/precache.ts)
+  Keeping everything makes every feature work offline at the cost of a 20 MB first download. The other option leaves features never used online unavailable offline.
+  - [x] Every file of the build except source maps (about 20 MB), downloaded once per version after the page has loaded _(recommended, built)_
+  - [ ] Only what the app loads at start; the rest (diagrams, PDF, other languages) kept the first time it is used
+  - [ ] Other:
+
+- [ ] **A109. Where does Settings say that the app won't open offline (§3.11 'Settings says so')?** — built (task app-sync/10 · app/src/shell/settings/OfflineNote.tsx; app/src/shell/views/SettingsView.tsx; docs/SPEC.md R-3.12.16)
+  §3.11 says Settings says so but not where. The note gives no cause beyond 'only a server with a trusted HTTPS certificate', because a failed registration doesn't tell the page why.
+  - [x] Settings → Vaults, under Open from server…, shown only when the worker couldn't be registered _(recommended, built)_
+  - [ ] Settings → Accounts, beside the web server's row
+  - [ ] Not built in this step
+  - [ ] Other:
+
+- [ ] **A110. Where does the home-server-on-Tailscale guide live?** — built (task app-sync/10 · docs/guides/home-server-on-tailscale.md)
+  The task names docs/guides/, while the proposal said deploy/, which is outside this task's paths. A link from deploy/README.md is a one-line follow-up.
+  - [x] docs/guides/home-server-on-tailscale.md, which deploy/README.md doesn't link to yet _(recommended, built)_
+  - [ ] deploy/, beside the compose file, as §3.20 says
+  - [ ] Other:
+
+- [ ] **A111. (verify on a phone) Does iOS Safari use the 180 px apple-touch-icon, open standalone from the home screen, and keep a home-screen app's storage past the 7-day rule?** — built (task app-sync/10 · app/index.html; docs/SPEC.md R-3.12.14; docs/guides/home-server-on-tailscale.md §4)
+  §3.19 marks iOS Safari's limits '(verify)'. Playwright's WebKit is not iOS Safari, and there is no iPhone here.
+  - [x] Assumed yes, built with apple-touch-icon, apple-mobile-web-app-capable, apple-mobile-web-app-title, status-bar-style 'default' and manifest display: standalone _(recommended, built)_
+  - [ ] Needs changes found on a real iPhone (for example status-bar-style black-translucent, or a different icon size)
+  - [ ] Other:
+
+- [ ] **A112. (verify per browser) Do browsers refuse a service worker on a page whose certificate they don't trust?** — built (task app-sync/10 · docs/SPEC.md R-3.12.13, R-3.12.16; app/src/i18n/locales/*.json settings.offlineUnavailable)
+  §3.11 says '(verify per browser before the step)'. Here it was only exercised in Playwright with ignoreHTTPSErrors, which is not a person accepting a certificate warning, and not in Firefox or Safari.
+  - [x] Assumed yes in every browser, so the Settings note and the guide steer people to a trusted certificate _(recommended, built)_
+  - [ ] Some browsers register one after the user accepts the certificate
+  - [ ] Other:
+
+- [ ] **A113. (verify against Tailscale's documentation) Is 'sudo tailscale serve --bg 8080' (with MagicDNS and HTTPS Certificates on) the way to get the publicly trusted *.ts.net certificate, kept across restarts, and does serve set X-Forwarded-For?** — built (task app-sync/10 · docs/guides/home-server-on-tailscale.md §2)
+  §3.20 marks Tailscale's certificate '(verify ...)'. Nothing here could reach Tailscale to check it.
+  - [x] Assumed as the guide says; it tells people to leave trust_forwarded_for off unless they know serve sets the header _(recommended, built)_
+  - [ ] The commands or flags differ on the owner's Tailscale version, or serve sets the header and the guide should switch trust_forwarded_for on
+  - [ ] Other:
+
+- [ ] **A114. Which colours does the manifest and the page's theme-color use?** — built (task app-sync/10 · app/public/manifest.webmanifest; app/index.html)
+  A manifest is static, and following the chosen scheme would need a script to update theme-color.
+  - [x] The default scheme's (Meadow) background: light #f8faf9, dark #131c18 by system mode _(recommended, built)_
+  - [ ] Follow the scheme chosen in Settings at run time
+  - [ ] Other:
+
+- [ ] **A115. Should the desktop app take part in live co-editing (presence and sessions)?** — built (task app-sync/15 · docs/SPEC.md R-3.6.176; app/src/platform/api.ts `live?` (absent on the desktop))
+  app/src-tauri is outside this task's paths, and the desktop's requests run in its shell, so it can't open the live stream from the page.
+  - [x] Not yet: only the web app served by a sync server joins; the desktop app's edits merge as before _(recommended, built)_
+  - [ ] Desktop joins too, which needs its Tauri shell to carry the live stream and the relay
+  - [ ] Other:
+
+- [ ] **A116. How should a session's writes be attributed (§Q16 (a): co-authors, and undo of the session as a whole in Changes)?** — built (task app-sync/15 · docs/SPEC.md R-3.6.177)
+  A push carries one actor and history has no co-author field. Adding one changes the history format, the wasm and the desktop shell, which are outside this task's paths. Per-user Ctrl+Z inside the session is built.
+  - [x] The writer is recorded alone (as §Q16 (b)) until history has a co-author field _(recommended, built)_
+  - [ ] Add a co-authors field to the push and history, and a session-level undo in the Changes feed
+  - [ ] Other:
+
+- [ ] **A117. Is sharing one's presence on or off by default?** — built (task app-sync/15 · docs/SPEC.md R-3.6.178; app/src/core/live.ts sharePresence; app/src/shell/settings/LiveSharing.tsx)
+  §Q15 (a) says a person can turn it off, which implies on by default, but doesn't say so.
+  - [x] On by default, kept per browser, switched in Settings → Accounts _(recommended, built)_
+  - [ ] Off until the person turns it on
+  - [ ] Other:
+
+- [ ] **A118. What happens when the same note is open in two panes of one page, and which note is the page's presence?** — built (task app-sync/15 · docs/SPEC.md R-3.6.176; app/src/shell/editor/NoteEditor.tsx live effect)
+  Panes of one page already share one document (R-3.6.109). A session per pane would relay messages to itself.
+  - [x] One participant per page per vault: the active pane's note; two panes of the same note start no session (they already share one document) _(recommended, built)_
+  - [ ] One participant per pane
+  - [ ] Other:
+
+- [ ] **A119. How often does the writer write the session's text?** — built (task app-sync/15 · docs/SPEC.md R-3.6.177; app/src/shell/editor/liveSession.ts LIVE_WRITE_MS)
+  The proposal says 'every few seconds'.
+  - [x] At most 2 s after a change, and when the session ends _(recommended, built)_
+  - [ ] Every 5 s
+  - [ ] Only at the normal save delay
+  - [ ] Other:
+
+- [ ] **A120. Where does a line added from outside go when the session typed at the same spot?** — built (task app-sync/15 · app/src/shell/editor/liveText.ts bridge; docs/SPEC.md R-3.6.177)
+  Found by the e2e: an agent's task ran on after the words being typed. Nothing is lost either way, but only 'before' keeps the lines whole.
+  - [x] Before the session's typing, so lines from outside stay whole _(recommended, built)_
+  - [ ] After the session's typing
+  - [ ] Other:
+
+- [ ] **A121. During a session the line under the title leaves out viewers who also have the note open** — built (app/src/shell/editor/LiveHere.tsx:42)
+  Review (behaviour): With state 'off' the line names everyone with the note open, viewers included. Once a session runs it names only `state.with`, the editors in the session. R-3.6.178 says the line 'names the others with it open' and gives 'Editing live with ana' for a session, but doesn't say whether a viewer with the note open is still named. As built, a viewer drops off the line as soon as a session starts, so the editors don't know someone is watching.
+  - [x] 'Editing live with ana; bo also has it open': participants, then viewers _(recommended, built)_
+  - [ ] Name only the session's participants (current)
+  - [ ] Name everyone in the live sentence
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/editor/LiveHere.tsx", "lens": "behaviour", "title": "During a session the line under the title leaves out viewers who also have the note open", "unit": "app-ui-editor"} -->
+
+- [ ] **A122. A live stream that falls behind loses relay messages and presence changes and says only `resync`, which the live client ignores** — built (crates/allmend-server/src/http/sync.rs:390)
+  Review (behaviour): Relay and presence announcements now share each vault's broadcast channel (capacity 64) with revisions. Typing in a session produces bursts of relays. A live stream whose reader is slower, such as a phone on a poor link, gets `RecvError::Lagged`, and `event_stream` answers only `resync`. `app/src/core/live.ts` handles only `presence` and `relay`, so the session silently misses updates. R-3.9.16 promises relays 'in the order sent'. The participant also keeps showing stale presence until the next change. The same bursts push plain (non-live) streams into `resync` and full pulls as well. The spec does not say what a live participant should get after missing messages.
+  - [x] Send a fresh `presence` after `resync` on a live stream, and state in R-3.9.16 that a `resync` on a live stream means relays may have been lost, so the client restarts its session sync. Move live announcements to their own channel so plain streams no longer lag because of typing bursts. _(recommended, built)_
+  - [ ] Current: send only `resync`, so missed relays and presence are lost silently
+  - [ ] After `resync`, a live stream also sends a fresh `presence`, the spec says relays can be lost on lag, and the client restarts its session sync on `resync`
+  - [ ] End a live stream that lags, so the client reconnects and rejoins the session (its presence ends and the session re-seeds per R-3.6.177)
+  - [ ] Give live announcements a channel of their own per vault, so they never push plain streams into `resync`
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/http/sync.rs", "lens": "behaviour", "title": "A live stream that falls behind loses relay messages and presence changes and says only `resync`, which the live client ignores", "unit": "vaultd-http"} -->
+
+- [ ] **A123. Should the app-sync proposal's status be set to `built` now?** — built (task app-sync/16 · docs/proposals/app-sync.md frontmatter `status:` and the opening paragraph of "Built")
+  Task 17 is still `ready`. discipline takes tasks only from proposals that are `accepted` or `building` (tasks.py APPROVED), so marking the proposal built would stop task 17 from being built, and the status would claim more than the code holds.
+  - [x] Keep `building` until task app-sync/17 (per-agent tokens from Connect) is done, and say why in "Built" _(recommended, built)_
+  - [ ] Set it to `built` now, as the brief asks
+  - [ ] Other:
+
+- [ ] **A124. Which answer to §Q14 do the spec and decisions cite?** — built (task app-sync/16 · docs/SPEC.md R-3.6.176; docs/decisions/2026-12-22-live-co-editing-uses-yjs-and-y-codemirror-next-opt-in-live-e.md)
+  The proposal's answers section says §Q14–§Q21 each took (a), and task 15's brief says §Q14 (a). Only the spec line and the decision said (b).
+  - [x] (a): the owner's answer of 2026-12-01 ("I agree to all"), built as its own step after the others; R-3.6.176 and the 2026-12-22 live co-editing decision corrected to say so _(recommended, built)_
+  - [ ] Leave the earlier citation of (b)
+  - [ ] Other:
+
+- [ ] **A125. Where do the "(verify)" points that could not be checked here go?** — built (task app-sync/16 · docs/assumptions/app-sync.md; docs/proposals/app-sync.md "Built")
+  The brief says to use `discipline assumptions add`, but builders must not run state-changing assumptions commands. Every unverified point the built code depends on already has an open item.
+  - [x] Leave them as the existing open assumptions A111 (iOS Safari), A112 (service worker behind an untrusted certificate) and A113 (tailscale serve), and list them in the proposal's "Built"; add no new item, because a builder may not run `discipline assumptions add` _(recommended, built)_
+  - [ ] Add new items with `discipline assumptions add`, as the brief says
+  - [ ] Other:
+
+- [ ] **A126. Who runs the real-phone check, and what does it cover?** — built (task app-sync/16 · docs/decisions/2026-12-23-app-sync-s-last-conventions-a-device-token-reaches-the-whole.md)
+  Proposal §3.19 names this check as a convention but does not say what it covers. Playwright's WebKit is not iOS Safari.
+  - [x] The release's owner runs it before any release that changes the phone layout: the web app opened from the home screen on an iPhone and an Android phone, the bottom bar, a swipe each way, capture and one sync round, with the result in the release notes _(recommended, built)_
+  - [ ] No real-phone check; rely on the phone journeys in Playwright
+  - [ ] Other:
+
+- [ ] **A127. What happens when the server refuses a local agent's own token (revoked, ended, or its role may not write)?** — built (task app-sync/17 · crates/vault-core/src/sync/account/agents.rs (AgentTokens::push_as); docs/SPEC.md R-3.4.36)
+  The brief asked for the most cautious option. Holding back only that agent's operations would mean changing the sync client (crates/vault-core/src/sync/client.rs), which this task does not own, so the whole round stops instead.
+  - [x] That agent's push is refused and never sent with the device's token. The round stops there, so the agent's changes and anything the round had not yet pushed wait. The kept token is marked refused, and later rounds refuse at once until the agent is connected again in Connect or 'Stop using' is chosen. Reported as `agentSignIn` in the app; `allmend sync` exits 1 naming the agent and Settings → Agents; an MCP claim fails with the server's refusal _(recommended, built)_
+  - [ ] Retry the push with the device's token, so the device vouches for the agent
+  - [ ] Hold only that agent's operations and push everyone else's
+  - [ ] Other:
+
+- [ ] **A128. When Revoke is pressed in Settings → Agents on a token this computer keeps, should the computer keep the token or forget it?** — built (task app-sync/17 · crates/vault-core/src/sync/account/agent_api.rs (revoke_agent_token); app/src/shell/settings/ServerTokens.tsx; docs/SPEC.md R-3.4.36)
+  Forgetting it silently would turn a revoked agent back into one the device vouches for, which hides who wrote the changes.
+  - [x] Keep it, marked refused, so the agent's changes wait. 'Stop using' revokes the token and forgets it, after which the device vouches for the agent again _(recommended, built)_
+  - [ ] Forget it, so the device vouches for the agent again right away
+  - [ ] Other:
+
+- [ ] **A129. An agent already has a token on a server and is connected for a second vault on that server, or with different access. What happens to its token?** — built (task app-sync/17 · crates/vault-core/src/sync/account/agent_api.rs (issue_agent_token); docs/SPEC.md R-3.4.36)
+  R-3.8.7 makes token names unique among one account's active tokens, and the token's name is the agent's name as the server records it.
+  - [x] One token per agent per server: the old token is revoked and a new one is created covering both vaults, with the access chosen last _(recommended, built)_
+  - [ ] One token per agent per vault, under generated names
+  - [ ] Other:
+
+- [ ] **A130. Does signing out of a server also forget the agent tokens this computer keeps for it?** — built (task app-sync/17 · docs/SPEC.md R-3.4.36)
+  The spec says nothing about this. Sign-out is left unchanged.
+  - [x] No: the kept agent tokens stay; they are listed and can be stopped in Settings → Agents _(recommended, built)_
+  - [ ] Yes: sign-out revokes and forgets them too
+  - [ ] Other:
+
+- [ ] **A131. What about an agent whose name cannot be a token name (more than 64 characters, or characters other than A-Z a-z 0-9 . - _)?** — built (task app-sync/17 · crates/vault-core/src/sync/account/agents.rs (agent_token_name_ok); app/src/shell/views/ConnectDialog.tsx (tokenNameOk))
+  Agent names (R-3.3.8) allow more characters than token names (R-3.8.7).
+  - [x] It gets no token and the device keeps vouching for it. In Connect the checkbox is disabled and says why _(recommended, built)_
+  - [ ] Make up a different token name for it
+  - [ ] Other:
+
+- [ ] **A132. Where is renewing a refused agent token done?** — built (task app-sync/17 · app/src/shell/settings/ServerTokens.tsx; the agentSignIn messages in the 12 catalogues)
+  The brief says the user is told to renew the agent's sign-in in Connect.
+  - [x] By connecting the agent again in Connect with 'its own sign-in' ticked. Settings → Agents offers Revoke and Stop using _(recommended, built)_
+  - [ ] A separate Renew button in Settings → Agents
   - [ ] Other:
 
 ## Settled

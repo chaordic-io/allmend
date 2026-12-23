@@ -11,6 +11,7 @@
 //! in Rust ([`tls`]); the webview never reaches a server, and the password crosses the bridge once
 //! per sign-in and is never kept or logged (R-3.8.3).
 
+pub mod agents;
 pub mod server;
 pub mod tls;
 
@@ -349,15 +350,18 @@ impl Connection {
         call: impl FnOnce(&AccountApi, &str) -> Result<T, ApiFailure>,
     ) -> Result<T, AccountsError> {
         let creds = credentials(&self.store, self.server())?;
-        call(&self.api, &creds.token).map_err(|e| {
-            if e.is_unauthorized() {
-                if let Err(error) = forget_refused(&self.store, self.server(), &creds.token) {
-                    return store_error(&error);
-                }
-                return signed_out_error();
+        call(&self.api, &creds.token).map_err(|e| self.refusal(&creds.token, e))
+    }
+
+    /// A failed request made with this computer's `token`, as [`Connection::signed`] words it.
+    fn refusal(&self, token: &str, e: ApiFailure) -> AccountsError {
+        if e.is_unauthorized() {
+            if let Err(error) = forget_refused(&self.store, self.server(), token) {
+                return store_error(&error);
             }
-            self.failure(e)
-        })
+            return signed_out_error();
+        }
+        self.failure(e)
     }
 
     fn sign_in_error(&self, e: SignInError) -> AccountsError {

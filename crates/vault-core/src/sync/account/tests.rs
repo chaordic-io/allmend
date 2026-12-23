@@ -8,11 +8,12 @@ use std::sync::Mutex;
 
 use super::*;
 
-/// A keychain in memory that can be switched off, as a locked or missing one answers.
+/// A keychain in memory that can be switched off, as a locked or missing one answers (also the
+/// agent tokens' tests', `agents/tests.rs`).
 #[derive(Default)]
-struct MemoryKeychain {
-    secrets: Mutex<BTreeMap<String, String>>,
-    broken: std::sync::atomic::AtomicBool,
+pub(super) struct MemoryKeychain {
+    pub(super) secrets: Mutex<BTreeMap<String, String>>,
+    pub(super) broken: std::sync::atomic::AtomicBool,
 }
 
 impl MemoryKeychain {

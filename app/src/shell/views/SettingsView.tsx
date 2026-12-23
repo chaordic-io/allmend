@@ -21,6 +21,7 @@ import { useAddStarterTemplates } from "../notes/templates";
 import { UpdateSetting } from "../updates/Updates";
 import { AccountsSection } from "../settings/Accounts";
 import { OpenFromServerButton, VaultSyncRow } from "../settings/VaultSync";
+import { OfflineNote } from "../settings/OfflineNote";
 import { stateOf, useSyncStates } from "../syncStates";
 
 /** The last part of a folder's path, `\\` or `/` separated: the name an unavailable vault is shown by. */
@@ -98,6 +99,7 @@ export function SettingsView() {
           </button>
         )}
         <OpenFromServerButton />
+        <OfflineNote />
         {/* Only where no vault can be kept at all: a browser that keeps one in its storage can. */}
         {!platform.canPickFolder && !platform.browserStorage && <p className="detail__empty">{t("vault.none.unsupported")}</p>}
       </section>

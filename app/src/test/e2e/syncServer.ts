@@ -450,6 +450,19 @@ export async function api<T = Record<string, unknown>>(
   return (text === "" ? {} : JSON.parse(text)) as T;
 }
 
+/**
+ * A file's text in the server vault at its head (R-3.9.10, R-3.9.2), read with a member's
+ * `token`; null while the vault has no such file.
+ */
+export async function serverFile(server: SyncServer, token: string, vaultId: string, path: string): Promise<string | null> {
+  const head = await api<{ files: Record<string, string> }>(server, "GET", `/vaults/${vaultId}/manifest`, token);
+  const hash = head.files[path];
+  if (hash === undefined) return null;
+  const blob = await fetch(`${server.url}/vaults/${vaultId}/blobs/${hash}`, { headers: { authorization: `Bearer ${token}` } });
+  if (!blob.ok) throw new Error(`GET blob ${hash}: ${String(blob.status)}`);
+  return blob.text();
+}
+
 export const PASSWORD = "correct horse battery";
 
 /** Creates an account (open sign-up) and logs a device of it in: its device token. */

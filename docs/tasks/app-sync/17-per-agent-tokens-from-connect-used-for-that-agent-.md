@@ -1,13 +1,19 @@
 ---
 title: 'Per-agent tokens from Connect, used for that agent''s pushes by the local MCP (step 15, part b)'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/vault-cli/src, crates/vault-core/src/sync/account, app/src-tauri, app/src, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: [app-sync/14]    # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.8.7, R-3.9.8, R-3.9.14] # the docs/SPEC.md section(s)
-acceptance: [crates/vault-cli/tests/agent_tokens.rs] # the tests or spec rules that show it works
+acceptance: [crates/vault-cli/src/agent_tokens_tests.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-23T00:49:49.882Z'
+base: 5c06716d0168f64c63b578b5981fe31cfb2f0348
+built: '2026-12-23T01:51:09.465Z'
+built-tree: 83cc2022d8529dc5cedfbc8ac72ba2715584eb68
+units: [app-shell, app-ui, app-ui-core, app-ui-tasks, test-support, vault-cli, vault-core-sync]
+blocked-by:
 ---
 
 ## Brief
@@ -48,3 +54,13 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+Spec: R-3.4.36 (new), R-3.4.35 (`agentSignIn`), R-3.6.78 (Connect's option, Server tokens),
+R-3.9.14 and docs/spec/04-sync.md. Decision:
+docs/decisions/2026-12-23-a-local-agent-s-own-token-is-a-sync-transport-in-sync-accoun.md.
+The acceptance test named above is outside this task's paths (`crates/vault-cli/tests/`); the same
+end-to-end test against a real server is `crates/vault-cli/src/agent_tokens_tests.rs`. Assumed
+(2026-12-23, not confirmed; reported to the workflow, not added with `discipline assumptions`): a
+refused agent token stops the round and is never replaced by the device's; Revoke keeps a token
+kept here as refused; one token per agent and server, scope unioned, role replaced; sign-out leaves
+the agent tokens; names a token cannot have stay vouched for.

@@ -31,6 +31,8 @@
 //! | GET, PUT | `/vaults/{vault_id}/blobs/{hash}` | device or agent |
 //! | POST | `/vaults/{vault_id}/blobs/missing` | device or agent |
 //! | GET | `/vaults/{vault_id}/head`, `/manifest`, `/events` | device or agent |
+//! | GET | `/vaults/{vault_id}/events?live={participant}` | device (R-3.9.15) |
+//! | POST | `/vaults/{vault_id}/presence`, `/vaults/{vault_id}/relay` | device (R-3.9.15, R-3.9.16) |
 //! | GET, POST | `/vaults/{vault_id}/changes` | device or agent |
 //! | GET | `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource[/mcp]` | none |
 //! | POST | `/oauth/register`, `/oauth/token` | none (OAuth) |
@@ -51,6 +53,7 @@ mod extract;
 mod health;
 mod hosting;
 mod invites;
+mod live;
 mod moving;
 mod oauth;
 mod sync;
@@ -196,10 +199,13 @@ impl AppState {
     #[must_use]
     pub fn start_relay(&self) -> tokio::task::JoinHandle<()> {
         // In its own span, so its log lines carry a trace id (E9).
+        // The live presence's sweep beside it (R-3.9.15): it ends with the server, as the relay.
+        let sync = Arc::clone(&self.inner.sync);
         tokio::spawn(
-            Arc::clone(&self.inner.sync)
-                .relay()
-                .instrument(crate::telemetry::job_span("relay")),
+            async move {
+                tokio::join!(Arc::clone(&sync).relay(), sync.live_sweep());
+            }
+            .instrument(crate::telemetry::job_span("relay")),
         )
     }
 
@@ -445,6 +451,11 @@ pub fn router(state: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(sync::PUSH_BODY_LIMIT)),
         )
         .route("/vaults/{vault_id}/events", get(sync::events))
+        .route("/vaults/{vault_id}/presence", post(live::presence))
+        .route(
+            "/vaults/{vault_id}/relay",
+            post(live::relay).layer(DefaultBodyLimit::max(crate::live::RELAY_BODY_LIMIT)),
+        )
         .route(
             "/vaults/{vault_id}/agent-tokens",
             get(agent_tokens::list_for_vault),

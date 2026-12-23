@@ -15,6 +15,9 @@
 //! `%APPDATA%\allmend` on Windows, else `~/.config/allmend`.
 
 #[cfg(feature = "http")]
+mod agent_api;
+mod agents;
+#[cfg(feature = "http")]
 mod api;
 #[cfg(feature = "http")]
 mod hosting;
@@ -26,6 +29,14 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "http")]
+pub use agent_api::{
+    AgentToken, AgentTokenError, forget_agent_token, issue_agent_token, revoke_agent_token,
+};
+pub use agents::{
+    AGENT_TOKEN_REFUSED, AgentTokens, ConnectAgent, KeptAgent, agent_token_name_ok,
+    is_agent_token_refused,
+};
 #[cfg(feature = "http")]
 pub use api::{
     ACCOUNT_TIMEOUT, AccountApi, ApiFailure, ClientErrorReport, Device, ServerVault, SignInError,
@@ -189,6 +200,11 @@ pub struct ServerEntry {
     /// accepted for this server, the only one it is trusted with (R-3.4.33).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate: Option<String>,
+    /// The agent tokens kept on this computer for local agents' pushes (docs/proposals/app-sync.md
+    /// §3.17, §Q22 (b); R-3.4.36), by the agent's name folded (R-3.3.88); their secrets are in
+    /// the keychain or the credentials file, never here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: BTreeMap<String, KeptAgent>,
     /// Fields a newer version wrote, kept as they are.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -197,7 +213,10 @@ pub struct ServerEntry {
 impl ServerEntry {
     /// Whether the entry holds nothing worth keeping.
     fn is_empty(&self) -> bool {
-        self.account.is_none() && self.certificate.is_none() && self.other.is_empty()
+        self.account.is_none()
+            && self.certificate.is_none()
+            && self.agents.is_empty()
+            && self.other.is_empty()
     }
 }
 

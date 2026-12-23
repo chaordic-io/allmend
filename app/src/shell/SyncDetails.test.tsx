@@ -25,6 +25,12 @@ describe("SyncDetails", () => {
     expect(shown).not.toHaveTextContent("HTTP 500");
   });
 
+  it("R-3.4.36: words a refused agent token as that agent's sign-in to renew in Settings → Agents", async () => {
+    const shown = details({ state: "error", code: "agentSignIn", message: "the server answered 401 `agent_token_refused`" });
+    expect(await screen.findByText(en["sync.errorAgentSignIn"])).toBeInTheDocument();
+    expect(shown).not.toHaveTextContent("agent_token_refused");
+  });
+
   it("words any other error as the general one", async () => {
     const shown = details({ state: "error", code: "io", message: "disk full" });
     expect(await screen.findByText(en["sync.errorOther"])).toBeInTheDocument();

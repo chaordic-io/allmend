@@ -129,11 +129,28 @@ impl Drop for Server {
 /// How often [`Server::start_with`] tries another port when its port was taken.
 pub const PORT_ATTEMPTS: usize = 5;
 
-/// A port free at the moment: bound to port 0 and released.
+/// Where [`free_port`] looks: below every system's ephemeral range (Linux 32768-60999, macOS and
+/// Windows 49152-65535), which is where port 0 and Docker's published ports come from.
+const PORTS: std::ops::Range<u16> = 20_000..32_768;
+
+/// A port free at the moment, from [`PORTS`]. Not port 0: a port the system handed out and this
+/// released could go next to a container's published port before allmend-server bound it, and
+/// the server then answered the case's S3 requests (`PUT … 404 not_found` from allmend-server in
+/// the failure report of 2026-12-22, test `e2e::r_3_4_28`; task app-sync/19).
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .map_or_else(|e| panic!("free port: {e}"), |a| a.port())
+    use std::hash::{BuildHasher, Hasher};
+    let span = u64::from(PORTS.end - PORTS.start);
+    for _ in 0..1_000 {
+        // A random start per call (std's hasher keys are random), so parallel cases spread out.
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u32(std::process::id());
+        let offset = u16::try_from(hasher.finish() % span).unwrap_or(0);
+        let port = PORTS.start + offset;
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("free port: none free in {PORTS:?} after 1000 tries");
 }
 
 fn ready(url: &str) -> bool {
@@ -363,6 +380,25 @@ mod tests {
 
     // Regression: a port chosen free and taken by another process before allmend-server bound it
     // failed the case ("exited before it was ready"); it is now started on another port.
+    // Regression (task app-sync/19, 2026-12-22): a port from port 0 could be given to a container's
+    // published port before the server bound it; the server then answered the case's S3 requests.
+    // The ports come from below every system's ephemeral range, where those come from.
+    #[test]
+    fn ports_come_from_outside_the_ephemeral_range() {
+        let ephemeral = TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port());
+        let ephemeral = ephemeral.unwrap_or_else(|e| panic!("bind: {e}"));
+        for _ in 0..200 {
+            let port = free_port();
+            assert!(super::PORTS.contains(&port), "{port}");
+            assert!(
+                port < ephemeral,
+                "{port} is not below the ephemeral port {ephemeral}"
+            );
+        }
+    }
+
     #[test]
     fn a_taken_port_is_replaced_by_another() {
         let store = Seaweed::start(false);

@@ -31,7 +31,8 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use vault_core::session::ApiError;
 use vault_core::sync::account::{
-    self, AccountApi, AccountStore, ClientErrorReport, Credentials, ServerVault,
+    self, AccountApi, AccountStore, AgentTokens, ClientErrorReport, ConnectAgent, Credentials,
+    ServerVault,
 };
 use vault_core::sync::wire::{DeviceId, VaultId, VaultPath as WirePath};
 use vault_core::sync::{
@@ -182,6 +183,9 @@ struct Opened {
     server: String,
     credentials: Credentials,
     transport: Arc<HttpTransport>,
+    /// The transport rounds and claims go through: `transport`, with each local agent's own
+    /// token for that agent's pushes where one is kept (R-3.4.36).
+    agents: Arc<dyn SyncTransport>,
     seen: tls::Seen,
 }
 
@@ -192,8 +196,8 @@ impl Opened {
         let credentials = accounts::credentials(store, &server)?;
         let (client, seen) = tls::client(&server, pinned.clone(), ROUND_TIMEOUT)
             .map_err(|e| error("internal", e))?;
-        let (stream, _) =
-            tls::client(&server, pinned, EVENT_SILENCE).map_err(|e| error("internal", e))?;
+        let (stream, _) = tls::client(&server, pinned.clone(), EVENT_SILENCE)
+            .map_err(|e| error("internal", e))?;
         let id: VaultId = remote
             .vault_id
             .parse()
@@ -205,10 +209,18 @@ impl Opened {
             client,
             stream,
         ));
+        let agents = Arc::new(AgentTokens::new(
+            Arc::clone(&transport) as Arc<dyn SyncTransport>,
+            store.clone(),
+            &server,
+            &remote.vault_id,
+            agent_connect(&server, &id, pinned),
+        ));
         Ok(Self {
             server,
             credentials,
             transport,
+            agents,
             seen,
         })
     }
@@ -224,7 +236,7 @@ impl Opened {
         })?;
         Ok(SyncClient::new(
             vault,
-            Arc::clone(&self.transport) as Arc<dyn SyncTransport>,
+            Arc::clone(&self.agents),
             SyncOptions::new(device, self.credentials.device_name.clone()),
         ))
     }
@@ -272,6 +284,27 @@ impl Opened {
     }
 }
 
+/// How the app reaches the server vault `id` on `server` with a local agent's own token
+/// (R-3.4.36): over the app's TLS, with the certificate accepted for the server (R-3.4.33).
+fn agent_connect(server: &str, id: &VaultId, pinned: Option<String>) -> ConnectAgent {
+    let server = server.to_owned();
+    let id = id.clone();
+    Arc::new(move |token: &str| {
+        let made = |silence| {
+            tls::client(&server, pinned.clone(), silence)
+                .map(|(client, _)| client)
+                .map_err(TransportError::Protocol)
+        };
+        Ok(Arc::new(HttpTransport::with_clients(
+            &server,
+            &id,
+            token,
+            made(ROUND_TIMEOUT)?,
+            made(EVENT_SILENCE)?,
+        )) as Arc<dyn SyncTransport>)
+    })
+}
+
 /// The files that differ between a vault and the server vault it was to be linked to
 /// (R-3.4.34).
 fn files_differ(paths: &[String]) -> AccountsError {
@@ -296,6 +329,10 @@ fn sync_error(e: &SyncError) -> AccountsError {
             TransportError::Unauthorized => accounts::signed_out_error(),
             TransportError::Forbidden => error("accessLost", message),
             TransportError::Offline(_) => error("unavailable", message),
+            // A local agent's own token was refused (R-3.4.36): its sign-in needs renewing.
+            TransportError::Server { .. } if account::is_agent_token_refused(t) => {
+                error("agentSignIn", message)
+            }
             TransportError::Server { .. } if t.is_transient() => error("unavailable", message),
             TransportError::Server { .. } => error("refused", message),
             TransportError::Protocol(_) => error("internal", message),

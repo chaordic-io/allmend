@@ -18,6 +18,7 @@ import { CoreErrorMessage } from "../CoreErrorMessage";
 import { lockedReason } from "../errors";
 import { formatInstant, GLYPHS } from "../format";
 import { ChoiceDialog } from "../notes/NotesDialogs";
+import { ServerTokens } from "../settings/ServerTokens";
 import { AGENT_PREFIX, ConnectDialog } from "./ConnectDialog";
 
 type RowAction = "disconnect" | "undo" | "forget";
@@ -342,6 +343,8 @@ function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
   /** The connection whose remove command just failed, and what it said. */
   const [failed, setFailed] = useState<{ readonly id: string; readonly output: string } | null>(null);
   const [connecting, setConnecting] = useState(false);
+  /** How many times Connect closed: the server tokens are read again after each, as it may have issued one. */
+  const [connects, setConnects] = useState(0);
   /** The action running, if any: a command row's Disconnect can take up to a minute (R-3.6.76). */
   const [pending, setPending] = useState<{ readonly id: string; readonly action: RowAction } | null>(null);
   /** Set at once, before the disabled buttons render: a double click sends one call. */
@@ -439,6 +442,7 @@ function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
       <p>
         <a href={formatHash({ section: "help", topic: "agents" })}>{t("help.agents.link")}</a>
       </p>
+      <ServerTokens refresh={connects} />
       <Terminal agents={agents} onError={setError} />
       <ChangeCheckSetting agents={agents} />
       <ReadLogSetting />
@@ -447,6 +451,7 @@ function DesktopAgents({ agents }: { readonly agents: AgentsApi }) {
           agents={agents}
           onClose={() => {
             setConnecting(false);
+            setConnects((n) => n + 1);
             reload();
           }}
           onConnected={reload}

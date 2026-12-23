@@ -4,7 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
+    <!-- Installable (R-3.12.14): the manifest; the bar's colour, the default scheme's background
+         (Meadow, styles.css) in light and dark; and what iOS Safari reads for its home screen. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8faf9" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#131c18" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Allmend" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Allmend</title>
   </head>
   <body>

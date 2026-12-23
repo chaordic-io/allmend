@@ -154,4 +154,16 @@ describe("R-3.12.8: the web app served by an allmend-server", () => {
     const alone = await createRuntime(false, () => Promise.resolve(true), undefined, () => Promise.resolve(null));
     expect(alone.platform.accounts).toBeUndefined();
   });
+
+  it("R-3.12.13, R-3.12.15: starts keeping the app offline in a browser, told whether it keeps files, and never in the shell", async () => {
+    const offline = vi.fn((keepsFiles: boolean) => Promise.resolve(keepsFiles ? ("kept" as const) : ("unavailable" as const)));
+    const web = await createRuntime(false, () => Promise.resolve(true), undefined, () => Promise.resolve(null), offline);
+    expect(offline).toHaveBeenCalledWith(true);
+    expect(await web.platform.offlineUse?.()).toBe("kept");
+    const desktop = await createRuntime(true, () => Promise.resolve(true), undefined, () => Promise.resolve(null), offline);
+    expect(offline).toHaveBeenCalledOnce();
+    expect(desktop.platform.offlineUse).toBeUndefined();
+    // A development server (as under test) has no worker to register: no offline use to report.
+    expect((await createRuntime(false, () => Promise.resolve(true), undefined, () => Promise.resolve(null))).platform.offlineUse).toBeUndefined();
+  });
 });

@@ -18,6 +18,16 @@ built together with app sync, once the owner lifts the stop point before app syn
 before that. §6 shows where each step slots into app-sync's numbered build steps (app-sync §6) and
 which parts the CLI, the server and the app share.
 
+**App sync was built without this proposal's steps** (2026-12-21 to 2026-12-23,
+docs/proposals/app-sync.md "Built"); this stays a proposal, its §Q open. What it can now build on:
+accounts in `vault_core::sync::account`, shared by the CLI and the desktop app (decision
+2026-12-21-accounts-live-in-vault-core-s-sync-account-shared-by-the-cli); the first-sync link that
+refuses differing files (decision 2026-12-21-every-first-sync-is-one-link-that-drops-stale-sync-state-and),
+which `allmend remote add` can call; the certificate pin, so far the desktop app's only (the CLI
+keeps the OS trust store, docs/assumptions/app-sync.md#a10); a device vouching for its agents
+(R-3.9.14), which §3's agent-on-a-box case relied on; and per-agent tokens (app-sync task 17, to
+come).
+
 ## Request (verbatim)
 
 "We need to be able to use CLI only (headless Allmend) to sync to the same sync server as the

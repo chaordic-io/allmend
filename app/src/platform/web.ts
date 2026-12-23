@@ -7,18 +7,22 @@ import type { AccountsApi } from "./accounts";
 import type { ClientErrorReport } from "../core/webServer";
 import { version } from "../../package.json";
 import { isWebAddress } from "./webAddress";
+import type { OfflineUse } from "../pwa/register";
+import type { LiveApi } from "../core/live";
 
 /**
  * The browser build: a folder the user picks where the browser can (File System Access API,
  * Chromium-based), and the browser's own storage where it keeps files (`keepsFiles`, from
  * `canKeepFiles`); a browser that doesn't is taken for a private window (R-3.12.7). A browser has
  * no global hotkey. Served by an `allmend-server`, it signs in to that server and syncs with it
- * (R-3.12.8): Settings → Accounts, a vault's sync, and the error reports.
+ * (R-3.12.8): Settings → Accounts, a vault's sync, the error reports, and live co-editing
+ * (R-3.6.176).
  */
 export function createWebPlatform(
   keepsFiles: boolean,
   picker: { can: () => boolean; pick: (id: string) => Promise<unknown> } = { can: canPickFolder, pick: pickFolder },
-  served?: { readonly accounts: AccountsApi; readonly report: (report: ClientErrorReport) => Promise<void> },
+  served?: { readonly accounts: AccountsApi; readonly report: (report: ClientErrorReport) => Promise<void>; readonly live?: LiveApi },
+  offline?: Promise<OfflineUse>,
 ): PlatformApi {
   return {
     kind: "web",
@@ -52,5 +56,7 @@ export function createWebPlatform(
       void served?.report({ code: error.code, operation, detail: error.message, appVersion: version });
     },
     ...(served === undefined ? {} : { accounts: served.accounts }),
+    ...(served?.live === undefined ? {} : { live: served.live }),
+    ...(offline === undefined ? {} : { offlineUse: () => offline }),
   };
 }

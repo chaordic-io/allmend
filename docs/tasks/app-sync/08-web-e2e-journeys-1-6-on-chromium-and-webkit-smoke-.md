@@ -1,18 +1,18 @@
 ---
 title: 'Web e2e journeys 1-6 on Chromium and WebKit; smoke: the served web, a cookie round, an agent on the server (step 10)'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src/test, deploy, Makefile, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: [app-sync/07, app-sync/18] # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: []                     # the docs/SPEC.md section(s)
 acceptance: [app/src/test/e2e/webSync.e2e.ts] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
-started: '2026-12-22T12:40:14.282Z'
-base: 1d93ad8c2c239fdd0b7b1dbe77c2bf2806ca699c
-built:
-built-tree:
-units: []
+started: '2026-12-22T20:54:44.970Z'
+base: 3cff4d7b8954ea4c12a2f05ead9a355e7c704d9c
+built: '2026-12-22T21:14:30.446Z'
+built-tree: d61fd0be17abd1267c119242b8cc3d66744319dc
+units: [app-ui]
 blocked-by:
 ---
 

@@ -843,6 +843,8 @@ describe("R-3.12.8 to R-3.12.12: the web core with its server's sync", () => {
       link: () => Promise.resolve(),
       open: (id) => (bound === null ? Promise.reject(new Error("unbound")) : bound.openFromServer(id, "Shared", { userId: "u", email: "e", deviceId: "d1", deviceName: "Firefox" }, { cancelStreams: () => undefined } as never)),
       disconnect: () => Promise.resolve(),
+      liveTargets: () => new Map(),
+      onTargets: () => () => undefined,
       people: () => Promise.resolve({ me: null, names: {} }),
     };
     return { sync, log };

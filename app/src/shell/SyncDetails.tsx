@@ -17,6 +17,7 @@ function helpKey(status: SyncStatus): MessageKey | null {
   // The shell's message is English for its log; the UI words the error by its code (R-3.6.10).
   if (status.code === "certificate") return "sync.errorCertificate";
   if (status.code === "remote") return "sync.errorRemote";
+  if (status.code === "agentSignIn") return "sync.errorAgentSignIn";
   return "sync.errorOther";
 }
 

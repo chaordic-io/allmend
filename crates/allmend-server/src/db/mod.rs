@@ -172,6 +172,8 @@ impl std::fmt::Debug for Db {
 
 /// The channel replicas announce new revisions on (R-3.9.7).
 pub const REVS_CHANNEL: &str = "allmend_revs";
+/// The channel replicas share live co-editing's presence and relay on (R-3.9.18).
+pub const LIVE_CHANNEL: &str = "allmend_live";
 
 impl Db {
     /// Connects to the configured database (a SQLite file is created if missing).
@@ -234,9 +236,17 @@ impl Db {
     /// # Errors
     /// Database failures.
     pub async fn announce(&self, payload: &str) -> Result<(), DbError> {
+        self.notify(REVS_CHANNEL, payload).await
+    }
+
+    /// Sends a notification on `channel` (Postgres only; a no-op on SQLite).
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn notify(&self, channel: &str, payload: &str) -> Result<(), DbError> {
         if self.backend == Backend::Postgres {
             sqlx::query("SELECT pg_notify($1, $2)")
-                .bind(REVS_CHANNEL)
+                .bind(channel)
                 .bind(payload)
                 .execute(&self.pool)
                 .await?;
@@ -244,7 +254,7 @@ impl Db {
         Ok(())
     }
 
-    /// A listener on [`REVS_CHANNEL`] (Postgres only: `None` on SQLite).
+    /// A listener on [`REVS_CHANNEL`] and [`LIVE_CHANNEL`] (Postgres only: `None` on SQLite).
     ///
     /// # Errors
     /// When the listener cannot connect.
@@ -253,7 +263,7 @@ impl Db {
             return Ok(None);
         }
         let mut listener = sqlx::postgres::PgListener::connect(&self.url).await?;
-        listener.listen(REVS_CHANNEL).await?;
+        listener.listen_all([REVS_CHANNEL, LIVE_CHANNEL]).await?;
         Ok(Some(listener))
     }
 

@@ -7,6 +7,8 @@ import {
   ACCOUNT_COMMANDS,
   decodeAccount,
   decodeAccounts,
+  decodeAgentToken,
+  decodeAgentTokens,
   decodeCertificateCheck,
   decodeDevices,
   decodeImported,
@@ -227,6 +229,10 @@ export function createTauriAccounts(report: PlatformApi["reportError"]): Account
     serverPage: (server) => call(c.serverPage, { server }, decodeServerPage),
     exportVaultFile: (server, vaultId, fileName) => call(c.exportVaultFile, { server, vaultId, fileName }, flag(c.exportVaultFile)),
     importVaultFile: (server) => call(c.importVaultFile, { server }, decodeImported),
+    agentTokens: (server) => call(c.agentTokens, { server }, decodeAgentTokens),
+    revokeAgentToken: (server, id) => call(c.revokeAgentToken, { server, id }, nothing),
+    issueAgentToken: (vault, agent, readOnly) => call(c.issueAgentToken, { vault, agent, readOnly }, (raw) => decodeAgentToken(raw)),
+    forgetAgentToken: (server, agent) => call(c.forgetAgentToken, { server, agent }, flag(c.forgetAgentToken)),
   };
 }
 

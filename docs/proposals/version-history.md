@@ -312,3 +312,10 @@ Built:
   restore allowed only where every change since the version is its own (R-3.10.42); `undo` and
   `restore_version` marked destructive (R-3.3.40); the bulk-undo dialog's wording and time field,
   and "Recently deleted"'s place and wording (R-3.6.114, R-3.6.115).
+
+**App sync (2026-12-23, docs/proposals/app-sync.md "Built").** §Q8 (a) holds as built: a synced
+device records pulled changes as their wire actor (R-3.4.23, R-3.4.27), so its feed covers other
+devices, people and agents from its first sync on, named from the server (`GET /vaults/{id}/members`,
+`GET /me/devices`; R-3.6.23), and a local agent's change reaches the others as the agent's
+(R-3.9.14). A vault moved between servers takes its history with it (R-3.8.24); history from before a
+device's first sync stays on the devices that made it.

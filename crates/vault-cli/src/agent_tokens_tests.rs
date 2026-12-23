@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A local agent's own server token (R-3.4.36; docs/proposals/app-sync.md §3.17, §Q22 (b)),
+//! end to end against a real `allmend-server` (SQLite accounts, `SeaweedFS` through
+//! `test-support`; Docker or Podman is required, E5). The token is issued and kept as the desktop
+//! app's Connect does (`vault_core::sync::account::issue_agent_token`), in a store of the test's
+//! own; then the claims the local `allmend mcp` confirms (`claim_confirm`, its one client) and
+//! `allmend sync`'s pushes of that agent's work go with it, so the server records the agent
+//! itself, with no device. A refused token refuses the agent's push and is never replaced by the
+//! device's.
+//!
+//! In the binary's own tests rather than `tests/`, so the commands run in this process with the
+//! test's account store instead of the user's (`ALLMEND_KEYRING`, `XDG_CONFIG_HOME`).
+
+#![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+
+use std::path::{Path, PathBuf};
+
+use clap::Parser as _;
+use serde_json::{Value, json};
+use test_support::{Method, Seaweed, Server};
+use vault_core::history::Actor;
+use vault_core::sync::account::{self, AccountApi, AccountStore, KeptAgent};
+use vault_mcp::VaultService;
+
+use super::{claim_confirm_in, remote_add, sync_in};
+use crate::commands::Failure;
+
+const OWNER: &str = "agents-owner@example.com";
+const SECRET: &str = "a long enough password";
+const INBOX: &str = "# Inbox\n- [ ] Draft the plan @assign(agent:claude) @id(t-plan)\n- [ ] Review it @assign(agent:claude) @id(t-review)\n";
+
+/// One computer: its account store (no keychain: the owner-only file in a folder of its own)
+/// and a vault folder.
+struct Computer {
+    config: tempfile::TempDir,
+    vault: tempfile::TempDir,
+}
+
+impl Computer {
+    fn new() -> Self {
+        Self {
+            config: tempfile::tempdir().unwrap(),
+            vault: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.vault.path().join("agents")
+    }
+
+    fn accounts(&self) -> AccountStore {
+        AccountStore::new(None, Some(self.config.path().join("allmend")))
+    }
+
+    /// `allmend --vault <root> <args>` in this process, for a command that keeps no account.
+    fn cli(&self, args: &[&str]) {
+        let root = self.root();
+        let mut all = vec!["allmend", "--vault", root.to_str().unwrap()];
+        all.extend_from_slice(args);
+        let parsed = crate::cli::Args::try_parse_from(all).unwrap();
+        crate::commands::run(parsed, &mut Vec::new()).unwrap();
+    }
+
+    /// `allmend sync` with this computer's accounts.
+    fn sync(&self) -> Result<u8, Failure> {
+        sync_in(&self.accounts(), &self.root(), false, &mut Vec::new())
+    }
+
+    /// Claims `task` as `agent:claude` the way the local `allmend mcp` does: its service, its
+    /// claims confirmed by `claim_confirm`'s client.
+    fn claim(&self, task: &str) -> Result<Value, vault_mcp::ToolError> {
+        let root = self.root();
+        let session = crate::commands::session(Some(&root)).unwrap();
+        let confirm = claim_confirm_in(&self.accounts(), &root, session.vault()).unwrap();
+        let service = VaultService::from_session(session)
+            .with_instance("mcp-test")
+            .with_confirm(confirm);
+        let claude: Actor = "agent:claude".parse().unwrap();
+        service.call("claim_task", json!({ "id": task }), &claude, false)
+    }
+
+    fn inbox(&self) -> String {
+        std::fs::read_to_string(self.root().join("Inbox.md")).unwrap()
+    }
+}
+
+/// The server's log of `vault`, as its owner reads it with `token`.
+fn log(url: &str, vault: &str, token: &str) -> Vec<Value> {
+    let page = test_support::api(
+        Method::GET,
+        &format!("{url}/vaults/{vault}/changes?since=0&limit=1000"),
+        Some(token),
+        &Value::Null,
+    );
+    page["changes"].as_array().unwrap().clone()
+}
+
+/// Who the server recorded the newest change as, and its device (`None`: none).
+fn newest(url: &str, vault: &str, token: &str) -> (String, Option<String>) {
+    let changes = log(url, vault, token);
+    let last = changes.last().unwrap();
+    (
+        last["actor"].as_str().unwrap().to_owned(),
+        last["device"].as_str().map(str::to_owned),
+    )
+}
+
+fn kept(store: &AccountStore, url: &str, agent: &str) -> Option<KeptAgent> {
+    store.agent(url, agent).unwrap()
+}
+
+/// Whether `failure` is exit 1 naming `agent` and where its sign-in is renewed.
+fn names_agent(failure: &Failure, agent: &str) -> bool {
+    failure.exit == 1
+        && failure.message.contains(agent)
+        && failure.message.contains("Settings → Agents")
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario against one server, step by step
+fn r_3_4_36_a_local_agent_pushes_with_its_own_token() {
+    // R-3.4.36, R-3.9.8, R-3.9.14, R-3.8.7, R-3.4.30
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, &format!("agent-tokens-{}", std::process::id()));
+    let url = server.url.clone();
+    let (owner, vault_id) = test_support::owner_with_vault(&url, OWNER, SECRET, "Agents");
+    let laptop = Computer::new();
+    let root = laptop.root();
+    laptop.cli(&[
+        "init",
+        root.to_str().unwrap(),
+        "--name",
+        "Agents",
+        "--no-templates",
+    ]);
+    std::fs::write(root.join("Inbox.md"), INBOX).unwrap();
+    // A note each for the agents that write elsewhere, so each file has one writer.
+    std::fs::write(root.join("Codex.md"), "# Codex\n").unwrap();
+    std::fs::write(root.join("Reader.md"), "# Reader\n").unwrap();
+    let accounts = laptop.accounts();
+    let api = AccountApi::new(&url, AccountApi::default_client().unwrap());
+    let device = account::sign_in(&accounts, &api, OWNER, SECRET, "laptop")
+        .unwrap()
+        .credentials;
+    remote_add(&root, &format!("{url}/{vault_id}"), false, &mut Vec::new()).unwrap();
+    laptop.sync().unwrap();
+
+    // Connect issues claude an editor token and keeps it beside the account; asked again, the
+    // same token stands (one per agent and server).
+    let issue = |agent: &str, role: &str| {
+        account::issue_agent_token(&accounts, &api, &device.token, &vault_id, agent, role)
+    };
+    let claude = issue("claude", "editor").unwrap();
+    assert_eq!(issue("claude", "editor").unwrap(), claude);
+    assert_eq!(claude.vault_ids, std::slice::from_ref(&vault_id));
+    let listed = api.agent_tokens(&device.token).unwrap();
+    assert_eq!(
+        listed.iter().map(|t| &t.id).collect::<Vec<_>>(),
+        [&claude.token_id]
+    );
+    // Its secret is kept beside the device's sign-in, never in `accounts.json` or the vault.
+    let secret = accounts.agent_secret(&url, "claude").unwrap();
+    let listed_file =
+        std::fs::read_to_string(laptop.config.path().join("allmend/accounts.json")).unwrap();
+    assert!(!listed_file.contains(&secret), "{listed_file}");
+    assert!(!root.join(".allmend/local/credentials").exists());
+
+    // The local MCP's confirmed claim goes with claude's own token: the server records the
+    // agent, with no device vouching for it.
+    laptop.claim("t-plan").unwrap();
+    assert_eq!(
+        newest(&url, &vault_id, &owner),
+        ("agent:claude".to_owned(), None)
+    );
+
+    // So does claude's work that `allmend sync` pushes.
+    laptop.cli(&["add", "Write the summary", "--as", "agent:claude"]);
+    laptop.sync().unwrap();
+    assert_eq!(
+        newest(&url, &vault_id, &owner),
+        ("agent:claude".to_owned(), None)
+    );
+
+    // An agent without a token of its own is vouched for by the device, as before (R-3.9.14).
+    laptop.cli(&["add", "A side note >Codex", "--as", "agent:codex"]);
+    laptop.sync().unwrap();
+    let vouched = |agent: &str| (format!("agent:{agent}"), Some(device.device_id.clone()));
+    assert_eq!(newest(&url, &vault_id, &owner), vouched("codex"));
+
+    // A viewer token holds its agent to read-only on the server: the agent's push is refused,
+    // named, and not pushed as the device's (assumed 2026-12-23, not confirmed).
+    issue("reader", "viewer").unwrap();
+    laptop.cli(&["add", "Read only >Reader", "--as", "agent:reader"]);
+    let before = log(&url, &vault_id, &owner).len();
+    let refused = laptop.sync().unwrap_err();
+    assert!(names_agent(&refused, "agent:reader"), "{}", refused.message);
+    assert_eq!(log(&url, &vault_id, &owner).len(), before);
+    assert!(kept(&accounts, &url, "reader").unwrap().refused);
+    // Stopping the use of its token, the person has the device vouch for it again.
+    assert!(account::forget_agent_token(&accounts, &api, &device.token, "reader").unwrap());
+    laptop.sync().unwrap();
+    assert_eq!(newest(&url, &vault_id, &owner), vouched("reader"));
+
+    // The owner revokes claude's token from another device: claude's claim is refused and put
+    // back, and its work waits; nothing reaches the server as the device's.
+    test_support::api(
+        Method::DELETE,
+        &format!("{url}/agent-tokens/{}", claude.token_id),
+        Some(&owner),
+        &Value::Null,
+    );
+    let before = log(&url, &vault_id, &owner).len();
+    let inbox = laptop.inbox();
+    let e = laptop.claim("t-review").unwrap_err();
+    assert_eq!(e.code, "sync_error");
+    assert!(
+        e.message.contains(account::AGENT_TOKEN_REFUSED),
+        "{}",
+        e.message
+    );
+    assert_eq!(laptop.inbox(), inbox);
+    assert!(kept(&accounts, &url, "claude").unwrap().refused);
+    laptop.cli(&["add", "Waits for its sign-in", "--as", "agent:claude"]);
+    let refused = laptop.sync().unwrap_err();
+    assert!(names_agent(&refused, "agent:claude"), "{}", refused.message);
+    assert_eq!(log(&url, &vault_id, &owner).len(), before);
+
+    // Renewed in Connect: a new token, and the waiting work goes as claude.
+    let renewed = issue("claude", "editor").unwrap();
+    assert_ne!(renewed.token_id, claude.token_id);
+    assert!(!renewed.refused);
+    laptop.sync().unwrap();
+    assert_eq!(
+        newest(&url, &vault_id, &owner),
+        ("agent:claude".to_owned(), None)
+    );
+
+    // Revoked from Settings → Agents, it stays kept here, refused, until its use is stopped.
+    account::revoke_agent_token(&accounts, &api, &device.token, &renewed.token_id).unwrap();
+    assert!(kept(&accounts, &url, "claude").unwrap().refused);
+    assert_eq!(api.agent_tokens(&device.token).unwrap(), Vec::new());
+    // Stopped with the token already gone: the server has nothing left to revoke.
+    assert!(account::forget_agent_token(&accounts, &api, &device.token, "claude").unwrap());
+    assert_eq!(kept(&accounts, &url, "claude"), None);
+    server.assert_no_error_lines();
+}
+
+/// R-3.8.7: a name the server cannot take for a token, or a role it has not, is refused before
+/// anything is asked of the server.
+#[test]
+fn r_3_8_7_an_agent_whose_name_cannot_be_a_token_s_gets_none() {
+    let laptop = Computer::new();
+    // Nothing listens there: the refusal comes first.
+    let api = AccountApi::new("http://127.0.0.1:9", AccountApi::default_client().unwrap());
+    for (agent, role) in [("clöde", "editor"), ("claude", "owner"), ("", "viewer")] {
+        let e = account::issue_agent_token(&laptop.accounts(), &api, "t", "v", agent, role)
+            .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                account::AgentTokenError::Name(_) | account::AgentTokenError::Role(_)
+            ),
+            "{agent} {role}: {e}"
+        );
+    }
+    assert!(!Path::new(&laptop.config.path().join("allmend/accounts.json")).exists());
+}

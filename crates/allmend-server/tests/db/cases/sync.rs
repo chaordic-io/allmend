@@ -682,7 +682,18 @@ async fn open_events(
     vault: &VaultId,
     token: &str,
 ) -> tokio::io::Lines<BufReader<tokio::net::TcpStream>> {
-    let mut stream = tokio::net::TcpStream::connect(app.addr).await.unwrap();
+    open_events_at(app, app.addr, &format!("/vaults/{vault}/events"), token).await
+}
+
+/// Opens the event stream at `path` (with its query) on `addr` as `token` (a bearer token, or
+/// a `Cookie` header's value), and checks it is accepted.
+pub(super) async fn open_events_at(
+    app: &App,
+    addr: std::net::SocketAddr,
+    path: &str,
+    token: &str,
+) -> tokio::io::Lines<BufReader<tokio::net::TcpStream>> {
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     // The case's trace-id prefix, as every request of the case has it, so the stream's log
     // lines are the case's own.
     let trace = format!(
@@ -690,8 +701,13 @@ async fn open_events(
         app.prefix,
         &allmend_server::telemetry::TraceId::random().as_str()[8..]
     );
+    let auth = if token.starts_with("allmend_session=") {
+        format!("Cookie: {token}")
+    } else {
+        format!("Authorization: Bearer {token}")
+    };
     let request = format!(
-        "GET /vaults/{vault}/events HTTP/1.1\r\nHost: t\r\ntraceparent: 00-{trace}-00f067aa0ba902b7-01\r\nAuthorization: Bearer {token}\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: t\r\ntraceparent: 00-{trace}-00f067aa0ba902b7-01\r\n{auth}\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut lines = BufReader::new(stream).lines();
@@ -700,7 +716,7 @@ async fn open_events(
     lines
 }
 
-async fn read_event(
+pub(super) async fn read_event(
     lines: &mut tokio::io::Lines<BufReader<tokio::net::TcpStream>>,
 ) -> (String, String) {
     let mut event = String::new();
@@ -744,7 +760,7 @@ pub async fn events_announce_new_revisions(ctx: Ctx) {
 
 /// Whether the event stream ends within `secs` seconds (reading whatever it still sends): the
 /// connection closes, or the chunked body ends (its last chunk, `0`) on a connection kept alive.
-async fn ends_within(
+pub(super) async fn ends_within(
     lines: &mut tokio::io::Lines<BufReader<tokio::net::TcpStream>>,
     secs: u64,
 ) -> bool {

@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
 use vault_core::sync::account::{
-    self, AccountApi, AccountError, AccountStore, ApiFailure, Credentials, KEYCHAIN_SERVICE,
-    Keychain, SignInError, Stored,
+    self, AccountApi, AccountError, AccountStore, AgentTokens, ApiFailure, ConnectAgent,
+    Credentials, KEYCHAIN_SERVICE, Keychain, SignInError, Stored,
 };
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
@@ -117,11 +117,6 @@ fn accounts() -> AccountStore {
     AccountStore::new(keychain, account::config_dir())
 }
 
-/// The stored credentials for `server`: the keychain, then the user's file.
-fn stored_credentials(server: &str) -> Option<Credentials> {
-    accounts().load(server).map(|(creds, _)| creds)
-}
-
 /// Deletes a login an earlier version kept inside the vault at `root` (`.allmend/local/credentials`)
 /// without reading it (R-3.3.61, decision
 /// 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-): agents working in
@@ -174,9 +169,13 @@ enum OldVaultLogin {
 /// The credentials for `server` (R-3.3.61): the keychain, then the user's file. With a vault in
 /// scope, a login an earlier version kept inside it is deleted first, never used
 /// ([`remove_old_vault_login`]); without a stored login the failure then says why.
-fn load_credentials(server: &str, vault_root: Option<&Path>) -> Result<Credentials, Failure> {
+fn load_credentials(
+    store: &AccountStore,
+    server: &str,
+    vault_root: Option<&Path>,
+) -> Result<Credentials, Failure> {
     let old = vault_root.map_or(OldVaultLogin::Absent, remove_old_vault_login);
-    stored_credentials(server).ok_or_else(|| {
+    store.load(server).map(|(creds, _)| creds).ok_or_else(|| {
         let message = match old {
             OldVaultLogin::Removed => format!(
                 "not logged in to {server}: the old sync login in the vault folder was removed \
@@ -401,20 +400,37 @@ fn to_value<T: Serialize>(v: &T) -> Value {
     serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
-fn transport(remote: &Remote, creds: &Credentials) -> Result<Arc<HttpTransport>, Failure> {
+/// The sync API of `remote`'s vault as this computer reaches it: with the device's sign-in
+/// `creds`, and each local agent's own token where one is kept for the vault, for that agent's
+/// pushes (R-3.4.36): `allmend sync`, `allmend watch` and the local `allmend mcp`'s confirmed
+/// claims push an agent's work the same way the desktop app does.
+fn transport(
+    store: &AccountStore,
+    remote: &Remote,
+    creds: &Credentials,
+) -> Result<Arc<dyn SyncTransport>, Failure> {
     let id: VaultId = remote
         .vault_id
         .parse()
         .map_err(|_| fail(1, "the remote's vault id is not valid"))?;
-    Ok(Arc::new(
-        HttpTransport::new(&remote.server, &id, &creds.token)
-            .map_err(|e| fail(EXIT_SERVER, e.to_string()))?,
-    ))
+    let device = HttpTransport::new(&remote.server, &id, &creds.token)
+        .map_err(|e| fail(EXIT_SERVER, e.to_string()))?;
+    let server = remote.server.clone();
+    let connect: ConnectAgent = Arc::new(move |token: &str| {
+        HttpTransport::new(&server, &id, token).map(|t| Arc::new(t) as Arc<dyn SyncTransport>)
+    });
+    Ok(Arc::new(AgentTokens::new(
+        Arc::new(device),
+        store.clone(),
+        &remote.server,
+        &remote.vault_id,
+        connect,
+    )))
 }
 
 fn client(
     vault: Vault,
-    transport: Arc<HttpTransport>,
+    transport: Arc<dyn SyncTransport>,
     creds: &Credentials,
 ) -> Result<SyncClient, Failure> {
     let device: DeviceId = creds.device_id.parse().map_err(|_| {
@@ -503,6 +519,43 @@ fn sync_failure(e: &vault_core::sync::SyncError) -> Failure {
     }
 }
 
+/// A round refused because the server refused a local agent's own token (R-3.4.36), as exit 1
+/// naming the agents whose sign-in needs renewing; `None` for any other failure. The agent's
+/// changes wait: they are never pushed with the device's token instead (assumed 2026-12-23, not
+/// confirmed).
+fn agent_failure(
+    store: &AccountStore,
+    server: &str,
+    e: &vault_core::sync::SyncError,
+) -> Option<Failure> {
+    let vault_core::sync::SyncError::Transport(t) = e else {
+        return None;
+    };
+    if !account::is_agent_token_refused(t) {
+        return None;
+    }
+    let refused: Vec<String> = store
+        .agents(server)
+        .unwrap_or_default()
+        .into_values()
+        .filter(|a| a.refused)
+        .map(|a| format!("agent:{}", a.name))
+        .collect();
+    let who = if refused.is_empty() {
+        "an agent".to_owned()
+    } else {
+        refused.join(", ")
+    };
+    Some(fail(
+        1,
+        format!(
+            "the server refused the own sign-in of {who} (revoked, or its role may not write); \
+             its changes wait and are not pushed as this device's: renew it in the app's \
+             Settings → Agents, or stop using it there to have this device vouch for the agent"
+        ),
+    ))
+}
+
 /// A clone whose first sync failed (R-3.3.63): the error, then how to finish the vault that is
 /// already set up at `root`.
 fn unfinished_clone(mut f: Failure, root: &Path) -> Failure {
@@ -527,8 +580,9 @@ pub fn clone(
     if root.exists() && std::fs::read_dir(&root)?.next().is_some() {
         return Err(fail(1, format!("{} is not empty", root.display())));
     }
-    let creds = load_credentials(&remote.server, None)?;
-    let transport = transport(&remote, &creds)?;
+    let store = accounts();
+    let creds = load_credentials(&store, &remote.server, None)?;
+    let transport = transport(&store, &remote, &creds)?;
     let (_, manifest) = transport
         .manifest(None)
         .map_err(|e| transport_failure(&e))?;
@@ -566,13 +620,13 @@ pub fn clone(
     Ok(0)
 }
 
-fn open_client(root: &Path) -> Result<(SyncClient, Vault), Failure> {
+fn open_client(store: &AccountStore, root: &Path) -> Result<(SyncClient, Vault), Failure> {
     let remote = read_remote(root)?;
-    let creds = load_credentials(&remote.server, Some(root))?;
+    let creds = load_credentials(store, &remote.server, Some(root))?;
     let vault = Vault::open(Arc::new(crate::commands::native_fs(root)), env()?)
         .map_err(|e| fail(3, e.to_string()))?;
     crate::commands::warn_compaction(&vault);
-    let client = client(vault.clone(), transport(&remote, &creds)?, &creds)?;
+    let client = client(vault.clone(), transport(store, &remote, &creds)?, &creds)?;
     Ok((client, vault))
 }
 
@@ -584,11 +638,23 @@ fn open_client(root: &Path) -> Result<(SyncClient, Vault), Failure> {
 /// # Errors
 /// A remote file that cannot be read (exit 3).
 pub fn claim_confirm(root: &Path, vault: &Vault) -> Result<vault_mcp::Confirm, Failure> {
+    claim_confirm_in(&accounts(), root, vault)
+}
+
+/// [`claim_confirm`] with the sign-ins and agent tokens `store` keeps (R-3.4.36).
+///
+/// # Errors
+/// As [`claim_confirm`].
+pub(crate) fn claim_confirm_in(
+    store: &AccountStore,
+    root: &Path,
+    vault: &Vault,
+) -> Result<vault_mcp::Confirm, Failure> {
     let Some(remote) = find_remote(root)? else {
         return Ok(vault_mcp::Confirm::None);
     };
-    let client = load_credentials(&remote.server, Some(root))
-        .and_then(|creds| client(vault.clone(), transport(&remote, &creds)?, &creds));
+    let client = load_credentials(store, &remote.server, Some(root))
+        .and_then(|creds| client(vault.clone(), transport(store, &remote, &creds)?, &creds));
     Ok(match client {
         Ok(client) => vault_mcp::Confirm::Server(Arc::new(client)),
         Err(e) => vault_mcp::Confirm::Unavailable(e.message),
@@ -597,8 +663,24 @@ pub fn claim_confirm(root: &Path, vault: &Vault) -> Result<vault_mcp::Confirm, F
 
 /// `allmend sync` (R-3.3.64): one round, pull then push.
 pub fn sync(root: &Path, json: bool, out: &mut dyn Write) -> Result<u8, Failure> {
-    let (client, _) = open_client(root)?;
-    let report = client.sync().map_err(|e| sync_failure(&e))?;
+    sync_in(&accounts(), root, json, out)
+}
+
+/// [`sync`] with the sign-ins and agent tokens `store` keeps (R-3.4.36).
+///
+/// # Errors
+/// As [`sync`].
+pub(crate) fn sync_in(
+    store: &AccountStore,
+    root: &Path,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<u8, Failure> {
+    let (client, _) = open_client(store, root)?;
+    let server = read_remote(root)?.server;
+    let report = client
+        .sync()
+        .map_err(|e| agent_failure(store, &server, &e).unwrap_or_else(|| sync_failure(&e)))?;
     crate::commands::print(out, json, &report_json(&report), report_text)?;
     Ok(0)
 }
@@ -639,9 +721,11 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
     on_interrupt(Arc::clone(&stop))?;
     // Only a vault without a remote is watched without syncing; a damaged remote file is an
     // error, as for `allmend sync`, not a silent end of syncing.
-    let (runner, vault) = match find_remote(root)? {
+    let remote = find_remote(root)?;
+    let server = remote.as_ref().map(|r| r.server.clone());
+    let (runner, vault) = match remote {
         Some(_) => {
-            let (client, vault) = open_client(root)?;
+            let (client, vault) = open_client(&accounts(), root)?;
             (
                 Some(SyncRunner::start(
                     Arc::new(client),
@@ -698,7 +782,13 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
                 busy = true;
                 match round {
                     Ok(report) => write!(out, "{}", report_text(&report_json(&report)))?,
-                    Err(e) => writeln!(out, "sync: {e}")?,
+                    Err(e) => {
+                        let said = server
+                            .as_deref()
+                            .and_then(|server| agent_failure(&accounts(), server, &e))
+                            .map_or_else(|| e.to_string(), |f| f.message);
+                        writeln!(out, "sync: {said}")?;
+                    }
                 }
             }
         }
@@ -730,7 +820,7 @@ pub fn token_create(
         ));
     }
     let remote = read_remote(root)?;
-    let creds = load_credentials(&remote.server, Some(root))?;
+    let creds = load_credentials(&accounts(), &remote.server, Some(root))?;
     let ids = if vault_ids.is_empty() {
         vec![remote.vault_id.clone()]
     } else {
@@ -882,3 +972,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "agent_tokens_tests.rs"]
+mod agent_tokens_tests;

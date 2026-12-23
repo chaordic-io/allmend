@@ -309,39 +309,139 @@ fn first_recheck(recheck: Duration, jitter: f64) -> Duration {
         .min(recheck)
 }
 
+/// A live event stream's participant (R-3.9.15): the stream also hears who has which note open
+/// and the relay of the notes this participant has open; when it closes, the participant's
+/// presence ends with it (R-3.9.17).
+pub(super) struct LiveStream {
+    sync: std::sync::Arc<crate::sync::Sync>,
+    grant: crate::authz::Grant,
+    participant: String,
+    /// The person who opened it (`user:<id>`): it hears only the relay of its own participant.
+    actor: String,
+}
+
+/// What a live stream says of the vault's live announcements.
+trait LiveRender {
+    /// `presence` with every presence in the vault.
+    fn presence(&self) -> Event;
+    /// What it says of a live announcement, if anything.
+    fn render(&self, announcement: &crate::sync::Announcement) -> Option<Event>;
+}
+
+impl LiveRender for LiveStream {
+    fn presence(&self) -> Event {
+        let open = self.sync.presence(&self.grant);
+        Event::default()
+            .event("presence")
+            .data(serde_json::json!({ "open": open }).to_string())
+    }
+
+    /// Nothing for a relay of another note or from itself.
+    fn render(&self, announcement: &crate::sync::Announcement) -> Option<Event> {
+        match announcement {
+            crate::sync::Announcement::Presence => Some(self.presence()),
+            crate::sync::Announcement::Relay(relayed) => (relayed.from != self.participant
+                && self.sync.hears_relay(
+                    self.grant.vault_id(),
+                    &self.participant,
+                    &self.actor,
+                    &relayed.note,
+                ))
+            .then(|| {
+                Event::default()
+                    .event("relay")
+                    .data(serde_json::json!(relayed.as_ref()).to_string())
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for LiveStream {
+    fn drop(&mut self) {
+        self.sync
+            .live_stream_closed(self.grant.vault_id(), &self.participant, &self.actor);
+    }
+}
+
+/// A live stream's side of [`event_stream`]: what it says, and the vault's live channel.
+type Live<L> = (
+    L,
+    tokio::sync::broadcast::Receiver<crate::sync::Announcement>,
+);
+
+/// The next live announcement, or never on a stream that is not live.
+async fn next_live<L>(
+    live: &mut Option<Live<L>>,
+) -> Result<crate::sync::Announcement, tokio::sync::broadcast::error::RecvError> {
+    match live {
+        Some((_, rx)) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// The events after `first`: `rev` for each revision, `resync` when some were missed (the
 /// channel overflowed), ending when the server shuts down or when `still_allowed`, asked first
-/// after `first_check` and then every `recheck`, says the caller lost access (R-3.9.7).
-fn event_stream<R, F>(
-    first: Event,
+/// after `first_check` and then every `recheck`, says the caller lost access (R-3.9.7). A live
+/// stream (`live`) also says `presence` and `relay` from the vault's live channel (R-3.9.15,
+/// R-3.9.16), and after any `resync` (relays may have been lost too) a fresh `presence`; others
+/// never do.
+fn event_stream<R, F, L>(
+    first: Vec<Event>,
     receiver: tokio::sync::broadcast::Receiver<crate::sync::Announcement>,
     closing: tokio::sync::watch::Receiver<bool>,
     (first_check, recheck): (Duration, Duration),
     still_allowed: R,
+    live: Option<Live<L>>,
 ) -> impl Stream<Item = Result<Event, Infallible>>
 where
     R: FnMut() -> F,
     F: Future<Output = bool>,
+    L: LiveRender,
 {
+    use tokio::sync::broadcast::error::RecvError;
     let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + first_check, recheck);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let first: std::collections::VecDeque<Event> = first.into();
     futures_util::stream::unfold(
-        (Some(first), receiver, closing, ticker, still_allowed),
-        |(first, mut rx, mut closing, mut ticker, mut still_allowed)| async move {
-            if let Some(first) = first {
-                return Some((Ok(first), (None, rx, closing, ticker, still_allowed)));
+        (first, receiver, closing, ticker, still_allowed, live),
+        |(mut first, mut rx, mut closing, mut ticker, mut still_allowed, mut live)| async move {
+            if let Some(event) = first.pop_front() {
+                return Some((Ok(event), (first, rx, closing, ticker, still_allowed, live)));
             }
             loop {
                 if *closing.borrow() {
                     return None;
                 }
+                let resync = || Event::default().event("resync").data("{}");
                 let event = tokio::select! {
                     got = rx.recv() => match got {
                         Ok(crate::sync::Announcement::Rev(rev)) => Event::default().event("rev").data(format!("{{\"rev\":{}}}", rev.get())),
                         // Missed some (this stream fell behind, or the relay lost other replicas'
                         // announcements): the client pulls anyway; announce a resync.
-                        Ok(crate::sync::Announcement::Resync) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => Event::default().event("resync").data("{}"),
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                        Ok(crate::sync::Announcement::Resync) | Err(RecvError::Lagged(_)) => {
+                            if let Some((l, _)) = &live {
+                                first.push_back(l.presence());
+                            }
+                            resync()
+                        }
+                        Ok(_) => continue,
+                        Err(RecvError::Closed) => return None,
+                    },
+                    got = next_live(&mut live) => match got {
+                        Ok(announcement) => match live.as_ref().and_then(|(l, _)| l.render(&announcement)) {
+                            Some(event) => event,
+                            None => continue,
+                        },
+                        // Relays or presence missed: the client restarts its session's sync
+                        // (R-3.9.16), and hears who is there now.
+                        Err(RecvError::Lagged(_)) => {
+                            if let Some((l, _)) = &live {
+                                first.push_back(l.presence());
+                            }
+                            resync()
+                        }
+                        Err(RecvError::Closed) => return None,
                     },
                     _ = closing.changed() => return None,
                     _ = ticker.tick() => {
@@ -351,10 +451,17 @@ where
                         return None;
                     }
                 };
-                return Some((Ok(event), (None, rx, closing, ticker, still_allowed)));
+                return Some((Ok(event), (first, rx, closing, ticker, still_allowed, live)));
             }
         },
     )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct EventsQuery {
+    /// The participant a live stream is for (R-3.9.15).
+    #[serde(default)]
+    live: Option<String>,
 }
 
 /// `GET /vaults/{vault_id}/events` → a server-sent event stream: `head` with the current head on
@@ -364,14 +471,48 @@ where
 pub(super) async fn events(
     State(state): State<AppState>,
     caller: SyncCaller,
+    Query(query): Query<EventsQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let grant = caller.authorize(Action::Read)?;
+    // A live stream is a person's (R-3.9.15): agents never join a session.
+    let asked = match query.live {
+        Some(participant) => {
+            let actor = super::live::person(&caller)?;
+            super::live::participant_in("live", &participant)?;
+            Some((participant, actor, state.sync().subscribe_live(&grant)?))
+        }
+        None => None,
+    };
     let receiver = state.sync().subscribe(&grant)?;
     let head = state.sync().head(&grant).await?;
     let closing = state.sync().closing();
-    let first = Event::default()
-        .event("head")
-        .data(format!("{{\"rev\":{}}}", head.get()));
+    let mut first = vec![
+        Event::default()
+            .event("head")
+            .data(format!("{{\"rev\":{}}}", head.get())),
+    ];
+    let live = match asked {
+        Some((participant, actor, live_receiver)) => {
+            // Only the participant's own person hears its relay and keeps its presence (R-3.9.16,
+            // R-3.9.17).
+            state
+                .sync()
+                .live_stream_opened(grant.vault_id(), &participant, &actor)
+                .map_err(|_| ApiError::Validation {
+                    field: "live",
+                    detail: "another person's participant",
+                })?;
+            let stream = LiveStream {
+                sync: std::sync::Arc::clone(&state.inner.sync),
+                grant,
+                participant,
+                actor,
+            };
+            first.push(stream.presence());
+            Some((stream, live_receiver))
+        }
+        None => None,
+    };
     let recheck = state.inner.events_recheck;
     // The stream is polled after this handler returns, outside the request's span. Each
     // re-check runs in a short span of its own that carries the request's trace id (so its log
@@ -405,7 +546,7 @@ pub(super) async fn events(
     };
     let jitter: f64 = rand::RngExt::random_range(&mut rand::rng(), 0.0..1.0);
     let checks = (first_recheck(recheck, jitter), recheck);
-    let stream = event_stream(first, receiver, closing, checks, still_allowed);
+    let stream = event_stream(first, receiver, closing, checks, still_allowed, live);
     Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }
 
@@ -424,6 +565,102 @@ mod event_tests {
         true
     }
 
+    /// A stream that is not live, opening with `head`, never re-checking within the test.
+    fn plain_stream(
+        rx: tokio::sync::broadcast::Receiver<crate::sync::Announcement>,
+        closing: tokio::sync::watch::Receiver<bool>,
+    ) -> impl Stream<Item = Result<Event, Infallible>> {
+        event_stream(
+            vec![Event::default().event("head")],
+            rx,
+            closing,
+            (HOUR, HOUR),
+            allowed,
+            None::<Live<FakeLive>>,
+        )
+    }
+
+    /// A live stream's renderer that says `presence` with a count of how often it was asked, and
+    /// every relay.
+    struct FakeLive(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+    impl LiveRender for FakeLive {
+        fn presence(&self) -> Event {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Event::default().event("presence").data(format!("{n}"))
+        }
+        fn render(&self, announcement: &crate::sync::Announcement) -> Option<Event> {
+            match announcement {
+                crate::sync::Announcement::Presence => Some(self.presence()),
+                crate::sync::Announcement::Relay(r) => {
+                    Some(Event::default().event("relay").data(r.data.clone()))
+                }
+                _ => None,
+            }
+        }
+    }
+
+    fn relayed(data: &str) -> crate::sync::Announcement {
+        crate::sync::Announcement::Relay(std::sync::Arc::new(crate::sync::Relayed {
+            note: "a.md".to_owned(),
+            from: "participant-one-1".to_owned(),
+            data: data.to_owned(),
+        }))
+    }
+
+    // R-3.9.16 (resync on a live stream, assumed 2026-12-22): a live stream whose reader fell
+    // behind its live channel hears `resync`, so its client restarts its session's sync, then
+    // who is there now; the revisions' channel is not touched by live traffic.
+    #[tokio::test]
+    async fn a_live_stream_that_falls_behind_hears_resync_then_presence() {
+        let (_tx, rx) = tokio::sync::broadcast::channel(64);
+        let (live_tx, live_rx) = tokio::sync::broadcast::channel(4);
+        let (_close, closing) = tokio::sync::watch::channel(false);
+        for n in 0..10 {
+            live_tx.send(relayed(&format!("r{n}"))).unwrap();
+        }
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut stream = std::pin::pin!(event_stream(
+            vec![Event::default().event("head")],
+            rx,
+            closing,
+            (HOUR, HOUR),
+            allowed,
+            Some((FakeLive(std::sync::Arc::clone(&asked)), live_rx)),
+        ));
+        assert!(text(stream.next().await.unwrap()).contains("head"));
+        assert!(text(stream.next().await.unwrap()).contains("resync"));
+        let presence = text(stream.next().await.unwrap());
+        assert!(presence.contains("presence"), "{presence}");
+        // Then the relays still in the channel, in order.
+        let next = text(stream.next().await.unwrap());
+        assert!(next.contains("relay") && next.contains("r6"), "{next}");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    // The same after a `resync` on the revisions' channel (another replica's announcements
+    // lost, R-3.9.7): a live stream hears who is there now after it; a plain one never does.
+    #[tokio::test]
+    async fn a_live_stream_hears_presence_after_any_resync() {
+        let (tx, rx) = tokio::sync::broadcast::channel(64);
+        let (_live_tx, live_rx) = tokio::sync::broadcast::channel(4);
+        let (_close, closing) = tokio::sync::watch::channel(false);
+        tx.send(crate::sync::Announcement::Resync).unwrap();
+        tx.send(crate::sync::Announcement::Rev(rev(3))).unwrap();
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut stream = std::pin::pin!(event_stream(
+            Vec::new(),
+            rx,
+            closing,
+            (HOUR, HOUR),
+            allowed,
+            Some((FakeLive(asked), live_rx)),
+        ));
+        assert!(text(stream.next().await.unwrap()).contains("resync"));
+        assert!(text(stream.next().await.unwrap()).contains("presence"));
+        assert!(text(stream.next().await.unwrap()).contains("rev"));
+    }
+
     /// What the client reads of an event.
     fn text(e: Result<Event, Infallible>) -> String {
         let Ok(e) = e;
@@ -437,17 +674,37 @@ mod event_tests {
         for n in 1..=100 {
             tx.send(crate::sync::Announcement::Rev(rev(n))).unwrap();
         }
-        let mut stream = std::pin::pin!(event_stream(
-            Event::default().event("head"),
-            rx,
-            closing,
-            (HOUR, HOUR),
-            allowed
-        ));
+        let mut stream = std::pin::pin!(plain_stream(rx, closing));
         assert!(text(stream.next().await.unwrap()).contains("head"));
         assert!(text(stream.next().await.unwrap()).contains("resync"));
         // Then the revisions still in the channel, in order.
         assert!(text(stream.next().await.unwrap()).contains("rev"));
+    }
+
+    // R-3.9.15: a stream that is not live never hears presence or relays, which clients before
+    // live co-editing would take for a resync.
+    #[tokio::test]
+    async fn r_3_9_15_only_live_streams_hear_live_announcements() {
+        let (tx, rx) = tokio::sync::broadcast::channel(64);
+        let (_close, closing) = tokio::sync::watch::channel(false);
+        tx.send(crate::sync::Announcement::Presence).unwrap();
+        tx.send(crate::sync::Announcement::Relay(std::sync::Arc::new(
+            crate::sync::Relayed {
+                note: "a.md".to_owned(),
+                from: "participant-one-1".to_owned(),
+                data: "AA==".to_owned(),
+            },
+        )))
+        .unwrap();
+        tx.send(crate::sync::Announcement::Rev(rev(7))).unwrap();
+        let mut stream = std::pin::pin!(plain_stream(rx, closing));
+        assert!(text(stream.next().await.unwrap()).contains("head"));
+        let next = text(stream.next().await.unwrap());
+        assert!(next.contains("rev"), "{next}");
+        assert!(
+            !next.contains("presence") && !next.contains("relay"),
+            "{next}"
+        );
     }
 
     #[tokio::test]
@@ -455,11 +712,12 @@ mod event_tests {
         let (_tx, rx) = tokio::sync::broadcast::channel::<crate::sync::Announcement>(64);
         let (close, closing) = tokio::sync::watch::channel(false);
         let mut stream = Box::pin(event_stream(
-            Event::default().event("head"),
+            vec![Event::default().event("head")],
             rx,
             closing,
             (HOUR, HOUR),
             allowed,
+            None::<Live<FakeLive>>,
         ));
         assert!(text(stream.next().await.unwrap()).contains("head"));
         let waiting = tokio::spawn(async move { stream.next().await.is_none() });
@@ -517,11 +775,12 @@ mod event_tests {
             async move { n < 2 }
         };
         let mut stream = Box::pin(event_stream(
-            Event::default().event("head"),
+            vec![Event::default().event("head")],
             rx,
             closing,
             (Duration::from_millis(50), Duration::from_millis(50)),
             still_allowed,
+            None::<Live<FakeLive>>,
         ));
         assert!(text(stream.next().await.unwrap()).contains("head"));
         tx.send(crate::sync::Announcement::Rev(rev(1))).unwrap();

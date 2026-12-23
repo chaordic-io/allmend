@@ -7,6 +7,8 @@ import type { NotePath, VaultId } from "../core/types";
 import type { AccountsApi } from "./accounts";
 import type { AgentsApi } from "./agents";
 import type { UpdatesApi } from "./updates";
+import type { OfflineUse } from "../pwa/register";
+import type { LiveApi } from "../core/live";
 
 /** The shell's answer to `app_info` (app/src-tauri/src/commands.rs). */
 export interface AppInfo {
@@ -90,6 +92,18 @@ export interface PlatformApi {
    * server that serves it (app-sync §Q2) and has none of this.
    */
   readonly accounts?: AccountsApi;
+  /**
+   * Whether the browser keeps the app's own files for use offline (its service worker, R-3.12.13):
+   * Settings says so where it doesn't (§3.11, R-3.12.16). Web production builds only; absent on the
+   * desktop, whose files are installed, and on a development server.
+   */
+  readonly offlineUse?: () => Promise<OfflineUse>;
+  /**
+   * Live co-editing (R-3.6.176 to R-3.6.179): who has which note open, and the live session of
+   * the note shown. The web app served by a sync server only; absent on the desktop until its
+   * shell carries presence and the relay.
+   */
+  readonly live?: LiveApi;
   /** Called when the global quick-capture hotkey fires. */
   onQuickCapture(listener: () => void): () => void;
   /**

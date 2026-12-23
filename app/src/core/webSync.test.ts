@@ -580,3 +580,46 @@ describe("the one indicator (R-3.4.35)", () => {
     expect(sync.summary().vaults).toHaveLength(order.length);
   });
 });
+
+describe("R-3.6.176: where live co-editing connects (the live hub follows these targets)", () => {
+  it("names a vault that syncs with this server, as its server vault and user, and drops it on detach and sign-out", async () => {
+    const t = setup();
+    let heard = 0;
+    const stop = t.sync.onTargets(() => {
+      heard += 1;
+    });
+    expect(t.sync.liveTargets().size).toBe(0);
+    t.sync.attach(V, t.mounted);
+    await settle();
+    expect([...t.sync.liveTargets()]).toEqual([[V, { serverVault: "sv1", userId: "u1" }]]);
+    expect(heard).toBe(1);
+    t.sync.detach(V);
+    expect(t.sync.liveTargets().size).toBe(0);
+    expect(heard).toBe(2);
+    t.sync.attach(V, t.mounted);
+    await settle();
+    expect(t.sync.liveTargets().size).toBe(1);
+    const before = heard;
+    // Signed out: no live stream keeps going with the old session.
+    t.server.set(null);
+    await settle();
+    expect(t.sync.liveTargets().size).toBe(0);
+    expect(heard).toBeGreaterThan(before);
+    stop();
+    t.sync.detach(V);
+  });
+
+  it("never names a folder linked to another server", async () => {
+    const t = setup({ remote: { server: "https://elsewhere.example", vault_id: "sv1" } });
+    let heard = 0;
+    const stop = t.sync.onTargets(() => {
+      heard += 1;
+    });
+    t.sync.attach(V, t.mounted);
+    await settle();
+    expect(t.sync.liveTargets().size).toBe(0);
+    expect(heard).toBe(0);
+    stop();
+    t.sync.detach(V);
+  });
+});

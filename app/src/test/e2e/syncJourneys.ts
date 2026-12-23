@@ -20,13 +20,13 @@ import { agentToken, mcpSession, PASSWORD, person, share, startServer, startStor
 /** Which client the journeys drive: the desktop app or the web build, each a Playwright project of its own. */
 export type SyncClient = "desktop" | "web";
 
-const BO = "bo@example.org";
+export const BO = "bo@example.org";
 const ANA = "ana@example.org";
 /** The desktop app's sign-in stays out of the system's keychain: a file in the journey's own config folder. */
 const APP_ENV = { ALLMEND_KEYRING: "off" };
 
 /** The web build the server serves to the web journeys (`npm run build`; `make app-e2e-web` builds it first). */
-const WEB_DIR = join(import.meta.dirname, "..", "..", "..", "dist");
+export const WEB_DIR = join(import.meta.dirname, "..", "..", "..", "dist");
 
 const fixtureInbox = readFileSync(join(import.meta.dirname, "vault", "Inbox.md"), "utf8");
 
@@ -71,7 +71,7 @@ function cliDevice(server: SyncServer, email: string, name: string): Device & { 
 }
 
 /** Opens Settings. */
-async function settings(app: AppDriver): Promise<void> {
+export async function settings(app: AppDriver): Promise<void> {
   await app.evaluate<null>('location.hash = "#/settings"; return null;');
   await app.waitFor({ role: "heading", name: "Accounts" }, 15_000);
 }
@@ -80,7 +80,7 @@ async function settings(app: AppDriver): Promise<void> {
  * Opens the sign-in dialog. The desktop app signs in to any server from "Sign in to a server"
  * (R-3.6.169); the web app has its own server's row, with its own Sign in (R-3.12.8).
  */
-async function openSignIn(app: AppDriver, server: SyncServer): Promise<void> {
+export async function openSignIn(app: AppDriver, server: SyncServer): Promise<void> {
   if (app.kind === "desktop") await app.click({ role: "button", name: "Sign in to a server" });
   else await app.click({ role: "button", name: "Sign in", within: { role: "listitem", name: server.appUrl } });
 }
@@ -89,7 +89,7 @@ async function openSignIn(app: AppDriver, server: SyncServer): Promise<void> {
  * Fills the sign-in dialog with the person's address and password (and, on the desktop, the
  * server's address through the proxy; the web app asks for none), and presses `button`.
  */
-async function signInDialog(app: AppDriver, server: SyncServer, email: string, button: "Sign in" | "Create account"): Promise<void> {
+export async function signInDialog(app: AppDriver, server: SyncServer, email: string, button: "Sign in" | "Create account"): Promise<void> {
   const dialog = { role: "dialog", name: "Sign in to a sync server" } as const;
   await app.waitFor(dialog);
   if (app.kind === "desktop") await app.type({ role: "textbox", name: "Server address", within: dialog }, server.appUrl);
@@ -98,6 +98,16 @@ async function signInDialog(app: AppDriver, server: SyncServer, email: string, b
   await app.type({ role: "textbox", name: "Password", within: dialog }, PASSWORD);
   await app.click({ role: "button", name: button, within: dialog });
   await expect.poll(() => app.exists(dialog), { timeout: 30_000 }).toBe(false);
+}
+
+/** Opens the signed-in account's one vault from the server (R-3.12.12) and waits until it is open. */
+export async function openFromServer(app: AppDriver): Promise<void> {
+  await app.click({ role: "button", name: "Open from server…" });
+  const open = { role: "dialog", name: "Open a vault from a server" } as const;
+  await app.click({ role: "radio", name: /.+/, within: open });
+  await app.click({ role: "button", name: "Download and open", within: open });
+  await expect.poll(() => app.exists(open), { timeout: 60_000 }).toBe(false);
+  await app.waitFor({ role: "button", name: /^Vault: / }, 30_000);
 }
 
 /** The server vault the app's vault syncs with, from its `remote.json`. */
@@ -115,12 +125,8 @@ interface Team {
   readonly bo: string;
 }
 
-/**
- * The app's person, Bo, creates an account and uploads the app's vault through Settings; Ana,
- * invited as an editor, clones it on her computer with the CLI.
- */
-async function team(launched: Launched, server: SyncServer, cleanups: (() => Promise<void> | void)[]): Promise<Team> {
-  const { app, vault } = launched;
+/** The app's person, Bo, creates an account and uploads the app's vault through Settings: the server vault's id. */
+export async function signUpAndUpload({ app, vault }: Launched, server: SyncServer): Promise<string> {
   await settings(app);
   await openSignIn(app, server);
   await signInDialog(app, server, BO, "Create account");
@@ -128,7 +134,15 @@ async function team(launched: Launched, server: SyncServer, cleanups: (() => Pro
   await app.click({ role: "button", name: "Upload to server…", within: { role: "group", name: /^Sync of / } });
   await app.click({ role: "button", name: "Upload", within: { role: "dialog", name: /^Upload .* to a server$/ } });
   await expect.poll(() => vault.readIfThere(".allmend/local/remote.json"), { timeout: 30_000 }).not.toBeNull();
-  const vaultId = await remoteOf(vault);
+  return remoteOf(vault);
+}
+
+/**
+ * The app's person, Bo, creates an account and uploads the app's vault through Settings; Ana,
+ * invited as an editor, clones it on her computer with the CLI.
+ */
+async function team(launched: Launched, server: SyncServer, cleanups: (() => Promise<void> | void)[]): Promise<Team> {
+  const vaultId = await signUpAndUpload(launched, server);
   const bo = await person(server, BO, "e2e", false);
   const anaToken = await person(server, ANA, "e2e");
   await share(server, vaultId, bo, ANA, anaToken);

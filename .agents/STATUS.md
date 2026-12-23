@@ -1,4 +1,4 @@
-# Status (last updated 2026-11-27)
+# Status (last updated 2026-12-23)
 
 <!-- A snapshot, rewritten in place. Budget: 150 lines (`discipline handover`). -->
 
@@ -11,12 +11,18 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
 1. **Local core:** built (vault-core, `allmend` CLI, stdio MCP, desktop app). The product is named
    **Allmend** (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md).
 2. **Sync server:** built (`allmend-server`, S3-compatible store only, SQLite/Postgres accounts, remote MCP,
-   web client). The apps don't sync with the server yet: "app sync" comes after the MVP.
+   web client). **App sync** (docs/proposals/app-sync.md) built 2026-12-21 to 2026-12-23 but for
+   its task 17 (per-agent tokens from Connect): the desktop and web apps sign in, upload, open and
+   link vaults and sync in the background; conflict cards; server-confirmed claims; the phone on the
+   web (bottom bar, installable, offline); hosting (`GET /info`, two doors, invite links,
+   well-known discovery, quotas, the Server page, vault moves with history); stateless replicas;
+   devices vouching for their agents; live co-editing in the web app. Its "Built" section lists
+   what is assumed or left open; docs/assumptions/app-sync.md holds the questions for the owner.
    MVP (local app) committed by the product owner as 62f80ec; MVP+ round (UX feedback, UTC times,
    rename, editor round) in progress on main.
 3. **Mobile:** iOS and Android shells, capture, widgets, notifications. iOS needs macOS.
 4. **Sharing:** members, roles, `@assign`, Today across vaults, SaaS deployment (server side mostly built).
-5. **Later:** direct client-to-store sync, live co-editing, comments, ICS feed, E2EE, web clipper,
+5. **Later:** direct client-to-store sync, live co-editing (built in the web app with app sync), comments, ICS feed, E2EE, web clipper,
    calendar view and sync. Accepted and queued, in this order (2026-11-29): the rename to Allmend
    (done), agents in the app (done 2026-11-30, test build 3c), friendlier linking (done 2026-11-30), a notes round (done 2026-12-01) (templates, daily-note button, note embeds, outline, bookmarks,
    math, tabs and split view; decision 2026-11-30-first-release-adds-templates-…), LikeC4 diagrams (dropped 2026-12-01: Mermaid C4 instead), version history (done 2026-12-01, test build 4), procedures (done 2026-12-01), a people-and-agents list (done 2026-12-01), PDF contents in search (owner 2026-12-01), visual table editing (owner 2026-12-01, pre-release), insights (done 2026-12-01); then the publishing
@@ -43,9 +49,19 @@ The product owner answers all of these; the branch's work file lists the current
 points gathered for the next report). `discipline assumptions` lists the spec markers.
 
 ## Follow-ups and known issues
-- App sync (when it is built): `allmend watch` pushes only changes it records as outside edits, so a
-  CLI or MCP write by another process waits for the runner's next round (vault-cli/src/remote.rs);
-  push on every reported file instead (decision 2026-11-30-the-watcher-reports-what-changed-on-disk).
+- `allmend watch` (CLI) starts a round only for changes it records as outside edits, so a CLI or
+  MCP write by another process waits for the runner's next round, at most the 5-minute interval
+  round (vault-cli/src/remote.rs, R-3.4.26); start one on every reported file instead (decision
+  2026-11-30-the-watcher-reports-what-changed-on-disk).
+- App sync, left open (docs/proposals/app-sync.md "Built"): task app-sync/17 (per-agent server
+  tokens for local agents); Settings → Agents' list and revoke of agent tokens (§Q11 (a)) and
+  "Connect by URL" for cloud agents (§3.13a), answered but not built, no task yet; §Q16 (a)'s co-authors and undo of a session as a whole (assumption
+  A116); the desktop app in live co-editing (A115); a real-phone check of the phone layout before
+  the release that ships it (decision 2026-12-23-app-sync-s-last-conventions-…; A111); A112
+  (service workers behind an untrusted certificate) and A113 (`tailscale serve`) to verify; the
+  keychain on Windows and macOS only in CI; the desktop journey R-3.6.24 in
+  app/src/test/e2e/vault.e2e.ts is still `needsCoreApi` though the API is built (sync journey 2
+  covers the cards).
 
 - allmend-server's per-vault history GC inside `gc_once` (server.rs ~165) reads `jiff::Timestamp::now()`
   instead of the server's `Clock`, so tests can't freeze it (found 2026-11-29; no test depends on it yet).
@@ -56,13 +72,6 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
 - Merge limits (no text lost, but untidy): a task without an id whose title and heading both change can appear twice; a description edit on one side plus a move on the other duplicates the task line.
 - The sync HTTP transport (feature `http`, rustls with aws-lc-rs) doesn't cross-compile without a C toolchain. Verify it in the mobile CI builds (NDK, Xcode), or switch to the `ring` provider.
 - Web bundle: adding binaryen (`wasm-opt`) to mise.toml could take the .wasm from 860 KB toward about 690 KB gzipped.
-- Conflict cards (R-3.6.24): the core doesn't list conflict callouts or resolve them yet
-  (`Session::conflicts`, `Op::ResolveConflict`); the desktop and web bridges return none, and the
-  e2e journey is marked `needsCoreApi` (app/src/test/e2e/vault.e2e.ts:73). The callouts themselves
-  are written, so no edit is lost.
-- App sync, when built: its e2e and smoke suites include an agent on the server (remote MCP, an
-  agent token) completing a task the app then shows, and reading a decision a person answered in
-  the app (product owner, 2026-11-28, on headless agents).
 - Windows and macOS builds come only from CI (release.yml: msi, app/dmg; check.yml builds all three
   OSes); no run has been seen to pass yet (`gh` not logged in here). macOS is signed ad hoc (Apple
   silicon only since 2026-12-11, start-tested in release.yml); Windows is unsigned; Developer ID/notarisation and

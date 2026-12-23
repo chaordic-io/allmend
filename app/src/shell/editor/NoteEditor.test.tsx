@@ -893,8 +893,10 @@ describe("R-3.6.21: [[ autocomplete", () => {
       await waitFor(() => {
         expect([...opened.root.querySelectorAll(".cm-completionLabel")].map((l) => l.textContent)).toEqual(["Pick a date"]);
       });
-      // CodeMirror takes no accept within its interaction delay (75 ms) of showing the list.
-      await new Promise((done) => setTimeout(done, 100));
+      // CodeMirror takes no accept within its interaction delay (75 ms) of showing the list. The
+      // wait is inside act: a list's load the opened note started can land in it, and outside act
+      // it logged an act warning from TaskList (a full gate on 2026-12-22, under load).
+      await act(() => new Promise((done) => setTimeout(done, 100)));
       return { ...opened, end };
     }
 
@@ -930,6 +932,8 @@ describe("R-3.6.21: [[ autocomplete", () => {
       await waitFor(() => {
         expect(document.documentElement.lang).toBe("de-DE");
       });
+      // The lists' reload in the new language lands inside act, not in the gap before the next act.
+      await settle();
       core.failNext("applyOps", new CoreError("conflict"));
       act(() => {
         acceptCompletion(editor);

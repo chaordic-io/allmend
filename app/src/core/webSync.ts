@@ -90,9 +90,17 @@ export interface SyncHost {
   report(error: unknown, operation: string): void;
 }
 
+/** Where a vault's live co-editing goes (R-3.6.176): its server vault, and who this browser is. */
+export interface LiveTarget {
+  readonly serverVault: string;
+  readonly userId: string;
+}
+
 /** One open vault's sync. */
 class Runner {
   status: SyncStatus = { state: "local" };
+  /** Set while the vault syncs with this server: where its live co-editing goes. */
+  target: LiveTarget | null = null;
   private stopped = false;
   /** Read through a call: a wait can stop the runner meanwhile, which a narrowed field would hide. */
   private halted(): boolean {
@@ -148,6 +156,8 @@ class Runner {
       return;
     }
     this.mounted.vault.syncStart(this.http, remote.server, remote.vault_id, session.deviceId, session.deviceName);
+    this.target = { serverVault: remote.vault_id, userId: session.userId };
+    this.hub.targetsChanged();
     this.safety = setInterval(() => void this.round(), SAFETY_MS);
     void this.round();
     void this.listen();
@@ -155,6 +165,10 @@ class Runner {
 
   stop(): void {
     this.stopped = true;
+    if (this.target !== null) {
+      this.target = null;
+      this.hub.targetsChanged();
+    }
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
     if (this.debounce !== null) clearTimeout(this.debounce);
@@ -293,6 +307,10 @@ export interface WebSync {
   open(serverVault: string): Promise<VaultId>;
   disconnect(id: VaultId): Promise<void>;
   people(id: VaultId): Promise<SyncPeople>;
+  /** Where each vault that syncs with this server sends its live co-editing. */
+  liveTargets(): ReadonlyMap<VaultId, LiveTarget>;
+  /** Hears when a vault starts or stops syncing with this server. */
+  onTargets(listener: () => void): () => void;
 }
 
 class Hub implements WebSync {
@@ -301,6 +319,7 @@ class Hub implements WebSync {
   private readonly runners = new Map<VaultId, Runner>();
   private readonly mounted = new Map<VaultId, Mounted>();
   private readonly known = new Map<VaultId, SyncPeople>();
+  private readonly targetListeners = new Set<() => void>();
 
   readonly server: WebServer;
   readonly makeHttp: () => SyncHttp;
@@ -359,6 +378,23 @@ class Hub implements WebSync {
     this.runners.delete(id);
     this.mounted.delete(id);
     this.known.delete(id);
+  }
+
+  liveTargets(): ReadonlyMap<VaultId, LiveTarget> {
+    const targets = new Map<VaultId, LiveTarget>();
+    for (const [id, runner] of this.runners) if (runner.target !== null) targets.set(id, runner.target);
+    return targets;
+  }
+
+  onTargets(listener: () => void): () => void {
+    this.targetListeners.add(listener);
+    return () => {
+      this.targetListeners.delete(listener);
+    };
+  }
+
+  targetsChanged(): void {
+    for (const listener of [...this.targetListeners]) listener();
   }
 
   summary(): SyncSummary {

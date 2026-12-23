@@ -121,6 +121,13 @@ After statuses and priority (which this builds on):
 | 5 | Overwrite detection in the Changes feed; the agent guide's state-vs-content rule and log convention | ~1 h |
 | 6 | Review mode; triggers (`next --wait`, event stream) — with app sync | later |
 
+**App sync is built** (2026-12-23, docs/proposals/app-sync.md "Built"), so step 6 can be planned:
+an agent's changes reach the app on every device as the agent's (a device vouches for its local
+agents, R-3.9.14; remote MCP sessions are agents already), the app's "Take this" is confirmed by the
+server (R-3.4.30, R-3.6.70), and the vault's event stream (`GET /vaults/{id}/events`, R-3.9.7)
+is what `next --wait` would listen on. Not built by app sync: `next --wait`, review mode and the
+"Unreviewed" badge.
+
 ## Q-a. Answers
 
 All of the above is the product owner's agreement in conversation, 2026-11-27 (quotes in the request).

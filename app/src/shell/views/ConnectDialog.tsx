@@ -12,16 +12,25 @@ import { useT } from "../../i18n/useT";
 import type { AgentPlan, AgentsApi, AgentsOverview, AgentTarget, CheckLine, CopyReason, Hint, PlanRequest, SandboxCheckResult, SandboxCheckStatus, SandboxSetup } from "../../platform/agents";
 import { AgentsHelp, RUN_AS_YOU } from "../agents/AgentsHelp";
 import { rememberCheck } from "../agents/sandboxChecks";
+import { toAccountsFailure, type AccountsFailure } from "../../platform/accounts";
+import { usePlatform } from "../../platform/PlatformProvider";
 import { CLI_NAME, PRODUCT_NAME } from "../../product";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { Dialog } from "../Dialog";
+import { accountsErrorKey } from "../settings/accountErrors";
+import { stateOf, useSyncStates } from "../syncStates";
 import { useLoad } from "../useLoad";
 
 /** Every setup names the agent `agent:<name>` (R-3.6.75); never translated. */
 export const AGENT_PREFIX = "agent:";
 /** Between a choice's parts, so its accessible name reads as words, not "Claude CodeFound…". */
 const SPACE = " ";
+
+/** Whether `name` can name an agent token on a server (R-3.8.7): 1 to 64 of `A-Z a-z 0-9 . - _`. */
+export function tokenNameOk(name: string): boolean {
+  return /^[A-Za-z0-9._-]{1,64}$/.test(name);
+}
 
 /** How long the live check waits before it adds the row's hint (R-3.6.79). */
 export const HINT_AFTER_MS = 120_000;
@@ -461,7 +470,10 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const nameHintId = useId();
   const vaultId = useId();
   const accessId = useId();
+  const ownHintId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const accounts = usePlatform().accounts;
+  const issueToken = accounts?.issueAgentToken?.bind(accounts);
   const [overview, setOverview] = useState<AgentsOverview | null>(null);
   const [step, setStepState] = useState<Step>({ kind: "agent" });
   const [moved, setMoved] = useState(0);
@@ -471,6 +483,10 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const [vault, setVault] = useState<VaultId | null>((current?.location.kind === "folder" ? current.id : folders[0]?.id) ?? null);
   const [name, setName] = useState("");
   const [readOnly, setReadOnly] = useState(false);
+  /** Whether the agent gets its own sign-in on the vault's server (R-3.4.36, §Q22 (b)): off, as the device vouching for it is the default. */
+  const [ownToken, setOwnToken] = useState(false);
+  /** Why its own sign-in could not be made, shown at the option. */
+  const [tokenFailure, setTokenFailure] = useState<AccountsFailure | null>(null);
   const [nameError, setNameError] = useState(false);
   const [error, setError] = useState<CoreError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -522,6 +538,29 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const ways = choice === null ? [] : waysOf(choice, cli);
   const vaultSummary = folders.find((v) => v.id === vault) ?? null;
   const folder = vaultSummary?.location.kind === "folder" ? vaultSummary.location.path : "";
+  // The vault's server, when it syncs: the agent's own sign-in is offered there.
+  const syncStates = useSyncStates(vault === null ? null : [vault]);
+  const vaultSync = vault === null ? null : stateOf(syncStates, vault);
+  const server = vaultSync !== null && vaultSync.state !== "local" ? vaultSync.server : undefined;
+  const offerOwn = issueToken !== undefined && server !== undefined;
+  const ownNameOk = tokenNameOk(name);
+
+  /** Gives the agent its own sign-in when asked for (R-3.4.36): whether the setup may go on. */
+  const ownSignIn = async (): Promise<boolean> => {
+    if (!offerOwn || !ownToken || !ownNameOk || vault === null) return true;
+    setBusy(true);
+    setTokenFailure(null);
+    try {
+      await issueToken(vault, name, readOnly);
+      return true;
+    } catch (raw: unknown) {
+      setTokenFailure(toAccountsFailure(raw));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const request = (): PlanRequest | null => (choice === null || vault === null ? null : { target: choice === "other" ? "other" : choice.id, vault, agent: name, readOnly });
 
   /**
@@ -699,7 +738,9 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void plan(false);
+          void ownSignIn().then((go) => {
+            if (go) void plan(false);
+          });
         }}
       >
         {stepHeading("connect.step.details")}
@@ -774,6 +815,32 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
             {t("agents.access.read")}
           </label>
         </fieldset>
+        {offerOwn && (
+          // §3.17, §Q22 (b): the server then records the agent itself and holds it to its access.
+          <div className="connect__field">
+            <label className="connect__radio">
+              <input
+                type="checkbox"
+                checked={ownToken && ownNameOk}
+                disabled={!ownNameOk}
+                aria-describedby={ownHintId}
+                onChange={(event) => {
+                  setOwnToken(event.target.checked);
+                  setTokenFailure(null);
+                }}
+              />
+              {t("connect.ownToken", { agent: `${AGENT_PREFIX}${name}`, server })}
+            </label>
+            <p id={ownHintId} className="dialog__note">
+              {ownNameOk || name === "" ? t("connect.ownToken.hint") : t("connect.ownToken.badName")}
+            </p>
+            {tokenFailure !== null && (
+              <p className="dialog__note dialog__note--error" role="alert">
+                {tokenFailure.serverCode === "token_name_taken" ? t("connect.ownToken.nameTaken", { agent: `${AGENT_PREFIX}${name}` }) : t(accountsErrorKey(tokenFailure))}
+              </p>
+            )}
+          </div>
+        )}
         <div className="dialog__actions">
           {back(ways.length > 1 ? { kind: "how" } : { kind: "agent" })}
           <button type="submit" className="button button--primary" disabled={busy || vault === null}>

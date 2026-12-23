@@ -11,6 +11,8 @@ import {
   acceptable,
   certificateIn,
   decodeAccounts,
+  decodeAgentToken,
+  decodeAgentTokens,
   decodeCertificateCheck,
   decodeDevices,
   decodeImported,
@@ -101,6 +103,36 @@ describe("the account replies", () => {
   });
 });
 
+describe("R-3.4.36, R-3.8.7: agent tokens", () => {
+  const token = { id: "t1", name: "claude", role: "editor", vaultIds: ["v1"], createdAt: "2026-12-23T08:00:00Z", lastUsedAt: null, keptHere: true, refused: false };
+
+  it("decodes a token and a list, and refuses one without its marks", () => {
+    expect(decodeAgentToken(token)).toEqual(token);
+    expect(decodeAgentTokens([token, { ...token, id: "t2", createdAt: null, refused: true }])).toHaveLength(2);
+    expect(() => decodeAgentToken({ ...token, keptHere: "yes" })).toThrow(TypeError);
+    expect(() => decodeAgentToken({ ...token, vaultIds: [1] })).toThrow(TypeError);
+    expect(() => decodeAgentTokens({})).toThrow(TypeError);
+  });
+
+  it("decodes back any token the shell can send", () => {
+    const view = fc.record({
+      id: fc.string(),
+      name: fc.string(),
+      role: fc.constantFrom("viewer", "editor"),
+      vaultIds: fc.array(fc.string()),
+      createdAt: fc.option(fc.string(), { nil: null }),
+      lastUsedAt: fc.option(fc.string(), { nil: null }),
+      keptHere: fc.boolean(),
+      refused: fc.boolean(),
+    });
+    fc.assert(
+      fc.property(view, (sent) => {
+        expect(decodeAgentToken(JSON.parse(JSON.stringify(sent)))).toEqual(sent);
+      }),
+    );
+  });
+});
+
 describe("toAccountsFailure", () => {
   it("keeps every code the shell sends, with its field, certificate and paths", () => {
     fc.assert(
@@ -145,6 +177,9 @@ describe("the Tauri accounts adapter", () => {
       if (cmd === ACCOUNT_COMMANDS.acceptInvite) return { refused: "expired" };
       if (cmd === ACCOUNT_COMMANDS.serverPage) return { operator: false, accounts: [], ownVaults: [] };
       if (cmd === ACCOUNT_COMMANDS.exportVaultFile) return true;
+      if (cmd === ACCOUNT_COMMANDS.agentTokens) return [];
+      if (cmd === ACCOUNT_COMMANDS.issueAgentToken) return { id: "t1", name: "claude", role: "viewer", vaultIds: ["v1"], createdAt: null, lastUsedAt: null, keptHere: true, refused: false };
+      if (cmd === ACCOUNT_COMMANDS.forgetAgentToken) return true;
       return null;
     });
     const api = createTauriAccounts(() => undefined);
@@ -172,6 +207,11 @@ describe("the Tauri accounts adapter", () => {
     expect(await api.importVaultFile?.(SERVER)).toBeNull();
     // A sign-up from an invite names it (R-3.8.2).
     await api.signUp({ server: SERVER, email: "me@example.com", password: "pw", invite: "vlt_inv_1" });
+    // A local agent's own token (R-3.4.36, R-3.8.7).
+    expect(await api.agentTokens?.(SERVER)).toEqual([]);
+    await api.revokeAgentToken?.(SERVER, "t1");
+    expect((await api.issueAgentToken?.("v1", "claude", true))?.keptHere).toBe(true);
+    expect(await api.forgetAgentToken?.(SERVER, "claude")).toBe(true);
     expect(calls).toEqual([
       // An empty device name is left to the shell, which takes the host name.
       { cmd: ACCOUNT_COMMANDS.signIn, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null } },
@@ -197,6 +237,10 @@ describe("the Tauri accounts adapter", () => {
       { cmd: ACCOUNT_COMMANDS.exportVaultFile, args: { server: SERVER, vaultId: "sv-1", fileName: "Team.allmend-history.jsonl" } },
       { cmd: ACCOUNT_COMMANDS.importVaultFile, args: { server: SERVER } },
       { cmd: ACCOUNT_COMMANDS.signUp, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null, invite: "vlt_inv_1" } },
+      { cmd: ACCOUNT_COMMANDS.agentTokens, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.revokeAgentToken, args: { server: SERVER, id: "t1" } },
+      { cmd: ACCOUNT_COMMANDS.issueAgentToken, args: { vault: "v1", agent: "claude", readOnly: true } },
+      { cmd: ACCOUNT_COMMANDS.forgetAgentToken, args: { server: SERVER, agent: "claude" } },
     ]);
     // Every command the adapter has, once at least.
     expect(new Set(calls.map((c) => c.cmd))).toEqual(new Set(Object.values(ACCOUNT_COMMANDS)));
