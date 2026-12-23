@@ -19,6 +19,7 @@ mod http;
 mod remote;
 #[cfg(not(target_arch = "wasm32"))]
 mod runner;
+mod sse;
 mod state;
 mod transport;
 pub mod wire;
@@ -36,6 +37,7 @@ pub use http::{EVENT_SILENCE, HttpTransport, new_trace_id, traceparent};
 pub use remote::{Remote, RemoteError, disconnect};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runner::{RunnerOptions, SyncRunner};
+pub use sse::{SseEvent, SseLine, SseReader};
 pub use state::{
     BASE_BLOBS_DIR, MemberRole, PendingPush, STATE_PATH, SYNC_DIR, StateError, SyncState,
     base_blob_path,

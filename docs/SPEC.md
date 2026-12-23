@@ -4900,7 +4900,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.176** Live co-editing (docs/proposals/app-sync.md §3.15, §Q14 (a), §Q15 (a), §Q16 (a);
   docs/spec/04-sync.md "Live co-editing"): in the web app served by a sync server, the note shown
   in the active pane of a vault that syncs with it is the page's presence in that vault (one
-  participant per page and vault, a random id per page); while a second participant who may edit
+  participant per page and vault, a random id per page); the desktop app takes part the same way
+  for each open vault that syncs with a server it is signed in to (one participant per window and
+  vault), its shell opening the live stream and sending presence and the relay with the device's
+  sign-in, which never reaches the window's page (R-3.4.32), so people on the desktop and on the
+  web co-edit together (app-sync task 23); while a second participant who may edit
   has the same note open, the two (or more) edit it in one live session: a Yjs document whose
   text the editor shows, what each types relayed to the others (R-3.9.16) and shown at once,
   each one's cursor and selection shown to the others in one of six colours with their name, and
@@ -4910,9 +4914,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the others join it, their own unsaved text saved first, and show the writer's text from then
   on. The same note in two panes of one page *(assumed 2026-12-22, not confirmed: no session
   then, each edit merges as before)*, a viewer (R-2.6, who sees the presence but never joins)
-  and an agent never take part. The desktop app takes part in none yet *(assumed 2026-12-22,
-  not confirmed: until its shell carries the live stream and the relay)*; its edits merge as
-  before.
+  and an agent never take part.
 - **R-3.6.177** The file stays the truth in a session (§3.15): the writer writes the session's
   text through the normal save (R-3.6.109, so sync pushes it with compare-and-swap) at most
   2 s after a change in the session *(assumed 2026-12-22, not confirmed: 2 s)*, and when the
@@ -4953,9 +4955,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   viewers still named during a session)*), each person once, in the language's own list form, by
   their member handle (R-3.6.23), and those the member list doesn't name yet counted and worded
   for their place in the sentence ("ana and someone else", "2 other people"); the notes tree marks a note others have open with
-  a dot whose description names them ("Open now: ana"). Settings → Accounts in the web app has
-  **Show others which note I have open**, on by default *(assumed 2026-12-22, not confirmed: on
-  by default)* and kept per browser: off, the page tells the server it has no note open, so
+  a dot whose description names them ("Open now: ana"). Settings → Accounts in the web app and the
+  desktop app has **Show others which note I have open**, on by default *(assumed 2026-12-22, not
+  confirmed: on by default)* and kept per browser (on the desktop, per computer): off, the page tells the server it has no note open, so
   nobody sees it, and it never joins a session (its edits sync and merge as before); it still
   sees the others.
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
@@ -8018,7 +8020,7 @@ timing tests): its shared runners are slower and vary from run to run (decisions
    native apps, hosting as configuration, replicas with no state of their own.
 3. **Mobile:** iOS and Android shells, quick capture, widgets, local notifications.
 4. **Sharing:** members, roles, `@assign`, Today across vaults, Postgres, SaaS deployment.
-5. **Later:** direct client-to-store sync without a server (same layout), live co-editing sessions (in the web app since app sync, R-3.6.176; the desktop and mobile apps later), comments (inline in the files), a read-only ICS calendar feed,
+5. **Later:** direct client-to-store sync without a server (same layout), live co-editing sessions (in the web and desktop apps since app sync, R-3.6.176; the mobile apps later), comments (inline in the files), a read-only ICS calendar feed,
    E2EE vaults, a web clipper (browser extension and agent tools; docs/proposals/web-clipper.md), a calendar view
    of tasks and then two-way calendar sync with Google and Microsoft (docs/proposals/calendar.md).
    Reminders are local notifications in v1.

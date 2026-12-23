@@ -11,6 +11,7 @@ pub mod commands;
 pub mod connect;
 pub mod core;
 pub mod instance;
+pub mod live;
 pub mod menu;
 pub mod notices;
 pub mod quick_capture;
@@ -68,6 +69,7 @@ fn with_state<R: Runtime>(base: Builder<R>) -> Builder<R> {
         .manage(instance::PendingCapture::default())
         .manage(connect::Connect::default())
         .manage(menu::MenuLabels::default())
+        .manage(live::Live::default())
 }
 
 /// Adds the app's plugins, state and commands to a builder, on any runtime (the tests pass
@@ -220,6 +222,11 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         sync::sync_open,
         sync::sync_disconnect,
         sync::people::sync_people,
+        live::live_targets,
+        live::live_open,
+        live::live_close,
+        live::live_presence,
+        live::live_relay,
     ])
 }
 

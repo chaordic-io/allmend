@@ -8,7 +8,9 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-23 | [The desktop app joins live co-editing, as the proposal says (A115 closed by task app-sync/23)](decisions/2026-12-23-the-desktop-app-joins-live-co-editing-as-the-proposal-says-a.md) | technical | agent | sync |  |
 | 2026-12-23 | [Task app-sync/22 also owns the vault and session history writers, the live editor and the catalogues](decisions/2026-12-23-task-app-sync-22-also-owns-the-vault-and-session-history-wri.md) | technical | agent | sync |  |
+| 2026-12-23 | [Desktop live co-editing goes through the shell: it holds the stream and posts, the page hears events](decisions/2026-12-23-desktop-live-co-editing-goes-through-the-shell-it-holds-the-.md) | technical | agent | sync, app |  |
 | 2026-12-23 | [Connect by URL gives the server's public /mcp address from GET /info and leaves the token to OAuth](decisions/2026-12-23-connect-by-url-gives-the-server-s-public-mcp-address-from-ge.md) | technical | agent | ux/agents, sync |  |
 | 2026-12-23 | [App sync's last conventions: a device token reaches the whole account, the phone layout is checked on a real phone before a release, and the desktop wake is a jump in the clock](decisions/2026-12-23-app-sync-s-last-conventions-a-device-token-reaches-the-whole.md) | technical | agent | sync, ux |  |
 | 2026-12-23 | [App sync: live co-editing as its own step after the rest, presence for members, two sign-in doors, hosting as configuration, devices vouch for their agents](decisions/2026-12-23-app-sync-live-co-editing-as-its-own-step-after-the-rest-pres.md) | product | people (product owner) | sync, ux |  |

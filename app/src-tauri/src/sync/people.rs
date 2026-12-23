@@ -194,6 +194,18 @@ pub fn me(store: &AccountStore, remote: &Remote) -> Result<Option<String>, Accou
     Ok(fetch(store, remote)?.me)
 }
 
+/// The server vault the open vault `vault` syncs with, if any.
+///
+/// # Errors
+/// `notFound` for a vault that is not open; `vaultIo` when its remote can't be read.
+pub(crate) fn remote_of(vaults: &Vaults, vault: &str) -> Result<Option<Remote>, AccountsError> {
+    let open = vaults
+        .get(vault)
+        .map_err(|e| AccountsError::new("notFound", e.message))?;
+    Remote::load(open.session().vault().fs().as_ref())
+        .map_err(|e| AccountsError::new("vaultIo", e.to_string()))
+}
+
 /// Who is who in the open vault `vault` (§3.6, §3.7): the account's handle there and the names
 /// of the actors in its Changes feed; none for a vault on this device only. The server's answer
 /// when it gives one, else the names last kept.
@@ -207,12 +219,7 @@ pub fn sync_people(
     accounts: State<'_, Accounts>,
     vault: String,
 ) -> Result<SyncPeople, AccountsError> {
-    let open = vaults
-        .get(&vault)
-        .map_err(|e| AccountsError::new("notFound", e.message))?;
-    let remote = Remote::load(open.session().vault().fs().as_ref())
-        .map_err(|e| AccountsError::new("vaultIo", e.to_string()))?;
-    let Some(remote) = remote else {
+    let Some(remote) = remote_of(&vaults, &vault)? else {
         return Ok(SyncPeople::default());
     };
     let store = accounts.store();

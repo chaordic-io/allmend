@@ -752,12 +752,6 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Follow the scheme chosen in Settings at run time
   - [ ] Other:
 
-- [ ] **A115. Should the desktop app take part in live co-editing (presence and sessions)?** — built (task app-sync/15 · docs/SPEC.md R-3.6.176; app/src/platform/api.ts `live?` (absent on the desktop))
-  app/src-tauri is outside this task's paths, and the desktop's requests run in its shell, so it can't open the live stream from the page.
-  - [x] Not yet: only the web app served by a sync server joins; the desktop app's edits merge as before _(recommended, built)_
-  - [ ] Desktop joins too, which needs its Tauri shell to carry the live stream and the relay
-  - [ ] Other:
-
 - [ ] **A116. How should a session's writes be attributed (§Q16 (a): co-authors, and undo of the session as a whole in Changes)?** — built (task app-sync/15 · docs/SPEC.md R-3.6.177)
   A push carries one actor and history has no co-author field. Adding one changes the history format, the wasm and the desktop shell, which are outside this task's paths. Per-user Ctrl+Z inside the session is built.
   - [x] The writer is recorded alone (as §Q16 (b)) until history has a co-author field _(recommended, built)_
@@ -1021,7 +1015,34 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Other:
   <!-- review: {"file": "app/src/shell/views/ConnectDialog.tsx", "lens": "behaviour", "title": "When the token listing fails before issuing, a widened token stays after Cancel", "unit": "app-ui-tasks"} -->
 
+- [ ] **A156. How does the desktop page reach the live stream, presence and relay, given the device token stays in the shell?** — built (task app-sync/23 · app/src-tauri/src/live.rs; app/src/platform/live.ts; docs/decisions/2026-12-23-desktop-live-co-editing-goes-through-the-shell-it-holds-the-.md)
+  This is a technical choice, recorded as a decision. Giving the page the token would skip certificate pinning (R-3.4.33). A Channel can't be driven from the mock-runtime tests.
+  - [x] The shell opens the stream with the device's sign-in and forwards presence, relay and resync (and `closed` when the stream ends) to the page as `shell://live` events, keyed by participant. Typed commands handle presence and relay (built). _(recommended, built)_
+  - [ ] Give the page the device token and let it call the server directly with fetch
+  - [ ] A generic command that lets the page fetch through the shell
+  - [ ] A Tauri Channel per stream instead of events
+  - [ ] Other:
+
+- [ ] **A157. How quickly does a stream the page closes end on the server?** — built (task app-sync/23 · app/src-tauri/src/live.rs live_close)
+  The shell's TLS client is reqwest's blocking client, and a read in progress can't be interrupted.
+  - [x] The page stops hearing it at once. The blocking read ends at the server's next keep-alive, within 15 s. The page announces 'no note open' first, so others see the person leave right away (built). _(recommended, built)_
+  - [ ] Use an async HTTP client so the shell can abort the connection at once
+  - [ ] Other:
+
+- [ ] **A158. Where is the 'Show others which note I have open' switch kept on the desktop?** — built (task app-sync/23 · docs/SPEC.md R-3.6.178; app/src/core/live.ts sharePresence)
+  Until now the spec only described the web app. The setting is unchanged; Settings → Accounts now shows it on the desktop too.
+  - [x] Per computer, in the web view's storage, the same mechanism as per browser on the web (built) _(recommended, built)_
+  - [ ] In the shell's config, next to the accounts
+  - [ ] Other:
+
+- [ ] **A159. What error does the desktop return when asked to open a live stream for a vault that isn't on a server?** — built (task app-sync/23 · app/src-tauri/src/live.rs live_open)
+  The UI never shows this error; the hub only opens streams for vaults that are live targets.
+  - [x] The existing `notConnected` code (built) _(recommended, built)_
+  - [ ] A new `local` code, which would need wording in all twelve catalogues
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)
 - A137. The task can't be built inside the paths it owns. Should its `owns` be widened to cover the code that records, writes and shows a session's co-authors, or should the work be split into a second task that owns those paths? → Widen the task's owns to also cover crates/vault-core/src/vault, crates/vault-core/src/session, app/src/shell/editor and app/src/i18n/locales (recommended). The design I would build: ChangeRecord gets `coauthors: Vec<Actor>` and `session: Option<String>`, both left out when empty, kept by compaction, and covered by the round-trip proptest. The push body and the wire Change get optional `coauthors` and `session`. The server only accepts co-authors who are `user:` members of the vault, with a cross-vault isolation test. The client groups pushes by (actor, co-authors, session). Received records keep both fields. ChangeEntry carries both. The editor passes the session's participants and its id to the writer's saves. Changes groups a session's records under 'ana and sam' and undoes exactly those records through the existing undoChanges. (changed from what was built) (agent, 2026-12-23) → docs/decisions/2026-12-23-task-app-sync-22-also-owns-the-vault-and-session-history-wri.md (task app-sync/22)
+- A115. Should the desktop app take part in live co-editing (presence and sessions)? → Desktop joins too, which needs its Tauri shell to carry the live stream and the relay (agent, 2026-12-23) → docs/decisions/2026-12-23-the-desktop-app-joins-live-co-editing-as-the-proposal-says-a.md (task app-sync/15)

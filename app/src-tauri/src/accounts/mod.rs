@@ -311,9 +311,19 @@ pub(crate) struct Connection {
 impl Connection {
     /// The server at `raw`, with the certificate accepted for it.
     pub(crate) fn open(store: AccountStore, raw: &str) -> Result<Self, AccountsError> {
+        Self::open_waiting(store, raw, account::ACCOUNT_TIMEOUT)
+    }
+
+    /// The server at `raw`, its client waiting at most `timeout` for an answer and then for each
+    /// read of its body (a live stream waits longer than an account call, `crate::live`).
+    pub(crate) fn open_waiting(
+        store: AccountStore,
+        raw: &str,
+        timeout: std::time::Duration,
+    ) -> Result<Self, AccountsError> {
         let (server, pinned) = address(&store, raw)?;
-        let (client, seen) = tls::client(&server, pinned, account::ACCOUNT_TIMEOUT)
-            .map_err(|e| AccountsError::new("internal", e))?;
+        let (client, seen) =
+            tls::client(&server, pinned, timeout).map_err(|e| AccountsError::new("internal", e))?;
         Ok(Self {
             store,
             api: AccountApi::new(&server, client),
@@ -470,7 +480,7 @@ fn signing_out(store: &AccountStore, raw: &str) -> Result<bool, AccountsError> {
 /// `result` of a command on `server`, after which the open vaults on that server are connected
 /// again (R-3.4.35): when it changed the sign-in or the certificate (`changed` and it succeeded),
 /// or when the server refused the sign-in (`signedOut`), so their sync follows.
-fn then_sync<R: Runtime, T>(
+pub(crate) fn then_sync<R: Runtime, T>(
     app: &AppHandle<R>,
     server: &str,
     changed: bool,

@@ -163,12 +163,23 @@ On every platform the working copy is plain markdown on local disk where the pla
 ## Live co-editing
 
 Built in app-sync step 14 (docs/proposals/app-sync.md §3.15; SPEC R-3.6.176 to R-3.6.178,
-R-3.9.15 to R-3.9.18). When two people have the same note open in the web app, it starts a
-short-lived CRDT session (Yjs) for character-level real-time editing and cursors. It writes the
+R-3.9.15 to R-3.9.18; the desktop app since app-sync task 23). When two people have the same
+note open in the web or desktop app, it starts a short-lived CRDT session (Yjs) for
+character-level real-time editing and cursors. It writes the
 resulting markdown through the normal sync path. The CRDT state is temporary and never the truth.
 
 - **Presence** rides the vault's event stream, opt in (`?live=<participant>`), and is said with
   `POST /vaults/{id}/presence` every 15 s; the server keeps it in memory only.
+- **On the desktop** the shell (app/src-tauri/src/live.rs) opens the live stream, and sends the
+  presence and the relay, with the device's sign-in and certificate rules (R-3.4.32, R-3.4.33):
+  the page asks for them by participant (`live_open`, `live_presence`, `live_relay`,
+  `live_close`) and hears the stream's `presence`, `relay` and `resync` as `shell://live`
+  events, and `closed` when the stream ended; which vaults have a stream (`live_targets`) is
+  asked again whenever a vault's sync changes and whenever a stream ends or can't be opened. Each
+  stream `live_open` opens is numbered, and its events and `live_close` name that number, so a
+  late close or end of a participant's older stream never touches its newer one; of two opens of
+  one participant the one asked last stays. Closing a vault closes its streams. A stream the page
+  closes stops being read at once and is closed on the server by its next keep-alive (15 s).
 - **The relay** (`POST /vaults/{id}/relay`) passes opaque messages to the note's other editors:
   the Yjs sync steps and updates, cursors as Yjs relative positions, and the writer's word of
   what its last write held (the file's hash and the session's state vector). A writer that

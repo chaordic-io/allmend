@@ -39,6 +39,8 @@ import {
   type AgentsApi,
 } from "./agents";
 import { decodeAppInfo, type PlatformApi } from "./api";
+import { createTauriLive } from "./live";
+import type { LiveApi } from "../core/live";
 import { decodeUpdateCheck, decodeUpdateProgress, type UpdatesApi } from "./updates";
 
 /**
@@ -272,6 +274,8 @@ export function createTauriPlatform(): PlatformApi {
   const report: PlatformApi["reportError"] = (error, operation) => {
     platform.reportError(error, operation);
   };
+  const accounts = createTauriAccounts(report);
+  let live: LiveApi | undefined;
   const platform: PlatformApi = {
     kind: "desktop",
     canPickFolder: true,
@@ -291,7 +295,12 @@ export function createTauriPlatform(): PlatformApi {
     openThirdPartyNotices: () => invokeShell(report, "openThirdPartyNotices", SHELL_COMMANDS.openThirdPartyNotices, {}, () => undefined),
     agents: createTauriAgents(report),
     updates: createTauriUpdates(report),
-    accounts: createTauriAccounts(report),
+    accounts,
+    // Live co-editing through the shell (R-3.6.176), started when the UI first asks for it.
+    get live(): LiveApi {
+      live ??= createTauriLive(accounts, report);
+      return live;
+    },
     menu: {
       onCloseTab: (listener) => listenWhileActive(report, CLOSE_TAB_EVENT, listener).stop,
       // The folder comes from the shell's own list; opening it goes through the same check (R-3.6.34).

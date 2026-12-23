@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Live co-editing's connection to the server that serves the web app (R-3.6.176 to R-3.6.178,
-// R-3.9.15 to R-3.9.17; docs/proposals/app-sync.md §3.15, §Q15 (a)). For each vault that syncs
-// with this server it keeps the vault's live event stream open (who has which note open, and the
-// relay of the shown note's session), says which note this page shows (a heartbeat every 15 s,
-// unless the person turned sharing their presence off), and sends the session's messages to the
-// note's other participants, one after another. A page is one participant per vault: the note
-// shown in its active pane. Everything here lives in memory; nothing reaches the vault.
+// Live co-editing's connection to a sync server (R-3.6.176 to R-3.6.178, R-3.9.15 to R-3.9.17;
+// docs/proposals/app-sync.md §3.15, §Q15 (a)). For each vault that syncs with a server it keeps
+// the vault's live event stream open (who has which note open, and the relay of the shown note's
+// session), says which note this page shows (a heartbeat every 15 s, unless the person turned
+// sharing their presence off), and sends the session's messages to the note's other participants,
+// one after another. A page is one participant per vault: the note shown in its active pane.
+// Everything here lives in memory; nothing reaches the vault. How it reaches the server is a
+// LiveLink: the web app's own requests to the server that serves it (`createLive`), or the
+// desktop shell's, which holds the device's sign-in (../platform/live.ts).
 import { remembered } from "../platform/deviceSettings";
 import { readEvents } from "./sse";
 import { webHeaders, type Fetch } from "./webServer";
-import type { LiveTarget, WebSync } from "./webSync";
+import type { WebSync } from "./webSync";
 import type { NotePath, VaultId } from "./types";
 
 /** How often the page repeats its presence (R-3.9.15). */
@@ -78,6 +80,33 @@ export const sharePresence = remembered<boolean>(
   (on) => (on ? "on" : "off"),
 );
 
+/**
+ * How the live side reaches a vault's server: the web app's requests to the server that serves
+ * it, or the desktop shell's (../platform/live.ts). Each call names the open vault; the link
+ * knows which server vault that is.
+ */
+export interface LiveLink {
+  /**
+   * The vaults that sync with a server this page may join on, each with a key that names where
+   * its live side goes (server, server vault, who this page is): a new key starts it again.
+   */
+  targets(): ReadonlyMap<VaultId, string>;
+  /** Hears when the targets may have changed. */
+  onTargets(listener: () => void): () => void;
+  /** What the vault's member list calls each actor (`user:<id>`). */
+  names(vault: VaultId): Promise<Readonly<Record<string, string>>>;
+  /**
+   * Opens the vault's live stream as `participant`: `opened` once the server took it, each event
+   * to `event` until the stream ends, when the promise settles (rejected when it couldn't open or
+   * broke). Aborting `signal` closes it; nothing is heard after.
+   */
+  stream(vault: VaultId, participant: string, signal: AbortSignal, opened: () => void, event: (kind: string, data: string) => void): Promise<void>;
+  /** Says which note `participant` has open (null: none): whether the server took it. */
+  presence(vault: VaultId, participant: string, note: NotePath | null): Promise<boolean>;
+  /** Sends a session's message (base64) to the note's other participants: whether the server took it. */
+  relay(vault: VaultId, participant: string, note: NotePath, data: string): Promise<boolean>;
+}
+
 /** A random participant id: 22 characters of A-Z a-z 0-9 (R-3.9.15 takes 16 to 64). */
 export function newParticipant(random: (n: number) => Uint8Array = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n))): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -115,7 +144,8 @@ interface Shown {
 /** The live side of one vault. */
 class VaultLive {
   readonly participant = newParticipant();
-  private target: LiveTarget | null = null;
+  /** Where the vault's live side goes (LiveLink.targets), while it syncs. */
+  private target: string | null = null;
   private stream: AbortController | null = null;
   private failures = 0;
   private reconnect: ReturnType<typeof setTimeout> | null = null;
@@ -138,9 +168,8 @@ class VaultLive {
   }
 
   /** The vault started or stopped syncing with this server. */
-  retarget(target: LiveTarget | null): void {
-    const same = target !== null && this.target !== null && target.serverVault === this.target.serverVault && target.userId === this.target.userId;
-    if (same) return;
+  retarget(target: string | null): void {
+    if (target !== null && target === this.target) return;
     this.close();
     this.target = target;
     if (target !== null) this.connect();
@@ -180,8 +209,7 @@ class VaultLive {
   }
 
   private async loadNames(): Promise<void> {
-    const people = await this.hub.sync.people(this.id);
-    this.names = people.names;
+    this.names = await this.hub.link.names(this.id);
     this.othersNow = null;
     this.hub.changed();
     this.tellShown();
@@ -196,31 +224,25 @@ class VaultLive {
     shown.host.peers(peers);
   }
 
-  private path(rest: string): string {
-    return `${this.hub.origin}/vaults/${encodeURIComponent(this.target?.serverVault ?? "")}${rest}`;
-  }
-
   private connect(): void {
     const target = this.target;
     if (target === null) return;
     const controller = new AbortController();
     this.stream = controller;
-    const opened = (async () => {
-      const response = await this.hub.fetch(this.path(`/events?live=${this.participant}`), {
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: webHeaders(),
-        signal: controller.signal,
-      });
-      if (!response.ok || response.body === null) throw new Error(`live stream: ${String(response.status)}`);
-      this.failures = 0;
-      // The stream is open: the server knows this page again, so it says what it shows.
-      void this.announce();
-      this.heartbeat ??= setInterval(() => void this.announce(), HEARTBEAT_MS);
-      await readEvents(response.body, (event) => {
-        this.event(event.event, event.data);
-      });
-    })();
+    const opened = this.hub.link.stream(
+      this.id,
+      this.participant,
+      controller.signal,
+      () => {
+        this.failures = 0;
+        // The stream is open: the server knows this page again, so it says what it shows.
+        void this.announce();
+        this.heartbeat ??= setInterval(() => void this.announce(), HEARTBEAT_MS);
+      },
+      (kind, data) => {
+        this.event(kind, data);
+      },
+    );
     opened
       .catch(() => undefined)
       .finally(() => {
@@ -272,17 +294,7 @@ class VaultLive {
   async announce(): Promise<void> {
     if (this.target === null || this.stream === null) return;
     const note = sharePresence.read() ? (this.shown?.path ?? null) : null;
-    await this.post("/presence", { participant: this.participant, note }).catch(() => false);
-  }
-
-  private async post(rest: string, body: unknown): Promise<boolean> {
-    const response = await this.hub.fetch(this.path(rest), {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { ...webHeaders(), "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    return response.ok;
+    await this.hub.link.presence(this.id, this.participant, note).catch(() => false);
   }
 
   show(path: NotePath, host: LiveNoteHost): LiveNote {
@@ -321,12 +333,12 @@ class VaultLive {
     try {
       for (let next = this.queue.shift(); next !== undefined; next = this.queue.shift()) {
         const { shown, data } = next;
-        const body = { participant: this.participant, note: shown.path, data: toBase64(data) };
-        let sent = await this.post("/relay", body).catch(() => false);
+        const relay = () => this.hub.link.relay(this.id, this.participant, shown.path, toBase64(data)).catch(() => false);
+        let sent = await relay();
         // The server may not have this page's presence yet (another replica): once more after it.
         if (!sent && this.shown === shown) {
           await this.announce();
-          sent = await this.post("/relay", body).catch(() => false);
+          sent = await relay();
         }
         // A note no longer shown (another one is now): its message is dropped, the rest go on.
         if (sent || this.shown !== shown) continue;
@@ -346,22 +358,18 @@ class VaultLive {
   }
 }
 
-/** The web app's live co-editing with the server that serves it. */
+/** Live co-editing over a link to the vaults' servers. */
 export class LiveHub implements LiveApi {
   private readonly vaults = new Map<VaultId, VaultLive>();
   private readonly listeners = new Set<() => void>();
 
-  readonly sync: WebSync;
-  readonly origin: string;
-  readonly fetch: Fetch;
+  readonly link: LiveLink;
   private readonly stops: (() => void)[] = [];
 
-  constructor(sync: WebSync, origin: string, fetchFn: Fetch) {
-    this.sync = sync;
-    this.origin = origin;
-    this.fetch = fetchFn;
+  constructor(link: LiveLink) {
+    this.link = link;
     this.stops.push(
-      sync.onTargets(() => {
+      link.onTargets(() => {
         this.follow();
       }),
       sharePresence.subscribe(() => {
@@ -373,7 +381,7 @@ export class LiveHub implements LiveApi {
 
   /** Each vault's live side follows whether it syncs with this server (the tree shows presence for every one that does). */
   private follow(): void {
-    const targets = this.sync.liveTargets();
+    const targets = this.link.targets();
     for (const id of targets.keys()) this.vault(id);
     for (const [id, live] of this.vaults) live.retarget(targets.get(id) ?? null);
   }
@@ -383,7 +391,7 @@ export class LiveHub implements LiveApi {
     if (live === undefined) {
       live = new VaultLive(id, this);
       this.vaults.set(id, live);
-      live.retarget(this.sync.liveTargets().get(id) ?? null);
+      live.retarget(this.link.targets().get(id) ?? null);
     }
     return live;
   }
@@ -417,7 +425,45 @@ export class LiveHub implements LiveApi {
   }
 }
 
+/** The web app's link: its own requests to `sync`'s server (the page's origin), with its session cookie. */
+export function webLiveLink(sync: WebSync, fetchFn: Fetch): LiveLink {
+  const url = (vault: VaultId, rest: string) => `${sync.server.origin}/vaults/${encodeURIComponent(sync.liveTargets().get(vault)?.serverVault ?? "")}${rest}`;
+  const post = async (vault: VaultId, rest: string, body: unknown) => {
+    const response = await fetchFn(url(vault, rest), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { ...webHeaders(), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return response.ok;
+  };
+  return {
+    targets: () => {
+      const keys = new Map<VaultId, string>();
+      for (const [id, target] of sync.liveTargets()) keys.set(id, `${target.serverVault} ${target.userId}`);
+      return keys;
+    },
+    onTargets: (listener) => sync.onTargets(listener),
+    names: async (vault) => (await sync.people(vault)).names,
+    stream: async (vault, participant, signal, opened, event) => {
+      const response = await fetchFn(url(vault, `/events?live=${participant}`), {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: webHeaders(),
+        signal,
+      });
+      if (!response.ok || response.body === null) throw new Error(`live stream: ${String(response.status)}`);
+      opened();
+      await readEvents(response.body, (heard) => {
+        event(heard.event, heard.data);
+      });
+    },
+    presence: (vault, participant, note) => post(vault, "/presence", { participant, note }),
+    relay: (vault, participant, note, data) => post(vault, "/relay", { participant, note, data }),
+  };
+}
+
 /** The web app's live co-editing with `sync`'s server (the page's origin). */
 export function createLive(sync: WebSync, fetchFn: Fetch = (input, init) => globalThis.fetch(input, init)): LiveHub {
-  return new LiveHub(sync, sync.server.origin, fetchFn);
+  return new LiveHub(webLiveLink(sync, fetchFn));
 }

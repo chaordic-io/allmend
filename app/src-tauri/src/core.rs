@@ -1550,6 +1550,8 @@ pub fn core_close_vault<R: Runtime>(
     vault: String,
 ) -> Result<(), ApiError> {
     vaults.close(&vault)?;
+    // Its live side ends with it: the others no longer see this computer in it (R-3.6.176).
+    crate::live::vault_closed(&app, &vault);
     crate::menu::refresh(&app);
     Ok(())
 }

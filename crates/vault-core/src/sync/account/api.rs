@@ -138,7 +138,7 @@ pub fn send_json(
 /// # Errors
 /// [`ApiFailure::Offline`] when the request gets no answer, [`ApiFailure::Refused`] for an
 /// error status.
-pub(super) fn sent(
+pub fn sent(
     request: reqwest::blocking::RequestBuilder,
 ) -> Result<reqwest::blocking::Response, ApiFailure> {
     let response = request

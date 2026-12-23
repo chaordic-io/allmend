@@ -41,7 +41,7 @@ pub use agents::{
 #[cfg(feature = "http")]
 pub use api::{
     ACCOUNT_TIMEOUT, AccountApi, ApiFailure, ClientErrorReport, Device, ServerVault, SignInError,
-    SignedIn, send_json, sign_in, sign_out, sign_up, sign_up_invited,
+    SignedIn, send_json, sent, sign_in, sign_out, sign_up, sign_up_invited,
 };
 #[cfg(feature = "http")]
 pub use hosting::{

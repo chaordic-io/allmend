@@ -13,6 +13,7 @@ use reqwest::StatusCode;
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde::Deserialize;
 
+use super::sse::{SseLine, SseReader};
 use super::state::MemberRole;
 use super::transport::{
     ChangesPage, EventStream, ListedMember, MembersAnswer, PushOutcome, ServerEvent, SyncTransport,
@@ -376,9 +377,7 @@ impl SyncTransport for HttpTransport {
                 &new_trace_id(),
             ),
         )?;
-        Ok(Box::new(SseEvents {
-            lines: BufReader::new(response).lines(),
-        }))
+        Ok(Box::new(SseEvents::new(BufReader::new(response))))
     }
 
     fn role(&self) -> Result<Option<MemberRole>, TransportError> {
@@ -401,39 +400,35 @@ impl SyncTransport for HttpTransport {
     }
 }
 
-/// Server-sent events: `event:` and `data:` lines, an empty line ends an event. A comment line
-/// (`: keep-alive`) between events is yielded as [`ServerEvent::KeepAlive`].
+/// Server-sent events ([`SseReader`]): a comment line (`: keep-alive`) between events is
+/// yielded as [`ServerEvent::KeepAlive`].
 struct SseEvents<R: BufRead> {
     lines: std::io::Lines<R>,
+    reader: SseReader,
+}
+
+impl<R: BufRead> SseEvents<R> {
+    fn new(body: R) -> Self {
+        Self {
+            lines: body.lines(),
+            reader: SseReader::default(),
+        }
+    }
 }
 
 impl<R: BufRead> Iterator for SseEvents<R> {
     type Item = Result<ServerEvent, TransportError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut name = String::new();
-        let mut data = String::new();
         loop {
             let line = match self.lines.next()? {
                 Ok(line) => line,
                 Err(e) => return Some(Err(TransportError::Offline(e.to_string()))),
             };
-            if line.is_empty() {
-                if name.is_empty() && data.is_empty() {
-                    continue;
-                }
-                return Some(parse_event(&name, &data));
-            }
-            if line.starts_with(':') {
-                if name.is_empty() && data.is_empty() {
-                    return Some(Ok(ServerEvent::KeepAlive));
-                }
-                continue;
-            }
-            if let Some(v) = line.strip_prefix("event:") {
-                v.trim().clone_into(&mut name);
-            } else if let Some(v) = line.strip_prefix("data:") {
-                data.push_str(v.trim());
+            match self.reader.line(&line) {
+                Some(SseLine::KeepAlive) => return Some(Ok(ServerEvent::KeepAlive)),
+                Some(SseLine::Event(event)) => return Some(parse_event(&event.event, &event.data)),
+                None => {}
             }
         }
     }
@@ -461,10 +456,7 @@ mod tests {
     fn r_3_4_28_parses_server_sent_events() {
         // R-3.4.28
         let text = ": keep-alive\n\nevent: head\ndata: {\"rev\":3}\n\nevent: rev\ndata: {\"rev\":4}\n\nevent: resync\ndata: {}\n\nevent: rev\ndata: nope\n\n";
-        let all: Vec<_> = SseEvents {
-            lines: BufReader::new(text.as_bytes()).lines(),
-        }
-        .collect();
+        let all: Vec<_> = SseEvents::new(BufReader::new(text.as_bytes())).collect();
         // The leading comment is a keep-alive (the test-only mode that swallowed it is gone,
         // E1); the events after it are as before.
         assert_eq!(all[0], Ok(ServerEvent::KeepAlive));
@@ -808,10 +800,7 @@ mod tests {
     #[test]
     fn a_keep_alive_is_yielded_so_a_listener_can_stop() {
         let text = ": keep-alive\n\n: keep-alive\n\nevent: rev\ndata: {\"rev\":4}\n\n";
-        let events: Vec<_> = SseEvents {
-            lines: BufReader::new(text.as_bytes()).lines(),
-        }
-        .collect();
+        let events: Vec<_> = SseEvents::new(BufReader::new(text.as_bytes())).collect();
         assert_eq!(
             events,
             [
