@@ -51,6 +51,7 @@ type Step =
   | { readonly kind: "probe"; readonly setup: SandboxSetup }
   | { readonly kind: "help"; readonly from: Step }
   | { readonly kind: "why"; readonly from: Step }
+  | { readonly kind: "cloud" }
   | { readonly kind: "check" };
 
 const HINTS: Readonly<Record<Hint, MessageKey>> = {
@@ -393,6 +394,75 @@ function SandboxCheck({
   );
 }
 
+/**
+ * The address a cloud agent adds as its remote MCP server (R-3.6.78, R-3.11.5): the server's
+ * public URL (`GET /info`'s `url`, R-3.8.20) with `/mcp`, else the address this computer syncs
+ * with, which is the public URL unless a proxy says otherwise.
+ */
+export function mcpAddress(server: string, publicUrl: string | null): string {
+  return `${(publicUrl ?? server).replace(/\/+$/, "")}/mcp`;
+}
+
+/**
+ * Connect by URL (R-3.6.78; docs/proposals/app-sync.md §3.13a): for each server an open vault
+ * syncs with, its `/mcp` address to copy. The agent signs in through the server's OAuth pages
+ * (R-3.11.4), where the user picks the vaults and the access; the token it gets is an agent token
+ * named after the agent (R-3.11.6), listed and revoked under Server tokens.
+ */
+function CloudConnect({
+  servers,
+  back,
+  onDone,
+  headingRef,
+  headingId,
+}: {
+  readonly servers: readonly string[];
+  readonly back: ReactNode;
+  readonly onDone: () => void;
+  readonly headingRef: React.RefObject<HTMLHeadingElement | null>;
+  readonly headingId: string;
+}) {
+  const t = useT();
+  const accounts = usePlatform().accounts;
+  const [publicUrls, setPublicUrls] = useState<ReadonlyMap<string, string>>(new Map());
+  // By value: the list is made anew on every render of the dialog.
+  const asked = servers.join("\n");
+  useEffect(() => {
+    let active = true;
+    for (const server of asked.split("\n")) {
+      // A server that doesn't answer keeps the address this computer syncs with.
+      accounts?.info?.(server).then(
+        (info) => {
+          if (active && info !== null) setPublicUrls((now) => new Map(now).set(server, info.url));
+        },
+        () => undefined,
+      );
+    }
+    return () => {
+      active = false;
+    };
+  }, [accounts, asked]);
+  return (
+    <>
+      <h3 ref={headingRef} id={headingId} className="connect__step" tabIndex={-1}>
+        {t("connect.step.cloud")}
+      </h3>
+      <p className="connect__field">{t("connect.cloud.intro")}</p>
+      {servers.map((server) => (
+        <Copyable key={server} label={t("connect.cloud.address", { server })} text={mcpAddress(server, publicUrls.get(server) ?? null)} />
+      ))}
+      <p className="dialog__note">{t("connect.cloud.signIn")}</p>
+      <p className="dialog__note">{t("connect.cloud.reach")}</p>
+      <div className="dialog__actions">
+        {back}
+        <button type="button" className="button button--primary" onClick={onDone}>
+          {t("connect.done")}
+        </button>
+      </div>
+    </>
+  );
+}
+
 /** Which sandboxes work and how to set them up (R-3.3.93; docs/spikes/2026-11-30-sandbox-mounts.md). */
 const HELP_SECTIONS: readonly { readonly title: MessageKey; readonly body: MessageKey }[] = [
   { title: "connect.help.linux.title", body: "connect.help.linux.body" },
@@ -550,8 +620,13 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const vaultSummary = folders.find((v) => v.id === vault) ?? null;
   const folder = vaultSummary?.location.kind === "folder" ? vaultSummary.location.path : "";
   // The vault's server, when it syncs: the agent's own sign-in is offered there.
-  const syncStates = useSyncStates(vault === null ? null : [vault]);
+  const syncStates = useSyncStates(folders.map((v) => v.id));
   const vaultSync = vault === null ? null : stateOf(syncStates, vault);
+  // The servers the open vaults sync with: a cloud agent connects to one of them by URL (§3.13a).
+  const cloudServers = [...new Set(folders.flatMap((v) => {
+    const known = stateOf(syncStates, v.id);
+    return known === null || known.state === "local" || known.server === undefined ? [] : [known.server];
+  }))];
   const server = vaultSync !== null && vaultSync.state !== "local" ? vaultSync.server : undefined;
   const offerOwn = issueToken !== undefined && server !== undefined;
   // The setup trims the name (as the engine does), so a stray space never refuses the option.
@@ -751,6 +826,16 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
               <span className="connect__choice-detail">{t("connect.other.detail")}</span>
             </button>
           </li>
+          {cloudServers.length > 0 && (
+            <li>
+              <button type="button" className="connect__choice" onClick={() => {
+                setStep({ kind: "cloud" });
+              }}>
+                <span className="connect__choice-name">{t("connect.cloud")}</span>{SPACE}
+                <span className="connect__choice-detail">{t("connect.cloud.detail")}</span>
+              </button>
+            </li>
+          )}
         </ul>
       </>
     );
@@ -1033,6 +1118,8 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
         headingId={stepId}
       />
     );
+  } else if (step.kind === "cloud") {
+    body = <CloudConnect servers={cloudServers} back={back({ kind: "agent" })} onDone={close} headingRef={heading} headingId={stepId} />;
   } else if (step.kind === "why") {
     body = <SandboxWhy back={back(step.from)} headingRef={heading} headingId={stepId} />;
   } else if (vault !== null) {
@@ -1055,7 +1142,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
           {t(registerFailed === "connected" ? "connect.registerFailed" : "connect.registerFailedSetup")}
         </p>
       )}
-      {step.kind !== "check" && (
+      {step.kind !== "check" && step.kind !== "cloud" && (
         <div className="dialog__actions connect__close">
           <button type="button" className="button" onClick={close}>
             {t("connect.cancel")}

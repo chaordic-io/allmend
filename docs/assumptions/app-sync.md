@@ -877,6 +877,24 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Other:
   <!-- review: {"file": "app/src/shell/views/ConnectDialog.tsx", "lens": "behaviour", "title": "An agent token issued in Connect stays kept and in use after the user unticks the option or cancels the dialog", "unit": "app-ui-tasks"} -->
 
+- [ ] **A134. Should Connect by URL also issue an agent token and show it once to copy, for hosted agents that cannot sign in through OAuth?** — built (task app-sync/21 · app/src/shell/views/ConnectDialog.tsx (CloudConnect); docs/SPEC.md R-3.6.78)
+  The proposal (§3.13a) says the address plus the OAuth flow; the brief adds a token shown once. That needs a new platform call and Tauri command that return a secret, in app/src/platform and app/src-tauri, which this task doesn't own. The proposal also puts a token 'Create' button in Settings → Agents later.
+  - [x] No: the address only; the agent's token comes from the server's OAuth consent (R-3.11.4, R-3.11.6), named after the agent and listed under Server tokens (built) _(recommended, built)_
+  - [ ] Yes: Connect issues a role-scoped token (viewer or editor, for the chosen vault) and shows its secret once to copy, beside the address
+  - [ ] Other:
+
+- [ ] **A135. When is 'An agent in the cloud' offered, and how many addresses does it show?** — built (task app-sync/21 · app/src/shell/views/ConnectDialog.tsx (cloudServers, the agent step))
+  The vault is chosen after the agent in the dialog, and the OAuth consent picks the vaults on the server (R-3.11.4).
+  - [x] Once any open folder vault syncs: one choice after 'Another agent', listing one address per server, since the consent page picks the vaults (built) _(recommended, built)_
+  - [ ] Only when the selected vault syncs, with that vault's server alone
+  - [ ] Other:
+
+- [ ] **A136. Which address is shown: the server's public URL or the address this computer syncs with?** — built (task app-sync/21 · app/src/shell/views/ConnectDialog.tsx (mcpAddress); decision 2026-12-23-connect-by-url-gives-the-server-s-public-mcp-address-from-ge)
+  R-3.11.5 requires the OAuth resource to be <public_url>/mcp; behind a proxy the app's address can differ.
+  - [x] GET /info's public URL + /mcp, falling back to the sync address when the server doesn't answer (built) _(recommended, built)_
+  - [ ] Always the sync address + /mcp
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

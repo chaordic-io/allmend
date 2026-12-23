@@ -1,13 +1,19 @@
 ---
 title: 'Connect by URL for cloud agents (the server''s /mcp address and a token), in Connect'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src/shell/views, app/src/i18n/locales, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.78]             # the docs/SPEC.md section(s)
 acceptance: [app/src/shell/views/ConnectDialog.test.tsx] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-23T03:17:18.394Z'
+base: 4c0689871586a88c40194941508cb2bc40042ed7
+built: '2026-12-23T14:13:33.207Z'
+built-tree: 0321314b91da38c218531eda35d1baf24fa359c2
+units: [app-ui-core, app-ui-tasks]
+blocked-by:
 ---
 
 ## Brief
@@ -34,3 +40,13 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+Spec: R-3.6.78 (the agent list's "An agent in the cloud"). Decision:
+docs/decisions/2026-12-23-connect-by-url-gives-the-server-s-public-mcp-address-from-ge.md. Built
+as the proposal's §3.13a describes it: each syncing server's `/mcp` address (the public URL from
+`GET /info`, else the sync address) to copy, the agent's token coming from the server's OAuth
+consent (R-3.11.4, R-3.11.6), so no code outside app/src/shell/views was needed. Assumed
+(2026-12-23, not confirmed; reported to the workflow, not added with `discipline assumptions`): no
+token to paste is given for a hosted agent without OAuth (that needs a shell command returning a
+secret, in app/src/platform and app/src-tauri); the choice shows once any open vault syncs, after
+"Another agent", one address per server.

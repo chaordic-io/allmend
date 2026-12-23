@@ -5314,6 +5314,17 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   again when Connect closes and after every sign-in or sign-out in Settings → Accounts; "Stop
   using" that could not reach the server says the token stays valid there, to revoke once the
   server answers.
+  Once an open vault syncs, the agent list ends with "An agent in the cloud" (connect by URL,
+  docs/proposals/app-sync.md §3.13a; Claude.ai, ChatGPT and other hosted agents): for each server
+  the open vaults sync with, its MCP address to copy (`GET /info`'s public URL, R-3.8.20, else the
+  address this computer syncs with, then `/mcp`, R-3.11.5), with how to add it (a remote MCP
+  server; a custom connector in Claude.ai and ChatGPT), that the agent then opens the server's
+  sign-in page, where the user picks its vaults and whether it can edit (R-3.11.4), that it gets a
+  sign-in of its own under its own name, listed and revoked under "Server tokens" (R-3.11.6), and
+  that the agent's provider has to reach the address over the internet. Nothing is planned,
+  issued or recorded in the vault there; Back returns to the agents and Done closes the dialog.
+  The app gives no token to paste for a hosted agent that cannot sign in through OAuth (assumed
+  2026-12-23, not confirmed).
   The web build shows "Connect
   agents from the desktop app; connecting from here comes with sync." instead. Product names,
   commands and file contents are never translated. Connecting records the agent in the vault

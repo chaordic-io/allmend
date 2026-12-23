@@ -1205,6 +1205,10 @@ the real-phone check before a release that changes the phone layout, and the wak
   app/src-tauri for the desktop's calls); the server's endpoints exist (R-3.8.7, SPEC 3.11). Until
   then agent tokens are created with `allmend token create` (R-3.3.66) and listed and revoked
   only through the server's API (`GET /agent-tokens`, `DELETE /agent-tokens/{id}`).
+  Built since: the list and revoke by task app-sync/17, and Connect by URL by task app-sync/21
+  (the agent list's "An agent in the cloud": each server's `/mcp` address to copy, the token
+  coming from the server's OAuth consent; R-3.6.78). No token to paste is given for a hosted agent
+  without OAuth (assumed 2026-12-23, not confirmed).
 - No "Uploading N of M files" (§3.2; A15, A38, A43).
 - §Q16 (a): co-authors on a session's writes and undo of a session as a whole are not built; the
   writer is recorded alone (A116). The desktop app takes no part in live co-editing (A115).

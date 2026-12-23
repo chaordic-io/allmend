@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-23 | [Connect by URL gives the server's public /mcp address from GET /info and leaves the token to OAuth](decisions/2026-12-23-connect-by-url-gives-the-server-s-public-mcp-address-from-ge.md) | technical | agent | ux/agents, sync |  |
 | 2026-12-23 | [App sync's last conventions: a device token reaches the whole account, the phone layout is checked on a real phone before a release, and the desktop wake is a jump in the clock](decisions/2026-12-23-app-sync-s-last-conventions-a-device-token-reaches-the-whole.md) | technical | agent | sync, ux |  |
 | 2026-12-23 | [App sync: live co-editing as its own step after the rest, presence for members, two sign-in doors, hosting as configuration, devices vouch for their agents](decisions/2026-12-23-app-sync-live-co-editing-as-its-own-step-after-the-rest-pres.md) | product | people (product owner) | sync, ux |  |
 | 2026-12-23 | [A local agent's own token is a sync transport in sync::account, kept beside the account](decisions/2026-12-23-a-local-agent-s-own-token-is-a-sync-transport-in-sync-accoun.md) | technical | agent | sync, app |  |

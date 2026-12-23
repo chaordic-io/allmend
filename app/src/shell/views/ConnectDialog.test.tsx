@@ -15,7 +15,7 @@ import { callsOf, type FakeAgents } from "../../test/fakeAgents";
 import { agentOf, VAULT, type FakeCore } from "../../test/fakeCore";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
 import { lastCheck } from "../agents/sandboxChecks";
-import { CHECK_POLL_MS, HINT_AFTER_MS, POLL_MS, tokenNameOk } from "./ConnectDialog";
+import { CHECK_POLL_MS, HINT_AFTER_MS, mcpAddress, POLL_MS, tokenNameOk } from "./ConnectDialog";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -759,22 +759,24 @@ describe("R-3.6.79: the live check", () => {
   });
 });
 
-describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 (b))", () => {
-  const SERVER = "https://sync.example.com";
-  const own = (agent: string) => `Give agent:${agent} its own sign-in on ${SERVER}`;
+const SERVER = "https://sync.example.com";
 
-  function syncing(accounts = createFakeAccounts()) {
-    const platform = createFakePlatform("desktop");
-    accounts.accountsData = [signedIn(SERVER)];
-    platform.accounts = accounts;
-    return {
-      accounts,
-      platform,
-      prepare: (core: FakeCore) => {
-        core.data.sync = { state: "synced", server: SERVER };
-      },
-    };
-  }
+/** A desktop signed in to SERVER, and a core whose vault syncs with it. */
+function syncing(accounts = createFakeAccounts()) {
+  const platform = createFakePlatform("desktop");
+  accounts.accountsData = [signedIn(SERVER)];
+  platform.accounts = accounts;
+  return {
+    accounts,
+    platform,
+    prepare: (core: FakeCore) => {
+      core.data.sync = { state: "synced", server: SERVER };
+    },
+  };
+}
+
+describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 (b))", () => {
+  const own = (agent: string) => `Give agent:${agent} its own sign-in on ${SERVER}`;
 
   it("is offered only for a vault on a server, and asks the shell for the token before the setup", async () => {
     const { accounts, platform, prepare } = syncing();
@@ -944,6 +946,81 @@ describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 
     await cancelAndClose(dialog, user);
     expect(accountCalls(accounts, "issueAgentToken")).toHaveLength(2);
     expect(accountCalls(accounts, "forgetAgentToken")).toEqual([{ server: SERVER, agent: "cursor" }]);
+  });
+});
+
+describe("R-3.6.78: connect by URL, for an agent in the cloud (docs/proposals/app-sync.md §3.13a)", () => {
+  /** Opens Connect on a vault that syncs and picks the agent in the cloud. */
+  async function toCloud(accounts = createFakeAccounts()) {
+    const { platform, prepare } = syncing(accounts);
+    const opened = await openConnect({ platform, prepare });
+    await opened.user.click(await within(opened.dialog).findByRole("button", { name: new RegExp(`^${en["connect.cloud"]}`) }));
+    await within(opened.dialog).findByRole("heading", { name: en["connect.step.cloud"] });
+    return opened;
+  }
+
+  it("is offered last, for a vault that syncs, and gives the server's /mcp address to copy", async () => {
+    const { dialog, user, agents, core } = await toCloud();
+    expect(within(dialog).getByRole("heading", { name: en["connect.step.cloud"] })).toHaveFocus();
+    const address = within(dialog).getByText(`${SERVER}/mcp`);
+    expect(address).toHaveAccessibleName(en["connect.cloud.address"].replace("{server}", SERVER));
+    // How it signs in, under its own name, and that the provider must reach the address.
+    expect(dialog).toHaveTextContent(en["connect.cloud.intro"]);
+    expect(dialog).toHaveTextContent(en["connect.cloud.signIn"]);
+    expect(dialog).toHaveTextContent(en["connect.cloud.reach"]);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.copy"] }));
+    expect(await navigator.clipboard.readText()).toBe(`${SERVER}/mcp`);
+    // Nothing is planned, issued or recorded here: the server's sign-in page issues its token.
+    await user.click(within(dialog).getByRole("button", { name: en["connect.done"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(callsOf(agents, "plan")).toEqual([]);
+    expect(core.registered).toEqual([]);
+  });
+
+  it("lists the choice after Another agent, and Back returns to the agents", async () => {
+    const { dialog, user } = await toCloud();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    const list = await within(dialog).findByRole("list", { name: en["connect.step.agent"] });
+    const names = within(list).getAllByRole("button").map((b) => b.textContent);
+    expect(names.at(-2)).toMatch(new RegExp(`^${en["connect.other"]}`));
+    expect(names.at(-1)).toBe(`${en["connect.cloud"]} ${en["connect.cloud.detail"]}`);
+  });
+
+  it("gives the server's public URL where the server names one (R-3.8.20, R-3.11.5)", async () => {
+    const accounts = createFakeAccounts();
+    accounts.info = (server) =>
+      Promise.resolve({ name: "Home", url: server === SERVER ? "https://allmend.example.org/" : server, signup: "invite", signIn: ["password"], vaultsPerAccount: null, membersPerVault: null, fileBytes: 1 });
+    const { dialog } = await toCloud(accounts);
+    expect(await within(dialog).findByText("https://allmend.example.org/mcp")).toBeInTheDocument();
+    expect(within(dialog).queryByText(`${SERVER}/mcp`)).toBeNull();
+  });
+
+  it("keeps the address it syncs with when the server can't say its public URL", async () => {
+    const accounts = createFakeAccounts();
+    accounts.info = () => Promise.reject(new AccountsFailure("unavailable", "offline"));
+    const { dialog } = await toCloud(accounts);
+    expect(within(dialog).getByText(`${SERVER}/mcp`)).toBeInTheDocument();
+  });
+
+  it("is not offered when no open vault syncs", async () => {
+    const { dialog } = await openConnect();
+    expect(within(dialog).queryByRole("button", { name: new RegExp(`^${en["connect.cloud"]}`) })).toBeNull();
+  });
+});
+
+describe("mcpAddress", () => {
+  it("is the public URL, else the address it syncs with, with one /mcp after it", () => {
+    expect(mcpAddress("https://a.example", null)).toBe("https://a.example/mcp");
+    expect(mcpAddress("https://a.example", "https://b.example/sync/")).toBe("https://b.example/sync/mcp");
+    fc.assert(
+      fc.property(fc.webUrl(), fc.option(fc.webUrl(), { nil: null }), fc.nat(3), (server, publicUrl, slashes) => {
+        const base = (publicUrl ?? server) + "/".repeat(slashes);
+        const address = mcpAddress(publicUrl === null ? base : server, publicUrl === null ? null : base);
+        return address.endsWith("/mcp") && !address.endsWith("//mcp") && address.startsWith((publicUrl ?? server).replace(/\/+$/, ""));
+      }),
+    );
   });
 });
 
