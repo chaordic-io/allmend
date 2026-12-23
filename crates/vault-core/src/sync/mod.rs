@@ -25,8 +25,8 @@ pub mod wire;
 
 pub use attribution::{ActorRefusal, pushed_actor};
 pub use client::{
-    LinkError, LocalChanges, MAX_OPS_PER_PUSH, MergedFile, SyncClient, SyncError, SyncOptions,
-    SyncReport, SyncStatus, WaitingCount, is_synced, waiting_changes,
+    LinkError, LocalChanges, MAX_OPS_PER_PUSH, MergedFile, RoundFailure, SyncClient, SyncError,
+    SyncOptions, SyncReport, SyncStatus, WaitingCount, is_synced, waiting_changes,
 };
 pub use confirm::{ConfirmError, is_offline};
 #[cfg(not(target_arch = "wasm32"))]

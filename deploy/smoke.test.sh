@@ -70,4 +70,16 @@ echo "$out" | grep -q "migrate exited ? (docker wait failed with status 3): fake
 echo "$out" | grep -q "no exit within" && fail "a failed wait reported as a timeout: $out"
 removed || fail "a container whose wait failed was not removed"
 
+# bounded: a command that outlives its bound is a timeout (124) even when the watcher is still
+# exiting after its kill, as on a loaded machine (2026-12-23). This kill lingers after killing.
+(
+  kill() { builtin kill "$@"; s=$?; sleep 1; return "$s"; }
+  status=0
+  bounded 1 sleep 30 || status=$?
+  [ "$status" -eq 124 ] || fail "a timeout with a lingering watcher reported as $status"
+) || exit 1
+status=0
+bounded 30 sh -c 'exit 7' || status=$?
+[ "$status" -eq 7 ] || fail "a command that ended by itself reported as $status, not its own 7"
+
 echo "smoke.test: ok"

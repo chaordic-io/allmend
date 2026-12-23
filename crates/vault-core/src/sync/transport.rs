@@ -112,6 +112,12 @@ pub enum TransportError {
     Protocol(String),
 }
 
+/// The code of the refusal of a local agent's push for its own token (R-3.4.36): a
+/// [`TransportError::Server`] with the server's status (401 or 403) that the agent-token
+/// transport (`account::AgentTokens`) answers when the server refused the agent's token, or it
+/// could not be read here. A round holds back only that agent's changes on it.
+pub const AGENT_TOKEN_REFUSED: &str = "agent_token_refused";
+
 impl TransportError {
     /// Whether waiting and trying again may help (offline, or the server is busy or down).
     #[must_use]
@@ -121,6 +127,13 @@ impl TransportError {
             Self::Server { status, .. } => *status >= 500 || *status == 429,
             _ => false,
         }
+    }
+
+    /// Whether this is the refusal of a local agent's push for its own token
+    /// ([`AGENT_TOKEN_REFUSED`], R-3.4.36).
+    #[must_use]
+    pub fn is_agent_token_refused(&self) -> bool {
+        matches!(self, Self::Server { code, .. } if code == AGENT_TOKEN_REFUSED)
     }
 }
 

@@ -296,13 +296,11 @@ fn r_3_4_36_an_unreadable_agent_token_refuses_without_marking() {
     assert_eq!(rig.last(), ("agent:claude".to_owned(), None));
 }
 
-/// R-3.4.36: the transport tells which agent the round refused, and why (the server refused its
-/// token, or it could not be read here), so `allmend sync` names that agent with the right
-/// advice; a new round forgets it.
-#[test]
-fn r_3_4_36_the_round_s_refused_agent_is_told_with_why() {
+/// A store with a keychain of the test's own keeping tokens for claude and codex, a rig and
+/// its transport over that store.
+fn claude_and_codex() -> (Arc<MemoryKeychain>, tempfile::TempDir, Rig, AgentTokens) {
     let keychain = Arc::new(MemoryKeychain::default());
-    let (_dir, store) = store(Some(Arc::clone(&keychain)));
+    let (dir, store) = store(Some(Arc::clone(&keychain)));
     for name in ["claude", "codex"] {
         store
             .keep_agent(SERVER, &kept(name, &[VAULT]), &format!("vlt_agt_{name}"))
@@ -310,6 +308,15 @@ fn r_3_4_36_the_round_s_refused_agent_is_told_with_why() {
     }
     let rig = Rig::new();
     let t = rig.transport(&store);
+    (keychain, dir, rig, t)
+}
+
+/// R-3.4.36: the transport tells which agent the round refused, and why (the server refused its
+/// token, or it could not be read here), so `allmend sync` names that agent with the right
+/// advice; a new round forgets it.
+#[test]
+fn r_3_4_36_the_round_s_refused_agent_is_told_with_why() {
+    let (keychain, _dir, rig, t) = claude_and_codex();
     assert_eq!(t.last_refusal(), None);
 
     keychain.broken.store(true, Ordering::SeqCst);
@@ -335,6 +342,35 @@ fn r_3_4_36_the_round_s_refused_agent_is_told_with_why() {
         t.last_refusal(),
         Some(("claude".to_owned(), AgentRefusal::Server))
     );
+}
+
+/// R-3.4.36 (review vault-cli#1): a round holds back each refused agent and goes on, so the
+/// transport keeps every agent it refused in the round, each once with its latest reason, not
+/// only the last; a new round forgets them.
+#[test]
+fn r_3_4_36_every_agent_refused_in_a_round_is_told() {
+    let (keychain, _dir, rig, t) = claude_and_codex();
+    assert_eq!(t.refusals(), Vec::new());
+    *rig.refuse.lock().unwrap() = Some(TransportError::Unauthorized);
+    Rig::push(&t, "a.md", Some("agent:claude")).unwrap_err();
+    *rig.refuse.lock().unwrap() = None;
+    keychain.broken.store(true, Ordering::SeqCst);
+    Rig::push(&t, "b.md", Some("agent:codex")).unwrap_err();
+    // claude again, refused at once as marked: named once.
+    Rig::push(&t, "c.md", Some("agent:claude")).unwrap_err();
+    assert_eq!(
+        t.refusals(),
+        [
+            ("codex".to_owned(), AgentRefusal::Unreadable),
+            ("claude".to_owned(), AgentRefusal::Server),
+        ]
+    );
+    assert_eq!(
+        t.last_refusal(),
+        Some(("claude".to_owned(), AgentRefusal::Server))
+    );
+    t.round_starts();
+    assert_eq!(t.refusals(), Vec::new());
 }
 
 /// R-3.4.36, R-3.3.61: a token renewed while the keychain refused it goes to the credentials

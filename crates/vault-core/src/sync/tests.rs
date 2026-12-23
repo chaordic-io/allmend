@@ -15,6 +15,8 @@ use crate::vault::{
     ContentHash, Fs, ManualClock, MemoryFs, NewContent, Vault, VaultConfig, VaultEnv, WriteOutcome,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+mod agent_refused;
 mod attribution;
 mod confirm;
 mod link;
@@ -616,7 +618,10 @@ fn r_3_4_26_runner_follows_events_and_local_edits() {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !matches!(
         runner_a.rounds().recv_timeout(Duration::from_millis(100)),
-        Ok(Err(SyncError::Transport(TransportError::Offline(_))))
+        Ok(Err(RoundFailure {
+            error: SyncError::Transport(TransportError::Offline(_)),
+            ..
+        }))
     ) {
         assert!(std::time::Instant::now() < deadline, "no offline round");
     }
@@ -1562,7 +1567,16 @@ fn r_3_4_26_a_busy_round_is_retried_with_backoff() {
         .rounds()
         .recv_timeout(Duration::from_secs(5))
         .unwrap();
-    assert!(matches!(first, Err(SyncError::Busy(_))), "{first:?}");
+    assert!(
+        matches!(
+            first,
+            Err(RoundFailure {
+                error: SyncError::Busy(_),
+                ..
+            })
+        ),
+        "{first:?}"
+    );
     t.always_conflict
         .store(false, std::sync::atomic::Ordering::SeqCst);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);

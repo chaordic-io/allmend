@@ -29,6 +29,10 @@ Put `allmend-server` behind a reverse proxy that terminates TLS (Caddy, nginx, T
 `ALLMEND_SERVER_PUBLIC_URL` to the public `https://` URL. If the proxy sets `X-Forwarded-For`, set
 `trust_forwarded_for = true` under `[proxy]` (edit the `allmend_server_toml` config in `compose.yml`).
 
+For a server at home that only your own devices reach, with HTTPS through Tailscale's certificate
+instead of a reverse proxy of your own, see
+[A home server on Tailscale](../docs/guides/home-server-on-tailscale.md).
+
 Probes: `GET /healthz` (the process runs) and `GET /readyz` (the account database answers). The
 compose file uses `/readyz` as the health check. The image also declares a `HEALTHCHECK` on
 `/healthz` (port 8080), which Docker keeps but Podman drops from OCI images.

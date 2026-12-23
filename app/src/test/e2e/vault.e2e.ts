@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Journeys through the real core: they read and write the fixture vault's files.
 import { MOD, openNoteAtEnd, showNotes, showTasks, type AppDriver } from "./app";
-import { expect, needsCoreApi, test } from "./fixtures";
+import { expect, test } from "./fixtures";
 
 test("R-3.6.4, R-3.6.15: capture a recurring task, see it in Today, complete it, undo", async ({ launch }) => {
   const { app, vault } = await launch();
@@ -71,8 +71,9 @@ test("R-3.6.23: an edit shows in Changes, and Undo takes it back", async ({ laun
   await expect.poll(() => vault.read("projects/Website relaunch/index.md")).toMatch(/^- \[ \] Pick a CMS/m);
 });
 
+// On both targets: the desktop core and the web build's (vault-wasm) list the fixture's callout
+// (`Session::conflicts`) and resolve it (`Op::ResolveConflict`).
 test("R-3.6.24: a conflict callout shows as a card, and Keep both resolves it", async ({ launch }) => {
-  needsCoreApi("listing conflict callouts and resolving them (Session::conflicts, Op::ResolveConflict)");
   const { app, vault } = await launch();
   await app.click({ role: "link", name: "1 conflict" });
   await app.waitFor({ role: "article", name: "Conflict in Meeting notes" });

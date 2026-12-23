@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "Tilbagekald {device}",
   "accounts.door.choose": "Log ind på den hostede tjeneste eller på en server, som du eller din organisation selv driver.",
   "accounts.door.own": "Din egen server",
-  "accounts.serverHint": "Du kan også indsætte et invitationslink her.",
+  "accounts.serverHint": "Du kan også skrive en e-mailadresse eller et domæne for at finde den tilhørende server, eller indsætte et invitationslink her.",
   "accounts.inviteInBrowser": "Du er logget ind. Åbn invitationslinket i din browser for at blive medlem af den delte vault.",
   "accounts.error.quota": "Det ville overskride en grænse, som denne server sætter for din konto.",
   "accounts.join.title": "Bliv medlem af en delt vault",

@@ -30,8 +30,8 @@ use vault_core::sync::account::{
 };
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
-    HttpTransport, Remote, RemoteError, RunnerOptions, SyncClient, SyncOptions, SyncReport,
-    SyncRunner, SyncTransport,
+    HttpTransport, Remote, RemoteError, RoundFailure, RunnerOptions, SyncClient, SyncOptions,
+    SyncReport, SyncRunner, SyncTransport,
 };
 use vault_core::vault::{
     CONFIG_PATH, Fs, LOCAL_DIR, Vault, VaultConfig, VaultEnv, WatchEvent, WatchOptions, Watcher,
@@ -287,20 +287,37 @@ fn read_password() -> Result<String, Failure> {
     Ok(line.trim_end_matches(['\n', '\r']).to_owned())
 }
 
-/// `allmend login <server>` (R-3.3.61): `--email` (or `ALLMEND_EMAIL`) and the password from
-/// `ALLMEND_PASSWORD`, a prompt that does not echo on a terminal, or the first line of stdin.
+/// `allmend login <server, email address or domain>` (R-3.3.61): the server as given, else the
+/// one the email address's or domain's `/.well-known/allmend` names (R-3.8.22); `--email` (or
+/// `ALLMEND_EMAIL`, else the email address given) and the password from `ALLMEND_PASSWORD`, a
+/// prompt that does not echo on a terminal, or the first line of stdin.
 pub fn login(
-    server: &str,
+    given: &str,
     email: Option<String>,
     device_name: Option<String>,
     vault_root: Option<&Path>,
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
-    let server = server_url(server)?;
+    // Text that is no address is refused first, as exit 1 (R-3.3.61), whether or not an email
+    // was given.
+    crate::find::refuse_no_address(given)?;
     let email = email
         .or_else(|| std::env::var("ALLMEND_EMAIL").ok())
+        .or_else(|| crate::find::email_of(given))
         .ok_or_else(|| fail(2, "give --email (or ALLMEND_EMAIL)"))?;
+    let found = crate::find::login_server(given)?;
+    let server = found.url;
+    let api = AccountApi::new(&server, http()?);
+    // A server that takes no password is refused before the password is asked for (R-3.8.20).
+    let name = crate::find::password_server(&api)?;
+    if let Some(from) = &found.looked_up_from {
+        let named = name.map_or_default(|n| format!(" ({n})"));
+        let _ = writeln!(
+            std::io::stderr(),
+            "note: {from} names the server {server}{named}"
+        );
+    }
     let password = match std::env::var("ALLMEND_PASSWORD") {
         Ok(p) => p,
         Err(_) => read_password()?,
@@ -313,7 +330,6 @@ pub fn login(
     if let Some(root) = vault_root {
         remove_old_vault_login(root);
     }
-    let api = AccountApi::new(&server, http()?);
     let signed = account::sign_in(&accounts(), &api, &email, &password, &device_name).map_err(
         |e| match e {
             SignInError::Api(e) => server_failure(&e),
@@ -465,9 +481,20 @@ fn report_json(r: &SyncReport) -> Value {
 }
 
 fn report_text(v: &Value) -> String {
+    report_text_as("Synced", v)
+}
+
+/// What a round that failed only because local agents wait did for everyone else
+/// ([`SyncClient::held_report`], R-3.4.36): said as [`report_text`] says a round, so its files
+/// left out are named all the same (R-3.4.22), before the error names the agents.
+fn held_text(v: &Value) -> String {
+    report_text_as("Synced all but the waiting agents' changes", v)
+}
+
+fn report_text_as(headline: &str, v: &Value) -> String {
     use std::fmt::Write as _;
     let mut out = format!(
-        "Synced at rev {}: {} file(s) updated, {} merged, {} push(es)\n",
+        "{headline} at rev {}: {} file(s) updated, {} merged, {} push(es)\n",
         v["rev"].as_str().unwrap_or(""),
         v["updated"].as_array().map_or(0, Vec::len),
         v["merged"].as_array().map_or(0, Vec::len),
@@ -523,18 +550,19 @@ fn sync_failure(e: &vault_core::sync::SyncError) -> Failure {
 }
 
 /// A round refused because the server refused a local agent's own token (R-3.4.36), as exit 1
-/// naming the agents whose sign-in needs renewing; `None` for any other failure. The agent's
-/// changes wait: they are never pushed with the device's token instead (assumed 2026-12-23, not
-/// confirmed).
+/// naming the agents whose sign-in needs renewing; `None` for any other failure. Only the
+/// agents' changes wait, never pushed with the device's token instead; the round pushed the
+/// rest before it failed.
 ///
-/// `last` is the agent the round refused and why ([`AgentTokens::last_refusal`]): a token the
+/// `refused` are the agents the round refused and why ([`AgentTokens::refusals`]); a round
+/// holds back each of them and goes on, so every one is named with its own remedy: a token the
 /// server refused is renewed in Settings → Agents; one that could not be read here needs the
-/// keychain unlocked, not renewing. Without it, the agents whose token kept for `remote`'s vault
-/// is marked refused are named.
+/// keychain unlocked, not renewing. Without them, the agents whose token kept for `remote`'s
+/// vault is marked refused are named.
 fn agent_failure(
     store: &AccountStore,
     remote: &Remote,
-    last: Option<(String, AgentRefusal)>,
+    refused: impl IntoIterator<Item = (String, AgentRefusal)>,
     e: &vault_core::sync::SyncError,
 ) -> Option<Failure> {
     let vault_core::sync::SyncError::Transport(t) = e else {
@@ -543,40 +571,50 @@ fn agent_failure(
     if !account::is_agent_token_refused(t) {
         return None;
     }
-    let who = match last {
-        Some((agent, AgentRefusal::Unreadable)) => {
-            return Some(fail(
-                1,
-                format!(
-                    "the own sign-in of agent:{agent} cannot be read from the keychain or the \
-                     credentials file; its changes wait and are not pushed as this device's: \
-                     unlock the keychain and sync again"
-                ),
-            ));
+    let (mut server, mut unread) = (Vec::new(), Vec::new());
+    for (agent, why) in refused {
+        match why {
+            AgentRefusal::Server => server.push(format!("agent:{agent}")),
+            AgentRefusal::Unreadable => unread.push(format!("agent:{agent}")),
         }
-        Some((agent, AgentRefusal::Server)) => format!("agent:{agent}"),
-        None => {
-            let refused: Vec<String> = store
-                .agents(&remote.server)
-                .unwrap_or_default()
-                .into_values()
-                .filter(|a| a.refused && a.vault_ids.contains(&remote.vault_id))
-                .map(|a| format!("agent:{}", a.name))
-                .collect();
-            if refused.is_empty() {
-                "an agent".to_owned()
-            } else {
-                refused.join(", ")
-            }
+    }
+    let unread = (!unread.is_empty()).then(|| {
+        format!(
+            "the own sign-in of {} cannot be read from the keychain or the credentials file; \
+             its changes wait and are not pushed as this device's, and the rest were pushed: \
+             unlock the keychain and sync again",
+            unread.join(", ")
+        )
+    });
+    if server.is_empty() {
+        if let Some(unread) = unread {
+            return Some(fail(1, unread));
         }
+        server = store
+            .agents(&remote.server)
+            .unwrap_or_default()
+            .into_values()
+            .filter(|a| a.refused && a.vault_ids.contains(&remote.vault_id))
+            .map(|a| format!("agent:{}", a.name))
+            .collect();
+    }
+    let who = if server.is_empty() {
+        "an agent".to_owned()
+    } else {
+        server.join(", ")
     };
+    let refused = format!(
+        "the server refused the own sign-in of {who} (revoked, or its role may not write); \
+         its changes wait and are not pushed as this device's, and the rest were pushed: \
+         renew it by connecting the agent again in the app's Connect, or stop using it in \
+         Settings → Agents to have this device vouch for the agent"
+    );
     Some(fail(
         1,
-        format!(
-            "the server refused the own sign-in of {who} (revoked, or its role may not write); \
-             its changes wait and are not pushed as this device's: renew it in the app's \
-             Settings → Agents, or stop using it there to have this device vouch for the agent"
-        ),
+        match unread {
+            Some(unread) => format!("{refused}. Also, {unread}"),
+            None => refused,
+        },
     ))
 }
 
@@ -585,11 +623,11 @@ fn agent_failure(
 fn watch_failure_line(
     store: &AccountStore,
     remote: Option<&Remote>,
-    last: Option<(String, AgentRefusal)>,
+    refused: impl IntoIterator<Item = (String, AgentRefusal)>,
     e: &vault_core::sync::SyncError,
 ) -> String {
     let said = remote
-        .and_then(|remote| agent_failure(store, remote, last, e))
+        .and_then(|remote| agent_failure(store, remote, refused, e))
         .map_or_else(|| e.to_string(), |f| f.message);
     format!("sync: {said}")
 }
@@ -721,9 +759,17 @@ pub(crate) fn sync_in(
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
     let (client, _, remote, agents) = open_client(store, root)?;
-    let report = client.sync().map_err(|e| {
-        agent_failure(store, &remote, agents.last_refusal(), &e).unwrap_or_else(|| sync_failure(&e))
-    })?;
+    let report = match client.sync() {
+        Ok(report) => report,
+        Err(e) => {
+            // Only agents wait: what the round did for everyone else is printed first (R-3.4.22).
+            if let Some(held) = client.held_report() {
+                crate::commands::print(out, json, &report_json(&held), held_text)?;
+            }
+            return Err(agent_failure(store, &remote, agents.refusals(), &e)
+                .unwrap_or_else(|| sync_failure(&e)));
+        }
+    };
     crate::commands::print(out, json, &report_json(&report), report_text)?;
     Ok(0)
 }
@@ -826,9 +872,14 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
                 busy = true;
                 match round {
                     Ok(report) => write!(out, "{}", report_text(&report_json(&report)))?,
-                    Err(e) => {
-                        let last = agents.as_ref().and_then(|a| a.last_refusal());
-                        let line = watch_failure_line(&accounts(), remote.as_ref(), last, &e);
+                    Err(RoundFailure { error: e, held }) => {
+                        // Only agents wait: what the round did for the rest first (R-3.4.22),
+                        // handed over with the round's own error.
+                        if let Some(report) = held {
+                            write!(out, "{}", held_text(&report_json(&report)))?;
+                        }
+                        let refused = agents.as_ref().map_or_else(Vec::new, |a| a.refusals());
+                        let line = watch_failure_line(&accounts(), remote.as_ref(), refused, &e);
                         writeln!(out, "{line}")?;
                     }
                 }
@@ -1098,6 +1149,17 @@ mod tests {
                 .contains("server refused the own sign-in of agent:claude (")
         );
         assert!(named.message.contains("Settings → Agents"));
+        // Renewed in Connect; the rest of the round went (task app-sync/24).
+        assert!(
+            named.message.contains("in the app's Connect"),
+            "{}",
+            named.message
+        );
+        assert!(
+            named.message.contains("the rest were pushed"),
+            "{}",
+            named.message
+        );
         assert!(!named.message.contains("codex"), "{}", named.message);
 
         // A token that could not be read: unlock the keychain, nothing about the server.
@@ -1129,6 +1191,68 @@ mod tests {
             !marked.message.contains("agent:other"),
             "{}",
             marked.message
+        );
+    }
+
+    /// R-3.4.36 (review vault-cli#1): a round that held back several agents names every one,
+    /// each with its own remedy, never only the last.
+    #[test]
+    fn r_3_4_36_every_held_agent_is_named_with_its_remedy() {
+        let remote = remote();
+        let (_dir, store) = agents_kept(&remote, &[("other", "v1", true)]);
+        let both = vec![
+            ("claude".to_owned(), AgentRefusal::Server),
+            ("codex".to_owned(), AgentRefusal::Unreadable),
+            ("gemini".to_owned(), AgentRefusal::Server),
+        ];
+        let f = agent_failure(&store, &remote, both, &agent_refused()).unwrap();
+        assert_eq!(f.exit, 1);
+        assert!(
+            f.message
+                .contains("server refused the own sign-in of agent:claude, agent:gemini ("),
+            "{}",
+            f.message
+        );
+        assert!(
+            f.message
+                .contains("Also, the own sign-in of agent:codex cannot be read from the keychain"),
+            "{}",
+            f.message
+        );
+        assert!(f.message.contains("unlock the keychain"), "{}", f.message);
+        // Named by the round: nothing marked but not refused in it.
+        assert!(!f.message.contains("agent:other"), "{}", f.message);
+        let unread = vec![
+            ("codex".to_owned(), AgentRefusal::Unreadable),
+            ("pi".to_owned(), AgentRefusal::Unreadable),
+        ];
+        let f = agent_failure(&store, &remote, unread, &agent_refused()).unwrap();
+        assert!(
+            f.message
+                .starts_with("the own sign-in of agent:codex, agent:pi cannot be read"),
+            "{}",
+            f.message
+        );
+        assert!(!f.message.contains("server refused"), "{}", f.message);
+    }
+
+    /// R-3.4.36, R-3.4.22: a round only agents held back is said as a round, its files left
+    /// out named, under a headline that does not claim the whole vault synced.
+    #[test]
+    fn r_3_4_36_a_held_round_names_its_files_left_out() {
+        let report = SyncReport {
+            too_large: vec!["big.pdf".to_owned()],
+            skipped: vec!["big.pdf".to_owned()],
+            ..SyncReport::default()
+        };
+        let text = held_text(&report_json(&report));
+        assert!(
+            text.starts_with("Synced all but the waiting agents' changes at rev "),
+            "{text}"
+        );
+        assert!(
+            text.contains("Not synced: big.pdf is too large for the server"),
+            "{text}"
         );
     }
 

@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "Trekk tilbake {device}",
   "accounts.door.choose": "Logg inn på den hostede tjenesten, eller på en server som du eller organisasjonen din drifter selv.",
   "accounts.door.own": "Din egen server",
-  "accounts.serverHint": "Du kan også lime inn en invitasjonslenke her.",
+  "accounts.serverHint": "Du kan også skrive inn en e-postadresse eller et domene for å finne serveren som hører til, eller lime inn en invitasjonslenke her.",
   "accounts.inviteInBrowser": "Du er logget inn. Åpne invitasjonslenken i nettleseren for å bli med i den delte vaulten.",
   "accounts.error.quota": "Dette ville gått over en grense som denne serveren setter for kontoen din.",
   "accounts.join.title": "Bli med i en delt vault",

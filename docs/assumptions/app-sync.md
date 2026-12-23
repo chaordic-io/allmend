@@ -649,8 +649,8 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
 
 - [ ] **A98. What does the address field's hint say now that it also takes an email or a domain?** — built (task app-sync/20 · app/src/i18n/locales/*.json accounts.serverHint (outside this task's paths); docs/SPEC.md R-3.6.173 (marked assumed))
   The catalogues aren't in this task's owned paths, so no copy could change. The hint claims less than is built, never more.
-  - [x] Unchanged ('You can also paste an invite link here.'): the lookup works but the hint doesn't mention it _(recommended, built)_
-  - [ ] New hint text in all twelve catalogues naming email and domain too
+  - [ ] Unchanged ('You can also paste an invite link here.'): the lookup works but the hint doesn't mention it _(recommended, built by task app-sync/20)_
+  - [x] New hint text in all twelve catalogues naming email and domain too _(built by task app-sync/25, whose brief asks for it: 'You can also enter an email address or a domain to find its server, or paste an invite link here.')_
   - [ ] Other:
 
 - [ ] **A99. After signing in on the desktop with a pasted invite link, is the invite accepted at once?** — built (task app-sync/20 · app/src/shell/settings/Accounts.tsx (Accounts: pasted invite, JoinDialog); docs/SPEC.md R-3.6.174)
@@ -833,9 +833,9 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
 
 - [ ] **A127. What happens when the server refuses a local agent's own token (revoked, ended, or its role may not write)?** — built (task app-sync/17 · crates/vault-core/src/sync/account/agents.rs (AgentTokens::push_as); docs/SPEC.md R-3.4.36)
   The brief asked for the most cautious option. Holding back only that agent's operations would mean changing the sync client (crates/vault-core/src/sync/client.rs), which this task does not own, so the whole round stops instead.
-  - [x] That agent's push is refused and never sent with the device's token. The round stops there, so the agent's changes and anything the round had not yet pushed wait. The kept token is marked refused, and later rounds refuse at once until the agent is connected again in Connect or 'Stop using' is chosen. Reported as `agentSignIn` in the app; `allmend sync` exits 1 naming the agent and Settings → Agents; an MCP claim fails with the server's refusal _(recommended, built)_
+  - [ ] That agent's push is refused and never sent with the device's token. The round stops there, so the agent's changes and anything the round had not yet pushed wait. The kept token is marked refused, and later rounds refuse at once until the agent is connected again in Connect or 'Stop using' is chosen. Reported as `agentSignIn` in the app; `allmend sync` exits 1 naming the agent and Settings → Agents; an MCP claim fails with the server's refusal _(recommended, built by task app-sync/17)_
   - [ ] Retry the push with the device's token, so the device vouches for the agent
-  - [ ] Hold only that agent's operations and push everyone else's
+  - [x] Hold only that agent's operations and push everyone else's, never as the device's; the round then fails with the agent's refusal (`agentSignIn` in the app, `allmend sync` exit 1), and an MCP claim is refused as `agent_sign_in`, saying to renew the agent's sign-in in Connect _(built by task app-sync/24 · crates/vault-core/src/sync/client.rs (round); crates/vault-mcp/src/service.rs (unconfirmed); docs/decisions/2026-12-23-a-refused-agent-token-holds-back-only-that-agent-s-changes-i.md)_
   - [ ] Other:
 
 - [ ] **A128. When Revoke is pressed in Settings → Agents on a token this computer keeps, should the computer keep the token or forget it?** — built (task app-sync/17 · crates/vault-core/src/sync/account/agent_api.rs (revoke_agent_token); app/src/shell/settings/ServerTokens.tsx; docs/SPEC.md R-3.4.36)
@@ -895,6 +895,59 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Always the sync address + /mcp
   - [ ] Other:
 
+- [ ] **A138. When a round holds back a refused agent's changes and pushes the rest, should the round end as failed (with the agent's refusal) or as synced with the held agent reported?** — built (task app-sync/24 · crates/vault-core/src/sync/client.rs (SyncClient::round); docs/SPEC.md R-3.4.36)
+  The brief says the held changes wait "marked as the agent's sign-in needing renewal". The app shell, which isn't in this task's paths, reads that only from the round's error. A synced status would also hide that the agent's work is waiting.
+  - [x] The round fails with the agent's refusal after pushing everything else, so the app shows agentSignIn and allmend sync exits 1, as before _(recommended, built)_
+  - [ ] The round succeeds and the report lists the held agents; the app and CLI show it as a warning
+  - [ ] Other:
+
+- [ ] **A139. What should the MCP call a claim refused because the agent's own sign-in was refused, and how should it word it?** — built (task app-sync/24 · crates/vault-mcp/src/service.rs (unconfirmed, AGENT_SIGN_IN); crates/vault-cli/src/commands.rs; docs/SPEC.md R-3.3.40, R-3.4.30, R-3.4.36)
+  Agents decide what to do from the code, and renewing a sign-in needs a person, not a retry. Both causes reach the MCP as the same transport error, so telling them apart would mean widening that error.
+  - [x] A new code `agent_sign_in` with one message covering both causes (the server refused the sign-in, or the keychain couldn't be read): renew it in the app's Connect, or unlock the keychain. The CLI exits 1 _(recommended, built)_
+  - [ ] Keep `sync_error`, with only the message reworded
+  - [ ] Separate codes for the server's refusal and for an unreadable keychain
+  - [ ] Other:
+
+- [ ] **A140. While an agent's changes are held back, every round throws away its report, so too-large files, skipped files and merged conflicts are never reported** — built (crates/vault-core/src/sync/client.rs:675)
+  Review (behaviour): The spec and decision 2026-12-23 do not say how to report the files a round left out (too large or skipped) and its merges when the round fails only because a local agent is held back. The fix leaves the error, the status and the exit code unchanged. The partial report can be read from SyncClient::held_report() (crates/vault-core/src/sync/client.rs). The app shows its skipped and too_large files as it does for a synced round (app/src-tauri/src/sync/mod.rs). Before the error, `allmend sync` and `allmend watch` print the round under the headline "Synced all but the waiting agents' changes at rev N: ...", followed by the usual "Not synced: ..." lines (in JSON mode, the report as JSON on stdout). This is in SPEC R-3.4.36, marked (assumed 2026-12-23, not confirmed).
+  - [x] Keep the error, keep the round's partial report on the client (held_report), and have the app and the CLI show its files left out and its counts before the error _(recommended, built)_
+  - [ ] A new SyncError::AgentHeld { refusal, report } variant that carries the report in the error
+  - [ ] Do not report files left out while an agent is held back (what happened before this fix)
+  - [ ] Other:
+  <!-- review: {"file": "crates/vault-core/src/sync/client.rs", "lens": "behaviour", "title": "While an agent's changes are held back, every round throws away its report, so too-large files, skipped files and merged conflicts are never reported", "unit": "vault-core-sync"} -->
+
+- [ ] **A141. When `allmend login` is given an email address and no `--email` or `ALLMEND_EMAIL`, is that address the account's email?** — built (task app-sync/25 · crates/vault-cli/src/find.rs (email_of), crates/vault-cli/src/remote.rs (login); docs/SPEC.md R-3.3.61 (marked assumed))
+  The brief says login takes an email or a domain but not where the account's email then comes from.
+  - [x] Yes: the email address given is the account's email; a bare domain still needs `--email` (exit 2) _(recommended, built)_
+  - [ ] No: always require `--email` or `ALLMEND_EMAIL`
+  - [ ] Other:
+
+- [ ] **A142. What does `allmend login` do when a domain's /.well-known/allmend names a server over plain http on another computer?** — built (task app-sync/25 · crates/vault-cli/src/find.rs (reached_safely); docs/SPEC.md R-3.3.61 (marked assumed))
+  R-3.8.22 says the found server is taken "as an address typed would be". The CLI accepts typed http, but here the user never typed it, and the password would cross the network in clear.
+  - [x] Refuse it (exit 1) before any password is sent, as the desktop does (R-3.4.33); a server typed with http:// is still taken as before _(recommended, built)_
+  - [ ] Take it like a typed http address (the CLI is laxer than the desktop)
+  - [ ] Other:
+
+- [ ] **A143. What does `allmend login` use GET /info for, and what does it show of the lookup?** — built (task app-sync/25 · crates/vault-cli/src/find.rs (password_server), crates/vault-cli/src/remote.rs (login); docs/SPEC.md R-3.3.61)
+  The brief names /info as part of the lookup but not what the CLI does with it. The CLI has no Create account, so the only use left is the sign-in method and the server's name.
+  - [x] Read /info before the password prompt: refuse a server whose sign_in lacks "password" (exit 1); go on when /info is missing or unreachable. Name the server found on stderr ('note: <given> names the server <url> (<name>)'). Stdout and JSON are unchanged _(recommended, built)_
+  - [ ] Only look up via /.well-known, without /info
+  - [ ] Print the server's name in stdout or JSON as well
+  - [ ] Other:
+
+- [ ] **A144. What is the new wording of accounts.serverHint?** — built (task app-sync/25 · app/src/i18n/locales/*.json accounts.serverHint; docs/assumptions/app-sync.md A98)
+  The brief asks that the hint name the lookup. The exact copy is a wording choice. A98 has been updated to show the new hint as built.
+  - [x] 'You can also enter an email address or a domain to find its server, or paste an invite link here.' (and per-market versions in the eleven other catalogues) _(recommended, built)_
+  - [ ] Mention only the email address, not the domain
+  - [ ] Other:
+
+- [ ] **A145. While a refused agent's changes are held, another device edits the same file and the next pull merges the two under that device's name; the agent's text then goes out as the device's (R-3.9.14: a file someone else also changed is the device's). Should held agent text in a merged file wait too?** — built (task app-sync/24 · crates/vault-core/src/sync/client.rs (SyncClient::round); docs/SPEC.md R-3.9.14, R-3.4.36)
+  Possible before task 24, but holding the agent back makes the window longer. Found by task 24's builder.
+  - [x] Leave it as built until co-authored records (task app-sync/22) exist, then record the agent as a co-author of the merge _(recommended, built)_
+  - [ ] Hold the whole merged file until the agent's sign-in is renewed
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)
+- A137. The task can't be built inside the paths it owns. Should its `owns` be widened to cover the code that records, writes and shows a session's co-authors, or should the work be split into a second task that owns those paths? → Widen the task's owns to also cover crates/vault-core/src/vault, crates/vault-core/src/session, app/src/shell/editor and app/src/i18n/locales (recommended). The design I would build: ChangeRecord gets `coauthors: Vec<Actor>` and `session: Option<String>`, both left out when empty, kept by compaction, and covered by the round-trip proptest. The push body and the wire Change get optional `coauthors` and `session`. The server only accepts co-authors who are `user:` members of the vault, with a cross-vault isolation test. The client groups pushes by (actor, co-authors, session). Received records keep both fields. ChangeEntry carries both. The editor passes the session's participants and its id to the writer's saves. Changes groups a session's records under 'ana and sam' and undoes exactly those records through the existing undoChanges. (changed from what was built) (agent, 2026-12-23) → docs/decisions/2026-12-23-task-app-sync-22-also-owns-the-vault-and-session-history-wri.md (task app-sync/22)

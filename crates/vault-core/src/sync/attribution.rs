@@ -103,10 +103,16 @@ impl SyncClient {
         if ops.is_empty() {
             return Ok(Vec::new());
         }
-        let records = self
-            .vault()
-            .history()
-            .list(&ChangeFilter::default())
+        // Read under the vault's write lock: a write swaps its file in and appends its record
+        // under that one lock, so a file the listing already found with its new content has its
+        // record by the time the lock is ours (a write from another process included).
+        let mut records = Vec::new();
+        self.vault()
+            .fs()
+            .with_lock(&mut || {
+                records = self.vault().history().list(&ChangeFilter::default())?;
+                Ok(())
+            })
             .map_err(crate::vault::VaultError::Fs)?;
         if !records
             .iter()
@@ -219,6 +225,23 @@ pub(super) fn group_by_actor(
         )
     });
     paired.into_iter().unzip()
+}
+
+/// `ops` and their actors without those of the actors in `held` (R-3.4.36: a local agent whose
+/// own token the round's push refused): their changes wait for a later round, never pushed as
+/// anyone else's. Nothing else moves.
+pub(super) fn hold_back(
+    ops: Vec<Op>,
+    actors: Vec<Option<Actor>>,
+    held: &[Option<Actor>],
+) -> (Vec<Op>, Vec<Option<Actor>>) {
+    if held.is_empty() {
+        return (ops, actors);
+    }
+    ops.into_iter()
+        .zip(actors)
+        .filter(|(_, actor)| !held.contains(actor))
+        .unzip()
 }
 
 /// How many of the first ops share the first one's actor.
@@ -368,6 +391,48 @@ mod tests {
             after.sort_by_key(key);
             prop_assert_eq!(before, after);
         }
+    }
+
+    proptest! {
+        // R-3.4.36: holding back a refused agent drops exactly its ops, keeps every other op
+        // with its actor and in its order, and holds back nothing when no agent is held.
+        #[test]
+        fn holding_back_drops_only_the_held_actors_ops(
+            picks in prop::collection::vec(0..4u8, 0..20),
+            held_picks in prop::collection::vec(0..4u8, 0..3),
+        ) {
+            let who = |n: u8| (n > 0).then(|| a(&format!("agent:a{n}")));
+            let hash = crate::vault::ContentHash::of(b"x");
+            let ops: Vec<Op> = (0..picks.len())
+                .map(|i| Op::Put { path: format!("f{i}.md").parse().unwrap(), hash, base_hash: None })
+                .collect();
+            let actors: Vec<Option<Actor>> = picks.iter().map(|n| who(*n)).collect();
+            let held: Vec<Option<Actor>> = held_picks.iter().map(|n| who(*n)).collect();
+            let (kept, with) = hold_back(ops.clone(), actors.clone(), &held);
+            let expected: Vec<(Op, Option<Actor>)> = ops
+                .into_iter()
+                .zip(actors)
+                .filter(|(_, actor)| !held.contains(actor))
+                .collect();
+            prop_assert_eq!(kept.into_iter().zip(with).collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn nothing_is_held_back_without_a_refusal() {
+        let ops = vec![Op::Delete {
+            path: "a.md".parse().unwrap(),
+            base_hash: crate::vault::ContentHash::of(b"x"),
+        }];
+        let actors = vec![Some(a("agent:claude"))];
+        assert_eq!(
+            hold_back(ops.clone(), actors.clone(), &[]),
+            (ops.clone(), actors.clone())
+        );
+        assert_eq!(
+            hold_back(ops, actors, &[Some(a("agent:claude"))]),
+            (Vec::new(), Vec::new())
+        );
     }
 
     #[test]

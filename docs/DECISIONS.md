@@ -8,9 +8,12 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-23 | [Task app-sync/22 also owns the vault and session history writers, the live editor and the catalogues](decisions/2026-12-23-task-app-sync-22-also-owns-the-vault-and-session-history-wri.md) | technical | agent | sync |  |
 | 2026-12-23 | [Connect by URL gives the server's public /mcp address from GET /info and leaves the token to OAuth](decisions/2026-12-23-connect-by-url-gives-the-server-s-public-mcp-address-from-ge.md) | technical | agent | ux/agents, sync |  |
 | 2026-12-23 | [App sync's last conventions: a device token reaches the whole account, the phone layout is checked on a real phone before a release, and the desktop wake is a jump in the clock](decisions/2026-12-23-app-sync-s-last-conventions-a-device-token-reaches-the-whole.md) | technical | agent | sync, ux |  |
 | 2026-12-23 | [App sync: live co-editing as its own step after the rest, presence for members, two sign-in doors, hosting as configuration, devices vouch for their agents](decisions/2026-12-23-app-sync-live-co-editing-as-its-own-step-after-the-rest-pres.md) | product | people (product owner) | sync, ux |  |
+| 2026-12-23 | [allmend login looks up a server through vault-core's find_server with its own reqwest client, not the desktop's certificate verifier](decisions/2026-12-23-allmend-login-looks-up-a-server-through-vault-core-s-find-se.md) | technical | agent | sync, cli |  |
+| 2026-12-23 | [A refused agent token holds back only that agent's changes in the round; the MCP refuses its claims as agent_sign_in](decisions/2026-12-23-a-refused-agent-token-holds-back-only-that-agent-s-changes-i.md) | technical | agent | sync, mcp |  |
 | 2026-12-23 | [A local agent's own token is a sync transport in sync::account, kept beside the account](decisions/2026-12-23-a-local-agent-s-own-token-is-a-sync-transport-in-sync-accoun.md) | technical | agent | sync, app |  |
 | 2026-12-22 | [Web sync: fetch through a JavaScript port, the protocol decoding duplicated in vault-wasm for now](decisions/2026-12-22-web-sync-fetch-through-a-javascript-port-the-protocol-decodi.md) | technical | agent | sync, web |  |
 | 2026-12-22 | [The web app keeps its own files with a service worker of its own, built with the app; the icons are drawn from the one SVG at build](decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-of-its.md) | technical | agent | web, tooling |  |

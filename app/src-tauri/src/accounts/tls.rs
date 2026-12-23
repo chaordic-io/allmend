@@ -5,7 +5,7 @@
 //! SHA-256 fingerprint, which is then the only certificate that server is trusted with. Anything
 //! else is refused with what is wrong; there is no "ignore certificate errors".
 
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use reqwest::Url;
@@ -16,6 +16,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use vault_core::sync::account;
 
 /// What is wrong with a server's certificate, as the app shows it (R-3.4.33). Every
 /// fingerprint is the SHA-256 of the certificate, 64 lowercase hex digits.
@@ -111,16 +112,6 @@ pub enum AddressProblem {
     PlainHttp,
 }
 
-/// Whether `url` names this device: `localhost`, `127.0.0.1` or `::1` (the URL parser writes
-/// every spelling of those addresses in these forms).
-fn is_this_device(url: &Url) -> bool {
-    url.host_str().is_some_and(|host| {
-        host.eq_ignore_ascii_case("localhost")
-            || host == Ipv4Addr::LOCALHOST.to_string()
-            || host == format!("[{}]", Ipv6Addr::LOCALHOST)
-    })
-}
-
 /// The canonical server URL the app may talk to (R-3.4.33): `https://` with a host, or
 /// `http://` to this device; no user name, password, query or fragment.
 ///
@@ -128,8 +119,7 @@ fn is_this_device(url: &Url) -> bool {
 /// [`AddressProblem::PlainHttp`] for `http://` to another computer, else
 /// [`AddressProblem::NotAServer`].
 pub fn server_address(raw: &str) -> Result<String, AddressProblem> {
-    let server =
-        vault_core::sync::account::server_url(raw).map_err(|_| AddressProblem::NotAServer)?;
+    let server = account::server_url(raw).map_err(|_| AddressProblem::NotAServer)?;
     let url = Url::parse(&server).map_err(|_| AddressProblem::NotAServer)?;
     let plain = url.username().is_empty()
         && url.password().is_none()
@@ -139,7 +129,7 @@ pub fn server_address(raw: &str) -> Result<String, AddressProblem> {
     match url.scheme() {
         _ if !plain => Err(AddressProblem::NotAServer),
         "https" => Ok(server),
-        "http" if is_this_device(&url) => Ok(server),
+        "http" if url.host_str().is_some_and(account::is_this_device) => Ok(server),
         "http" => Err(AddressProblem::PlainHttp),
         _ => Err(AddressProblem::NotAServer),
     }
@@ -351,12 +341,9 @@ pub fn client(
     )
 }
 
-/// The most redirects a discovery document is followed through (R-3.8.22).
-const DISCOVERY_REDIRECTS: usize = 5;
-
 /// An HTTP client for a domain's discovery document (R-3.8.22): certificates the OS trusts only
 /// (a domain is not a server, and no fingerprint is accepted for one), up to
-/// [`DISCOVERY_REDIRECTS`] redirects, as a domain may publish its document as one, and `https`
+/// [`account::DISCOVERY_REDIRECTS`] redirects, as a domain may publish its document as one, and `https`
 /// only, unless the document is on this device (`https` false). The check's refusal lands in
 /// the returned [`Seen`]. `resolve` takes a domain to be at an address of its own rather than
 /// where DNS says (`None` in the app; a test's local server for a domain).
@@ -368,12 +355,13 @@ pub fn discovery_client(
     timeout: std::time::Duration,
     resolve: Option<(&str, SocketAddr)>,
 ) -> Result<(Client, Seen), String> {
-    build(None, https, discovery_redirects(), timeout, resolve)
-}
-
-/// How a discovery document's redirects are followed: up to [`DISCOVERY_REDIRECTS`].
-fn discovery_redirects() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::limited(DISCOVERY_REDIRECTS)
+    build(
+        None,
+        https,
+        account::discovery_redirect_policy(),
+        timeout,
+        resolve,
+    )
 }
 
 fn build(
@@ -564,11 +552,25 @@ mod tests {
         let proxy = super::super::tls_proxy::TlsProxy::start(&redirect.to_string(), "self-signed");
         let domain = format!("https://localhost:{}/.well-known/allmend", proxy.port);
         let pinned = || Some(super::super::tls_proxy::fingerprint_of("self-signed"));
-        let (https_only, _) = build(pinned(), true, discovery_redirects(), timeout, None).unwrap();
+        let (https_only, _) = build(
+            pinned(),
+            true,
+            account::discovery_redirect_policy(),
+            timeout,
+            None,
+        )
+        .unwrap();
         assert!(https_only.get(&domain).send().is_err());
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
         // The same redirect is followed when `http` is allowed: the refusal is the `https` rule's.
-        let (any, _) = build(pinned(), false, discovery_redirects(), timeout, None).unwrap();
+        let (any, _) = build(
+            pinned(),
+            false,
+            account::discovery_redirect_policy(),
+            timeout,
+            None,
+        )
+        .unwrap();
         assert_eq!(any.get(&domain).send().unwrap().text().unwrap(), document);
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     }

@@ -322,24 +322,21 @@ pub(super) struct LiveStream {
 
 /// What a live stream says of the vault's live announcements.
 trait LiveRender {
-    /// `presence` with every presence in the vault.
-    fn presence(&self) -> Event;
+    /// The data of a `presence` event: every presence in the vault.
+    fn presence(&self) -> String;
     /// What it says of a live announcement, if anything.
     fn render(&self, announcement: &crate::sync::Announcement) -> Option<Event>;
 }
 
 impl LiveRender for LiveStream {
-    fn presence(&self) -> Event {
+    fn presence(&self) -> String {
         let open = self.sync.presence(&self.grant);
-        Event::default()
-            .event("presence")
-            .data(serde_json::json!({ "open": open }).to_string())
+        serde_json::json!({ "open": open }).to_string()
     }
 
-    /// Nothing for a relay of another note or from itself.
+    /// Nothing for a relay of another note or from itself; presence is [`event_stream`]'s.
     fn render(&self, announcement: &crate::sync::Announcement) -> Option<Event> {
         match announcement {
-            crate::sync::Announcement::Presence => Some(self.presence()),
             crate::sync::Announcement::Relay(relayed) => (relayed.from != self.participant
                 && self.sync.hears_relay(
                     self.grant.vault_id(),
@@ -370,21 +367,42 @@ type Live<L> = (
     tokio::sync::broadcast::Receiver<crate::sync::Announcement>,
 );
 
+/// [`Live`] with the data of the last `presence` the stream said.
+type Said<L> = (
+    L,
+    tokio::sync::broadcast::Receiver<crate::sync::Announcement>,
+    String,
+);
+
 /// The next live announcement, or never on a stream that is not live.
 async fn next_live<L>(
-    live: &mut Option<Live<L>>,
+    live: &mut Option<Said<L>>,
 ) -> Result<crate::sync::Announcement, tokio::sync::broadcast::error::RecvError> {
     match live {
-        Some((_, rx)) => rx.recv().await,
+        Some((_, rx, _)) => rx.recv().await,
         None => std::future::pending().await,
     }
+}
+
+/// A `presence` event with `data`.
+fn presence_event(data: &str) -> Event {
+    Event::default().event("presence").data(data)
+}
+
+/// The `presence` a live stream says now, remembered as the last it said.
+fn say_presence<L: LiveRender>(live: &mut Option<Said<L>>) -> Option<Event> {
+    let (l, _, said) = live.as_mut()?;
+    *said = l.presence();
+    Some(presence_event(said))
 }
 
 /// The events after `first`: `rev` for each revision, `resync` when some were missed (the
 /// channel overflowed), ending when the server shuts down or when `still_allowed`, asked first
 /// after `first_check` and then every `recheck`, says the caller lost access (R-3.9.7). A live
-/// stream (`live`) also says `presence` and `relay` from the vault's live channel (R-3.9.15,
-/// R-3.9.16), and after any `resync` (relays may have been lost too) a fresh `presence`; others
+/// stream (`live`) also says who is there (`presence`) after `first`, again whenever that
+/// changes, never twice the same in a row (a stream that fell behind handles several changes'
+/// signals after all of them landed), and `relay` from the vault's live channel (R-3.9.15,
+/// R-3.9.16); after any `resync` (relays may have been lost too) a fresh `presence`. Others
 /// never do.
 fn event_stream<R, F, L>(
     first: Vec<Event>,
@@ -402,7 +420,9 @@ where
     use tokio::sync::broadcast::error::RecvError;
     let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + first_check, recheck);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let first: std::collections::VecDeque<Event> = first.into();
+    let mut first: std::collections::VecDeque<Event> = first.into();
+    let mut live: Option<Said<L>> = live.map(|(l, rx)| (l, rx, String::new()));
+    first.extend(say_presence(&mut live));
     futures_util::stream::unfold(
         (first, receiver, closing, ticker, still_allowed, live),
         |(mut first, mut rx, mut closing, mut ticker, mut still_allowed, mut live)| async move {
@@ -420,25 +440,30 @@ where
                         // Missed some (this stream fell behind, or the relay lost other replicas'
                         // announcements): the client pulls anyway; announce a resync.
                         Ok(crate::sync::Announcement::Resync) | Err(RecvError::Lagged(_)) => {
-                            if let Some((l, _)) = &live {
-                                first.push_back(l.presence());
-                            }
+                            first.extend(say_presence(&mut live));
                             resync()
                         }
                         Ok(_) => continue,
                         Err(RecvError::Closed) => return None,
                     },
                     got = next_live(&mut live) => match got {
-                        Ok(announcement) => match live.as_ref().and_then(|(l, _)| l.render(&announcement)) {
+                        Ok(crate::sync::Announcement::Presence) => {
+                            let Some((l, _, said)) = live.as_mut() else { continue };
+                            let now = l.presence();
+                            if now == *said {
+                                continue;
+                            }
+                            *said = now;
+                            presence_event(said)
+                        }
+                        Ok(announcement) => match live.as_ref().and_then(|(l, _, _)| l.render(&announcement)) {
                             Some(event) => event,
                             None => continue,
                         },
                         // Relays or presence missed: the client restarts its session's sync
                         // (R-3.9.16), and hears who is there now.
                         Err(RecvError::Lagged(_)) => {
-                            if let Some((l, _)) = &live {
-                                first.push_back(l.presence());
-                            }
+                            first.extend(say_presence(&mut live));
                             resync()
                         }
                         Err(RecvError::Closed) => return None,
@@ -486,7 +511,7 @@ pub(super) async fn events(
     let receiver = state.sync().subscribe(&grant)?;
     let head = state.sync().head(&grant).await?;
     let closing = state.sync().closing();
-    let mut first = vec![
+    let first = vec![
         Event::default()
             .event("head")
             .data(format!("{{\"rev\":{}}}", head.get())),
@@ -508,7 +533,6 @@ pub(super) async fn events(
                 participant,
                 actor,
             };
-            first.push(stream.presence());
             Some((stream, live_receiver))
         }
         None => None,
@@ -580,23 +604,27 @@ mod event_tests {
         )
     }
 
+    /// Every relay, as `relay` with its data; nothing else.
+    fn relay_data(announcement: &crate::sync::Announcement) -> Option<Event> {
+        match announcement {
+            crate::sync::Announcement::Relay(r) => {
+                Some(Event::default().event("relay").data(r.data.clone()))
+            }
+            _ => None,
+        }
+    }
+
     /// A live stream's renderer that says `presence` with a count of how often it was asked, and
     /// every relay.
     struct FakeLive(std::sync::Arc<std::sync::atomic::AtomicU32>);
 
     impl LiveRender for FakeLive {
-        fn presence(&self) -> Event {
+        fn presence(&self) -> String {
             let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Event::default().event("presence").data(format!("{n}"))
+            format!("{n}")
         }
         fn render(&self, announcement: &crate::sync::Announcement) -> Option<Event> {
-            match announcement {
-                crate::sync::Announcement::Presence => Some(self.presence()),
-                crate::sync::Announcement::Relay(r) => {
-                    Some(Event::default().event("relay").data(r.data.clone()))
-                }
-                _ => None,
-            }
+            relay_data(announcement)
         }
     }
 
@@ -628,14 +656,17 @@ mod event_tests {
             allowed,
             Some((FakeLive(std::sync::Arc::clone(&asked)), live_rx)),
         ));
+        // The stream's own presence on connect (the handler's before it moved here), then the
+        // resync and a fresh presence.
         assert!(text(stream.next().await.unwrap()).contains("head"));
+        assert!(text(stream.next().await.unwrap()).contains("presence"));
         assert!(text(stream.next().await.unwrap()).contains("resync"));
         let presence = text(stream.next().await.unwrap());
         assert!(presence.contains("presence"), "{presence}");
         // Then the relays still in the channel, in order.
         let next = text(stream.next().await.unwrap());
         assert!(next.contains("relay") && next.contains("r6"), "{next}");
-        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     // The same after a `resync` on the revisions' channel (another replica's announcements
@@ -656,9 +687,48 @@ mod event_tests {
             allowed,
             Some((FakeLive(asked), live_rx)),
         ));
+        // The presence on connect, then the resync and who is there now.
+        assert!(text(stream.next().await.unwrap()).contains("presence"));
         assert!(text(stream.next().await.unwrap()).contains("resync"));
         assert!(text(stream.next().await.unwrap()).contains("presence"));
         assert!(text(stream.next().await.unwrap()).contains("rev"));
+    }
+
+    /// A live stream whose vault's presence is always `open`.
+    struct SameLive;
+
+    impl LiveRender for SameLive {
+        fn presence(&self) -> String {
+            "open".to_owned()
+        }
+        fn render(&self, announcement: &crate::sync::Announcement) -> Option<Event> {
+            relay_data(announcement)
+        }
+    }
+
+    // R-3.9.15: a stream hears of a change in who is there, never the same twice in a row. A
+    // stream that fell behind handles several changes' signals after they all landed: it says
+    // the presence once (seen 2026-12-23 as a stray event under load).
+    #[tokio::test]
+    async fn r_3_9_15_a_stream_never_says_the_same_presence_twice() {
+        let (_tx, rx) = tokio::sync::broadcast::channel(64);
+        let (live_tx, live_rx) = tokio::sync::broadcast::channel(64);
+        let (_close, closing) = tokio::sync::watch::channel(false);
+        for _ in 0..3 {
+            live_tx.send(crate::sync::Announcement::Presence).unwrap();
+        }
+        live_tx.send(relayed("after")).unwrap();
+        let mut stream = std::pin::pin!(event_stream(
+            Vec::new(),
+            rx,
+            closing,
+            (HOUR, HOUR),
+            allowed,
+            Some((SameLive, live_rx)),
+        ));
+        assert!(text(stream.next().await.unwrap()).contains("presence"));
+        let next = text(stream.next().await.unwrap());
+        assert!(next.contains("relay") && next.contains("after"), "{next}");
     }
 
     /// What the client reads of an event.

@@ -126,6 +126,17 @@ pub struct SyncReport {
     pub too_large: Vec<String>,
 }
 
+/// A runner's failed round ([`super::SyncRunner::rounds`]): its error, and what it did for
+/// everyone else when only local agents' own tokens were refused (R-3.4.36, R-3.4.22), handed
+/// over with the error so it is always this round's report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundFailure {
+    /// Why the round failed.
+    pub error: SyncError,
+    /// The held round's report ([`SyncClient::held_report`]); `None` for any other failure.
+    pub held: Option<Box<SyncReport>>,
+}
+
 /// Why a round failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SyncError {
@@ -351,6 +362,10 @@ pub struct SyncClient {
     too_large: Mutex<BTreeSet<BlobHash>>,
     /// Set by each pull that got the server's files: whether a link's round reached the server.
     pulled: std::sync::atomic::AtomicBool,
+    /// What the last round did when it failed only because local agents' own tokens were refused
+    /// (R-3.4.36): everyone else's changes went, so its files left out and merged are reported
+    /// all the same (R-3.4.22). `None` after any other round.
+    held_report: Mutex<Option<SyncReport>>,
 }
 
 impl std::fmt::Debug for SyncClient {
@@ -394,6 +409,7 @@ impl SyncClient {
             written_bases: Mutex::new(BTreeSet::new()),
             too_large: Mutex::new(BTreeSet::new()),
             pulled: std::sync::atomic::AtomicBool::new(false),
+            held_report: Mutex::new(None),
         }
     }
 
@@ -414,6 +430,15 @@ impl SyncClient {
     #[must_use]
     pub fn status(&self) -> SyncStatus {
         lock(&self.status).clone()
+    }
+
+    /// What the last round did if it failed only because a local agent's own token was refused
+    /// (R-3.4.36): it pushed everyone else's changes and pulled, and its files left out as too
+    /// large or unusable and its merges are reported from this (R-3.4.22), while the round's
+    /// error says which agent waits. `None` when the last round ended any other way.
+    #[must_use]
+    pub fn held_report(&self) -> Option<SyncReport> {
+        lock(&self.held_report).clone()
     }
 
     /// Holds the round lock, waiting for it: the client's own, so its rounds and confirmed
@@ -588,20 +613,38 @@ impl SyncClient {
     /// # Errors
     /// The round failed; the status says how.
     pub async fn try_sync_async(&self) -> Result<Option<SyncReport>, SyncError> {
+        self.try_round_async().await.map_err(|failed| failed.error)
+    }
+
+    /// [`SyncClient::try_sync`] with a failed round's held report ([`SyncClient::held_report`])
+    /// taken under the round lock, so it is the report of this round and never of a later one
+    /// that has already cleared it (the runner's rounds, R-3.4.36).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn try_round(&self) -> Result<Option<SyncReport>, RoundFailure> {
+        super::block_on(self.try_round_async())
+    }
+
+    async fn try_round_async(&self) -> Result<Option<SyncReport>, RoundFailure> {
         let round = self.lock_round_if(false).await;
         let round = match round {
             Ok(Some(round)) => round,
             Ok(None) => return Ok(None),
-            Err(e) => {
+            Err(error) => {
                 self.set_status(SyncStatus::Error {
-                    message: e.to_string(),
+                    message: error.to_string(),
                 });
-                return Err(e);
+                return Err(RoundFailure { error, held: None });
             }
         };
         let result = self.locked_round().await;
+        let held = result
+            .is_err()
+            .then(|| self.held_report().map(Box::new))
+            .flatten();
         drop(round);
-        result.map(Some)
+        result
+            .map(Some)
+            .map_err(|error| RoundFailure { error, held })
     }
 
     /// A round under the round lock, with its status (R-3.4.26).
@@ -645,6 +688,7 @@ impl SyncClient {
     }
 
     async fn round(&self) -> Result<SyncReport, SyncError> {
+        *lock(&self.held_report) = None;
         let mut report = SyncReport::default();
         self.learn_role().await?;
         self.pull(&mut report).await?;
@@ -662,24 +706,27 @@ impl SyncClient {
         // The paths the server refused as too large in this round: refused again (a file that
         // keeps changing while it is too large), it uses up an attempt.
         let mut refused_paths: BTreeSet<String> = BTreeSet::new();
+        // The actors whose push this round refused for a local agent's own token (R-3.4.36),
+        // and the last refusal: their changes wait, everyone else's are pushed, and the round
+        // then fails with that refusal. Never pushed as the device's instead.
+        let mut held: Vec<Option<wire::Actor>> = Vec::new();
+        let mut held_refusal: Option<TransportError> = None;
         while attempts < ATTEMPTS {
             let state = self.state()?;
-            let ops = if let Some(ops) = listed.take() {
-                ops
-            } else {
-                let changes = self.list_changes(&state.bases, false)?;
-                note_left_out(&mut report, &changes);
-                changes.ops
-            };
+            let (ops, actors) = self.next_changes(&state, listed.take(), &held, &mut report)?;
             if ops.is_empty() {
                 self.clear_change_id()?;
+                if let Some(refusal) = held_refusal {
+                    // Only the held agents' changes wait; a link's check stays on for them. What
+                    // the round did for everyone else is kept for the caller to report.
+                    report.rev = state.rev;
+                    *lock(&self.held_report) = Some(report);
+                    return Err(SyncError::Transport(refusal));
+                }
                 // A link's round has finished: from now on every file has its base.
                 report.rev = self.end_link()?;
                 return Ok(report);
             }
-            // Each push is one actor's: an agent's own work as that agent, the rest as the
-            // caller (R-3.9.14).
-            let actors = self.attribute(&ops)?;
             let (mut batch, actors) = super::attribution::group_by_actor(ops, actors);
             let actor = actors.first().cloned().flatten();
             let rest = batch
@@ -725,6 +772,16 @@ impl SyncClient {
                     }
                     continue;
                 }
+                // The server refused this agent's own token, or it could not be read here
+                // (R-3.4.36): nothing was committed. Its changes wait, marked by the refusal;
+                // the rest of the listing goes on, and the next listing leaves the agent out.
+                Err(refusal) if refusal.is_agent_token_refused() => {
+                    self.clear_change_id()?;
+                    held.push(actor);
+                    held_refusal = Some(refusal);
+                    listed = (!rest.is_empty()).then_some(rest);
+                    continue;
+                }
                 outcome => outcome.map_err(refused_write)?,
             };
             match outcome {
@@ -743,15 +800,8 @@ impl SyncClient {
                     }
                 }
                 PushOutcome::Conflict(_) => {
-                    // Someone else changed those files: merge their versions, push again. If
-                    // the log has nothing new, our bases are wrong: start from the head's files.
                     attempts += 1;
-                    self.clear_change_id()?;
-                    let before = self.state()?.rev;
-                    self.pull(&mut report).await?;
-                    if self.state()?.rev == before {
-                        self.pull_from_head(&mut report).await?;
-                    }
+                    self.after_conflict(&mut report).await?;
                 }
                 PushOutcome::BlobsMissing(missing) => {
                     attempts += 1;
@@ -765,6 +815,41 @@ impl SyncClient {
             }
         }
         Err(SyncError::Busy("push".into()))
+    }
+
+    /// The changes a round's next push takes them from: those `listed` and not pushed yet, else
+    /// the local changes listed anew; each with the actor it is pushed as, an agent's own work
+    /// as that agent and the rest as the caller (R-3.9.14), without the changes of the `held`
+    /// actors, whose own token the round's push refused (R-3.4.36).
+    fn next_changes(
+        &self,
+        state: &SyncState,
+        listed: Option<Vec<Op>>,
+        held: &[Option<wire::Actor>],
+        report: &mut SyncReport,
+    ) -> Result<(Vec<Op>, Vec<Option<wire::Actor>>), SyncError> {
+        let ops = if let Some(ops) = listed {
+            ops
+        } else {
+            let changes = self.list_changes(&state.bases, false)?;
+            note_left_out(report, &changes);
+            changes.ops
+        };
+        let actors = self.attribute(&ops)?;
+        Ok(super::attribution::hold_back(ops, actors, held))
+    }
+
+    /// After a push refused as out of date: someone else changed those files, so their versions
+    /// are pulled and merged, and the push is tried again. If the log has nothing new, our bases
+    /// are wrong: the pull starts from the head's files (R-3.4.23).
+    async fn after_conflict(&self, report: &mut SyncReport) -> Result<(), SyncError> {
+        self.clear_change_id()?;
+        let before = self.state()?.rev;
+        self.pull(report).await?;
+        if self.state()?.rev == before {
+            self.pull_from_head(report).await?;
+        }
+        Ok(())
     }
 
     /// `ops` without the puts the server refused as too large, which are reported; and whether

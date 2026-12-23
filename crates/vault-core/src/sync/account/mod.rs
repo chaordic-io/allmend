@@ -44,8 +44,10 @@ pub use api::{
 };
 #[cfg(feature = "http")]
 pub use hosting::{
-    FindError, IMPORT_TIMEOUT, ImportedVault, InviteOutcome, InviteRefusal, Limits, ServerAccount,
-    ServerInfo, ServerPage, SignupMode, WELL_KNOWN_PATH, discovery_url, find_server,
+    DISCOVERY_REDIRECTS, FindError, IMPORT_TIMEOUT, ImportedVault, InviteOutcome, InviteRefusal,
+    Limits, PasswordRefusal, ServerAccount, ServerInfo, ServerPage, SignupMode, WELL_KNOWN_PATH,
+    discovery_redirect_policy, discovery_url, find_server, is_this_device, password_may_go_to,
+    password_refusal,
 };
 pub use owner_only::write_owner_only;
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Live co-editing's connection to the server that serves the web app (R-3.6.176 to R-3.6.179,
+// Live co-editing's connection to the server that serves the web app (R-3.6.176 to R-3.6.178,
 // R-3.9.15 to R-3.9.17; docs/proposals/app-sync.md §3.15, §Q15 (a)). For each vault that syncs
 // with this server it keeps the vault's live event stream open (who has which note open, and the
 // relay of the shown note's session), says which note this page shows (a heartbeat every 15 s,

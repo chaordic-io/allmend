@@ -6,7 +6,7 @@
 //! own; then the claims the local `allmend mcp` confirms (`claim_confirm`, its one client) and
 //! `allmend sync`'s pushes of that agent's work go with it, so the server records the agent
 //! itself, with no device. A refused token refuses the agent's push and is never replaced by the
-//! device's.
+//! device's; the rest of the round's changes are pushed (task app-sync/24).
 //!
 //! In the binary's own tests rather than `tests/`, so the commands run in this process with the
 //! test's account store instead of the user's (`ALLMEND_KEYRING`, `XDG_CONFIG_HOME`). The vault
@@ -113,10 +113,11 @@ fn kept(store: &AccountStore, url: &str, agent: &str) -> Option<KeptAgent> {
     store.agent(url, agent).unwrap()
 }
 
-/// Whether `failure` is exit 1 naming `agent` and where its sign-in is renewed.
+/// Whether `failure` is exit 1 naming `agent` and where its sign-in is renewed or stopped.
 fn names_agent(failure: &Failure, agent: &str) -> bool {
     failure.exit == 1
         && failure.message.contains(agent)
+        && failure.message.contains("Connect")
         && failure.message.contains("Settings → Agents")
 }
 
@@ -229,18 +230,38 @@ fn r_3_4_36_a_local_agent_pushes_with_its_own_token() {
     let before = log(&url, &vault_id, &owner).len();
     let inbox = laptop.inbox();
     let e = laptop.claim("t-review").unwrap_err();
-    assert_eq!(e.code, "sync_error");
+    // Task app-sync/24 (R-3.4.36): the refusal says to renew the agent's sign-in in Connect, no
+    // longer the generic `sync_error` with the transport's code task 17 answered.
+    assert_eq!(e.code, "agent_sign_in");
+    assert!(e.message.contains("Connect"), "{}", e.message);
     assert!(
-        e.message.contains(account::AGENT_TOKEN_REFUSED),
+        !e.message.contains(account::AGENT_TOKEN_REFUSED),
         "{}",
         e.message
     );
     assert_eq!(laptop.inbox(), inbox);
     assert!(kept(&accounts, &url, "claude").unwrap().refused);
+    // Only claude's work waits: the person's note, in the same round, is pushed as theirs
+    // (task app-sync/24).
     laptop.cli(&["add", "Waits for its sign-in", "--as", "agent:claude"]);
+    std::fs::write(laptop.root().join("Person.md"), "# The person's own note\n").unwrap();
     let refused = laptop.sync().unwrap_err();
     assert!(names_agent(&refused, "agent:claude"), "{}", refused.message);
-    assert_eq!(log(&url, &vault_id, &owner).len(), before);
+    let changes = log(&url, &vault_id, &owner);
+    assert_eq!(changes.len(), before + 1);
+    let pushed = changes.last().unwrap();
+    assert!(
+        pushed["actor"].as_str().unwrap().starts_with("user:"),
+        "{pushed}"
+    );
+    assert_eq!(pushed["device"].as_str(), Some(device.device_id.as_str()));
+    let paths: Vec<&str> = pushed["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|op| op["path"].as_str())
+        .collect();
+    assert_eq!(paths, ["Person.md"], "{pushed}");
 
     // Renewed in Connect: a new token, and the waiting work goes as claude.
     let renewed = issue("claude", "editor").unwrap();
@@ -269,6 +290,99 @@ fn r_3_4_36_a_local_agent_pushes_with_its_own_token() {
     );
     assert_eq!(
         test_support::warn_log_lines(&logs),
+        Vec::<&str>::new(),
+        "{logs}"
+    );
+}
+
+/// R-3.4.36 (review vault-cli#1): two agents refused in one round, one whose token the owner
+/// revoked and one whose secret cannot be read here, are both named, each with its own remedy;
+/// the person's change of the same round is pushed as theirs.
+#[test]
+fn r_3_4_36_every_agent_a_round_holds_back_is_named() {
+    let (logs, _guard) = capture();
+    let blobs = Seaweed::start(false);
+    let server = Server::start(&blobs, &format!("agents-held-{}", std::process::id()));
+    let (owner, vault_id) =
+        test_support::owner_with_vault(&server.url, "held@example.com", SECRET, "Held");
+    let laptop = Computer::new();
+    let root = laptop.root();
+    let path = root.to_str().unwrap();
+    laptop.cli(&["init", path, "--name", "Held", "--no-templates"]);
+    // A note of codex's own, so each file has one writer.
+    std::fs::write(root.join("Codex.md"), "# Codex\n").unwrap();
+    let accounts = laptop.accounts();
+    let api = AccountApi::new(&server.url, AccountApi::default_client().unwrap());
+    let token = account::sign_in(&accounts, &api, "held@example.com", SECRET, "laptop")
+        .unwrap()
+        .credentials
+        .token;
+    let link = format!("{}/{vault_id}", server.url);
+    remote_add(&root, &link, false, &mut Vec::new()).unwrap();
+    let mut tokens = Vec::new();
+    for agent in ["claude", "codex"] {
+        tokens.push(
+            account::issue_agent_token(&accounts, &api, &token, &vault_id, agent, "editor")
+                .unwrap(),
+        );
+    }
+    laptop.sync().unwrap();
+
+    // claude's token revoked by the owner; codex's secret gone from the credentials file.
+    test_support::api(
+        Method::DELETE,
+        &format!("{}/agent-tokens/{}", server.url, tokens[0].token_id),
+        Some(&owner),
+        &Value::Null,
+    );
+    let file = laptop.config.path().join("allmend").join("credentials");
+    let mut secrets: serde_json::Map<String, Value> =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    secrets.retain(|_, creds| creds["device_name"] != "codex");
+    std::fs::write(&file, serde_json::to_string(&secrets).unwrap()).unwrap();
+
+    laptop.cli(&["add", "By claude", "--as", "agent:claude"]);
+    laptop.cli(&["add", "By codex >Codex", "--as", "agent:codex"]);
+    std::fs::write(root.join("Mine.md"), "# Mine\n").unwrap();
+    let before = log(&server.url, &vault_id, &owner).len();
+    let mut out = Vec::new();
+    let refused = sync_in(&accounts, &root, false, &mut out).unwrap_err();
+    assert!(names_agent(&refused, "agent:claude"), "{}", refused.message);
+    assert!(
+        refused.message.contains("agent:codex"),
+        "{}",
+        refused.message
+    );
+    // What the round did for the person is said before the error (R-3.4.22).
+    let said = String::from_utf8(out).unwrap();
+    assert!(
+        said.starts_with("Synced all but the waiting agents' changes at rev "),
+        "{said}"
+    );
+    assert!(said.contains(", 1 push(es)"), "{said}");
+    assert!(
+        refused.message.contains("unlock the keychain"),
+        "{}",
+        refused.message
+    );
+    let changes = log(&server.url, &vault_id, &owner);
+    assert_eq!(changes.len(), before + 1);
+    let mine = changes.last().unwrap();
+    assert!(
+        mine["actor"].as_str().unwrap().starts_with("user:"),
+        "{mine}"
+    );
+    let pushed: Vec<&str> = mine["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|op| op["path"].as_str())
+        .collect();
+    assert_eq!(pushed, ["Mine.md"], "{mine}");
+    server.assert_no_error_lines();
+    let logs = logs.text();
+    assert_eq!(
+        test_support::error_log_lines(&logs),
         Vec::<&str>::new(),
         "{logs}"
     );

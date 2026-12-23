@@ -36,8 +36,8 @@ use vault_core::sync::account::{
 };
 use vault_core::sync::wire::{DeviceId, VaultId, VaultPath as WirePath};
 use vault_core::sync::{
-    EVENT_SILENCE, HttpTransport, LinkError, Remote, RunnerOptions, SyncClient, SyncError,
-    SyncOptions, SyncRunner, SyncTransport, TransportError,
+    EVENT_SILENCE, HttpTransport, LinkError, Remote, RoundFailure, RunnerOptions, SyncClient,
+    SyncError, SyncOptions, SyncRunner, SyncTransport, TransportError,
 };
 use vault_core::vault::{CONFIG_PATH, Fs, Vault, VaultConfig};
 
@@ -538,8 +538,17 @@ impl Driver {
                     report = Some(done);
                     at = Some(now_ms());
                 }
-                Ok(Err(e)) => {
+                Ok(Err(RoundFailure { error: e, held })) => {
                     log_round(&self.vault_id, &opened.transport.trace_id(), &e);
+                    // Only local agents wait (R-3.4.36): the round's files left out, handed over
+                    // with its error, are shown all the same (R-3.4.22), and the view is drawn
+                    // again for them.
+                    if let Some(held) = held.map(|held| *held)
+                        && report.as_ref() != Some(&held)
+                    {
+                        report = Some(held);
+                        seen = None;
+                    }
                     if matches!(e, SyncError::Transport(TransportError::Unauthorized)) {
                         // The server no longer takes the sign-in: it is forgotten here, and every
                         // vault of the server shows signed out (R-3.4.32).
@@ -1462,21 +1471,7 @@ mod tests {
         let url = server.url.clone();
         let (_, vault_id) =
             test_support::owner_with_vault(&url, "a@example.org", "correct horse battery", "V");
-        let login = api(
-            Method::POST,
-            &format!("{url}/auth/login"),
-            None,
-            &serde_json::json!({"email": "a@example.org", "password": "correct horse battery",
-                "device_name": "desk"}),
-        );
-        let credentials = Credentials {
-            token: login["token"].as_str().unwrap().to_owned(),
-            device_id: login["device"]["id"].as_str().unwrap().to_owned(),
-            device_name: "desk".to_owned(),
-        };
-        let config = tempfile::tempdir().unwrap();
-        let store = AccountStore::new(None, Some(config.path().to_path_buf()));
-        store.store(&url, &credentials).unwrap();
+        let (_config, store, credentials) = signed_in(&url, "a@example.org");
         // The server revokes the token before the vault's first round.
         api(
             Method::POST,
@@ -1485,35 +1480,7 @@ mod tests {
             &serde_json::Value::Null,
         );
         let folder = tempfile::tempdir().unwrap();
-        let fs = Arc::new(crate::core::native_fs_for(folder.path(), None));
-        let config_path = vault_core::paths::VaultPath::new(CONFIG_PATH).unwrap();
-        fs.write_atomic(
-            &config_path,
-            VaultConfig::new("V", "UTC").to_toml().as_bytes(),
-        )
-        .unwrap();
-        let vault = Vault::open(fs, crate::core::vault_env().unwrap()).unwrap();
-        let shown: Arc<Mutex<Vec<SyncView>>> = Arc::default();
-        let heard = Arc::clone(&shown);
-        let stop = Arc::new(AtomicBool::new(false));
-        let driver = Driver {
-            vault_id: "v".to_owned(),
-            vault,
-            remote: Remote {
-                server: url.clone(),
-                vault_id,
-            },
-            store: store.clone(),
-            view: Arc::new(Mutex::new(SyncView::of(SyncState::Syncing, Some(url)))),
-            client: Arc::default(),
-            publish: Arc::new(move |_, view: &SyncView| heard.lock().unwrap().push(view.clone())),
-            // Nothing connects the vault again.
-            reconnect: Arc::new(|_| {}),
-            stop: Arc::clone(&stop),
-        };
-        let (tx, rx) = mpsc::channel();
-        let thread = std::thread::spawn(move || driver.run(&rx));
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let vault = vault_in(folder.path());
         let signed_out = |v: &SyncView| {
             matches!(
                 v.state,
@@ -1523,18 +1490,141 @@ mod tests {
                 }
             )
         };
-        while !shown.lock().unwrap().iter().any(signed_out) {
-            assert!(
-                Instant::now() < deadline,
-                "never shown signed out: {:?}",
-                shown.lock().unwrap()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        drive_until(
+            vault,
+            &url,
+            &vault_id,
+            &store,
+            "never shown signed out",
+            signed_out,
+        );
         assert!(
             store.load(&server.url).is_none(),
             "the refused sign-in stays"
         );
+    }
+
+    /// R-3.4.36, R-3.4.22 (review vault-core-sync#1): while a local agent's changes wait for its
+    /// refused sign-in, the round still shows the files it left out as too large.
+    #[test]
+    fn r_3_4_36_files_left_out_show_while_an_agent_waits() {
+        use test_support::{Seaweed, Server};
+        let seaweed = Seaweed::start(false);
+        let server = Server::start_with(&|dir: &Path| {
+            format!(
+                "{}[storage.accounts]\nkind = \"sqlite\"\npath = \"{}\"\n[sync]\nmax_blob_bytes = 512\n",
+                seaweed.server_storage("sync-held"),
+                dir.join("accounts.db").display()
+            )
+        });
+        let url = server.url.clone();
+        let (_, vault_id) =
+            test_support::owner_with_vault(&url, "h@example.org", "correct horse battery", "V");
+        let (_config, store, _) = signed_in(&url, "h@example.org");
+        // claude's own token, refused already: its changes wait without asking the server.
+        let claude = account::KeptAgent {
+            name: "claude".to_owned(),
+            token_id: "tok-claude".to_owned(),
+            role: "editor".to_owned(),
+            vault_ids: vec![vault_id.clone()],
+            refused: true,
+            other: std::collections::BTreeMap::new(),
+        };
+        store.keep_agent(&url, &claude, "vlt_agt_claude").unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let vault = vault_in(folder.path());
+        let agent: vault_core::history::Actor = "agent:claude".parse().unwrap();
+        let path = |p: &str| vault_core::paths::VaultPath::new(p).unwrap();
+        let text = |t: &str| vault_core::vault::NewContent::Text(t.into());
+        vault
+            .write(&path("claude.md"), None, &text("by the agent\n"), &agent)
+            .unwrap();
+        let person: vault_core::history::Actor = "user:me".parse().unwrap();
+        vault
+            .write(&path("big.md"), None, &text(&"x".repeat(1000)), &person)
+            .unwrap();
+        let held = |v: &SyncView| {
+            v.too_large == ["big.md"] && matches!(&v.state, SyncState::Error { code: Some(_), .. })
+        };
+        drive_until(vault, &url, &vault_id, &store, "never shown held", held);
+        server.assert_no_error_lines();
+    }
+
+    /// A device of `url` signed in as `email` (its owner's password), kept in a store of its own.
+    fn signed_in(url: &str, email: &str) -> (tempfile::TempDir, AccountStore, Credentials) {
+        use test_support::{Method, api};
+        let login = api(
+            Method::POST,
+            &format!("{url}/auth/login"),
+            None,
+            &serde_json::json!({"email": email, "password": "correct horse battery",
+                "device_name": "desk"}),
+        );
+        let credentials = Credentials {
+            token: login["token"].as_str().unwrap().to_owned(),
+            device_id: login["device"]["id"].as_str().unwrap().to_owned(),
+            device_name: "desk".to_owned(),
+        };
+        let config = tempfile::tempdir().unwrap();
+        let store = AccountStore::new(None, Some(config.path().to_path_buf()));
+        store.store(url, &credentials).unwrap();
+        (config, store, credentials)
+    }
+
+    /// A new vault in `folder`.
+    fn vault_in(folder: &Path) -> Vault {
+        let fs = Arc::new(crate::core::native_fs_for(folder, None));
+        let config_path = vault_core::paths::VaultPath::new(CONFIG_PATH).unwrap();
+        fs.write_atomic(
+            &config_path,
+            VaultConfig::new("V", "UTC").to_toml().as_bytes(),
+        )
+        .unwrap();
+        Vault::open(fs, crate::core::vault_env().unwrap()).unwrap()
+    }
+
+    /// Runs `vault`'s link to `vault_id` on `url` until it shows a view `until` takes, for up to
+    /// 60 s (else panics with `never`), then stops it.
+    fn drive_until(
+        vault: Vault,
+        url: &str,
+        vault_id: &str,
+        store: &AccountStore,
+        never: &str,
+        until: impl Fn(&SyncView) -> bool,
+    ) {
+        let shown: Arc<Mutex<Vec<SyncView>>> = Arc::default();
+        let heard = Arc::clone(&shown);
+        let stop = Arc::new(AtomicBool::new(false));
+        let driver = Driver {
+            vault_id: "v".to_owned(),
+            vault,
+            remote: Remote {
+                server: url.to_owned(),
+                vault_id: vault_id.to_owned(),
+            },
+            store: store.clone(),
+            view: Arc::new(Mutex::new(SyncView::of(
+                SyncState::Syncing,
+                Some(url.to_owned()),
+            ))),
+            client: Arc::default(),
+            publish: Arc::new(move |_, view: &SyncView| heard.lock().unwrap().push(view.clone())),
+            // Nothing connects the vault again.
+            reconnect: Arc::new(|_| {}),
+            stop: Arc::clone(&stop),
+        };
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::spawn(move || driver.run(&rx));
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !shown.lock().unwrap().iter().any(&until) {
+            assert!(
+                Instant::now() < deadline,
+                "{never}: {:?}",
+                shown.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
         stop.store(true, Ordering::SeqCst);
         drop(tx);
         thread.join().unwrap();

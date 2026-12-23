@@ -108,7 +108,7 @@ pub const TOOLS: [ToolSpec; 38] = [
     },
     ToolSpec {
         name: "claim_task",
-        description: "Claims a task for you, as one atomic, conditional write: sets the vault's claim status (its first status, `In progress` by default) and assigns you (`agent:<name>`), only if nobody else holds it; else `claim_refused` says who holds it and since when. Your claim mode (the vault's `[agents.<name>] claim`) decides which tasks you may claim: `assigned` (the default) only tasks assigned to you, `unassigned` also tasks nobody is assigned to. Claiming again in the same session is a no-op (`already: true`). Done, cancelled and blocked tasks, and tasks with another status, need `force`, and so does a task not ready yet: you take a task only from its start (`@start`), else its due (`@due`), a date from the start of that day in the vault's timezone, so a repeating task's next occurrence waits for its day (`not_ready`, with `ready_at` and `local`). With a sync server, the claim counts only once the server has committed it; offline it is refused (`offline`), and in a vault without statuses a claim of a task already assigned to you changes nothing in the file, so the server can't confirm it and it is refused (`unconfirmable`). Claims do not expire: release it with `release_task` when you stop.",
+        description: "Claims a task for you, as one atomic, conditional write: sets the vault's claim status (its first status, `In progress` by default) and assigns you (`agent:<name>`), only if nobody else holds it; else `claim_refused` says who holds it and since when. Your claim mode (the vault's `[agents.<name>] claim`) decides which tasks you may claim: `assigned` (the default) only tasks assigned to you, `unassigned` also tasks nobody is assigned to. Claiming again in the same session is a no-op (`already: true`). Done, cancelled and blocked tasks, and tasks with another status, need `force`, and so does a task not ready yet: you take a task only from its start (`@start`), else its due (`@due`), a date from the start of that day in the vault's timezone, so a repeating task's next occurrence waits for its day (`not_ready`, with `ready_at` and `local`). With a sync server, the claim counts only once the server has committed it; offline it is refused (`offline`), and so it is when the server refused your own sign-in (`agent_sign_in`: ask for it to be renewed in Connect), and in a vault without statuses a claim of a task already assigned to you changes nothing in the file, so the server can't confirm it and it is refused (`unconfirmable`). Claims do not expire: release it with `release_task` when you stop.",
         read_only: false,
         destructive: false,
     },
@@ -628,7 +628,8 @@ impl VaultService {
     /// # Errors
     /// A [`ToolError`] with a stable code: `invalid_input`, `invalid_query`, `not_found`,
     /// `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`;
-    /// for claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30);
+    /// for claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30) and
+    /// `agent_sign_in` (R-3.4.36);
     /// `not_permitted` (an agent's undo or restore of another actor's change, R-3.10.42, or an
     /// edit or deletion of another author's comment, R-3.3.123) and `unavailable` (a version
     /// whose text history no longer has, R-3.10.41).
@@ -794,10 +795,17 @@ pub fn refused(reason: &ClaimRefusal) -> ToolError {
 }
 
 /// A confirmed write that did not count (R-3.4.30): `offline` when the server cannot be
-/// reached ("can't claim while offline"), else `sync_error`.
+/// reached ("can't claim while offline"), `agent_sign_in` when the server refused the agent's
+/// own sign-in or it could not be read here (R-3.4.36: renew it in the app's Connect), else
+/// `sync_error`.
 fn unconfirmed(e: ConfirmError<ToolError>) -> ToolError {
     match e {
         ConfirmError::Write(e) => e,
+        ConfirmError::Sync(vault_core::sync::SyncError::Transport(t))
+            if t.is_agent_token_refused() =>
+        {
+            ToolError::new("agent_sign_in", AGENT_SIGN_IN)
+        }
         ConfirmError::Sync(e) if vault_core::sync::is_offline(&e) => ToolError::new(
             "offline",
             format!(
@@ -812,6 +820,11 @@ fn unconfirmed(e: ConfirmError<ToolError>) -> ToolError {
         ),
     }
 }
+
+/// The words of `agent_sign_in` (R-3.4.36): the server refused this agent's own sign-in, or the
+/// token kept for it could not be read on this computer. Whichever it is, the server never got
+/// the claim as anyone else's, and the agent's waiting changes wait with it.
+const AGENT_SIGN_IN: &str = "the vault's sync server did not take your own sign-in (it was revoked or ended, or its access may not write), or this computer could not read it from the keychain; nothing was claimed or released, and your changes wait rather than go as this device's. Ask the person to renew your sign-in: connect you again with your own sign-in in the Allmend app's Connect (or unlock the keychain if it is locked)";
 
 /// One local claim or release: its result and the change it wrote.
 type Step<'a, T> = dyn FnMut(&mut Session) -> Result<(T, Option<ChangeRecord>), ToolError> + 'a;
@@ -2099,6 +2112,31 @@ mod tests {
         assert!(may_fit(max));
         assert!(!may_fit(max + 4));
         assert!(may_fit(0));
+    }
+
+    /// R-3.4.36 (task app-sync/24): a claim refused for the agent's own sign-in says to renew
+    /// it in Connect, not a generic sync error; other refusals stay what they were.
+    #[test]
+    fn r_3_4_36_a_refused_agent_sign_in_says_to_renew_it() {
+        use vault_core::sync::{SyncError, TransportError};
+        let sync = |e: TransportError| unconfirmed(ConfirmError::Sync(SyncError::Transport(e)));
+        for status in [401, 403] {
+            let e = sync(TransportError::Server {
+                status,
+                code: vault_core::sync::account::AGENT_TOKEN_REFUSED.to_owned(),
+            });
+            assert_eq!(e.code, "agent_sign_in");
+            assert!(e.message.contains("Connect"), "{}", e.message);
+            assert!(e.message.contains("nothing was claimed"), "{}", e.message);
+            assert!(!e.message.contains("agent_token_refused"), "{}", e.message);
+        }
+        assert_eq!(sync(TransportError::Unauthorized).code, "sync_error");
+        assert_eq!(sync(TransportError::Offline("down".into())).code, "offline");
+        let other = sync(TransportError::Server {
+            status: 422,
+            code: "invalid_path".into(),
+        });
+        assert_eq!(other.code, "sync_error");
     }
 
     #[test]

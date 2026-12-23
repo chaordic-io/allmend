@@ -59,9 +59,7 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
   A116); the desktop app in live co-editing (A115); a real-phone check of the phone layout before
   the release that ships it (decision 2026-12-23-app-sync-s-last-conventions-…; A111); A112
   (service workers behind an untrusted certificate) and A113 (`tailscale serve`) to verify; the
-  keychain on Windows and macOS only in CI; the desktop journey R-3.6.24 in
-  app/src/test/e2e/vault.e2e.ts is still `needsCoreApi` though the API is built (sync journey 2
-  covers the cards).
+  keychain on Windows and macOS only in CI.
 
 - allmend-server's per-vault history GC inside `gc_once` (server.rs ~165) reads `jiff::Timestamp::now()`
   instead of the server's `Clock`, so tests can't freeze it (found 2026-11-29; no test depends on it yet).

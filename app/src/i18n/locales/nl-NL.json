@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "{device} intrekken",
   "accounts.door.choose": "Meld je aan bij de gehoste dienst, of bij een server die jij of je organisatie zelf beheert.",
   "accounts.door.own": "Je eigen server",
-  "accounts.serverHint": "Je kunt hier ook een uitnodigingslink plakken.",
+  "accounts.serverHint": "Je kunt ook een e-mailadres of domein invullen om de bijbehorende server te vinden, of hier een uitnodigingslink plakken.",
   "accounts.inviteInBrowser": "Je bent aangemeld. Open de uitnodigingslink in je browser om lid te worden van de gedeelde vault.",
   "accounts.error.quota": "Daarmee zou je over een limiet gaan die deze server voor je account instelt.",
   "accounts.join.title": "Lid worden van een gedeelde vault",

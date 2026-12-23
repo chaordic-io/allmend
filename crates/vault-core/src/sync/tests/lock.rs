@@ -377,7 +377,7 @@ fn r_3_4_26_no_interval_round_after_a_failure_a_retry_cannot_mend() {
         .recv_timeout(Duration::from_secs(10))
         .unwrap();
     assert_eq!(
-        first,
+        first.map_err(|failed| failed.error),
         Err(SyncError::Transport(TransportError::Unauthorized))
     );
     std::thread::sleep(Duration::from_millis(300));

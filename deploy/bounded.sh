@@ -9,15 +9,21 @@
 # of their own, so a kill reaches a child holding the caller's `$(...)` open as well.
 bounded() (
   set -m
+  # The watcher marks a timeout before it kills: whether it is still running says nothing, as it
+  # can still be exiting just after its kill on a loaded machine (seen 2026-12-23).
+  mark=$(mktemp -d)
   "${@:2}" &
   pid=$!
-  (sleep "$1" && kill -TERM -- "-$pid") >/dev/null 2>&1 &
+  (sleep "$1" && : >"$mark/timed-out" && kill -TERM -- "-$pid") >/dev/null 2>&1 &
   watcher=$!
   status=0
   wait "$pid" 2>/dev/null || status=$?
-  # The watcher still sleeping means the command ended by itself; stop the watcher, sleep included.
-  if kill -TERM -- "-$watcher" 2>/dev/null; then
-    exit "$status"
+  # Stop the watcher, sleep included, when the command ended by itself.
+  kill -TERM -- "-$watcher" 2>/dev/null
+  wait "$watcher" 2>/dev/null
+  if [ -e "$mark/timed-out" ]; then
+    status=124
   fi
-  exit 124
+  rm -rf "$mark"
+  exit "$status"
 )

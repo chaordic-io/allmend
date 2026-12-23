@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "Revocar {device}",
   "accounts.door.choose": "Inicia sesión en el servicio alojado o en un servidor propio o de tu organización.",
   "accounts.door.own": "Tu propio servidor",
-  "accounts.serverHint": "También puedes pegar aquí un enlace de invitación.",
+  "accounts.serverHint": "También puedes escribir una dirección de correo o un dominio para encontrar su servidor, o pegar aquí un enlace de invitación.",
   "accounts.inviteInBrowser": "Ya has iniciado sesión. Para unirte al vault compartido, abre el enlace de invitación en el navegador.",
   "accounts.error.quota": "Esto superaría un límite que este servidor fija para tu cuenta.",
   "accounts.join.title": "Unirse a un vault compartido",

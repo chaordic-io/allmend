@@ -2,12 +2,18 @@
 title: 'Co-editing: co-authors on a session''s writes and undoing a session as a whole in Changes'
 proposal: docs/proposals/app-sync.md
 status: ready                # draft | ready | building | built | blocked | dropped
-owns: [crates/vault-core/src/history, crates/vault-core/src/sync, crates/vault-wasm/src, crates/vault-store, crates/allmend-server, app/src/core, app/src/shell/changes, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
+owns: [crates/vault-core/src/history, crates/vault-core/src/sync, crates/vault-core/src/vault, crates/vault-core/src/session, app/src/shell/editor, app/src/i18n/locales, crates/vault-wasm/src, crates/vault-store, crates/allmend-server, app/src/core, app/src/shell/changes, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.176]            # the docs/SPEC.md section(s)
 acceptance: [crates/vault-core/src/history/tests.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-23T14:14:05.242Z'
+base: a8908a86c338afd550126cbb7dd4c09b4bd5d807
+built:
+built-tree:
+units: []
+blocked-by:
 ---
 
 ## Brief
@@ -21,6 +27,8 @@ round-trip (proptest) and the server's tenant isolation tests.
 Read first: docs/proposals/app-sync.md (accepted; every question answered), CLAUDE.md, and the
 decisions on app sync (`discipline decisions search app sync`). Mark anything the spec leaves open as
 "(assumed <date>, not confirmed)" and report it.
+
+The task can't be built inside the paths it owns. Should its `owns` be widened to cover the code that records, writes and shows a session's co-authors, or should the work be split into a second task that owns those paths? Answer: Widen the task's owns to also cover crates/vault-core/src/vault, crates/vault-core/src/session, app/src/shell/editor and app/src/i18n/locales (recommended). The design I would build: ChangeRecord gets `coauthors: Vec<Actor>` and `session: Option<String>`, both left out when empty, kept by compaction, and covered by the round-trip proptest. The push body and the wire Change get optional `coauthors` and `session`. The server only accepts co-authors who are `user:` members of the vault, with a cross-vault isolation test. The client groups pushes by (actor, co-authors, session). Received records keep both fields. ChangeEntry carries both. The editor passes the session's participants and its id to the writer's saves. Changes groups a session's records under 'ana and sam' and undoes exactly those records through the existing undoChanges. (agent, 2026-12-23; docs/decisions/2026-12-23-task-app-sync-22-also-owns-the-vault-and-session-history-wri.md; was docs/assumptions/app-sync.md#a137).
 
 ## Tests
 

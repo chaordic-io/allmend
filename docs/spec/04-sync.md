@@ -41,7 +41,9 @@ that understands tasks. Live co-editing sessions can be added later as an overla
      vouches for and the server records with the device; the rest as the device's person
      (SPEC R-3.4.27, R-3.9.14). An agent given its own sign-in on this computer pushes its work
      with its own agent token instead, recorded with no device; that token refused, the agent's
-     push is refused, never sent with the device's token (SPEC R-3.4.36).
+     push is refused, never sent with the device's token; only that agent's changes wait, the rest
+     of the round is pushed, and the round then fails with the refusal; what it did for the rest
+     (its files left out among it) stays readable from `SyncClient::held_report` (SPEC R-3.4.36).
    - The server checks each op against the head manifest: an op is accepted only if its
      `base_hash` matches the head content for that path (**per-file CAS**).
    - If every op is accepted, the server commits a new rev by creating its log object in the

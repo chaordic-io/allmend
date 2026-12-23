@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "Återkalla {device}",
   "accounts.door.choose": "Logga in på den värdade tjänsten eller på en server som du eller din organisation driver.",
   "accounts.door.own": "Egen server",
-  "accounts.serverHint": "Du kan också klistra in en inbjudningslänk här.",
+  "accounts.serverHint": "Du kan också skriva en e-postadress eller en domän för att hitta servern som hör till den, eller klistra in en inbjudningslänk här.",
   "accounts.inviteInBrowser": "Du är inloggad. Öppna inbjudningslänken i webbläsaren för att gå med i det delade vaultet.",
   "accounts.error.quota": "Det skulle överskrida en gräns som den här servern sätter för ditt konto.",
   "accounts.join.title": "Gå med i ett delat vault",

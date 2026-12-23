@@ -1216,9 +1216,8 @@ the real-phone check before a release that changes the phone layout, and the wak
   R-3.6.173).
 - The phone and tablet journeys run in the web projects with touch on, not in Playwright's device
   profiles (A69); a real phone is the check before a release (decision of 2026-12-23).
-- The R-3.6.24 desktop journey in app/src/test/e2e/vault.e2e.ts is still marked `needsCoreApi`,
-  though the API is built; journey 2 covers the cards on both clients. Left for a task owning
-  app/src/test.
+- The R-3.6.24 journey in app/src/test/e2e/vault.e2e.ts runs on the desktop and on the web since
+  task app-sync/25 (it was marked `needsCoreApi` though the API was built).
 
 **The "(verify)" points of §2 and §3:**
 

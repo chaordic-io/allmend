@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "Revoke {device}",
   "accounts.door.choose": "Sign in to the hosted service, or to a server you or your organization run.",
   "accounts.door.own": "Your own server",
-  "accounts.serverHint": "You can also paste an invite link here.",
+  "accounts.serverHint": "You can also enter an email address or a domain to find its server, or paste an invite link here.",
   "accounts.inviteInBrowser": "You’re signed in. To join the shared vault, open the invite link in a browser.",
   "accounts.error.quota": "This would go past a limit this server sets for your account.",
   "accounts.join.title": "Join a shared vault",

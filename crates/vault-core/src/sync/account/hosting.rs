@@ -25,9 +25,65 @@ const MAX_DISCOVERY_BYTES: u64 = 64 * 1024;
 pub const IMPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_hours(1);
 
 /// Whether `host` (as the URL parser writes it) names this device, which is reached over plain
-/// `http` (R-3.4.33).
-fn is_this_device(host: &str) -> bool {
+/// `http` (R-3.4.33): `localhost`, `127.0.0.1` or `[::1]` (the URL parser writes every spelling
+/// of those addresses in these forms). The one copy of this rule the CLI and the app use.
+#[must_use]
+pub fn is_this_device(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "[::1]"
+}
+
+/// Why a password may not go to a server's URL (R-3.4.33): the one rule
+/// [`password_refusal`] applies, so a refusal says which part of it refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordRefusal {
+    /// Not an `http(s)://` URL with a host: it does not parse, has no host or another scheme.
+    NotAUrl,
+    /// A URL carrying a user name, a password, a query or a fragment, which no server's
+    /// address has.
+    NotPlain,
+    /// `http://` to another computer than this one.
+    PlainHttp,
+}
+
+/// Why a password may not go to the server at `url` (R-3.4.33), `None` when it may: `https://`
+/// with a host, or `http://` to this device ([`is_this_device`]); never a URL carrying a user
+/// name, a password, a query or a fragment. As the desktop sign-in takes a server, so the CLI's
+/// lookup does (R-3.3.61, R-3.8.22).
+#[must_use]
+pub fn password_refusal(url: &str) -> Option<PasswordRefusal> {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return Some(PasswordRefusal::NotAUrl);
+    };
+    let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) else {
+        return Some(PasswordRefusal::NotAUrl);
+    };
+    let plain = parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none();
+    match parsed.scheme() {
+        "https" | "http" if !plain => Some(PasswordRefusal::NotPlain),
+        "https" => None,
+        "http" if is_this_device(host) => None,
+        "http" => Some(PasswordRefusal::PlainHttp),
+        _ => Some(PasswordRefusal::NotAUrl),
+    }
+}
+
+/// Whether a password may go to the server at `url`: [`password_refusal`] finds nothing to
+/// refuse (R-3.4.33).
+#[must_use]
+pub fn password_may_go_to(url: &str) -> bool {
+    password_refusal(url).is_none()
+}
+
+/// The most redirects a discovery document is followed through (R-3.8.22).
+pub const DISCOVERY_REDIRECTS: usize = 5;
+
+/// How a discovery document's redirects are followed: up to [`DISCOVERY_REDIRECTS`] (R-3.8.22).
+#[must_use]
+pub fn discovery_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::limited(DISCOVERY_REDIRECTS)
 }
 
 /// Where the discovery document of the domain in `text` is (R-3.8.22), for an email address
@@ -410,6 +466,68 @@ mod tests {
 
     use super::*;
 
+    /// R-3.4.33, R-3.8.22: a password goes over `https`, or over `http` to this device only, and
+    /// never to a URL carrying user info, a query or a fragment.
+    #[test]
+    fn r_3_4_33_a_password_goes_over_https_or_to_this_device_only() {
+        for url in [
+            "https://sync.example.org",
+            "https://sync.example.org:8443/",
+            "http://localhost:8080",
+            "http://LOCALHOST",
+            "http://127.0.0.1:1",
+            "http://0x7f.0.0.1:1",
+            "http://[::1]:2",
+            "http://[0:0:0:0:0:0:0:1]:2",
+        ] {
+            assert!(password_may_go_to(url), "{url}");
+        }
+        for url in [
+            "http://sync.example.org",
+            "http://10.0.0.2",
+            "http://localhost.example.org",
+            "https://ann@sync.example.org",
+            "https://ann:pw@sync.example.org",
+            "https://sync.example.org/?a=b",
+            "https://sync.example.org/#x",
+            "http://localhost:8080/?a=b",
+            "ftp://x",
+            "file:///tmp",
+            "nonsense",
+            "",
+        ] {
+            assert!(!password_may_go_to(url), "{url}");
+        }
+        assert!(is_this_device("localhost") && is_this_device("[::1]"));
+        assert!(!is_this_device("::1") && !is_this_device("127.0.0.2"));
+    }
+
+    /// R-3.4.33: a refusal names the part of the rule that refused, so no caller has to work it
+    /// out again from the URL's text.
+    #[test]
+    fn r_3_4_33_a_refusal_says_why() {
+        use PasswordRefusal::{NotAUrl, NotPlain, PlainHttp};
+        for (url, why) in [
+            ("https://sync.example.org", None),
+            ("http://localhost:8080", None),
+            ("http://sync.example.org", Some(PlainHttp)),
+            ("http://10.0.0.2:1", Some(PlainHttp)),
+            ("https://ann@sync.example.org", Some(NotPlain)),
+            ("https://sync.example.org/?a=b", Some(NotPlain)),
+            ("https://sync.example.org/#x", Some(NotPlain)),
+            ("http://sync.example.org/?a=b", Some(NotPlain)),
+            ("https://sync.example.org:99999", Some(NotAUrl)),
+            ("https://sync example.org", Some(NotAUrl)),
+            ("ftp://x", Some(NotAUrl)),
+            ("file:///tmp", Some(NotAUrl)),
+            ("nonsense", Some(NotAUrl)),
+            ("", Some(NotAUrl)),
+        ] {
+            assert_eq!(password_refusal(url), why, "{url}");
+            assert_eq!(password_may_go_to(url), why.is_none(), "{url}");
+        }
+    }
+
     /// R-3.8.22: an email address names its domain's document; a domain its own; this device is
     /// asked over `http`, everything else over `https`.
     #[test]
@@ -513,8 +631,24 @@ mod tests {
         }
     }
 
+    /// A valid host label. A label starting `xn--` must be valid punycode (RFC 5890 §2.3.2.1),
+    /// which a random one almost never is, so those are left out here and pinned separately
+    /// ([`r_3_8_22_a_broken_punycode_label_is_not_a_domain`]).
     fn label() -> impl Strategy<Value = String> {
         "[a-z0-9]([a-z0-9-]{0,10}[a-z0-9])?"
+            .prop_filter("not an A-label", |l| !l.starts_with("xn--"))
+    }
+
+    /// R-3.8.22: a domain with a label that claims punycode but isn't (`xn--a`) has no address to
+    /// ask, by itself or in an email address.
+    #[test]
+    fn r_3_8_22_a_broken_punycode_label_is_not_a_domain() {
+        assert_eq!(discovery_url("xn--a.example"), None);
+        assert_eq!(discovery_url("a@xn--a.example"), None);
+        assert_eq!(
+            discovery_url("xn--bcher-kva.example").as_deref(),
+            Some("https://xn--bcher-kva.example/.well-known/allmend")
+        );
     }
 
     fn domain() -> impl Strategy<Value = String> {

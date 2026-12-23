@@ -1878,7 +1878,8 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   and as text). A failure is a tool error whose structured content is `{"error": {"code",
   "message", "data"?}}`, with the code one of `invalid_input`, `invalid_query`, `not_found`,
   `rev_mismatch`, `conflict`, `partial_write`, `read_only`, `unknown_tool`, `vault_error`, for
-  claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30), `not_permitted` (an
+  claims `claim_refused` (R-3.3.79), `offline` and `sync_error` (R-3.4.30) and `agent_sign_in`
+  (R-3.4.36), `not_permitted` (an
   agent's undo or restore of another actor's change, R-3.10.42, or an edit or deletion of another author's comment, R-3.3.123) and `unavailable` (a version whose
   text history no longer has, R-3.10.41). A note's
   `rev` is the hex SHA-256 of its content (R-3.3.5). Each tool is annotated: `readOnlyHint` for the
@@ -2134,7 +2135,18 @@ routes write the same way. Text output is English.
 - **R-3.3.61** `allmend login <server> [--email] [--device-name]` logs in (`POST /auth/login`, the
   password from `ALLMEND_PASSWORD`, else typed at a `Password:` prompt that does not echo when stdin
   is a terminal (Linux, macOS and Windows), else the first line of stdin; the device name defaulting
-  to the host name) and keeps the device token, device id and device name for that server (the URL without a
+  to the host name). `<server>` is the server's address (with `://`), or an email address or a
+  domain whose server is looked up as the desktop sign-in does (R-3.8.22,
+  `vault_core::sync::account::find_server`): a domain that names none, or text that is none of
+  these, is exit 1, a domain out of reach exit 6; a server found over plain `http` on another
+  computer gets no password (exit 1, as in the desktop app, R-3.4.33), and the server found is
+  named on stderr (`note: <given> names the server <url> (<its name>)`). Without `--email` or
+  `ALLMEND_EMAIL`, an email address given there is the account's. Before the password is asked
+  for, `GET /info` (R-3.8.20) is read: a server that says it signs in otherwise than with a
+  password is refused (exit 1), and one that doesn't say (an older server, or none reached) goes
+  on to the sign-in *(assumed 2026-12-23, not confirmed: the email address given doubles as the
+  account's, the server found is named on stderr, and plain `http` found on another computer is
+  refused although a typed one is taken)*. The login keeps the device token, device id and device name for that server (the URL without a
   trailing `/`) in the OS keychain (service `allmend`, account the server URL). Without a
   keychain (or with `ALLMEND_KEYRING=off`) they go to a credentials file only its owner can read
   (mode 0600 on Unix; on Windows an access list with only the current user, set with `icacls
@@ -3159,7 +3171,8 @@ tests, and a runner thread for native clients.
   saved change id (R-3.4.25), so a commit whose answer was lost counts. The
   server unreachable, before or after the write: the change is put back and the claim refused
   (MCP `offline`, "can't claim while offline"; CLI exit 6); a remote without a usable login refuses
-  claims too (`sync_error`), never claiming locally. A release with a server is confirmed the same way, and refused offline (confirmed 2026-12-08).
+  claims too (`sync_error`), never claiming locally; a local agent's own sign-in the server
+  refused, or that cannot be read, refuses them as `agent_sign_in` (R-3.4.36). A release with a server is confirmed the same way, and refused offline (confirmed 2026-12-08).
   With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (confirmed 2026-12-08; release: review question Q12, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
   A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. The refusal above keeps such claims from being made with a server (assumed 2026-12-22, not confirmed: the owner's 2026-12-21 answer documents the limit rather than refusing, and the refusal confirmed on 2026-12-08 is kept), so the limit is a claim made without one: it stands on the device that made it, the server and other devices never see it, and another device's claim that changes the file (a person assigning themselves) wins there too. The confirmed write's push says it had nothing to push rather than counting it as committed.
   Without a server, claims are reliable in the one folder (R-3.3.79). The desktop app's "Take this"
@@ -3302,14 +3315,27 @@ tests, and a runner thread for native clients.
   (R-3.9.8) and holds it to its token's role; an agent without a kept token for the vault stays
   vouched for by the device (R-3.9.14). When the server refuses the agent's token (401: revoked or
   ended; 403: its role may not write), or its secret cannot be read, that agent's push is refused
-  and never sent with the device's token instead; the round stops there, so its changes and those
-  the round had not pushed yet wait (assumed 2026-12-23, not confirmed); the kept token is marked
-  refused, and every later round refuses the agent's push at once until it is renewed or no longer
-  used. The app reports it as the error `agentSignIn` (R-3.4.35), logged as an expected outcome,
-  `allmend sync` exits 1 naming the agent and Settings → Agents (a secret that could not be read
-  is said so, with the keychain to unlock, not as the server's refusal), and a claim through the
-  MCP fails with the server's refusal. An agent's own requests are part of the round's trace
-  (R-3.4.28). In
+  and never sent with the device's token instead (hiding who wrote is not acceptable); only that
+  agent's changes wait (a file another device also changed meanwhile is merged on the next pull
+  and goes out as that device's, held agent text included, assumed 2026-12-23, not confirmed;
+  docs/assumptions/app-sync.md#a145): the round leaves them out of its later listings and pushes everyone
+  else's (the person's, the device's, other agents' with their own token or vouched for), pulls
+  as ever, and then fails with the agent's refusal, so the waiting changes are marked as the
+  agent's sign-in needing renewal (task app-sync/24; the failed round rather than a synced one
+  that reports the held agent, assumed 2026-12-23, not confirmed). The kept token is marked refused, and every
+  later round holds the agent back at once, without asking the server, until it is renewed or no
+  longer used. The app reports the round as the error `agentSignIn` (R-3.4.35), logged as an
+  expected outcome, `allmend sync` exits 1 naming the agent, saying the rest was pushed and that
+  its sign-in is renewed by connecting it again in Connect or stopped in Settings → Agents (a
+  secret that could not be read is said so, with the keychain to unlock, not as the server's
+  refusal; a round that held back several agents names every one, each with its own remedy), and
+  the round's files left out (R-3.4.22) are still reported: the app shows them as for a synced
+  round, and `allmend sync` and `allmend watch` print what the round did for the rest, headed
+  "Synced all but the waiting agents' changes", before the error (assumed 2026-12-23, not
+  confirmed), and a claim through the MCP is refused and put back with the code `agent_sign_in`
+  (assumed 2026-12-23, not confirmed), whose message says to have the agent's sign-in renewed in
+  the app's Connect (or the keychain unlocked), never as a generic `sync_error` (CLI exit 1). An agent's own requests are part of
+  the round's trace (R-3.4.28). In
   Settings → Agents (R-3.6.78) the app lists, for every server this computer is signed in to, the
   account's agent tokens there (`GET /agent-tokens`: name, access, vault count, last used), marks
   the ones kept here and adds kept ones the server no longer lists, as refused; Revoke ends a token
@@ -4829,8 +4855,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   account** the shell finds the server that domain publishes (R-3.8.22), the field then shows
   the server's address, and the sign-in goes on there; a domain that names none is refused as
   an address that won't do, and one out of reach as a server out of reach *(assumed 2026-12-22,
-  not confirmed: looked up when the sign-in is sent, not while typing; the hint under the field
-  names only the invite link until its catalogue text is changed)*. Where the app can ask the
+  not confirmed: looked up when the sign-in is sent, not while typing)*; the hint under the field
+  names both: an email address or a domain finds its server, and an invite link may be pasted. Where the app can ask the
   server what it offers (the web app, R-3.8.20; the desktop app for a server it has a row for), a
   server that takes no new accounts gets no **Create account**.
 - **R-3.6.174** On the web, an invite link (R-3.8.22) opens Settings with **Join a shared vault**:
@@ -6629,8 +6655,8 @@ OIDC (05 "Identity and auth") comes later.
   server's, R-3.4.33), reads at most 64 KiB, and takes `server` from the document as an address
   typed would be (`plainHttp` for plain `http` to another computer). A domain that answers with
   no document, or one naming no `http(s)` server, names no server; one that can't be reached, or
-  answers 5xx, is out of reach. The lookup is `vault_core::sync::account::find_server`, there
-  for the CLI as well, whose `allmend login` does not ask it yet.
+  answers 5xx, is out of reach. The lookup is `vault_core::sync::account::find_server`, which
+  `allmend login` asks as well (R-3.3.61).
 - **R-3.8.23** The server's operator is its first account (R-3.8.2): the oldest by creation, then
   by id *(assumed 2026-12-22, not confirmed: no operator role is stored or configured)*. `GET /me`
   → `{user, operator}` says whether the caller is it. `GET /server/accounts` → `{accounts: [{id,
@@ -6782,7 +6808,8 @@ use a device token or an agent token.
   participant before another person announced it hears none of that participant's relay and
   never ends its presence). It opens with `presence` after `head` and sends `presence`
   `{"open":[{participant, actor, note, since, editor}]}` (sorted by note, then `since`, the
-  server's clock in ms, then participant) whenever who has which note open changes, and `relay`
+  server's clock in ms, then participant) whenever who has which note open changes (never the
+  same list twice in a row, also when a stream that fell behind handles several changes at once), and `relay`
   messages (R-3.9.16) for the participant. `POST /vaults/{id}/presence {participant, note}` (any
   member, a person only; `note` a vault path of at most 1024 bytes, or null for none) says which
   note the participant has open, for 45 s; a participant says it again every 15 s, and one not

@@ -431,11 +431,6 @@ export const test = base.extend<{ launch: (options?: LaunchOptions) => Promise<L
   },
 });
 
-/** Marks a journey whose core API doesn't exist yet (named), so it can't pass in any app. */
-export function needsCoreApi(api: string): void {
-  test.fixme(true, `pending-core: ${api}`);
-}
-
 export { expect };
 
 /**

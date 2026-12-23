@@ -13,8 +13,8 @@
 //!   transport but the push of an agent that has a token kept for the vault.
 //! - A refused agent token (revoked, or a role that may not write) refuses that agent's push and
 //!   is marked so, for the app and the CLI to say the agent's sign-in needs renewing in Connect.
-//!   It is never pushed with the device's token instead, which would hide who wrote (assumed
-//!   2026-12-23, not confirmed).
+//!   It is never pushed with the device's token instead, which would hide who wrote; the sync
+//!   client's round holds back only that agent's changes and pushes the rest (task app-sync/24).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,8 +30,8 @@ use crate::sync::wire::{Actor, ActorKind, BlobHash, Manifest, Op, Rev};
 
 /// The code of the refusal [`AgentTokens`] answers when the server refused an agent's own token
 /// (a [`TransportError::Server`] with the server's status, 401 or 403): the agent's sign-in needs
-/// renewing in Connect.
-pub const AGENT_TOKEN_REFUSED: &str = "agent_token_refused";
+/// renewing in Connect. A round holds back only that agent's changes on it (R-3.4.36).
+pub use crate::sync::transport::AGENT_TOKEN_REFUSED;
 
 /// The longest agent token name the server takes (R-3.8.7).
 const NAME_MAX: usize = 64;
@@ -51,7 +51,7 @@ const fn token_name_byte(b: u8) -> bool {
 /// Whether `e` is [`AgentTokens`]' refusal of an agent's push ([`AGENT_TOKEN_REFUSED`]).
 #[must_use]
 pub fn is_agent_token_refused(e: &TransportError) -> bool {
-    matches!(e, TransportError::Server { code, .. } if code == AGENT_TOKEN_REFUSED)
+    e.is_agent_token_refused()
 }
 
 /// Why [`AgentTokens`] refused an agent's push ([`AGENT_TOKEN_REFUSED`]).
@@ -209,8 +209,9 @@ pub struct AgentTokens {
     server: String,
     vault_id: String,
     connect: ConnectAgent,
-    /// The agent whose push this round refused, and why.
-    last: Mutex<Option<(String, AgentRefusal)>>,
+    /// The agents whose push this round refused, and why, in the order of their refusals (each
+    /// agent once, with its latest reason).
+    refusals: Mutex<Vec<(String, AgentRefusal)>>,
 }
 
 impl std::fmt::Debug for AgentTokens {
@@ -239,7 +240,7 @@ impl AgentTokens {
             server: server.to_owned(),
             vault_id: vault_id.to_owned(),
             connect,
-            last: Mutex::new(None),
+            refusals: Mutex::new(Vec::new()),
         }
     }
 
@@ -248,16 +249,29 @@ impl AgentTokens {
     /// `None` before any refusal in the round.
     #[must_use]
     pub fn last_refusal(&self) -> Option<(String, AgentRefusal)> {
-        self.last
+        self.refusals().pop()
+    }
+
+    /// Every agent (its name, without `agent:`) whose push the current round refused for its
+    /// own token, and why, in the order they were refused: a round holds back each of them and
+    /// goes on (R-3.4.36), so the CLI names all of them, each with its own remedy. Empty before
+    /// any refusal in the round.
+    #[must_use]
+    pub fn refusals(&self) -> Vec<(String, AgentRefusal)> {
+        self.refusals
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
     /// The refusal of `agent`'s push with `status`, marked in `accounts.json` when `mark`; `why`
-    /// is kept for [`AgentTokens::last_refusal`].
+    /// is kept for [`AgentTokens::refusals`].
     fn refused(&self, agent: &str, status: u16, mark: bool, why: AgentRefusal) -> TransportError {
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some((agent.to_owned(), why));
+        {
+            let mut refusals = self.refusals.lock().unwrap_or_else(PoisonError::into_inner);
+            refusals.retain(|(name, _)| name != agent);
+            refusals.push((agent.to_owned(), why));
+        }
         if mark && let Err(e) = self.store.mark_agent_refused(&self.server, agent) {
             // The push is refused all the same; only the mark that says why is missing.
             tracing::warn!(error = %e, "the agent token's refusal could not be noted");
@@ -360,7 +374,10 @@ impl SyncTransport for AgentTokens {
     }
 
     fn round_starts(&self) {
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.device.round_starts();
     }
 }

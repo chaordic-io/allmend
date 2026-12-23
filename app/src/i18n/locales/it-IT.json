@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "Revoca {device}",
   "accounts.door.choose": "Accedi al servizio in hosting oppure a un server gestito da te o dalla tua organizzazione.",
   "accounts.door.own": "Il tuo server",
-  "accounts.serverHint": "Qui puoi anche incollare un link di invito.",
+  "accounts.serverHint": "Puoi anche inserire un indirizzo email o un dominio per trovare il server corrispondente, oppure incollare qui un link di invito.",
   "accounts.inviteInBrowser": "Hai effettuato l’accesso. Per entrare nel vault condiviso, apri il link di invito nel browser.",
   "accounts.error.quota": "Così supereresti un limite che questo server imposta per il tuo account.",
   "accounts.join.title": "Entra in un vault condiviso",

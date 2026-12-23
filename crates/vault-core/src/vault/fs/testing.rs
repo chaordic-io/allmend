@@ -48,6 +48,11 @@ pub(crate) struct TestFs {
     /// While set, the sync lock is never waited for, as in the browser, whose one thread cannot
     /// wait for a holder that runs on it: taken, it answers `None` at once.
     pub no_wait_sync_lock: std::sync::atomic::AtomicBool,
+    /// After a swap of this file, tells the sender and then waits this long before returning,
+    /// still under the write lock its caller holds: a write caught between its swap and its
+    /// history record, as on a loaded machine.
+    pub pause_after_swap:
+        Mutex<Option<(VaultPath, std::sync::mpsc::Sender<()>, std::time::Duration)>>,
     pub swaps: Mutex<Vec<String>>,
     pub reads: AtomicUsize,
     pub read_paths: Mutex<Vec<VaultPath>>,
@@ -237,7 +242,17 @@ impl Fs for TestFs {
                 superseded: vec![format!("lost-{n}").into_bytes()],
             });
         }
-        self.inner.swap(path, expected, new)
+        let out = self.inner.swap(path, expected, new);
+        if let Some((_, swapped, pause)) = self
+            .pause_after_swap
+            .lock()
+            .unwrap()
+            .take_if(|(p, _, _)| p == path)
+        {
+            swapped.send(()).unwrap();
+            std::thread::sleep(pause);
+        }
+        out
     }
     fn with_lock(&self, f: &mut dyn FnMut() -> Result<(), FsError>) -> Result<(), FsError> {
         self.inner.with_lock(f)

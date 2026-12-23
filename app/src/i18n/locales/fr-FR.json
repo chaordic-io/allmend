@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "Révoquer {device}",
   "accounts.door.choose": "Connecte-toi au service hébergé, ou à un serveur géré par toi ou par ton organisation.",
   "accounts.door.own": "Ton propre serveur",
-  "accounts.serverHint": "Tu peux aussi coller ici un lien d’invitation.",
+  "accounts.serverHint": "Tu peux aussi saisir une adresse e-mail ou un nom de domaine pour trouver le serveur correspondant, ou coller ici un lien d’invitation.",
   "accounts.inviteInBrowser": "Connexion établie. Pour rejoindre le vault partagé, ouvre le lien d’invitation dans ton navigateur.",
   "accounts.error.quota": "Cela dépasserait une limite que ce serveur fixe pour ton compte.",
   "accounts.join.title": "Rejoindre un vault partagé",

@@ -447,10 +447,11 @@ pub enum Command {
     },
     /// Log in to a sync server; the device token goes to the OS keychain.
     Login {
-        /// The server, e.g. `https://sync.example.org`.
+        /// The server, e.g. `https://sync.example.org`, or an email address or a domain whose
+        /// `/.well-known/allmend` names it.
         server: String,
-        /// The account's email (or `ALLMEND_EMAIL`). The password comes from `ALLMEND_PASSWORD` or
-        /// stdin.
+        /// The account's email (or `ALLMEND_EMAIL`; else the email address given). The password
+        /// comes from `ALLMEND_PASSWORD` or stdin.
         #[arg(long)]
         email: Option<String>,
         /// This device's name (default: the host name).

@@ -99,7 +99,7 @@ export interface PlatformApi {
    */
   readonly offlineUse?: () => Promise<OfflineUse>;
   /**
-   * Live co-editing (R-3.6.176 to R-3.6.179): who has which note open, and the live session of
+   * Live co-editing (R-3.6.176 to R-3.6.178): who has which note open, and the live session of
    * the note shown. The web app served by a sync server only; absent on the desktop until its
    * shell carries presence and the relay.
    */

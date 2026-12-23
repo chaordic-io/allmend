@@ -7,12 +7,12 @@
 use super::*;
 use crate::history::Actor;
 
-fn claude() -> Actor {
+pub(super) fn claude() -> Actor {
     Actor::Agent("claude".into())
 }
 
 /// Writes `text` to `path` in `d`'s vault as `actor` (`None`: removes it).
-fn write_as(d: &Device, path: &str, text: Option<&str>, actor: &Actor) {
+pub(super) fn write_as(d: &Device, path: &str, text: Option<&str>, actor: &Actor) {
     let current = d.vault.read(&p(path)).unwrap().map(|v| v.hash);
     let content = text.map_or(NewContent::Delete, |t| NewContent::Text(t.into()));
     let out = d
@@ -44,7 +44,7 @@ pub(super) fn recorded(server: &MemoryServer, path: &str) -> (String, Option<Str
 }
 
 /// Two devices synced with `a.md` and `b.md` on both.
-fn synced_pair() -> (MemoryServer, Device, Device) {
+pub(super) fn synced_pair() -> (MemoryServer, Device, Device) {
     let (server, a, b) = pair();
     a.put("a.md", "one\n");
     a.put("b.md", "two\n");
@@ -89,6 +89,41 @@ fn r_3_9_14_an_agent_s_own_work_is_pushed_as_the_agent_and_the_rest_as_the_perso
         })
         .unwrap();
     assert_eq!(on_b.last().unwrap().actor, claude());
+}
+
+/// R-3.9.14: a round that lists an agent's file between the write's swap and its history
+/// record still pushes it as the agent's: the record is read under the write lock, which the
+/// write holds until its record is in (another process's write here; seen 2026-12-23 in the
+/// desktop journey under load).
+#[test]
+fn r_3_9_14_an_agent_s_write_caught_before_its_record_is_still_the_agent_s() {
+    let (server, a, _b) = synced_pair();
+    let (swapped, heard) = std::sync::mpsc::channel();
+    let other = Arc::new(crate::vault::TestFs {
+        inner: a.fs.clone(),
+        ..Default::default()
+    });
+    *other.pause_after_swap.lock().unwrap() =
+        Some((p("race.md"), swapped, std::time::Duration::from_millis(300)));
+    let agent = Vault::open(other, env(99)).unwrap();
+    let writing = std::thread::spawn(move || {
+        let out = agent
+            .write(
+                &p("race.md"),
+                None,
+                &NewContent::Text("by claude\n".into()),
+                &claude(),
+            )
+            .unwrap();
+        assert!(matches!(out, WriteOutcome::Written(_)), "{out:?}");
+    });
+    heard.recv().unwrap();
+    a.sync();
+    writing.join().unwrap();
+    assert_eq!(
+        recorded(&server, "race.md"),
+        ("agent:claude".into(), Some("laptop".to_owned()))
+    );
 }
 
 #[test]

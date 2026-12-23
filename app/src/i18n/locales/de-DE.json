@@ -1774,7 +1774,7 @@
   "accounts.revokeDevice": "{device} widerrufen",
   "accounts.door.choose": "Melde dich beim gehosteten Dienst an oder bei einem Server, den du oder deine Organisation betreibt.",
   "accounts.door.own": "Eigener Server",
-  "accounts.serverHint": "Du kannst hier auch einen Einladungslink einfügen.",
+  "accounts.serverHint": "Du kannst auch eine E-Mail-Adresse oder eine Domain eingeben, um den passenden Server zu finden, oder hier einen Einladungslink einfügen.",
   "accounts.inviteInBrowser": "Du bist angemeldet. Dem geteilten Vault trittst du bei, indem du den Einladungslink im Browser öffnest.",
   "accounts.error.quota": "Damit würdest du ein Limit überschreiten, das dieser Server für dein Konto festlegt.",
   "accounts.join.title": "Einem geteilten Vault beitreten",

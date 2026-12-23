@@ -12,6 +12,9 @@ A task manager and linked notebook (Todoist-style tasks plus Obsidian-style note
 files, on web, iOS, Android and desktop (Linux, macOS, Windows), offline-first, self-hosted or SaaS.
 Agents use it by editing the files directly or through MCP. First user: the product owner; shared
 vaults for teams follow. Phases 1 (local core) and 2 (sync server, web client) are built; the local desktop app is the MVP.
+App sync (`docs/proposals/app-sync.md`) added on top: the desktop and web apps sign in to a server and
+keep their vaults in sync (invites, server lookup by email or domain, conflict cards), the web app
+installable and offline with a phone layout, live co-editing on the web, and agents' own tokens.
 Why it exists (the problem, the users, what success looks like, the non-goals) is section 0 of
 `docs/SPEC.md`; read it before any judgement call no rule settles. The specification is in `docs/SPEC.md`. Read the relevant section before you change behaviour, and
 update the spec when behaviour changes. When a change comes from user feedback or a product decision,

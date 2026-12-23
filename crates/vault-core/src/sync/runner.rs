@@ -2,7 +2,7 @@
 //! Keeps a [`SyncClient`] going (native; R-3.4.26): pulls on every server announcement, pushes
 //! local edits after a short debounce, runs a round at least every few minutes in case the
 //! event stream stalled unnoticed, and retries with backoff after a round failed in a way a
-//! retry can mend ([`SyncError::is_retried`]) or found another client of the folder syncing
+//! retry can mend ([`super::SyncError::is_retried`]) or found another client of the folder syncing
 //! (R-3.4.21). Plain threads, no async runtime.
 
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::client::{SyncClient, SyncError, SyncReport};
+use super::client::{RoundFailure, SyncClient, SyncReport};
 use super::transport::ServerEvent;
 
 /// How the runner paces itself.
@@ -51,7 +51,7 @@ enum Signal {
 #[derive(Debug)]
 pub struct SyncRunner {
     tx: Sender<Signal>,
-    rounds: Receiver<Result<SyncReport, SyncError>>,
+    rounds: Receiver<Result<SyncReport, RoundFailure>>,
     stop: Arc<AtomicBool>,
     main: Option<JoinHandle<()>>,
 }
@@ -96,10 +96,11 @@ impl SyncRunner {
         let _ = self.tx.send(Signal::Now);
     }
 
-    /// The outcome of every round, in order. A round skipped because another client of the
+    /// The outcome of every round, in order; a failed one carries its own held report
+    /// (R-3.4.36). A round skipped because another client of the
     /// folder was syncing (R-3.4.21) has none: it is tried again after the backoff.
     #[must_use]
-    pub fn rounds(&self) -> &Receiver<Result<SyncReport, SyncError>> {
+    pub fn rounds(&self) -> &Receiver<Result<SyncReport, RoundFailure>> {
         &self.rounds
     }
 }
@@ -162,7 +163,7 @@ fn listen(client: &SyncClient, tx: &Sender<Signal>, stop: &AtomicBool, options: 
 fn run(
     client: &SyncClient,
     rx: &Receiver<Signal>,
-    rounds: &Sender<Result<SyncReport, SyncError>>,
+    rounds: &Sender<Result<SyncReport, RoundFailure>>,
     options: RunnerOptions,
 ) {
     let mut due: Option<Instant> = None;
@@ -198,14 +199,14 @@ fn run(
             due = Some(now);
         }
         if due.is_some_and(|d| d <= now) {
-            let result = client.try_sync();
+            let result = client.try_round();
             last = Instant::now();
-            on_interval = !matches!(&result, Err(e) if !e.is_retried());
+            on_interval = !matches!(&result, Err(f) if !f.error.is_retried());
             due = match &result {
                 // Another client of the folder is syncing (R-3.4.21): it pushes these edits
                 // too; try again after the backoff, with the status as it was.
                 Ok(None) => Some(retry(&mut backoff, options)),
-                Err(e) if e.is_retried() => Some(retry(&mut backoff, options)),
+                Err(f) if f.error.is_retried() => Some(retry(&mut backoff, options)),
                 _ => {
                     backoff = options.min_backoff;
                     None

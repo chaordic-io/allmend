@@ -49,6 +49,8 @@ impl From<ToolError> for Failure {
             "claim_refused" => 7,
             "offline" | "sync_error" => crate::remote::EXIT_SERVER,
             "vault_error" => 3,
+            // `agent_sign_in` among them: the agent's own sign-in needs renewing, 1 as `allmend
+            // sync` exits for it (R-3.4.36).
             _ => 1,
         };
         fail(exit, e.message)
