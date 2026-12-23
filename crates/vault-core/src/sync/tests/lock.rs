@@ -303,11 +303,11 @@ impl SyncTransport for Refusing {
     fn put_blob(&self, _: &wire::BlobHash, _: &[u8]) -> Result<(), TransportError> {
         Err(self.error.clone())
     }
-    fn push_as(
+    fn push_by(
         &self,
         _: &[wire::Op],
         _: &str,
-        _: Option<&wire::Actor>,
+        _: &wire::PushedBy,
     ) -> Result<PushOutcome, TransportError> {
         Err(self.error.clone())
     }

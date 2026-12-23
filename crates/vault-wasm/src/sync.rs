@@ -34,7 +34,7 @@ use vault_core::paths::VaultPath;
 use vault_core::session::api::{ApplyResult, Op as ApiOp};
 use vault_core::session::{ApiError, Session};
 use vault_core::sync::wire::{
-    self, Actor as WireActor, BlobHash, Change, Manifest, Op, OpConflict, Rev, VaultId,
+    self, BlobHash, Change, Manifest, Op, OpConflict, PushedBy, Rev, VaultId,
 };
 use vault_core::sync::{
     AsyncTransport, ChangesPage, ConfirmError, LinkError, ListedMember, MaybeSendSync, MemberRole,
@@ -279,7 +279,7 @@ impl<H: Http> FetchTransport<H> {
         &self,
         ops: &[Op],
         change_id: &str,
-        actor: Option<&WireActor>,
+        by: &PushedBy,
     ) -> Result<PushOutcome, TransportError> {
         #[derive(Deserialize)]
         struct Conflicted {
@@ -296,7 +296,7 @@ impl<H: Http> FetchTransport<H> {
             #[serde(default)]
             missing: Vec<BlobHash>,
         }
-        let body = wire::push_body(ops, change_id, actor);
+        let body = wire::push_body(ops, change_id, by);
         let request = self.request("POST", "/changes", Some(("application/json", body)));
         let answer = self
             .http
@@ -394,13 +394,13 @@ impl<H: Http> AsyncTransport for FetchTransport<H> {
         })
     }
 
-    fn push_as<'a>(
+    fn push_by<'a>(
         &'a self,
         ops: &'a [Op],
         change_id: &'a str,
-        actor: Option<&'a WireActor>,
+        by: &'a PushedBy,
     ) -> TransportFuture<'a, PushOutcome> {
-        Box::pin(self.push_inner(ops, change_id, actor))
+        Box::pin(self.push_inner(ops, change_id, by))
     }
 
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
@@ -422,6 +422,13 @@ impl<H: Http> AsyncTransport for FetchTransport<H> {
         Box::pin(async move {
             let answer: MembersAnswer = self.get("/members").await?;
             Ok(Some(answer.listed()))
+        })
+    }
+
+    fn member_people(&self) -> TransportFuture<'_, Option<Vec<wire::Actor>>> {
+        Box::pin(async move {
+            let answer: MembersAnswer = self.get("/members").await?;
+            Ok(Some(answer.people()))
         })
     }
 
@@ -947,8 +954,38 @@ mod tests {
         assert_eq!(push.path, "/vaults/v1/changes");
         assert_eq!(
             push.body.as_deref(),
-            Some(&wire::push_body(&ops, "c1", None)[..])
+            Some(&wire::push_body(&ops, "c1", &PushedBy::default())[..])
         );
+    }
+
+    #[test]
+    fn r_3_6_177_a_live_session_s_actor_coauthors_and_session_reach_the_push_body() {
+        // R-3.6.177, R-3.9.14: a push stating who wrote it carries the actor, the co-authors and
+        // the session in its body, so the server credits a browser session's writes as one.
+        let http = Canned::with(&[(201, r#"{"rev":5}"#)]);
+        let t = FetchTransport::new(http, &"v1".parse().unwrap(), ids(4));
+        let ops = [Op::Put {
+            path: "a.md".parse().unwrap(),
+            hash: BlobHash::of(b"x"),
+            base_hash: None,
+        }];
+        let by = PushedBy {
+            actor: Some("user:ana".parse().unwrap()),
+            coauthors: vec!["user:bo".parse().unwrap(), "user:cy".parse().unwrap()],
+            session: Some("s-1".into()),
+        };
+        assert_eq!(
+            block_on(t.push_by(&ops, "c1", &by)).unwrap(),
+            PushOutcome::Committed(Rev::new(5).unwrap())
+        );
+        let push = &t.http().sent.lock().unwrap()[0];
+        assert_eq!(push.path, "/vaults/v1/changes");
+        let body = push.body.as_deref().unwrap();
+        assert_eq!(body, &wire::push_body(&ops, "c1", &by)[..]);
+        let sent: Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(sent["actor"], "user:ana");
+        assert_eq!(sent["coauthors"], json!(["user:bo", "user:cy"]));
+        assert_eq!(sent["session"], "s-1");
     }
 
     #[test]

@@ -185,6 +185,11 @@ resulting markdown through the normal sync path. The CRDT state is temporary and
   file's insertion goes first, so its whole lines never run on after what was typed. Its property test: any outside change on any
   line, while both type, is in the file after the next write, and no typed character is lost
   (app/src/shell/editor/liveText.test.ts, liveSession.test.ts).
+- **Attribution:** each write of a session names the session (an id in its Yjs document, so a
+  writer who takes over keeps it) and everyone else whose typing reached the writing page
+  (`coauthors`, `user:<id>`), in its history record and its push; the server takes only members
+  of the vault, and every device's Changes feed shows the session as one group, undone as a whole
+  (SPEC R-3.6.177, R-3.9.14).
 - **Ending:** one participant left, a lost live stream or relay, sharing turned off or the note
   closed; offline nobody is ever in a session, and a session never blocks editing. A `resync` on
   the live stream (relays may have been lost) ends the session and starts it again *(assumed

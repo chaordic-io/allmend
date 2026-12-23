@@ -66,8 +66,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::format::{Edit, EditError, apply_edits};
 use crate::history::{
-    Actor, AgentDetails, ChangeId, ChangeOp, ChangeRecord, ClaimNote, CompactReport, History,
-    MergeNote,
+    Actor, AgentDetails, ChangeId, ChangeOp, ChangeRecord, ClaimNote, Coauthorship, CompactReport,
+    History, MergeNote,
 };
 use crate::ids::IdGen;
 use crate::merge::ConflictInfo;
@@ -1057,9 +1057,33 @@ impl Vault {
         self.write_noted(path, expected, change, actor, Notes::default())
     }
 
+    /// [`Vault::write`] of a live session's text (R-3.6.177): its record names `credit`'s
+    /// co-authors and session when `actor` is a person's (a user, a device, the app or the
+    /// CLI); another program's, the core's own and an agent's writes never carry them. The
+    /// credit travels with this one write, so no other write, from another thread on the same
+    /// vault included, ever picks it up.
+    ///
+    /// # Errors
+    /// As [`Vault::write`].
+    pub fn write_credited(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        change: &NewContent,
+        actor: &Actor,
+        credit: &Coauthorship,
+    ) -> Result<WriteOutcome, VaultError> {
+        let notes = Notes {
+            credit: Some(credit),
+            ..Notes::default()
+        };
+        self.write_noted(path, expected, change, actor, notes)
+    }
+
     /// [`Vault::write`] of a change made elsewhere and received here (a sync pull):
-    /// recorded as `actor`'s, but without the agent details set on this vault, which describe
-    /// only this vault's own caller's writes (R-3.3.111).
+    /// recorded as `actor`'s with the co-authors and session it was pushed with (R-3.6.177),
+    /// but without the agent details or co-authorship set on this vault, which describe only
+    /// this vault's own caller's writes (R-3.3.111).
     ///
     /// # Errors
     /// As [`Vault::write`].
@@ -1069,9 +1093,11 @@ impl Vault {
         expected: Option<&ContentHash>,
         change: &NewContent,
         actor: &Actor,
+        credit: &Coauthorship,
     ) -> Result<WriteOutcome, VaultError> {
         let notes = Notes {
             received: true,
+            credit: Some(credit),
             ..Notes::default()
         };
         self.write_noted(path, expected, change, actor, notes)
@@ -1344,9 +1370,11 @@ impl Vault {
         to: &VaultPath,
         expected: &ContentHash,
         actor: &Actor,
+        credit: &Coauthorship,
     ) -> Result<WriteOutcome, VaultError> {
         let notes = Notes {
             received: true,
+            credit: Some(credit),
             ..Notes::default()
         };
         self.rename_inner(from, to, expected, actor, notes)
@@ -1412,10 +1440,7 @@ impl Vault {
                 actor,
                 notes.undoes.cloned(),
             );
-            if notes.received {
-                // Made elsewhere: the local caller's client and model did not make it (R-3.3.111).
-                record.agent = None;
-            }
+            notes.credit_to(&mut record);
             self.inner.history.append(&record)?;
             Ok(WriteOutcome::Written(record))
         })
@@ -1489,10 +1514,7 @@ impl Vault {
         record.merge = notes.merge.cloned().map(Box::new);
         record.conflicts = notes.conflicts.to_vec();
         record.claim = notes.claim.cloned().map(Box::new);
-        if notes.received {
-            // Made elsewhere: the local caller's client and model did not make it (R-3.3.111).
-            record.agent = None;
-        }
+        notes.credit_to(&mut record);
         history.append(&record)?;
         Ok(record)
     }
@@ -1530,6 +1552,8 @@ impl Vault {
                 Actor::Agent(_) => self.agent_details().map(Box::new),
                 _ => None,
             },
+            coauthors: Vec::new(),
+            session: None,
             extra: std::collections::BTreeMap::new(),
         }
     }
@@ -1677,6 +1701,30 @@ struct Notes<'a> {
     /// A change made elsewhere and received here: it records no local agent details
     /// ([`Vault::write_received`]).
     received: bool,
+    /// The co-authors and session the change names (R-3.6.177): for a received change, those
+    /// it was pushed with; for a live session's write ([`Vault::write_credited`]), the
+    /// session's.
+    credit: Option<&'a Coauthorship>,
+}
+
+impl Notes<'_> {
+    /// What the record carries of who else wrote it: a received change's record has none of
+    /// the local caller's client or model (R-3.3.111) and the co-authors and session it came
+    /// with (R-3.6.177); a local write names its credit only when a person made it, never
+    /// another program, the core or an agent (only a person's writes are a live session's).
+    fn credit_to(&self, record: &mut ChangeRecord) {
+        if self.received {
+            record.agent = None;
+        } else if !matches!(
+            record.actor,
+            Actor::User(_) | Actor::Device(_) | Actor::App | Actor::Cli
+        ) {
+            return;
+        }
+        let credit = self.credit.cloned().unwrap_or_default();
+        record.coauthors = credit.coauthors;
+        record.session = credit.session;
+    }
 }
 
 /// Whether the watcher and [`Vault::reconcile`] leave a path out of history (R-3.3.13):

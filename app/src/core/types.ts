@@ -1379,6 +1379,8 @@ export type Op =
   /** Appends text to the end of the note (or under `heading`), each line a line of its own (R-3.1.57). */
   | { readonly kind: "append_to_note"; readonly path: NotePath; readonly text: string; readonly heading: string | null }
   | { readonly kind: "write_note"; readonly vault: VaultId; readonly path: NotePath; readonly expected: ContentHash; readonly text: string }
+  /** `write_note` of a live session's text (R-3.6.177): its change also names the session and everyone else who typed in it (`user:<id>`). */
+  | { readonly kind: "write_live_note"; readonly vault: VaultId; readonly path: NotePath; readonly expected: ContentHash; readonly text: string; readonly session: string; readonly coauthors: readonly Actor[] }
   /**
    * Resolves an open conflict (R-3.6.24) by its `Conflict.id`, as one undoable write of only its lines: `mine` removes the
    * callout, `both` turns the quote into plain text below, `theirs` replaces the local text with the quote (`conflict`
@@ -1644,6 +1646,10 @@ export interface ChangeEntry {
   readonly overwrote: Overwrite | null;
   /** What it did to the note's tasks, in order (R-3.3.95, R-3.10.35). */
   readonly events: readonly ActivityEvent[];
+  /** A live session's write: everyone else whose typing went into it (`user:<id>`, R-3.6.177); the core always says, empty when none. */
+  readonly coauthors?: readonly Actor[];
+  /** A live session's write: the session's id, the same in all its writes (R-3.6.177); null otherwise. */
+  readonly session?: string | null;
 }
 
 /** session::api `ActivityCounts`: what an agent did in a span of time (R-3.10.37). */

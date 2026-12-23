@@ -19,8 +19,10 @@ bounded() (
   status=0
   wait "$pid" 2>/dev/null || status=$?
   # Stop the watcher, sleep included, when the command ended by itself.
-  kill -TERM -- "-$watcher" 2>/dev/null
-  wait "$watcher" 2>/dev/null
+  # Either can fail (the watcher already gone after a timeout; `wait` reporting its TERM), and
+  # the caller's errexit reaches this subshell, so neither may end it.
+  kill -TERM -- "-$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
   if [ -e "$mark/timed-out" ]; then
     status=124
   fi

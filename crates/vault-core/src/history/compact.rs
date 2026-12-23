@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::paths::VaultPath;
 
-use super::{ChangeOp, ChangeRecord, MergeNote};
+use super::{Actor, ChangeOp, ChangeRecord, MergeNote};
 
 /// How long history keeps every change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,8 @@ pub struct CompactReport {
 ///   file are merged into one record from the first one's `before` to the last one's `after`
 ///   (the file's state at the end of the day), carrying the last one's id, time and actor, how
 ///   many records it replaces and every merge note of the records it replaces, at the last
-///   one's place in the log; a merged record that ends where it started is dropped, unless the
+///   one's place in the log, with every co-author of the records it replaces (but its own
+///   actor) and their live session when they all share one (R-3.6.177); a merged record that ends where it started is dropped, unless the
 ///   records it replaces carry merge notes: then it is kept with the same before and after,
 ///   carrying the notes (R-3.4.24). A run of a
 ///   file's changes also ends at a recent record of the file or at a change dated another day
@@ -156,6 +157,21 @@ fn compact_once(
         merged.restores = None;
         merged.merged = run.iter().map(|&i| records[i].1.merged.max(1)).sum::<u32>();
         merged.merge = (!note.is_empty()).then(|| Box::new(note));
+        // Everyone whose typing went into the run stays named; its session stays when the
+        // whole run was one session's (R-3.6.177).
+        let replaced = || run.iter().map(|&i| &records[i].1);
+        let session = last_record
+            .session
+            .clone()
+            .filter(|s| replaced().all(|r| r.session.as_ref() == Some(s)));
+        let mut coauthors: Vec<Actor> = replaced()
+            .flat_map(|r| r.coauthors.iter().cloned())
+            .filter(|c| *c != merged.actor)
+            .collect();
+        coauthors.sort();
+        coauthors.dedup();
+        merged.coauthors = coauthors;
+        merged.session = session;
         kept.push((*at, merged));
     }
     kept.sort_by_key(|&(at, _)| at);

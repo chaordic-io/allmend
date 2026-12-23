@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
-use crate::history::{Actor, ChangeFilter, MergeNote};
+use crate::history::{Actor, ChangeFilter, Coauthorship, MergeNote};
 use crate::merge::{
     BinaryMerge, DroppedDuplicate, FieldResolution, MergeContext, Side, SideInfo, merge_binary,
     merge3,
@@ -124,6 +124,10 @@ pub struct SyncReport {
     pub skipped: Vec<String>,
     /// Local files left out because the server refused their content as too large (R-3.4.22).
     pub too_large: Vec<String>,
+    /// Files a live session wrote whose push was refused for its co-authors (one has left the
+    /// vault since) and went through without them, as the person's own change in its session
+    /// (R-3.6.177; assumed 2026-12-23, not confirmed).
+    pub uncredited: Vec<String>,
 }
 
 /// A runner's failed round ([`super::SyncRunner::rounds`]): its error, and what it did for
@@ -198,6 +202,15 @@ pub enum LinkError {
         /// bases are the server vault's (R-3.4.34 writes `remote.json` only then).
         reached: bool,
     },
+}
+
+/// Whether the server refused a push for what it states (422 `validation_failed`: its actor,
+/// co-authors or session, R-3.9.14), committing nothing.
+fn refused_as_stated(outcome: &Result<PushOutcome, TransportError>) -> bool {
+    matches!(
+        outcome,
+        Err(TransportError::Server { status: 422, code }) if code == "validation_failed"
+    )
 }
 
 /// The error of a refused write request (a push, a blob upload or the question which blobs it
@@ -283,6 +296,22 @@ struct RemoteInfo {
     actor: Actor,
     label: String,
     at: Timestamp,
+    /// The change's co-authors and live session (R-3.6.177), recorded with what it brings.
+    credit: Coauthorship,
+}
+
+/// What a pulled change's writes record of its co-authors and live session (R-3.6.177): its
+/// co-authors as people (a wire id history cannot hold made into one it can,
+/// [`Actor::from_wire`]), and its session when it has the form of one. Nothing when the change
+/// names neither, or names something no push could (an older or a compromised server).
+fn received_credit(change: &wire::Change) -> Coauthorship {
+    let coauthors = change.coauthors.iter().map(Actor::from_wire).collect();
+    let session = change
+        .session
+        .clone()
+        .filter(|s| crate::history::valid_session_id(s));
+    Coauthorship::new(Some(&Actor::from_wire(&change.actor)), coauthors, session)
+        .unwrap_or_default()
 }
 
 /// Whether a file takes part in sync (R-3.4.22): the files the watcher records
@@ -709,7 +738,7 @@ impl SyncClient {
         // The actors whose push this round refused for a local agent's own token (R-3.4.36),
         // and the last refusal: their changes wait, everyone else's are pushed, and the round
         // then fails with that refusal. Never pushed as the device's instead.
-        let mut held: Vec<Option<wire::Actor>> = Vec::new();
+        let mut held: Vec<wire::PushedBy> = Vec::new();
         let mut held_refusal: Option<TransportError> = None;
         while attempts < ATTEMPTS {
             let state = self.state()?;
@@ -728,9 +757,12 @@ impl SyncClient {
                 return Ok(report);
             }
             let (mut batch, actors) = super::attribution::group_by_actor(ops, actors);
-            let actor = actors.first().cloned().flatten();
-            let rest = batch
-                .split_off(fitting_ops(&batch).min(super::attribution::same_actor_run(&actors)));
+            // One push states one actor, and for a live session's writes one set of co-authors
+            // and one session (R-3.9.14, R-3.6.177).
+            let by = actors.first().cloned().unwrap_or_default();
+            let rest = batch.split_off(
+                fitting_ops(&batch, &by).min(super::attribution::same_actor_run(&actors)),
+            );
             let more = !rest.is_empty();
             // A put whose file changed since it was listed is left out; the listing after the
             // last batch finds it again.
@@ -751,11 +783,8 @@ impl SyncClient {
                 continue;
             }
             let change_id = self.change_id_for(&state, &batch)?;
-            let outcome = match self
-                .transport
-                .push_as(&batch, &change_id, actor.as_ref())
-                .await
-            {
+            let pushed = self.push_credited(&batch, &change_id, &by, &mut report.uncredited);
+            let outcome = match pushed.await {
                 // A path the server cannot hold, because of a change since our pull (R-3.9.5):
                 // the pull brings that change, and the next listing leaves the path out. With
                 // nothing new, the refusal stands.
@@ -777,7 +806,7 @@ impl SyncClient {
                 // the rest of the listing goes on, and the next listing leaves the agent out.
                 Err(refusal) if refusal.is_agent_token_refused() => {
                     self.clear_change_id()?;
-                    held.push(actor);
+                    held.push(by);
                     held_refusal = Some(refusal);
                     listed = (!rest.is_empty()).then_some(rest);
                     continue;
@@ -817,6 +846,55 @@ impl SyncClient {
         Err(SyncError::Busy("push".into()))
     }
 
+    /// [`AsyncTransport::push_by`] of `ops` stated `by`; when the server refuses the push for
+    /// what it states (422 `validation_failed`) and it names co-authors, once more with only
+    /// those the server still lists as members, and if that is refused too (or nobody is left,
+    /// or the list can't be had), once more without them: a co-author who has left the vault
+    /// since the session would otherwise block this device's changes for good, as every round
+    /// states the same (R-3.6.177; assumed 2026-12-23, not confirmed). The member cache can't
+    /// tell, as it never holds an account id (R-3.1.82), so the list is asked only then and
+    /// kept nowhere. The paths of a push committed without its co-authors are added to
+    /// `uncredited`.
+    pub(super) async fn push_credited(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+        by: &wire::PushedBy,
+        uncredited: &mut Vec<String>,
+    ) -> Result<PushOutcome, TransportError> {
+        let outcome = self.transport.push_by(ops, change_id, by).await;
+        if !refused_as_stated(&outcome) || by.coauthors.is_empty() {
+            return outcome;
+        }
+        if let Ok(Some(people)) = self.transport.member_people().await {
+            let members: Vec<wire::Actor> = by
+                .coauthors
+                .iter()
+                .filter(|c| people.contains(c))
+                .cloned()
+                .collect();
+            if !members.is_empty() && members.len() < by.coauthors.len() {
+                let fewer = wire::PushedBy {
+                    coauthors: members,
+                    ..by.clone()
+                };
+                let outcome = self.transport.push_by(ops, change_id, &fewer).await;
+                if !refused_as_stated(&outcome) {
+                    return outcome;
+                }
+            }
+        }
+        let alone = wire::PushedBy {
+            coauthors: Vec::new(),
+            ..by.clone()
+        };
+        let outcome = self.transport.push_by(ops, change_id, &alone).await;
+        if matches!(outcome, Ok(PushOutcome::Committed(_))) {
+            uncredited.extend(ops.iter().map(|op| op_path(op).to_string()));
+        }
+        outcome
+    }
+
     /// The changes a round's next push takes them from: those `listed` and not pushed yet, else
     /// the local changes listed anew; each with the actor it is pushed as, an agent's own work
     /// as that agent and the rest as the caller (R-3.9.14), without the changes of the `held`
@@ -825,9 +903,9 @@ impl SyncClient {
         &self,
         state: &SyncState,
         listed: Option<Vec<Op>>,
-        held: &[Option<wire::Actor>],
+        held: &[wire::PushedBy],
         report: &mut SyncReport,
-    ) -> Result<(Vec<Op>, Vec<Option<wire::Actor>>), SyncError> {
+    ) -> Result<(Vec<Op>, Vec<wire::PushedBy>), SyncError> {
         let ops = if let Some(ops) = listed {
             ops
         } else {
@@ -835,7 +913,7 @@ impl SyncClient {
             note_left_out(report, &changes);
             changes.ops
         };
-        let actors = self.attribute(&ops)?;
+        let actors = self.pushed_by(&ops)?;
         Ok(super::attribution::hold_back(ops, actors, held))
     }
 
@@ -1284,6 +1362,7 @@ impl SyncClient {
                     actor: Actor::from_wire(&change.actor),
                     label: change.actor.to_string(),
                     at: change.timestamp,
+                    credit: received_credit(change),
                 };
                 for op in &change.ops {
                     match op {
@@ -1452,6 +1531,7 @@ impl SyncClient {
                 actor: Actor::System,
                 label: "server".into(),
                 at: self.vault.clock().now(),
+                credit: Coauthorship::default(),
             });
             match self
                 .reconcile(&local_path, base, theirs, &info, report)
@@ -1553,13 +1633,14 @@ impl SyncClient {
         if self.vault.fs().read(&local_to)?.is_some() {
             return Ok(());
         }
-        let actor = remote
-            .get(to)
-            .map_or(Actor::System, |info| info.actor.clone());
+        let (actor, credit) = remote.get(to).map_or_else(
+            || (Actor::System, Coauthorship::default()),
+            |info| (info.actor.clone(), info.credit.clone()),
+        );
         let hash = ContentHash::of(&current);
         if let WriteOutcome::Written(_) =
             self.vault
-                .rename_received(&local_from, &local_to, &hash, &actor)?
+                .rename_received(&local_from, &local_to, &hash, &actor, &credit)?
         {
             // In the view, the base moves with the file.
             let _ = view.apply(&[Op::Rename {
@@ -1603,9 +1684,13 @@ impl SyncClient {
                     Some(bytes) => NewContent::Bytes(bytes.clone()),
                     None => NewContent::Delete,
                 };
-                let outcome =
-                    self.vault
-                        .write_received(path, expected.as_ref(), &change, &info.actor)?;
+                let outcome = self.vault.write_received(
+                    path,
+                    expected.as_ref(),
+                    &change,
+                    &info.actor,
+                    &info.credit,
+                )?;
                 if let WriteOutcome::Written(_) = outcome {
                     report.updated.insert(path.clone());
                 }
@@ -1696,6 +1781,7 @@ impl SyncClient {
                     Some(&expected),
                     &NewContent::Bytes(remote.to_vec()),
                     &info.actor,
+                    &info.credit,
                 )?;
                 report.updated.insert(path.clone());
                 Ok(Some(outcome))
@@ -1847,12 +1933,16 @@ fn note_left_out(report: &mut SyncReport, changes: &LocalChanges) {
 /// How many of the first ops one push carries: at most [`MAX_OPS_PER_PUSH`], and only as many
 /// as keep the push body within the server's limit ([`wire::MAX_PUSH_BODY_BYTES`]); the rest
 /// follow in the next push (R-3.4.25). At least one op, when there is any.
-fn fitting_ops(ops: &[Op]) -> usize {
+fn fitting_ops(ops: &[Op], by: &wire::PushedBy) -> usize {
     // The longest client change id: 64 characters of the device id, `-`, 32 hex digits; the
-    // longest actor an agent's push states, each character escaped.
+    // longest actor an agent's push states, each character escaped; and the push's own
+    // co-authors and session.
     let longest_id = "x".repeat(97);
-    let longest_actor = wire::Actor::new(wire::ActorKind::Agent, &"\"".repeat(128)).ok();
-    let overhead = wire::push_body(&[], &longest_id, longest_actor.as_ref()).len();
+    let longest = wire::PushedBy {
+        actor: wire::Actor::new(wire::ActorKind::Agent, &"\"".repeat(128)).ok(),
+        ..by.clone()
+    };
+    let overhead = wire::push_body(&[], &longest_id, &longest).len();
     let mut size = overhead;
     let mut fits = 0;
     for op in ops.iter().take(MAX_OPS_PER_PUSH) {

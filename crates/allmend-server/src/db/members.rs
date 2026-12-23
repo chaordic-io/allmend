@@ -63,6 +63,35 @@ impl Db {
         rows.into_iter().map(member_from_row).collect()
     }
 
+    /// Whether every one of `users` is a member of the grant's vault, in any role: a live
+    /// session's co-authors on a push (R-3.6.177). `true` for none.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn all_members(&self, grant: &Grant, users: &[UserId]) -> Result<bool, DbError> {
+        require(grant, &Action::Write)?;
+        let distinct: std::collections::BTreeSet<&str> = users.iter().map(UserId::as_str).collect();
+        if distinct.is_empty() {
+            return Ok(true);
+        }
+        // One query for the whole list (at most MAX_COAUTHORS), on every driver: `$2, $3, …`.
+        let placeholders = (2..distinct.len() + 2)
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT COUNT(DISTINCT user_id) FROM memberships WHERE vault_id = $1 AND user_id IN ({placeholders})"
+        );
+        // Safe: the text is fixed but for the numbered placeholders; every value is bound.
+        let mut query =
+            sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(sql)).bind(grant.vault_id().as_str());
+        for user in &distinct {
+            query = query.bind(*user);
+        }
+        let (found,) = query.fetch_one(&self.pool).await?;
+        Ok(usize::try_from(found).is_ok_and(|found| found == distinct.len()))
+    }
+
     /// Changes a member's role. The last owner cannot be demoted (R-2.8), nor the vault's account
     /// owner (R-3.8.15). An owner who is demoted loses their open invites in the same
     /// transaction (R-3.8.8).

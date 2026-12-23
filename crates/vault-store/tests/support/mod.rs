@@ -138,6 +138,8 @@ pub fn change_at(n: u64, device: &str, timestamp: Timestamp, ops: Vec<Op>) -> Ch
         timestamp,
         ops,
         client_change_id: None,
+        coauthors: Vec::new(),
+        session: None,
     }
 }
 

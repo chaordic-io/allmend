@@ -7,7 +7,10 @@
 // (followers) write nothing while it runs; when it ends for them, they write their own typing the
 // writer's last write doesn't hold yet as a normal change, merged by the core. A session never
 // blocks editing: when the relay fails or someone leaves, the editor keeps its text and the note
-// is back to the normal save and merge. Each person's Ctrl+Z undoes only their own typing.
+// is back to the normal save and merge. Each person's Ctrl+Z undoes only their own typing. Every
+// write of a session names the session (an id the writer puts in the session's document, so a
+// writer who takes over writes under the same one) and everyone else whose typing this page
+// received in it, so Changes names them all and undoes the session as a whole.
 //
 // The messages between participants (relayed by the server, R-3.9.16) start with a type byte:
 // SYNC1 (a state vector: "send me what I lack"), SYNC2 and UPDATE (Yjs updates), CURSOR (where
@@ -19,13 +22,25 @@ import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from "
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { ContentHash } from "../../core/types";
-import { fromBase64, toBase64, type LiveNote, type LiveNoteHost, type LivePresence } from "../../core/live";
+import { fromBase64, newParticipant, toBase64, type LiveNote, type LiveNoteHost, type LivePresence } from "../../core/live";
 import { bridge } from "./liveText";
-import { asEditorText, fromCore, type LiveHooks, type SharedNote } from "./sharedNote";
+import { asEditorText, fromCore, type LiveCredit, type LiveHooks, type SharedNote } from "./sharedNote";
 import type { Unsaved } from "./unsaved";
 
 /** The longest typing waits before the writer writes it (R-3.6.177: every few seconds). */
 export const LIVE_WRITE_MS = 2000;
+
+/** The most co-authors a write may name, as the core and the server allow (R-3.9.14). */
+export const MAX_COAUTHORS = 64;
+
+/**
+ * What a session's write names of who typed in it (R-3.6.177), sorted: the first `MAX_COAUTHORS`
+ * in the order their typing reached this page, so a session of more people still writes its text
+ * rather than being refused (assumed 2026-12-23, not confirmed: the first 64 who typed).
+ */
+export function coauthorsOf(typists: Iterable<string>): string[] {
+  return [...typists].slice(0, MAX_COAUTHORS).sort();
+}
 /** How often a participant waiting for the session's text asks again. */
 export const JOIN_RETRY_MS = 3000;
 /** How long a moved selection waits before it is sent. */
@@ -37,6 +52,10 @@ const UPDATE = 2;
 const CURSOR = 3;
 const WRITTEN = 4;
 const RESET = 5;
+
+/** Where the session's document keeps its id (R-3.6.177): a map beside the note's text. */
+const SESSION_MAP = "session";
+const SESSION_ID = "id";
 
 /** Origins of changes to the session's document that are nobody's typing (never undone by Ctrl+Z). */
 const REMOTE = Symbol("remote");
@@ -183,6 +202,8 @@ export class LiveSession implements LiveNoteHost {
   private joinTimer: ReturnType<typeof setInterval> | null = null;
   private cursorTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly cursors = new Map<string, { anchor: Y.RelativePosition; head: Y.RelativePosition }>();
+  /** The others whose typing reached this page in the session's document (`user:<id>`): its writes' co-authors. */
+  private typists = new Set<string>();
   private ended = false;
   /**
    * The writer started a new session document (RESET): what this page holds is of the old one, so
@@ -331,6 +352,9 @@ export class LiveSession implements LiveNoteHost {
       // Only who holds the session's text answers: a follower still joining has nothing to give.
       if (this.role === "writer" || this.role === "follower") this.send(SYNC2, Y.encodeStateAsUpdate(doc, payload));
     } else if (type === SYNC2 || type === UPDATE) {
+      // An update to a page in the session is someone's typing (a writer's seed reaches a page
+      // still joining, so a seed alone never makes a co-author of its sender).
+      if (type === UPDATE && (this.role === "writer" || this.role === "follower")) this.typed(from);
       Y.applyUpdate(doc, payload, REMOTE);
       if (this.role === "joining" && type === SYNC2) void this.queue(() => this.joined());
       this.drawCursors();
@@ -348,6 +372,19 @@ export class LiveSession implements LiveNoteHost {
     }
   }
 
+  /** `from`'s typing reached this page: they are a co-author of its writes (never this person themself). */
+  private typed(from: string): void {
+    const actor = this.peersNow.find((p) => p.participant === from)?.actor;
+    const mine = this.peersNow.find((p) => p.me)?.actor;
+    if (actor !== undefined && actor !== mine && actor.startsWith("user:")) this.typists.add(actor);
+  }
+
+  /** What this page's writes in the session name (R-3.6.177): undefined when it holds no session's document. */
+  private credit(): LiveCredit | undefined {
+    const id: unknown = this.doc?.getMap(SESSION_MAP).get(SESSION_ID);
+    return typeof id === "string" ? { session: id, coauthors: coauthorsOf(this.typists) } : undefined;
+  }
+
   private send(type: number, payload: Uint8Array): void {
     this.link?.send(message(type, payload));
   }
@@ -358,6 +395,7 @@ export class LiveSession implements LiveNoteHost {
     const doc = new Y.Doc();
     this.doc = doc;
     this.stale = false;
+    this.typists = new Set();
     this.text = doc.getText("note");
     // What this page typed goes to the others; what came from them does not go back.
     doc.on("update", (update: Uint8Array, origin: unknown) => {
@@ -387,6 +425,8 @@ export class LiveSession implements LiveNoteHost {
       const text = view.state.doc.toString();
       doc.transact(() => {
         this.text?.insert(0, text);
+        // The session's id travels with its document, so whoever writes next writes under it.
+        doc.getMap(SESSION_MAP).set(SESSION_ID, newParticipant());
       }, SEED);
       this.base = text;
       this.baseHash = this.opts.note.hash;
@@ -540,7 +580,7 @@ export class LiveSession implements LiveNoteHost {
     const [oldBase, oldSince, expected] = [this.base, this.since, this.baseHash];
     this.base = text;
     this.since = ChangeSet.empty(text.length);
-    const fresh = await note.writeLive(text, expected);
+    const fresh = await note.writeLive(text, expected, this.credit());
     if (fresh === null) {
       // Not written: still the old base, with everything typed since.
       this.base = oldBase;
@@ -625,6 +665,8 @@ export class LiveSession implements LiveNoteHost {
     const covered = this.covered();
     const doc = this.doc;
     const sv = doc === null ? null : Y.encodeStateVector(doc);
+    // Its last writes are the session's too (R-3.6.177).
+    const credit = this.credit();
     this.role = "off";
     note.setLive(null);
     let unsaved: Unsaved | null = null;
@@ -635,9 +677,9 @@ export class LiveSession implements LiveNoteHost {
       note.hash = expected;
       // What was typed since the last write: a normal save against that write, merged by the core.
       if (typed && !closing) {
-        await note.save();
+        await note.save(credit);
       } else if (typed) {
-        const fresh = await note.writeLive(text, expected);
+        const fresh = await note.writeLive(text, expected, credit);
         if (fresh === null) unsaved = { text, expected };
         // The others hear what it holds, so whoever writes next merges from it (R-3.6.177).
         else if (sv !== null) this.send(WRITTEN, utf8.encode(JSON.stringify({ hash: fresh.hash, sv: toBase64(sv) })));
@@ -654,7 +696,7 @@ export class LiveSession implements LiveNoteHost {
         const bases = [this.written?.hash, this.joinHash].filter((h): h is ContentHash => h !== null && h !== undefined);
         let saved = false;
         for (const base of bases) {
-          if (await note.writeText(text, base)) {
+          if (await note.writeText(text, base, credit)) {
             saved = true;
             break;
           }

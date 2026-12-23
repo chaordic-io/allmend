@@ -194,10 +194,111 @@ pub struct ChangeRecord {
     /// the model it stated (R-3.3.111; assumed 2026-12-02, not confirmed: the shape).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<Box<AgentDetails>>,
+    /// For a live co-editing session's write: everyone else whose typing went into it
+    /// (`user:` actors, sorted), so the Changes feed names them beside the writer
+    /// (R-3.6.177; docs/proposals/app-sync.md §Q16 (a)).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coauthors: Vec<Actor>,
+    /// For a live co-editing session's write: the session's id, the same in every write of
+    /// one session (whoever wrote it), so the Changes feed undoes a session as a whole
+    /// (R-3.6.177, R-3.10.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// Fields this version does not know (written by a newer one), kept as they are so a
     /// rewrite of the log never drops them (R-3.3.12).
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// The longest session id ([`Coauthorship::session`]).
+pub const MAX_SESSION_ID: usize = 128;
+
+/// The most co-authors one change names ([`Coauthorship::coauthors`]).
+pub const MAX_COAUTHORS: usize = 64;
+
+/// Who else wrote a change in a live co-editing session, and the session it was written in
+/// (R-3.6.177; docs/proposals/app-sync.md §Q16 (a)): what a session's write records beside its
+/// actor ([`ChangeRecord::coauthors`], [`ChangeRecord::session`]) and what its push carries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Coauthorship {
+    /// The others whose typing went into the change: `user:` actors, sorted, each once.
+    pub coauthors: Vec<Actor>,
+    /// The session's id.
+    pub session: Option<String>,
+}
+
+/// Why a [`Coauthorship`] is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CoauthorshipError {
+    /// A co-author that is not a person (`user:<id>`): agents and devices never join a session.
+    #[error("a co-author is a person, user:<id>")]
+    NotAPerson,
+    /// More co-authors than [`MAX_COAUTHORS`].
+    #[error("at most 64 co-authors")]
+    TooMany,
+    /// Co-authors without the session they wrote in.
+    #[error("co-authors need the session they wrote in")]
+    NoSession,
+    /// A session id that is not 1 to 128 of `A-Z a-z 0-9 . _ : -`.
+    #[error("a session id is 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'")]
+    BadSession,
+}
+
+impl Coauthorship {
+    /// `coauthors` (sorted, each once, `actor` left out: the writer is never their own
+    /// co-author) in `session`.
+    ///
+    /// # Errors
+    /// [`CoauthorshipError`]: a co-author that is not a person, too many, co-authors without
+    /// a session, or a session id of another form.
+    pub fn new(
+        actor: Option<&Actor>,
+        mut coauthors: Vec<Actor>,
+        session: Option<String>,
+    ) -> Result<Self, CoauthorshipError> {
+        coauthors.sort();
+        coauthors.dedup();
+        coauthors.retain(|c| Some(c) != actor);
+        if coauthors.iter().any(|c| !matches!(c, Actor::User(_))) {
+            return Err(CoauthorshipError::NotAPerson);
+        }
+        if coauthors.len() > MAX_COAUTHORS {
+            return Err(CoauthorshipError::TooMany);
+        }
+        if !coauthors.is_empty() && session.is_none() {
+            return Err(CoauthorshipError::NoSession);
+        }
+        if session.as_deref().is_some_and(|s| !valid_session_id(s)) {
+            return Err(CoauthorshipError::BadSession);
+        }
+        Ok(Self { coauthors, session })
+    }
+
+    /// Whether it names no co-author and no session (a write outside any session).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.coauthors.is_empty() && self.session.is_none()
+    }
+
+    /// What `record` carries.
+    #[must_use]
+    pub fn of(record: &ChangeRecord) -> Self {
+        Self {
+            coauthors: record.coauthors.clone(),
+            session: record.session.clone(),
+        }
+    }
+}
+
+/// Whether `id` is a session id: 1 to [`MAX_SESSION_ID`] of `A-Z a-z 0-9 . _ : -` (the
+/// characters of a client change id, R-3.9.13, so it travels in a push as it is).
+#[must_use]
+pub fn valid_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_SESSION_ID
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
 }
 
 /// Whether a [`ClaimNote`] records a claim or its release.
@@ -321,6 +422,8 @@ impl ChangeRecord {
             conflicts: Vec::new(),
             claim: None,
             agent: None,
+            coauthors: Vec::new(),
+            session: None,
             extra: BTreeMap::new(),
         }
     }

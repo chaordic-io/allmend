@@ -1286,6 +1286,8 @@ impl Session {
             reviewed: Self::reviewed(r),
             overwrote: self.overwrite_of(r, scan),
             events: Vec::new(),
+            coauthors: r.coauthors.clone(),
+            session: r.session.clone(),
         }
     }
 }

@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use allmend_server::ids::VaultId;
 use serde_json::{Value, json};
-use vault_core::history::{Actor, ChangeFilter};
+use vault_core::history::{Actor, ChangeFilter, ChangeRecord, Coauthorship};
 use vault_core::paths::VaultPath;
-use vault_core::sync::{ActorRefusal, HttpTransport, SyncClient, SyncOptions};
+use vault_core::sync::{ActorRefusal, CoauthorRefusal, HttpTransport, SyncClient, SyncOptions};
 use vault_core::vault::{Fs as _, MemoryFs, NewContent, Vault, VaultConfig, VaultEnv};
 
 use crate::support::{App, Ctx, put, sha};
@@ -261,6 +261,18 @@ pub async fn vouching_never_crosses_vaults(ctx: Ctx) {
 
 /// A vault on its own in memory, syncing with `vault` on the server at `url` through the real HTTP client as
 /// the device of `token`.
+/// `path`'s history on `device`, oldest first.
+fn history_of(device: &SyncClient, path: &str) -> Vec<ChangeRecord> {
+    device
+        .vault()
+        .history()
+        .list(&ChangeFilter {
+            path: Some(VaultPath::new(path).unwrap()),
+            ..ChangeFilter::default()
+        })
+        .unwrap()
+}
+
 fn device_vault(url: &str, vault: &VaultId, token: &str, device: &str, init: bool) -> SyncClient {
     let fs = Arc::new(MemoryFs::new());
     let env = VaultEnv::system().unwrap();
@@ -286,15 +298,27 @@ fn device_vault(url: &str, vault: &VaultId, token: &str, device: &str, init: boo
 
 /// Writes `text` to `path` in `client`'s vault as `actor`.
 fn write_as(client: &SyncClient, path: &str, text: &str, actor: &Actor) {
+    write_credited(client, path, text, actor, &Coauthorship::default());
+}
+
+/// [`write_as`] of a live session's text, naming `credit` (R-3.6.177).
+fn write_credited(
+    client: &SyncClient,
+    path: &str,
+    text: &str,
+    actor: &Actor,
+    credit: &Coauthorship,
+) {
     let path = VaultPath::new(path).unwrap();
     let current = client.vault().read(&path).unwrap().map(|v| v.hash);
     client
         .vault()
-        .write(
+        .write_credited(
             &path,
             current.as_ref(),
             &NewContent::Text(text.into()),
             actor,
+            credit,
         )
         .unwrap();
 }
@@ -320,13 +344,7 @@ pub async fn a_round_pushes_a_local_agent_s_work_as_the_agent(ctx: Ctx) {
         a.sync().unwrap();
         let b = device_vault(&url, &id, &owner, &desk, false);
         b.sync().unwrap();
-        b.vault()
-            .history()
-            .list(&ChangeFilter {
-                path: Some(VaultPath::new("Inbox.md").unwrap()),
-                ..ChangeFilter::default()
-            })
-            .unwrap()
+        history_of(&b, "Inbox.md")
     })
     .await
     .unwrap();
@@ -339,4 +357,183 @@ pub async fn a_round_pushes_a_local_agent_s_work_as_the_agent(ctx: Ctx) {
         on_b.last().map(|r| r.actor.clone()),
         Some(Actor::Agent("claude".into()))
     );
+}
+
+/// Pushes `content` to `path` (a new file) as `token`'s own, with `coauthors` and `session`.
+async fn push_live(
+    app: &App,
+    token: &str,
+    vault: &VaultId,
+    path: &str,
+    coauthors: &[String],
+    session: Option<&str>,
+) -> crate::support::Resp {
+    app.upload(token, vault, path).await;
+    let mut body = json!({ "ops": [put(path, path, None)], "coauthors": coauthors });
+    if let Some(session) = session {
+        body["session"] = json!(session);
+    }
+    app.post(&format!("/vaults/{vault}/changes"), Some(token), body)
+        .await
+}
+
+// R-3.6.177 R-3.9.14: a live session's push names everyone else who typed in it, members of
+// the vault in any role, sorted, each once and never the writer; the others pull them.
+pub async fn a_session_s_push_names_members_as_its_coauthors(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (owner, vault, editor, viewer) = app.team().await;
+    let (ed, _) = me_and_device(&app, &editor).await;
+    let (own, _) = me_and_device(&app, &owner).await;
+    let (view, _) = me_and_device(&app, &viewer).await;
+    let named = [
+        format!("user:{view}"),
+        format!("user:{own}"),
+        format!("user:{ed}"),
+        format!("user:{own}"),
+    ];
+    push_live(&app, &editor, &vault, "live.md", &named, Some("s-1"))
+        .await
+        .expect(201);
+    let change = change_of(&app, &viewer, &vault, "live.md").await;
+    assert_eq!(change["actor"], format!("user:{ed}"));
+    let mut expected = vec![format!("user:{own}"), format!("user:{view}")];
+    expected.sort();
+    assert_eq!(change["coauthors"], json!(expected));
+    assert_eq!(change["session"], "s-1");
+    // A change outside any session names neither.
+    push_as(&app, &editor, &vault, "plain.md", "plain", None)
+        .await
+        .expect(201);
+    let plain = change_of(&app, &viewer, &vault, "plain.md").await;
+    assert_eq!(plain.get("coauthors"), None);
+    assert_eq!(plain.get("session"), None);
+}
+
+// R-3.6.177 R-3.9.14 R-2.1: co-authors are people of this vault: a member of another vault, an
+// unknown account, an agent or a device is refused, as are co-authors without their session,
+// a session id of another form and an agent token's co-authors; nothing is committed.
+pub async fn coauthors_never_cross_vaults(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (owner, vault, editor, viewer) = app.team().await;
+    let (stranger, stranger_token) = app.user("stranger@example.com").await;
+    app.vault(&stranger_token, "Theirs").await;
+    let (own, _) = me_and_device(&app, &owner).await;
+    let head = app
+        .get(&format!("/vaults/{vault}/head"), &viewer)
+        .await
+        .body
+        .clone();
+    let refusals: [(Vec<String>, Option<&str>, CoauthorRefusal); 6] = [
+        (
+            vec![format!("user:{stranger}")],
+            Some("s-1"),
+            CoauthorRefusal::NotAMember,
+        ),
+        (
+            vec![format!("user:{own}"), "user:u_nobody".into()],
+            Some("s-1"),
+            CoauthorRefusal::NotAMember,
+        ),
+        (
+            vec!["agent:claude".into()],
+            Some("s-1"),
+            CoauthorRefusal::NotCoauthors,
+        ),
+        (
+            vec!["device:laptop".into()],
+            Some("s-1"),
+            CoauthorRefusal::NotCoauthors,
+        ),
+        (
+            vec![format!("user:{own}")],
+            None,
+            CoauthorRefusal::NotCoauthors,
+        ),
+        (Vec::new(), Some("a b"), CoauthorRefusal::BadSession),
+    ];
+    for (coauthors, session, why) in refusals {
+        let r = push_live(&app, &editor, &vault, "refused.md", &coauthors, session).await;
+        let r = r.expect_err(422, "validation_failed");
+        assert_eq!(r.body["field"], why.field(), "{coauthors:?}");
+        assert_eq!(r.body["detail"], why.detail(), "{coauthors:?}");
+    }
+    // An agent token never takes part in a session.
+    let token = app
+        .agent_token(&owner, "claude", "editor", &[&vault])
+        .await
+        .expect(201);
+    let token = token.body["token"].as_str().unwrap().to_owned();
+    push_live(
+        &app,
+        &token,
+        &vault,
+        "agent.md",
+        &[format!("user:{own}")],
+        Some("s-1"),
+    )
+    .await
+    .expect_err(422, "validation_failed");
+    assert_eq!(
+        app.get(&format!("/vaults/{vault}/head"), &viewer)
+            .await
+            .body,
+        head
+    );
+}
+
+// R-3.6.177 R-3.4.27: a round of the real client pushes a session's write with its co-authors
+// and session, and another device's history names them, so its Changes feed does too.
+pub async fn a_round_pushes_a_session_s_write_with_its_coauthors(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (owner, vault, editor, viewer) = app.team().await;
+    let (_, laptop) = me_and_device(&app, &editor).await;
+    let (own, desk) = me_and_device(&app, &owner).await;
+    let url = format!("http://{}", app.addr);
+    let (id, device) = (vault.clone(), laptop.clone());
+    let coauthor = Actor::User(own.clone());
+    let on_b = tokio::task::spawn_blocking(move || {
+        let a = device_vault(&url, &id, &editor, &device, true);
+        a.sync().unwrap();
+        let credit = Coauthorship::new(None, vec![coauthor], Some("s-9".into())).unwrap();
+        write_credited(&a, "live.md", "typed by two\n", &Actor::App, &credit);
+        a.sync().unwrap();
+        let b = device_vault(&url, &id, &owner, &desk, false);
+        b.sync().unwrap();
+        history_of(&b, "live.md")
+    })
+    .await
+    .unwrap();
+    let change = change_of(&app, &viewer, &vault, "live.md").await;
+    assert_eq!(change["coauthors"], json!([format!("user:{own}")]));
+    assert_eq!(change["session"], "s-9");
+    let last = on_b.last().unwrap();
+    assert_eq!(last.coauthors, vec![Actor::User(own)]);
+    assert_eq!(last.session.as_deref(), Some("s-9"));
+}
+
+// R-3.6.177 R-3.9.14: a session's write naming someone who is no member (left the vault before
+// the device synced) is refused once; the real client pushes it again naming only the members
+// the server lists, so they keep the credit (assumed 2026-12-23, not confirmed).
+pub async fn a_round_leaves_out_a_coauthor_who_is_no_member(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (owner, vault, editor, viewer) = app.team().await;
+    let (_, laptop) = me_and_device(&app, &editor).await;
+    let (own, _) = me_and_device(&app, &owner).await;
+    let (stranger, _) = app.user("left@example.com").await;
+    let url = format!("http://{}", app.addr);
+    let (id, device) = (vault.clone(), laptop.clone());
+    let named = vec![Actor::User(own.clone()), Actor::User(stranger.to_string())];
+    let uncredited = tokio::task::spawn_blocking(move || {
+        let a = device_vault(&url, &id, &editor, &device, true);
+        a.sync().unwrap();
+        let credit = Coauthorship::new(None, named, Some("s-10".into())).unwrap();
+        write_credited(&a, "live.md", "typed by three\n", &Actor::App, &credit);
+        a.sync().unwrap().uncredited
+    })
+    .await
+    .unwrap();
+    assert!(uncredited.is_empty(), "{uncredited:?}");
+    let change = change_of(&app, &viewer, &vault, "live.md").await;
+    assert_eq!(change["coauthors"], json!([format!("user:{own}")]));
+    assert_eq!(change["session"], "s-10");
 }

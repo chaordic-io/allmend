@@ -24,7 +24,9 @@
 //! ```
 //!
 //! `device` is `null` when the write did not come from a device. `base_hash` of a put is `null`
-//! when the file is new.
+//! when the file is new. A live co-editing session's write also has `"coauthors": ["user:…"]`
+//! (everyone else whose typing went into it) and `"session": "<id>"` (R-3.6.177); both are left
+//! out when there are none.
 //!
 //! # Actors on the wire and in local history
 //!
@@ -452,6 +454,37 @@ pub struct Change {
     /// and not applied twice (docs/SPEC.md R-3.9.13). Absent in changes from older clients.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_change_id: Option<String>,
+    /// For a live co-editing session's write: everyone else whose typing went into it,
+    /// `user:` members of the vault (R-3.6.177, R-3.9.14). Absent when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coauthors: Vec<Actor>,
+    /// For a live co-editing session's write: the session's id (R-3.6.177). Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+/// Whom a push states (R-3.9.14, R-3.6.177): the actor it is recorded under when not the
+/// caller's own (an agent its device vouches for), and, for a live session's write, its
+/// co-authors and session. The default states nothing: the caller's own change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct PushedBy {
+    /// The actor stated, `None` for the caller's own.
+    pub actor: Option<Actor>,
+    /// Everyone else whose typing went into the change, sorted by their text, each once.
+    pub coauthors: Vec<Actor>,
+    /// The live session the change was written in.
+    pub session: Option<String>,
+}
+
+impl PushedBy {
+    /// A push stating `actor` alone (`None`: the caller's own).
+    #[must_use]
+    pub fn actor(actor: Option<Actor>) -> Self {
+        Self {
+            actor,
+            ..Self::default()
+        }
+    }
 }
 
 /// Why a [`Change`] is not well formed.
@@ -659,16 +692,23 @@ pub const MAX_PUSH_BODY_BYTES: usize = 1024 * 1024;
 /// The size of the push body `{"ops":[…],"client_change_id":"…"}` for `ops` and `change_id`.
 #[must_use]
 pub fn push_body_len(ops: &[Op], change_id: &str) -> usize {
-    push_body(ops, change_id, None).len()
+    push_body(ops, change_id, &PushedBy::default()).len()
 }
 
-/// The push body `{"ops":[…],"client_change_id":"…","actor":"…"}` (R-3.9.3, R-3.9.13), with
-/// `actor` only when the push states one (R-3.9.14).
+/// The push body `{"ops":[…],"client_change_id":"…","actor":"…","coauthors":[…],"session":"…"}`
+/// (R-3.9.3, R-3.9.13), with `actor` only when the push states one (R-3.9.14), and
+/// `coauthors` and `session` only for a live session's write (R-3.6.177).
 #[must_use]
-pub fn push_body(ops: &[Op], change_id: &str, actor: Option<&Actor>) -> Vec<u8> {
+pub fn push_body(ops: &[Op], change_id: &str, by: &PushedBy) -> Vec<u8> {
     let mut body = serde_json::json!({ "ops": ops, "client_change_id": change_id });
-    if let Some(actor) = actor {
+    if let Some(actor) = &by.actor {
         body["actor"] = serde_json::Value::String(actor.to_string());
+    }
+    if !by.coauthors.is_empty() {
+        body["coauthors"] = serde_json::json!(by.coauthors);
+    }
+    if let Some(session) = &by.session {
+        body["session"] = serde_json::Value::String(session.clone());
     }
     // Ops, ids and actors always serialise; a failure would be a bug, and an endless body
     // is refused as too large.
@@ -896,6 +936,8 @@ mod tests {
             timestamp: "2026-11-25T14:02:00Z".parse().unwrap(),
             ops,
             client_change_id: None,
+            coauthors: Vec::new(),
+            session: None,
         }
     }
 
@@ -934,6 +976,48 @@ mod tests {
         let back: Change = serde_json::from_value(json).unwrap();
         assert_eq!(back, c);
         assert_eq!(back.put_hashes(), vec![h("a")]);
+    }
+
+    #[test]
+    fn r_3_6_177_a_session_s_change_names_its_coauthors_and_session() {
+        let mut c = change(
+            6,
+            vec![Op::Put {
+                path: p("notes/a.md"),
+                hash: h("a"),
+                base_hash: None,
+            }],
+        );
+        let plain = serde_json::to_value(&c).unwrap();
+        assert!(plain.get("coauthors").is_none() && plain.get("session").is_none());
+        c.coauthors = vec!["user:sam".parse().unwrap()];
+        c.session = Some("s-1".into());
+        let json = serde_json::to_value(&c).unwrap();
+        assert_eq!(json["coauthors"], serde_json::json!(["user:sam"]));
+        assert_eq!(json["session"], "s-1");
+        assert_eq!(serde_json::from_value::<Change>(json).unwrap(), c);
+        // A change from before the fields existed reads with none.
+        let back: Change = serde_json::from_value(plain).unwrap();
+        assert!(back.coauthors.is_empty() && back.session.is_none());
+        // The push body states them only for a session's write.
+        let ops = c.ops.clone();
+        let body = |by: &PushedBy| -> serde_json::Value {
+            serde_json::from_slice(&push_body(&ops, "id", by)).unwrap()
+        };
+        let none = body(&PushedBy::default());
+        assert!(none.get("coauthors").is_none() && none.get("session").is_none());
+        assert!(none.get("actor").is_none());
+        let live = body(&PushedBy {
+            actor: None,
+            coauthors: c.coauthors.clone(),
+            session: c.session.clone(),
+        });
+        assert_eq!(live["coauthors"], serde_json::json!(["user:sam"]));
+        assert_eq!(live["session"], "s-1");
+        assert_eq!(
+            push_body_len(&ops, "id"),
+            push_body(&ops, "id", &PushedBy::default()).len()
+        );
     }
 
     #[derive(Debug, Deserialize)]

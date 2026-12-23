@@ -496,15 +496,85 @@ fn r_3_8_7_an_agent_whose_name_cannot_be_a_token_s_gets_none() {
     // Nothing listens there: the refusal comes first.
     let api = AccountApi::new("http://127.0.0.1:9", AccountApi::default_client().unwrap());
     for (agent, role) in [("clöde", "editor"), ("claude", "owner"), ("", "viewer")] {
-        let e = account::issue_agent_token(&laptop.accounts(), &api, "t", "v", agent, role)
-            .unwrap_err();
-        assert!(
-            matches!(
-                e,
-                account::AgentTokenError::Name(_) | account::AgentTokenError::Role(_)
-            ),
-            "{agent} {role}: {e}"
-        );
+        let issued = account::issue_agent_token(&laptop.accounts(), &api, "t", "v", agent, role);
+        let restored =
+            account::restore_agent_token(&laptop.accounts(), &api, "t", agent, role, &[]);
+        for e in [issued.unwrap_err(), restored.unwrap_err()] {
+            assert!(
+                matches!(
+                    e,
+                    account::AgentTokenError::Name(_) | account::AgentTokenError::Role(_)
+                ),
+                "{agent} {role}: {e}"
+            );
+        }
     }
     assert!(!Path::new(&laptop.config.path().join("allmend/accounts.json")).exists());
+}
+
+/// R-3.6.78 (assumed 2026-12-23, not confirmed): a Connect that widened an agent's token (another
+/// role, another vault) and was then cancelled gives the agent back a token with the role and the
+/// vaults it had before; one that already has them is kept as it is, and vaults the account may
+/// no longer give an agent a token in are refused without revoking anything.
+#[test]
+fn r_3_6_78_a_cancelled_connect_gives_the_agent_its_earlier_access_back() {
+    let (logs, _guard) = capture();
+    let seaweed = Seaweed::start(false);
+    let server = Server::start(&seaweed, &format!("agent-restore-{}", std::process::id()));
+    let (_, first) =
+        test_support::owner_with_vault(&server.url, "restore@example.com", SECRET, "First");
+    let laptop = Computer::new();
+    let accounts = laptop.accounts();
+    let api = AccountApi::new(&server.url, AccountApi::default_client().unwrap());
+    let device = account::sign_in(&accounts, &api, "restore@example.com", SECRET, "laptop")
+        .unwrap()
+        .credentials;
+    let second = api.create_vault(&device.token, "Second").unwrap().id;
+    let restore = |role: &str, vaults: &[String]| {
+        account::restore_agent_token(&accounts, &api, &device.token, "claude", role, vaults)
+    };
+    let earlier =
+        account::issue_agent_token(&accounts, &api, &device.token, &first, "claude", "viewer")
+            .unwrap();
+    // Connect for the second vault, able to edit: one editor token over both vaults.
+    let wider =
+        account::issue_agent_token(&accounts, &api, &device.token, &second, "claude", "editor")
+            .unwrap();
+    assert_eq!((wider.role.as_str(), wider.vault_ids.len()), ("editor", 2));
+    // Cancelled: a viewer token for the first vault alone again, the only one on the server.
+    let back = restore(&earlier.role, &earlier.vault_ids).unwrap();
+    assert_eq!(
+        (back.role.as_str(), back.vault_ids.clone()),
+        ("viewer", vec![first.clone()])
+    );
+    let listed = api.agent_tokens(&device.token).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].id, back.token_id);
+    assert_eq!(kept(&accounts, &server.url, "claude").unwrap(), back);
+    // Already as it was: kept as it is.
+    assert_eq!(
+        restore("viewer", std::slice::from_ref(&first)).unwrap(),
+        back
+    );
+    // Vaults the account cannot give a token in: refused, the kept token untouched.
+    let e = restore("viewer", &["no-such-vault".to_owned()]).unwrap_err();
+    assert!(
+        matches!(
+            e,
+            account::AgentTokenError::Api(account::ApiFailure::Refused { status: 403, .. })
+        ),
+        "{e}"
+    );
+    assert_eq!(kept(&accounts, &server.url, "claude").unwrap(), back);
+    assert_eq!(
+        api.agent_tokens(&device.token).unwrap()[0].id,
+        back.token_id
+    );
+    server.assert_no_error_lines();
+    let logs = logs.text();
+    assert_eq!(
+        test_support::error_log_lines(&logs),
+        Vec::<&str>::new(),
+        "{logs}"
+    );
 }

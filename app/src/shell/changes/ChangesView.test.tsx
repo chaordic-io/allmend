@@ -19,7 +19,29 @@ import { AppStateProvider, type AppState } from "../AppState";
 import { ToastProvider } from "../Toast";
 import { CHANGES_PAGE, ChangesView } from "./ChangesView";
 import { SharedAgents } from "../agents/SharedAgents";
+import { registerEditor } from "../editor/openEditor";
+import { SyncPeopleProvider } from "../syncPeople";
+import { createFakeAccounts } from "../../test/fakeAccounts";
 import { formatDateValue } from "../format";
+
+/** The Changes feed over `core` in all vaults, in `locale` (en-US), started filtered to `actor` if given. */
+function feed(core: ReturnType<typeof createDemoCore>, { locale = "en-US", messages = en, actor }: { locale?: string; messages?: Record<string, string>; actor?: string | undefined } = {}) {
+  return (
+    <IntlProvider locale={locale} messages={messages}>
+      <CoreProvider core={core}>
+        <PlatformProvider platform={createFakePlatform()}>
+          <ToastProvider>
+            <AppStateProvider value={appStateOf(VAULT, { kind: "all" })}>
+              <SharedAgents>
+                <ChangesView {...(actor === undefined ? {} : { actor })} />
+              </SharedAgents>
+            </AppStateProvider>
+          </ToastProvider>
+        </PlatformProvider>
+      </CoreProvider>
+    </IntlProvider>
+  );
+}
 
 describe("R-3.6.23: Show older changes", () => {
   it("starts again at the first page in another scope", async () => {
@@ -58,21 +80,7 @@ describe("R-3.6.23: Show older changes", () => {
 });
 
 describe("R-3.6.72: an outside write over a recent change", () => {
-  const wrap = (core: ReturnType<typeof createDemoCore>, locale = "en-US", messages: Record<string, string> = en) => (
-    <IntlProvider locale={locale} messages={messages}>
-      <CoreProvider core={core}>
-        <PlatformProvider platform={createFakePlatform()}>
-          <ToastProvider>
-            <AppStateProvider value={appStateOf(VAULT, { kind: "all" })}>
-              <SharedAgents>
-                <ChangesView />
-              </SharedAgents>
-            </AppStateProvider>
-          </ToastProvider>
-        </PlatformProvider>
-      </CoreProvider>
-    </IntlProvider>
-  );
+  const wrap = (core: ReturnType<typeof createDemoCore>, locale = "en-US", messages: Record<string, string> = en) => feed(core, { locale, messages });
 
   /** The demo's overwrite, over changes by sam and by this app. */
   const twoAuthors = () => {
@@ -167,21 +175,7 @@ describe("R-3.6.72: an outside write over a recent change", () => {
 });
 
 describe("R-3.6.83: the feed filtered to one agent", () => {
-  const wrap = (core: ReturnType<typeof createDemoCore>, actor?: string) => (
-    <IntlProvider locale="en-US" messages={en}>
-      <CoreProvider core={core}>
-        <PlatformProvider platform={createFakePlatform()}>
-          <ToastProvider>
-            <AppStateProvider value={appStateOf(VAULT, { kind: "all" })}>
-              <SharedAgents>
-                <ChangesView {...(actor === undefined ? {} : { actor })} />
-              </SharedAgents>
-            </AppStateProvider>
-          </ToastProvider>
-        </PlatformProvider>
-      </CoreProvider>
-    </IntlProvider>
-  );
+  const wrap = (core: ReturnType<typeof createDemoCore>, actor?: string) => feed(core, { actor });
 
   it("offers each agent by its display name and asks the core for that actor's changes only", async () => {
     const core = createDemoCore();
@@ -296,5 +290,139 @@ describe("R-3.6.89: each change lists what it did to tasks", () => {
     ];
     view(core, "en-US", en);
     expect(await screen.findByText("Assigned “Draft copy” to Claude (agent)")).toBeInTheDocument();
+  });
+});
+
+/** The demo core, a change to copy, a time `minutes` before noon of 2026-11-27, and Plan.md: a session's makings. */
+function sessionParts() {
+  const core = createDemoCore();
+  const base = present(core.data.history[0]);
+  const at = (minutes: number) => new Date(Date.parse("2026-11-27T12:00:00Z") - minutes * 60_000).toISOString();
+  return { core, base, at, plan: ["Plan.md" as NotePath] };
+}
+
+describe("R-3.6.177, §Q16 (a): a live session in the feed", () => {
+  const wrap = (core: ReturnType<typeof createDemoCore>) => feed(core);
+
+  /** Ana's and Sam's session on Plan.md (two writes, Ana's then Sam's after she left), with an agent's change between them. */
+  const withSession = (undoable = true) => {
+    const { core, base, at, plan } = sessionParts();
+    core.data.history = [
+      { ...base, id: "c-s2", vault: VAULT.id, actor: "user:sam", at: at(1), paths: plan, undoable, events: [], overwrote: null, coauthors: ["user:ana"], session: "s-1" },
+      { ...base, id: "c-agent", vault: VAULT.id, actor: "agent:claude", at: at(2), paths: plan, undoable: true, events: [], overwrote: null, coauthors: [], session: null },
+      { ...base, id: "c-s1", vault: VAULT.id, actor: "user:ana", at: at(3), paths: plan, undoable: true, events: [], overwrote: null, coauthors: ["user:sam"], session: "s-1" },
+    ];
+    return core;
+  };
+
+  it("names everyone who wrote in it, and undoes exactly its changes", async () => {
+    const core = withSession();
+    render(wrap(core));
+    const heading = await screen.findByRole("heading", { name: /ana and sam/ });
+    expect(heading).toHaveTextContent(en["changes.session.label"]);
+    const group = heading.closest("section");
+    if (group === null) throw new Error("a group");
+    // Both of its writes are in it, the agent's change between them in a group of its own.
+    expect(within(group).getAllByRole("listitem")).toHaveLength(2);
+    await userEvent.click(within(group).getByRole("button", { name: "Undo the live session of ana and sam" }));
+    await waitFor(() => {
+      expect(core.bulkUndos).toEqual([{ changes: ["c-s2", "c-s1"], dryRun: false }]);
+    });
+    expect(await screen.findByText(en["changes.session.undone"])).toBeInTheDocument();
+  });
+
+  it("says what couldn't be undone", async () => {
+    const core = withSession(false);
+    render(wrap(core));
+    const heading = await screen.findByRole("heading", { name: /ana and sam/ });
+    const group = heading.closest("section");
+    if (group === null) throw new Error("a group");
+    await userEvent.click(within(group).getByRole("button", { name: /Undo the live session/ }));
+    expect(await screen.findByText("Live session undone, but 1 change couldn’t be undone.")).toBeInTheDocument();
+  });
+
+  it("says when nothing in it could be undone", async () => {
+    const core = withSession(false);
+    core.data.history = core.data.history.map((e) => ({ ...e, undoable: false }));
+    render(wrap(core));
+    const heading = await screen.findByRole("heading", { name: /ana and sam/ });
+    const group = present(heading.closest("section"));
+    await userEvent.click(within(group).getByRole("button", { name: /Undo the live session/ }));
+    expect(await screen.findByText(en["changes.session.nothing"])).toBeInTheDocument();
+  });
+
+  it("saves an open editor of its notes before it undoes (E13)", async () => {
+    const core = withSession();
+    const order: string[] = [];
+    const unregister = registerEditor(VAULT.id, "Plan.md", () => {
+      order.push(`save, then ${String(core.bulkUndos.length)} undos`);
+      return Promise.resolve(null);
+    });
+    render(wrap(core));
+    const group = present((await screen.findByRole("heading", { name: /ana and sam/ })).closest("section"));
+    await userEvent.click(within(group).getByRole("button", { name: /Undo the live session/ }));
+    expect(await screen.findByText(en["changes.session.undone"])).toBeInTheDocument();
+    expect(order).toEqual(["save, then 0 undos"]);
+    expect(core.bulkUndos).toEqual([{ changes: ["c-s2", "c-s1"], dryRun: false }]);
+    unregister();
+  });
+
+  it("undoes nothing when an open editor's text can't be saved first, and says why (E13)", async () => {
+    const core = withSession();
+    const unregister = registerEditor(VAULT.id, "Plan.md", () => Promise.resolve(new CoreError("io", "disk full")));
+    render(wrap(core));
+    const group = present((await screen.findByRole("heading", { name: /ana and sam/ })).closest("section"));
+    await userEvent.click(within(group).getByRole("button", { name: /Undo the live session/ }));
+    expect(await screen.findByText(en["error.io"])).toBeInTheDocument();
+    expect(core.bulkUndos).toEqual([]);
+    unregister();
+  });
+});
+
+describe("R-3.6.177: on the writer's own device, a session names this app once, worded for its place", () => {
+  /** A session Bo started, then this device's person (ana) wrote; Bo's write names ana as a co-author. */
+  const ownSession = (appFirst: boolean) => {
+    const { core, base, at, plan } = sessionParts();
+    const bo = { ...base, id: "c-bo", vault: VAULT.id, actor: "user:u-bo", paths: plan, events: [], overwrote: null, coauthors: ["user:u-ana"], session: "s-1" };
+    const app = { ...base, id: "c-app", vault: VAULT.id, actor: "app", paths: plan, events: [], overwrote: null, coauthors: [], session: "s-1" };
+    core.data.history = appFirst ? [{ ...bo, at: at(1) }, { ...app, at: at(2) }] : [{ ...app, at: at(1) }, { ...bo, at: at(2) }];
+    return core;
+  };
+  const named = (core: ReturnType<typeof createDemoCore>, locale: string, messages: Record<string, string>) => {
+    const accounts = createFakeAccounts();
+    accounts.peopleData.set(VAULT.id, { me: "ana", names: { "user:u-ana": "ana", "user:u-bo": "bo" } });
+    const platform = createFakePlatform("desktop");
+    platform.accounts = accounts;
+    return (
+      <IntlProvider locale={locale} messages={messages}>
+        <CoreProvider core={core}>
+          <PlatformProvider platform={platform}>
+            <SyncPeopleProvider vaults={[VAULT.id]}>
+              <ToastProvider>
+                <AppStateProvider value={appStateOf(VAULT, { kind: "all" })}>
+                  <SharedAgents>
+                    <ChangesView />
+                  </SharedAgents>
+                </AppStateProvider>
+              </ToastProvider>
+            </SyncPeopleProvider>
+          </PlatformProvider>
+        </CoreProvider>
+      </IntlProvider>
+    );
+  };
+
+  it.each([
+    ["en-US", en, false, "bo and this app", "Undo the live session of bo and this app"],
+    ["en-US", en, true, "This app and bo", "Undo the live session of this app and bo"],
+    ["de-DE", de, false, "bo und diese App", "Live-Sitzung von bo und dieser App rückgängig machen"],
+    ["de-DE", de, true, "Diese App und bo", "Live-Sitzung von dieser App und bo rückgängig machen"],
+  ])("in %s (this app first: %s): %s", async (locale, messages, appFirst, heading, label) => {
+    render(named(ownSession(appFirst), locale, messages));
+    // Ana is this app here: her `user:` id, which Bo's write names, is not named again.
+    const title = await screen.findByRole("heading", { name: new RegExp(`^${heading}`) });
+    const group = present(title.closest("section"));
+    expect(within(group).getByRole("button", { name: label })).toBeInTheDocument();
+    expect(title.textContent).not.toMatch(/ana/);
   });
 });

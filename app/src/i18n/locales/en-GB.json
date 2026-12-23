@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Editing live with {names}; {viewers} also {count, plural, one {has} other {have}} it open",
   "live.treeOpen": "Open now: {names}",
   "live.share": "Show others which note I have open",
-  "live.shareHint": "Members of your vaults see which note you have open, and when one of them opens it too, you edit it together live. With this off, nobody sees it and you never edit live. Your changes still sync and merge as usual."
+  "live.shareHint": "Members of your vaults see which note you have open, and when one of them opens it too, you edit it together live. With this off, nobody sees it and you never edit live. Your changes still sync and merge as usual.",
+  "changes.session.label": "Edited live together",
+  "changes.session.undo": "Undo session",
+  "changes.session.undoThis": "Undo the live session of {people}",
+  "changes.session.undone": "Live session undone.",
+  "changes.session.partly": "{count, plural, one {Live session undone, but # change couldn’t be undone.} other {Live session undone, but # changes couldn’t be undone.}}",
+  "changes.session.nothing": "Nothing in this live session could be undone.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (device)} agent {{name} (agent)} app {{first, select, yes {This app} other {this app}}} cli {{first, select, yes {The command line} other {the command line}}} system {{first, select, yes {Automatic upkeep} other {automatic upkeep}}} other {{first, select, yes {Another app} other {another app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (device)} agent {{name} (agent)} app {this app} cli {the command line} system {automatic upkeep} other {another app}}"
 }

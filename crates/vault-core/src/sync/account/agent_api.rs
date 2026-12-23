@@ -160,6 +160,18 @@ fn merged_scope(vault_id: &str, old: &[String], may: &[String]) -> Vec<String> {
     scope
 }
 
+/// Refuses a name a token cannot have and a role other than `viewer` or `editor` (R-3.8.7),
+/// before anything is asked of the server.
+fn token_name_and_role(agent: &str, role: &str) -> Result<(), AgentTokenError> {
+    if !agent_token_name_ok(agent) {
+        return Err(AgentTokenError::Name(agent.to_owned()));
+    }
+    if role != "viewer" && role != "editor" {
+        return Err(AgentTokenError::Role(role.to_owned()));
+    }
+    Ok(())
+}
+
 /// Issues the local agent `agent` its own token on `api`'s server for the server vault
 /// `vault_id` with `role`, and keeps it on this computer for that agent's pushes (R-3.4.36;
 /// docs/proposals/app-sync.md §3.17, §Q22 (b)). `device_token` is this computer's sign-in.
@@ -184,12 +196,7 @@ pub fn issue_agent_token(
     agent: &str,
     role: &str,
 ) -> Result<KeptAgent, AgentTokenError> {
-    if !agent_token_name_ok(agent) {
-        return Err(AgentTokenError::Name(agent.to_owned()));
-    }
-    if role != "viewer" && role != "editor" {
-        return Err(AgentTokenError::Role(role.to_owned()));
-    }
+    token_name_and_role(agent, role)?;
     let server = api.server();
     let before = store.agent(server, agent)?;
     let mut vault_ids = vec![vault_id.to_owned()];
@@ -200,13 +207,83 @@ pub fn issue_agent_token(
             return Ok(old.clone());
         }
         vault_ids = renewed_scope(api, device_token, vault_id, old)?;
+    }
+    replace_agent_token(store, api, device_token, agent, role, &vault_ids, before)
+}
+
+/// Gives the local agent `agent` back the token it had before Connect replaced it (R-3.6.78;
+/// assumed 2026-12-23, not confirmed): a token with `role` reaching `vault_ids`, as far as the
+/// account may still give an agent a token there (an owner or editor, R-2.4), so a Connect that
+/// was cancelled never leaves the agent with more access than it had. The token kept for it now
+/// is kept as it is when it already has that role and exactly those vaults and is not refused;
+/// otherwise it is revoked and replaced as [`issue_agent_token`] replaces one.
+///
+/// # Errors
+/// As [`issue_agent_token`]; 403 `forbidden` when the account may give an agent a token in none
+/// of `vault_ids` any more (nothing is revoked then).
+pub fn restore_agent_token(
+    store: &AccountStore,
+    api: &AccountApi,
+    device_token: &str,
+    agent: &str,
+    role: &str,
+    vault_ids: &[String],
+) -> Result<KeptAgent, AgentTokenError> {
+    token_name_and_role(agent, role)?;
+    let before = store.agent(api.server(), agent)?;
+    let mut wanted: Vec<String> = vault_ids.to_vec();
+    wanted.sort();
+    wanted.dedup();
+    if let Some(old) = &before {
+        let mut has = old.vault_ids.clone();
+        has.sort();
+        let usable = store.agent_secret(api.server(), agent).is_some();
+        if !old.refused && old.role == role && has == wanted && usable {
+            return Ok(old.clone());
+        }
+    }
+    let may: Vec<String> = api
+        .vaults(device_token)?
+        .into_iter()
+        .filter(|v| v.role == "owner" || v.role == "editor")
+        .map(|v| v.id)
+        .collect();
+    wanted.retain(|v| may.contains(v));
+    wanted.truncate(MAX_SCOPE);
+    if wanted.is_empty() {
+        return Err(AgentTokenError::Api(ApiFailure::Refused {
+            status: 403,
+            code: "forbidden".to_owned(),
+            message: "this account may not give an agent a token in these vaults".to_owned(),
+            field: None,
+            paths: Vec::new(),
+        }));
+    }
+    replace_agent_token(store, api, device_token, agent, role, &wanted, before)
+}
+
+/// Revokes `before`, the token kept for `agent` (if any; one already gone counts as revoked),
+/// then makes and keeps a new one with `role` reaching `vault_ids`. When the new one cannot be
+/// made, the old one stays kept but refused; a new one that cannot be kept is revoked again
+/// (best effort).
+fn replace_agent_token(
+    store: &AccountStore,
+    api: &AccountApi,
+    device_token: &str,
+    agent: &str,
+    role: &str,
+    vault_ids: &[String],
+    before: Option<KeptAgent>,
+) -> Result<KeptAgent, AgentTokenError> {
+    let server = api.server();
+    if let Some(old) = &before {
         match api.delete_agent_token(device_token, &old.token_id) {
             Ok(()) => {}
             Err(e) if gone(&e) => {}
             Err(e) => return Err(e.into()),
         }
     }
-    let created = api.create_agent_token(device_token, agent, role, &vault_ids);
+    let created = api.create_agent_token(device_token, agent, role, vault_ids);
     let (token, secret) = match created {
         Ok(made) => made,
         Err(e) => {

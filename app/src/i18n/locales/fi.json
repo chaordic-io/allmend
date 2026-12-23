@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Muokkaatte yhdessä reaaliajassa – mukana {names}; myös {viewers} {count, plural, one {on avannut} other {ovat avanneet}} muistiinpanon",
   "live.treeOpen": "Auki nyt: {names}",
   "live.share": "Näytä muille, mikä muistiinpano minulla on auki",
-  "live.shareHint": "Vaultiesi jäsenet näkevät, mikä muistiinpano sinulla on auki, ja jos joku heistä avaa saman, muokkaatte sitä yhdessä reaaliajassa. Kun asetus on pois päältä, kukaan ei näe sitä etkä koskaan muokkaa yhdessä reaaliajassa. Muutoksesi synkronoidaan ja yhdistetään silti tavalliseen tapaan."
+  "live.shareHint": "Vaultiesi jäsenet näkevät, mikä muistiinpano sinulla on auki, ja jos joku heistä avaa saman, muokkaatte sitä yhdessä reaaliajassa. Kun asetus on pois päältä, kukaan ei näe sitä etkä koskaan muokkaa yhdessä reaaliajassa. Muutoksesi synkronoidaan ja yhdistetään silti tavalliseen tapaan.",
+  "changes.session.label": "Muokattu yhdessä reaaliajassa",
+  "changes.session.undo": "Kumoa istunto",
+  "changes.session.undoThis": "Kumoa reaaliaikainen istunto, jossa mukana {people}",
+  "changes.session.undone": "Reaaliaikainen istunto kumottu.",
+  "changes.session.partly": "{count, plural, one {Reaaliaikainen istunto kumottu, paitsi # muutos, jota ei voitu kumota.} other {Reaaliaikainen istunto kumottu, paitsi # muutosta, joita ei voitu kumota.}}",
+  "changes.session.nothing": "Tästä reaaliaikaisesta istunnosta ei voitu kumota mitään.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (laite)} agent {{name} (agentti)} app {{first, select, yes {Tämä sovellus} other {tämä sovellus}}} cli {{first, select, yes {Komentorivi} other {komentorivi}}} system {{first, select, yes {Automaattinen ylläpito} other {automaattinen ylläpito}}} other {{first, select, yes {Toinen sovellus} other {toinen sovellus}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (laite)} agent {{name} (agentti)} app {tämä sovellus} cli {komentorivi} system {automaattinen ylläpito} other {toinen sovellus}}"
 }

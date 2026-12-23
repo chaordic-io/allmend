@@ -26,7 +26,7 @@ use crate::sync::state::MemberRole;
 use crate::sync::transport::{
     ChangesPage, EventStream, ListedMember, PushOutcome, SyncTransport, TransportError,
 };
-use crate::sync::wire::{Actor, ActorKind, BlobHash, Manifest, Op, Rev};
+use crate::sync::wire::{Actor, ActorKind, BlobHash, Manifest, Op, PushedBy, Rev};
 
 /// The code of the refusal [`AgentTokens`] answers when the server refused an agent's own token
 /// (a [`TransportError::Server`] with the server's status, 401 or 403): the agent's sign-in needs
@@ -337,20 +337,20 @@ impl SyncTransport for AgentTokens {
         self.device.put_blob(hash, content)
     }
 
-    fn push_as(
+    fn push_by(
         &self,
         ops: &[Op],
         change_id: &str,
-        actor: Option<&Actor>,
+        by: &PushedBy,
     ) -> Result<PushOutcome, TransportError> {
-        let Some(agent) = actor.filter(|a| a.kind() == ActorKind::Agent) else {
-            return self.device.push_as(ops, change_id, actor);
+        let Some(agent) = by.actor.as_ref().filter(|a| a.kind() == ActorKind::Agent) else {
+            return self.device.push_by(ops, change_id, by);
         };
         let Some(secret) = self.token_of(agent.id())? else {
-            return self.device.push_as(ops, change_id, actor);
+            return self.device.push_by(ops, change_id, by);
         };
         let own = (self.connect)(&secret)?;
-        match own.push_as(ops, change_id, actor) {
+        match own.push_by(ops, change_id, by) {
             Err(TransportError::Unauthorized) => {
                 Err(self.refused(agent.id(), 401, true, AgentRefusal::Server))
             }
@@ -371,6 +371,10 @@ impl SyncTransport for AgentTokens {
 
     fn members(&self) -> Result<Option<Vec<ListedMember>>, TransportError> {
         self.device.members()
+    }
+
+    fn member_people(&self) -> Result<Option<Vec<Actor>>, TransportError> {
+        self.device.member_people()
     }
 
     fn round_starts(&self) {

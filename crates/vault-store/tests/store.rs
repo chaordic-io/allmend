@@ -582,6 +582,42 @@ async fn replay_reports_a_change_that_does_not_apply() {
     assert_no_error_logs();
 }
 
+/// R-3.6.177, R-3.5.3: a live session's write keeps its co-authors and session in its log
+/// object, read back by revision and in a page of the log; R-3.4.20, R-3.9.14: a change without
+/// them writes neither field, so older readers see the log object they know.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_s_coauthors_and_session_are_kept_in_the_log() {
+    let sw = seaweed(true).await;
+    let store = sw.store("").await;
+    let vault = new_vault(&store, "v").await;
+    let h = blob(&vault, "x").await;
+    let plain = change(1, "d", vec![put("a.md", h, None)]);
+    vault.commit(&plain).await.unwrap();
+    let mut live = change(2, "d", vec![put("b.md", h, None)]);
+    live.coauthors = vec!["user:sam".parse().unwrap(), "user:bo".parse().unwrap()];
+    live.session = Some("s-1".into());
+    vault.commit(&live).await.unwrap();
+    assert_eq!(vault.change(rev(2)).await.unwrap(), live);
+    assert_eq!(
+        vault.changes_since(Rev::ZERO, 10).await.unwrap(),
+        vec![plain.clone(), live]
+    );
+    let raw = sw
+        .raw()
+        .get(&Path::from("v/log/000000000001.json"))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&raw);
+    assert!(
+        !text.contains("coauthors") && !text.contains("session"),
+        "{text}"
+    );
+    assert_no_error_logs();
+}
+
 /// R-3.9.13, R-3.5.7: a snapshot carries the client change ids of the changes up to it, carried
 /// forward from the snapshot before it, so the manifest and ids at a revision need no more of
 /// the log than the manifest does. A snapshot written without ids still counts, and its ids

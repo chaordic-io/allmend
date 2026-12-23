@@ -132,6 +132,16 @@ export function createFakeAccounts(): FakeAccounts {
         if (server !== null) fake.agentTokensData.set(server, [...(fake.agentTokensData.get(server) ?? []).filter((t) => t.name !== agent), made]);
         return made;
       }),
+    restoreAgentToken: (server, agent, role, vaultIds) =>
+      answer("restoreAgentToken", { server, agent, role, vaultIds }, () => {
+        // As the core does (restore_agent_token): one with the role and vaults is kept, any other
+        // is revoked and issued anew with them, with a new id.
+        const had = fake.agentTokensData.get(server)?.find((t) => t.name === agent && t.keptHere);
+        if (had?.role === role && !had.refused && [...had.vaultIds].sort().join() === [...vaultIds].sort().join()) return had;
+        const made = agentToken(agent, { id: `${had?.id ?? `tok-${agent}`}-`, role, vaultIds: [...vaultIds], keptHere: true });
+        fake.agentTokensData.set(server, [...(fake.agentTokensData.get(server) ?? []).filter((t) => t.name !== agent), made]);
+        return made;
+      }),
     forgetAgentToken: (server, agent) =>
       answer("forgetAgentToken", { server, agent }, () => {
         fake.agentTokensData.set(server, (fake.agentTokensData.get(server) ?? []).filter((t) => t.name !== agent));

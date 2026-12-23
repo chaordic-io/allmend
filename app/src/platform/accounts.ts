@@ -255,6 +255,11 @@ export interface AccountsApi {
   issueAgentToken?(vault: string, agent: string, readOnly: boolean): Promise<AgentTokenView>;
   /** Stops using the token kept for `agent`: revoked on the server, forgotten here, and the device vouches for the agent again; whether the server was told. */
   forgetAgentToken?(server: string, agent: string): Promise<boolean>;
+  /**
+   * Gives `agent` back a token with the `role` and server vaults it had before Connect replaced
+   * its token (R-3.6.78, assumed 2026-12-23, not confirmed); one that has them already is kept.
+   */
+  restoreAgentToken?(server: string, agent: string, role: string, vaultIds: readonly string[]): Promise<AgentTokenView>;
   /** Imports a history archive as a new vault of this account (R-3.8.24), named as the archive says unless `name`. */
   importVault?(server: string, archive: Blob, name?: string): Promise<ImportedVault>;
   /**
@@ -304,6 +309,7 @@ export const ACCOUNT_COMMANDS = {
   revokeAgentToken: "accounts_revoke_agent_token",
   issueAgentToken: "accounts_issue_agent_token",
   forgetAgentToken: "accounts_forget_agent_token",
+  restoreAgentToken: "accounts_restore_agent_token",
 } as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

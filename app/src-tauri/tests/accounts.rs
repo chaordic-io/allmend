@@ -367,12 +367,35 @@ fn r_3_4_36_agent_tokens_listed_revoked_and_stopped_against_a_real_server() {
             .len(),
         1
     );
+    restores_an_agent_s_access(&shell, &url, &vault_id);
     let refused = shell.err(
         "accounts_issue_agent_token",
         json!({"vault": "not-open", "agent": "claude", "readOnly": false}),
     );
     assert_eq!(refused["code"], "notFound");
     server.assert_no_error_lines();
+}
+
+/// A cancelled Connect gives an agent back the access it had (R-3.6.78, assumed 2026-12-23, not
+/// confirmed): its role and vaults, kept here for its pushes; a role no token has is refused.
+fn restores_an_agent_s_access(shell: &Shell, url: &str, vault_id: &str) {
+    let restored = shell.ok(
+        "accounts_restore_agent_token",
+        json!({"server": url, "agent": "claude", "role": "viewer", "vaultIds": [vault_id]}),
+    );
+    assert_eq!(
+        (&restored["name"], &restored["role"], &restored["vaultIds"]),
+        (&json!("claude"), &json!("viewer"), &json!([vault_id]))
+    );
+    assert_eq!(restored["keptHere"], true);
+    let wrong = shell.err(
+        "accounts_restore_agent_token",
+        json!({"server": url, "agent": "claude", "role": "owner", "vaultIds": [vault_id]}),
+    );
+    assert_eq!(
+        (&wrong["code"], &wrong["field"]),
+        (&json!("invalid"), &json!("role"))
+    );
 }
 
 /// R-3.4.32, R-3.4.33: a sign-in `allmend login` made to a plain `http://` server on another

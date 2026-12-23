@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Du redigerer live med {names}; {viewers} {count, plural, one {har} other {har}} også noten åben",
   "live.treeOpen": "Åben lige nu hos {names}",
   "live.share": "Vis andre, hvilken note jeg har åben",
-  "live.shareHint": "Medlemmerne af dine vaults kan se, hvilken note du har åben, og åbner en af dem den også, redigerer I den sammen live. Er det slået fra, kan ingen se det, og du redigerer aldrig live. Dine ændringer synkroniseres og flettes stadig som normalt."
+  "live.shareHint": "Medlemmerne af dine vaults kan se, hvilken note du har åben, og åbner en af dem den også, redigerer I den sammen live. Er det slået fra, kan ingen se det, og du redigerer aldrig live. Dine ændringer synkroniseres og flettes stadig som normalt.",
+  "changes.session.label": "Redigeret live sammen",
+  "changes.session.undo": "Fortryd sessionen",
+  "changes.session.undoThis": "Fortryd livesessionen med {people}",
+  "changes.session.undone": "Livesessionen er fortrudt.",
+  "changes.session.partly": "{count, plural, one {Livesessionen er fortrudt, bortset fra # ændring, der ikke kunne fortrydes.} other {Livesessionen er fortrudt, bortset fra # ændringer, der ikke kunne fortrydes.}}",
+  "changes.session.nothing": "Intet i livesessionen kunne fortrydes.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (enhed)} agent {{name} (agent)} app {{first, select, yes {Denne app} other {denne app}}} cli {{first, select, yes {Kommandolinjen} other {kommandolinjen}}} system {{first, select, yes {Den automatiske vedligeholdelse} other {den automatiske vedligeholdelse}}} other {{first, select, yes {En anden app} other {en anden app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (enhed)} agent {{name} (agent)} app {denne app} cli {kommandolinjen} system {den automatiske vedligeholdelse} other {en anden app}}"
 }

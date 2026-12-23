@@ -32,22 +32,9 @@ fn rec(
     let before = before.map(h);
     let after = after.map(h);
     ChangeRecord {
-        id: ChangeId::new(ts(time), n),
-        time: ts(time),
-        actor,
         op: ChangeOp::between(before.as_ref(), after.as_ref()),
-        path: p(path),
-        from: None,
-        before,
         after,
-        undoes: None,
-        restores: None,
-        merged: 0,
-        merge: None,
-        conflicts: Vec::new(),
-        claim: None,
-        agent: None,
-        extra: std::collections::BTreeMap::new(),
+        ..ChangeRecord::test_write(ts(time), n, actor, p(path), before, h(""))
     }
 }
 
@@ -165,6 +152,130 @@ fn r_3_3_111_an_agent_s_record_keeps_its_client_and_model_and_old_lines_read() {
 }
 
 #[test]
+fn r_3_6_177_a_session_s_record_names_its_coauthors_and_session() {
+    // R-3.6.177, §Q16 (a): both fields written only when there are any, read back, and absent
+    // from a line written before they existed.
+    let mut r = rec(
+        1,
+        "2026-11-25T10:00:00Z",
+        Actor::App,
+        "a.md",
+        None,
+        Some("x"),
+    );
+    assert!(!r.to_line().contains("coauthors") && !r.to_line().contains("session"));
+    r.coauthors = vec![Actor::User("bo".into()), Actor::User("sam".into())];
+    r.session = Some("s-1".into());
+    let v: serde_json::Value = serde_json::from_str(&r.to_line()).unwrap();
+    assert_eq!(v["coauthors"], serde_json::json!(["user:bo", "user:sam"]));
+    assert_eq!(v["session"], "s-1");
+    assert_eq!(
+        serde_json::from_str::<ChangeRecord>(&r.to_line()).unwrap(),
+        r
+    );
+    assert_eq!(
+        Coauthorship::of(&r),
+        Coauthorship {
+            coauthors: r.coauthors.clone(),
+            session: Some("s-1".into()),
+        }
+    );
+    let old = r#"{"id":"c-019ad3f0a0000000000001","time":"2026-11-25T10:00:00Z","actor":"app","op":"create","path":"a.md","before":null,"after":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"}"#;
+    let back: ChangeRecord = serde_json::from_str(old).unwrap();
+    assert!(back.coauthors.is_empty() && back.session.is_none() && back.extra.is_empty());
+    assert!(Coauthorship::of(&back).is_empty());
+}
+
+#[test]
+fn r_3_6_177_coauthors_are_people_each_once_in_a_session_of_its_form() {
+    let sam = || Actor::User("sam".into());
+    let ana = Actor::User("ana".into());
+    let s1 = || Some("s-1".to_owned());
+    // Sorted, each once, the writer left out.
+    let c = Coauthorship::new(Some(&ana), vec![sam(), ana.clone(), sam()], s1()).unwrap();
+    assert_eq!(c.coauthors, vec![sam()]);
+    assert!(!c.is_empty());
+    // A session alone (the writer typed alone so far) is one; nothing at all is empty.
+    assert!(Coauthorship::new(None, Vec::new(), s1()).is_ok());
+    assert!(
+        Coauthorship::new(None, Vec::new(), None)
+            .unwrap()
+            .is_empty()
+    );
+    let refused = |coauthors: Vec<Actor>, session: Option<String>| {
+        Coauthorship::new(Some(&ana), coauthors, session).unwrap_err()
+    };
+    for not_a_person in [
+        Actor::Agent("claude".into()),
+        Actor::Device("laptop".into()),
+        Actor::App,
+        Actor::External,
+    ] {
+        assert_eq!(
+            refused(vec![not_a_person], s1()),
+            CoauthorshipError::NotAPerson
+        );
+    }
+    assert_eq!(refused(vec![sam()], None), CoauthorshipError::NoSession);
+    let many = (0..=MAX_COAUTHORS)
+        .map(|i| Actor::User(format!("u{i}")))
+        .collect();
+    assert_eq!(refused(many, s1()), CoauthorshipError::TooMany);
+    for bad in ["", "a b", "s/1", "é", &"x".repeat(MAX_SESSION_ID + 1)] {
+        assert_eq!(
+            refused(Vec::new(), Some(bad.to_owned())),
+            CoauthorshipError::BadSession,
+            "{bad:?}"
+        );
+    }
+    assert!(valid_session_id(&"aZ09._:-".repeat(16)));
+}
+
+#[test]
+fn r_3_6_177_compaction_keeps_who_wrote_a_session_and_its_id() {
+    // R-3.3.12, R-3.6.177: a run of one session's writes keeps every co-author and the
+    // session; a run that mixes a session's writes with others keeps the co-authors only.
+    let at = |n: u64,
+              path: &str,
+              before: Option<&str>,
+              after: &str,
+              session: Option<&str>,
+              who: &str| {
+        let mut r = rec(
+            n,
+            "2026-10-01T10:00:00Z",
+            Actor::App,
+            path,
+            before,
+            Some(after),
+        );
+        r.session = session.map(str::to_owned);
+        r.coauthors = (!who.is_empty())
+            .then(|| Actor::User(who.into()))
+            .into_iter()
+            .collect();
+        r
+    };
+    let records = vec![
+        at(1, "a.md", None, "1", Some("s-1"), "sam"),
+        at(2, "a.md", Some("1"), "2", Some("s-1"), "bo"),
+        at(3, "a.md", Some("2"), "3", Some("s-1"), "sam"),
+        at(4, "b.md", None, "1", Some("s-1"), "sam"),
+        at(5, "b.md", Some("1"), "2", None, ""),
+    ];
+    let kept = compact_records(&records, ts("2026-11-25T12:00:00Z"), &Retention::default());
+    assert_eq!(kept.len(), 2, "{kept:#?}");
+    assert_eq!((kept[0].path.as_str(), kept[0].merged), ("a.md", 3));
+    assert_eq!(
+        kept[0].coauthors,
+        vec![Actor::User("bo".into()), Actor::User("sam".into())]
+    );
+    assert_eq!(kept[0].session.as_deref(), Some("s-1"));
+    assert_eq!(kept[1].coauthors, vec![Actor::User("sam".into())]);
+    assert_eq!(kept[1].session, None);
+}
+
+#[test]
 fn r_3_3_9_parse_log_skips_bad_lines_and_waits_for_partial_ones() {
     // R-3.3.9
     let a = rec(
@@ -217,7 +328,7 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
         ),
         arb_extra(),
         proptest::option::of(arb_claim()),
-        proptest::option::of(arb_details()),
+        (proptest::option::of(arb_details()), arb_coauthorship()),
     )
         .prop_filter_map(
             "portable path",
@@ -233,7 +344,7 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
                 (merge, conflicts),
                 extra,
                 claim,
-                details,
+                (details, Coauthorship { coauthors, session }),
             )| {
                 let path = VaultPath::new(&path).ok()?;
                 let time = Timestamp::from_second(secs).ok()?;
@@ -261,10 +372,27 @@ fn arb_record() -> impl Strategy<Value = ChangeRecord> {
                         .filter(|_| is_agent)
                         .and_then(AgentDetails::non_empty)
                         .map(Box::new),
+                    coauthors,
+                    session,
                     extra,
                 })
             },
         )
+}
+
+/// A live session's co-authors and session (R-3.6.177), or none: people, sorted and each once,
+/// and a session id of any allowed form.
+fn arb_coauthorship() -> impl Strategy<Value = Coauthorship> {
+    prop_oneof![
+        Just(Coauthorship::default()),
+        (
+            proptest::collection::vec("[a-z0-9_-]{1,10}".prop_map(Actor::User), 0..4),
+            "[A-Za-z0-9._:-]{1,128}",
+        )
+            .prop_map(|(coauthors, session)| {
+                Coauthorship::new(None, coauthors, Some(session)).unwrap()
+            }),
+    ]
 }
 
 /// An agent's client, client version and stated model (R-3.3.111), any of them.
@@ -1007,6 +1135,11 @@ fn arb_log() -> impl Strategy<Value = Vec<ChangeRecord>> {
                         .insert("x-newer".into(), serde_json::json!(out.len()));
                 }
                 2 => record.claim = Some(Box::new(claim_at(out.len()))),
+                // A live session's write (R-3.6.177): one of two sessions, one co-author.
+                3 => {
+                    record.session = Some(format!("s-{}", n % 2));
+                    record.coauthors = vec![Actor::User(format!("u{}", n % 3))];
+                }
                 _ => {}
             }
             out.push(record);

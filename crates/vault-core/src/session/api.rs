@@ -1806,6 +1806,24 @@ pub enum Op {
         /// The new text.
         text: String,
     },
+    /// [`Op::WriteNote`] of a live co-editing session's text (R-3.6.177): its history record
+    /// also names the session and everyone else whose typing went into it, so the Changes
+    /// feed names them and undoes the session as a whole (§Q16 (a)).
+    WriteLiveNote {
+        /// The vault id.
+        vault: String,
+        /// The note.
+        path: VaultPath,
+        /// The hash the app read; `None` creates the note.
+        expected: Option<ContentHash>,
+        /// The new text.
+        text: String,
+        /// The session's id: 1 to 128 of `A-Z a-z 0-9 . _ : -`, the same in all its writes.
+        session: String,
+        /// Everyone else whose typing went into it (`user:` actors; the writer is left out).
+        #[serde(default)]
+        coauthors: Vec<Actor>,
+    },
 }
 
 /// A change to a note that may not have reached the storage: its text before and after
@@ -1950,6 +1968,14 @@ pub struct ChangeEntry {
     /// What it did to the note's tasks (R-3.3.95, R-3.10.35), in order.
     #[serde(default)]
     pub events: Vec<ActivityEvent>,
+    /// For a live co-editing session's write: everyone else whose typing went into it
+    /// (R-3.6.177), sorted; empty otherwise.
+    #[serde(default)]
+    pub coauthors: Vec<Actor>,
+    /// For a live co-editing session's write: the session's id, the same in all of its
+    /// writes, so the feed groups and undoes them as one (R-3.6.177); `None` otherwise.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 /// One event of a change's activity (R-3.10.35).

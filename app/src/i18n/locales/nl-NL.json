@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Je bewerkt deze notitie live met {names}; {viewers} {count, plural, one {heeft} other {hebben}} de notitie ook open",
   "live.treeOpen": "Nu open bij {names}",
   "live.share": "Anderen laten zien welke notitie ik open heb",
-  "live.shareHint": "Leden van je vaults zien welke notitie je open hebt. Opent een van hen dezelfde notitie, dan bewerken jullie die samen live. Staat dit uit, dan ziet niemand het en bewerk je nooit live mee. Je wijzigingen worden gewoon gesynchroniseerd en samengevoegd."
+  "live.shareHint": "Leden van je vaults zien welke notitie je open hebt. Opent een van hen dezelfde notitie, dan bewerken jullie die samen live. Staat dit uit, dan ziet niemand het en bewerk je nooit live mee. Je wijzigingen worden gewoon gesynchroniseerd en samengevoegd.",
+  "changes.session.label": "Samen live bewerkt",
+  "changes.session.undo": "Sessie ongedaan maken",
+  "changes.session.undoThis": "Livesessie van {people} ongedaan maken",
+  "changes.session.undone": "Livesessie ongedaan gemaakt.",
+  "changes.session.partly": "{count, plural, one {Livesessie ongedaan gemaakt, op # wijziging na die niet ongedaan kon worden.} other {Livesessie ongedaan gemaakt, op # wijzigingen na die niet ongedaan konden worden.}}",
+  "changes.session.nothing": "Niets van deze livesessie kon ongedaan worden gemaakt.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (apparaat)} agent {{name} (agent)} app {{first, select, yes {Deze app} other {deze app}}} cli {{first, select, yes {De opdrachtregel} other {de opdrachtregel}}} system {{first, select, yes {Het automatische onderhoud} other {het automatische onderhoud}}} other {{first, select, yes {Een andere app} other {een andere app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (apparaat)} agent {{name} (agent)} app {deze app} cli {de opdrachtregel} system {het automatische onderhoud} other {een andere app}}"
 }

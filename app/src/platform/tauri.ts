@@ -233,6 +233,7 @@ export function createTauriAccounts(report: PlatformApi["reportError"]): Account
     revokeAgentToken: (server, id) => call(c.revokeAgentToken, { server, id }, nothing),
     issueAgentToken: (vault, agent, readOnly) => call(c.issueAgentToken, { vault, agent, readOnly }, (raw) => decodeAgentToken(raw)),
     forgetAgentToken: (server, agent) => call(c.forgetAgentToken, { server, agent }, flag(c.forgetAgentToken)),
+    restoreAgentToken: (server, agent, role, vaultIds) => call(c.restoreAgentToken, { server, agent, role, vaultIds }, (raw) => decodeAgentToken(raw, c.restoreAgentToken)),
   };
 }
 

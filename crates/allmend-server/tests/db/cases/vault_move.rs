@@ -193,6 +193,51 @@ pub async fn a_vault_moves_to_another_server_with_its_history(ctx: Ctx) {
     assert_eq!(r.body["vault"]["name"], "Renamed");
 }
 
+// R-3.8.24, R-3.6.177, R-3.9.14: a live session's change moves with its co-authors and its
+// session, each co-author named as the actors are: as it was on another server, and on this one
+// another person's id marked moved while the importer stays themself.
+pub async fn a_session_s_coauthors_and_session_move_with_the_vault(ctx: Ctx) {
+    let a = ctx.app("").await;
+    let (owner, vault, editor, _viewer) = a.team().await;
+    let id_of = async |token: &str| -> String {
+        a.get("/me", token).await.expect(200).body["user"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (own, ed) = (id_of(&owner).await, id_of(&editor).await);
+    let hash = a.upload(&editor, &vault, "live\n").await;
+    let body = json!({
+        "ops": [{ "op": "put", "path": "live.md", "hash": hash }],
+        "coauthors": [format!("user:{own}")],
+        "session": "s-1",
+    });
+    a.post(&format!("/vaults/{vault}/changes"), Some(&editor), body)
+        .await
+        .expect(201);
+    let archive = export(&a, &owner, &vault).await;
+    let session_change = |changes: Vec<Value>| -> Value {
+        changes
+            .into_iter()
+            .find(|c| c.get("session").is_some())
+            .unwrap()
+    };
+    // Another server knows neither person: both stay as they were.
+    let b = ctx.app("").await;
+    let (_, mine) = b.user("owner@example.com").await;
+    let moved = vault_of(&import(&b, &mine, &archive, None).await.expect(201));
+    let there = session_change(history(&b, &mine, &moved).await);
+    assert_eq!(there["actor"], format!("user:{ed}"));
+    assert_eq!(there["coauthors"], json!([format!("user:{own}")]));
+    assert_eq!(there["session"], "s-1");
+    // Back on this server, imported by the owner: the editor is marked moved, the owner is themself.
+    let back = vault_of(&import(&a, &owner, &archive, None).await.expect(201));
+    let here = session_change(history(&a, &owner, &back).await);
+    assert_eq!(here["actor"], format!("user:moved-{ed}"));
+    assert_eq!(here["coauthors"], json!([format!("user:{own}")]));
+    assert_eq!(here["session"], "s-1");
+}
+
 // R-3.8.24: moving a vault back keeps the importer's own changes as theirs, and never names
 // another person or device of the server it comes back to: their ids are marked moved.
 pub async fn moving_back_never_names_someone_else_of_this_server(ctx: Ctx) {
@@ -359,6 +404,24 @@ pub async fn a_broken_archive_is_refused_and_leaves_nothing(ctx: Ctx) {
     import(&b, &mine, &stale.join("\n"), None)
         .await
         .expect_err(422, "invalid_archive");
+    // A change naming co-authors no push could state (R-3.6.177): an agent, no session.
+    for (coauthors, session) in [
+        (json!(["agent:claude"]), json!("s-1")),
+        (json!(["user:someone"]), Value::Null),
+    ] {
+        let mut odd: Vec<Value> = all
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let last = odd.len() - 1;
+        odd[last]["coauthors"] = coauthors;
+        odd[last]["session"] = session;
+        let odd: Vec<String> = odd.iter().map(Value::to_string).collect();
+        let r = import(&b, &mine, &odd.join("\n"), None)
+            .await
+            .expect_err(422, "invalid_archive");
+        assert_eq!(r.body["line"], json!(last + 1), "{}", r.body);
+    }
     import(&b, &mine, "not json\n", None)
         .await
         .expect_err(422, "invalid_archive");

@@ -18,6 +18,7 @@ use crate::vault::{
 #[cfg(not(target_arch = "wasm32"))]
 mod agent_refused;
 mod attribution;
+mod coauthors;
 mod confirm;
 mod link;
 mod lock;
@@ -1047,11 +1048,11 @@ impl SyncTransport for Hooked {
         }
         answer
     }
-    fn push_as(
+    fn push_by(
         &self,
         ops: &[wire::Op],
         change_id: &str,
-        actor: Option<&wire::Actor>,
+        by: &wire::PushedBy,
     ) -> Result<PushOutcome, TransportError> {
         self.pushes
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1071,7 +1072,7 @@ impl SyncTransport for Hooked {
         {
             return Ok(PushOutcome::Conflict(Vec::new()));
         }
-        let outcome = self.inner.push_as(ops, change_id, actor);
+        let outcome = self.inner.push_by(ops, change_id, by);
         if matches!(outcome, Ok(PushOutcome::BlobsMissing(_))) {
             self.blobs_missing
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2044,14 +2045,14 @@ impl AsyncTransport for Waiting {
         let (hash, content) = (*hash, content.to_vec());
         self.call("put_blob", move |t| t.put_blob(&hash, &content))
     }
-    fn push_as<'a>(
+    fn push_by<'a>(
         &'a self,
         ops: &'a [wire::Op],
         change_id: &'a str,
-        actor: Option<&'a wire::Actor>,
+        by: &'a wire::PushedBy,
     ) -> TransportFuture<'a, PushOutcome> {
-        let (ops, id, actor) = (ops.to_vec(), change_id.to_owned(), actor.cloned());
-        self.call("push", move |t| t.push_as(&ops, &id, actor.as_ref()))
+        let (ops, id, by) = (ops.to_vec(), change_id.to_owned(), by.clone());
+        self.call("push", move |t| t.push_by(&ops, &id, &by))
     }
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
         self.call("role", |t| t.role())

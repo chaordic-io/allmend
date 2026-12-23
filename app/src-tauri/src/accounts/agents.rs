@@ -223,6 +223,34 @@ pub fn accounts_forget_agent_token<R: Runtime>(
     then_sync(&app, &server, true, result)
 }
 
+/// Connect cancelled, or its own sign-in unticked, after it replaced the token `agent` had
+/// (R-3.6.78; assumed 2026-12-23, not confirmed): gives the agent back a token with the `role`
+/// and the server vaults `vault_ids` it had before, so the dialog never leaves it with more
+/// access; one that already has them is kept as it is. The vault's rounds start again.
+///
+/// # Errors
+/// `invalid` (field `agent` or `role`); as [`accounts_agent_tokens`] for the server; `refused`
+/// (403 `forbidden`) when the account may give an agent a token in none of the vaults any more.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn accounts_restore_agent_token<R: Runtime>(
+    app: AppHandle<R>,
+    accounts: State<'_, Accounts>,
+    server: String,
+    agent: String,
+    role: String,
+    vault_ids: Vec<String>,
+) -> Result<AgentTokenView, AccountsError> {
+    let store = accounts.store();
+    let result = blocking(|| {
+        let connection = Connection::open(store.clone(), &server)?;
+        agent_call(&connection, |api, token| {
+            account::restore_agent_token(&store, api, token, &agent, &role, &vault_ids)
+        })
+    });
+    then_sync(&app, &server, true, result).map(AgentTokenView::kept)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // tests: a panic is the failure report
 mod tests {

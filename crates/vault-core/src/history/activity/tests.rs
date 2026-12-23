@@ -400,6 +400,8 @@ fn history_of(
                 conflicts: Vec::new(),
                 claim: None,
                 agent: None,
+                coauthors: Vec::new(),
+                session: None,
                 extra: BTreeMap::new(),
             })
             .unwrap();

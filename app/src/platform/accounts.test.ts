@@ -178,7 +178,7 @@ describe("the Tauri accounts adapter", () => {
       if (cmd === ACCOUNT_COMMANDS.serverPage) return { operator: false, accounts: [], ownVaults: [] };
       if (cmd === ACCOUNT_COMMANDS.exportVaultFile) return true;
       if (cmd === ACCOUNT_COMMANDS.agentTokens) return [];
-      if (cmd === ACCOUNT_COMMANDS.issueAgentToken) return { id: "t1", name: "claude", role: "viewer", vaultIds: ["v1"], createdAt: null, lastUsedAt: null, keptHere: true, refused: false };
+      if (cmd === ACCOUNT_COMMANDS.issueAgentToken || cmd === ACCOUNT_COMMANDS.restoreAgentToken) return { id: "t1", name: "claude", role: "viewer", vaultIds: ["v1"], createdAt: null, lastUsedAt: null, keptHere: true, refused: false };
       if (cmd === ACCOUNT_COMMANDS.forgetAgentToken) return true;
       return null;
     });
@@ -212,6 +212,7 @@ describe("the Tauri accounts adapter", () => {
     await api.revokeAgentToken?.(SERVER, "t1");
     expect((await api.issueAgentToken?.("v1", "claude", true))?.keptHere).toBe(true);
     expect(await api.forgetAgentToken?.(SERVER, "claude")).toBe(true);
+    expect((await api.restoreAgentToken?.(SERVER, "claude", "viewer", ["v1"]))?.role).toBe("viewer");
     expect(calls).toEqual([
       // An empty device name is left to the shell, which takes the host name.
       { cmd: ACCOUNT_COMMANDS.signIn, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null } },
@@ -241,6 +242,7 @@ describe("the Tauri accounts adapter", () => {
       { cmd: ACCOUNT_COMMANDS.revokeAgentToken, args: { server: SERVER, id: "t1" } },
       { cmd: ACCOUNT_COMMANDS.issueAgentToken, args: { vault: "v1", agent: "claude", readOnly: true } },
       { cmd: ACCOUNT_COMMANDS.forgetAgentToken, args: { server: SERVER, agent: "claude" } },
+      { cmd: ACCOUNT_COMMANDS.restoreAgentToken, args: { server: SERVER, agent: "claude", role: "viewer", vaultIds: ["v1"] } },
     ]);
     // Every command the adapter has, once at least.
     expect(new Set(calls.map((c) => c.cmd))).toEqual(new Set(Object.values(ACCOUNT_COMMANDS)));

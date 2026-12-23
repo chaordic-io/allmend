@@ -11,7 +11,7 @@ use super::api::{
 use super::{ApiError, Session};
 use crate::capture::{self, CaptureContext, DateOrder, Grammar};
 use crate::format::{Edit, find_replace_edits};
-use crate::history::{Actor, ChangeId, ChangeRecord};
+use crate::history::{Actor, ChangeId, ChangeRecord, Coauthorship};
 use crate::model::{DateValue, Span};
 use crate::ops::{self, FieldChange, Target, TaskRef, TriageMode};
 use crate::ops::{ClaimRefusal, Claimant};
@@ -233,6 +233,7 @@ impl Session {
             | Op::AppendToNote { .. }
             | Op::EditNote { .. }
             | Op::WriteNote { .. }
+            | Op::WriteLiveNote { .. }
             | Op::ResolveConflict { .. }
             | Op::SetTitle { .. }
             | Op::SetPriority { .. }
@@ -686,24 +687,56 @@ impl Session {
                 text,
             } => {
                 self.check_vault(vault)?;
-                let w = self.write_note(path, expected.as_ref(), text, actor, WriteMode::Merge)?;
-                if let Some(r) = w.change {
-                    result.files.push(WrittenFile {
-                        path: path.clone(),
-                        hash: r.after,
-                    });
-                    result.change = Some(r.id);
-                }
-                if let Some(conflicts) = w.merged {
-                    result.merges.push(NoteMerge {
-                        path: path.clone(),
-                        conflicts,
-                    });
-                }
+                let none = Coauthorship::default();
+                self.write_whole_note(path, expected.as_ref(), text, actor, &none, result)?;
+            }
+            Op::WriteLiveNote {
+                vault,
+                path,
+                expected,
+                text,
+                session,
+                coauthors,
+            } => {
+                self.check_vault(vault)?;
+                // The session's write names its session and co-authors (R-3.6.177); a merge
+                // onto a newer text is still this write, so it names them too.
+                let credit =
+                    Coauthorship::new(Some(actor), coauthors.clone(), Some(session.clone()))
+                        .map_err(|e| ApiError::invalid(e.to_string()))?;
+                self.write_whole_note(path, expected.as_ref(), text, actor, &credit, result)?;
             }
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// A note's whole text written (R-3.10.6): merged onto the current text when the note has
+    /// changed since `expected`; a live session's write names `credit` (R-3.6.177).
+    fn write_whole_note(
+        &mut self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        text: &str,
+        actor: &Actor,
+        credit: &Coauthorship,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let w = self.write_note_credited(path, expected, text, actor, WriteMode::Merge, credit)?;
+        if let Some(r) = w.change {
+            result.files.push(WrittenFile {
+                path: path.clone(),
+                hash: r.after,
+            });
+            result.change = Some(r.id);
+        }
+        if let Some(conflicts) = w.merged {
+            result.merges.push(NoteMerge {
+                path: path.clone(),
+                conflicts,
+            });
+        }
+        Ok(())
     }
 
     /// Find/replace edits (R-3.10.6) with the one implementation MCP uses too

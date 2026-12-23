@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::Session;
 use crate::format::{Edit, EditError, ParsedNote, apply_edits, keep_line_endings};
-use crate::history::{Actor, ChangeFilter, ChangeId, ChangeRecord};
+use crate::history::{Actor, ChangeFilter, ChangeId, ChangeRecord, Coauthorship};
 use crate::ids::IdGen;
 use crate::merge::{ConflictInfo, MergeContext, SideInfo, clean_undo, merge3};
 use crate::ops::{FileChange, NoteSet, OpError, OpOutcome};
@@ -294,6 +294,31 @@ impl Session {
         actor: &Actor,
         mode: WriteMode,
     ) -> Result<NoteWrite, SessionError> {
+        self.write_note_credited(
+            path,
+            expected,
+            content,
+            actor,
+            mode,
+            &Coauthorship::default(),
+        )
+    }
+
+    /// [`Session::write_note`] of a live session's text (R-3.6.177): the write, a merge onto a
+    /// newer text included, names `credit`'s co-authors and session
+    /// ([`crate::vault::Vault::write_credited`]).
+    ///
+    /// # Errors
+    /// As [`Session::write_note`].
+    pub(crate) fn write_note_credited(
+        &mut self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        content: &str,
+        actor: &Actor,
+        mode: WriteMode,
+        credit: &Coauthorship,
+    ) -> Result<NoteWrite, SessionError> {
         for _ in 0..=RETRIES {
             let current = self.vault.read(path)?;
             let current_rev = current.as_ref().map(|c| c.hash);
@@ -328,9 +353,13 @@ impl Session {
                         (None, None) => (None, content.to_owned(), None),
                     }
                 };
-            let outcome =
-                self.vault
-                    .write(path, expect.as_ref(), &NewContent::Text(text), actor)?;
+            let outcome = self.vault.write_credited(
+                path,
+                expect.as_ref(),
+                &NewContent::Text(text),
+                actor,
+                credit,
+            )?;
             self.reread_written(std::slice::from_ref(path));
             match outcome {
                 WriteOutcome::Written(r) => {

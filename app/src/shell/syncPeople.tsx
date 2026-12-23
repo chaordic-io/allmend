@@ -27,6 +27,8 @@ export interface SyncNames {
   nameOf(vault: VaultId | undefined, actor: string): string | undefined;
   /** The app's person in `vault`: the account's member handle there; null on this device only, or while not known. */
   meOf(vault: VaultId): string | null;
+  /** The account's own actor in `vault`: the `user:<id>` its server names with the account's handle; null when not known. */
+  selfOf(vault: VaultId): string | null;
   /** Whether the shell has answered for `vault` yet (or failed to): until then `meOf` is null for want of an answer. */
   known(vault: VaultId): boolean;
 }
@@ -34,6 +36,7 @@ export interface SyncNames {
 const NOBODY: SyncNames = {
   nameOf: () => undefined,
   meOf: () => null,
+  selfOf: () => null,
   known: () => true,
 };
 
@@ -54,6 +57,12 @@ export function namesFrom(
       return undefined;
     },
     meOf: (vault) => people.get(vault)?.me ?? null,
+    selfOf: (vault) => {
+      const known = people.get(vault);
+      const me = known?.me ?? null;
+      if (known === undefined || me === null) return null;
+      return Object.keys(known.names).find((actor) => actor.startsWith("user:") && known.names[actor] === me) ?? null;
+    },
     known: (vault) => !waiting.has(vault),
   };
 }

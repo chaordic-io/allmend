@@ -47,6 +47,18 @@ describe("app-sync §3.7: who is who in a vault on a server", () => {
     expect(names.meOf("v-c" as VaultId)).toBeNull();
   });
 
+  it("R-3.6.177: this account's own actor in a vault is the person its server names with the account's handle", () => {
+    const names = namesFrom(
+      new Map([
+        ["v-a" as VaultId, { me: "bo", names: { "user:u1": "ana", "device:d1": "bo", "user:u2": "bo" } }],
+        ["v-b" as VaultId, { me: null, names: { "user:u2": "bo" } }],
+      ]),
+    );
+    expect(names.selfOf("v-a" as VaultId)).toBe("user:u2");
+    expect(names.selfOf("v-b" as VaultId)).toBeNull();
+    expect(names.selfOf("v-c" as VaultId)).toBeNull();
+  });
+
   it('R-3.6.68: "Me" over a list\'s vaults is the one handle they know, none when they differ', () => {
     const names = namesFrom(
       new Map([

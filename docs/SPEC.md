@@ -1706,8 +1706,10 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   (RFC 3339, UTC), `actor`, `op` (`create`, `modify`, `delete`, `rename`), `path`, `from` (renames
   only), `before` and `after` (content hashes, `null` for absent), and optionally `undoes`,
   `restores` (the version a restore brought back, R-3.10.41), `merged`, `merge` (a sync merge's decisions, R-3.4.24), `claim` (a claim's or release's note:
-  `task`, `action` `claim` or `release`, `by`, `instance`, `assigned`, R-3.3.79) and `agent` (an
-  agent's client, client version and stated model, R-3.3.111); fields a reader does not know are kept
+  `task`, `action` `claim` or `release`, `by`, `instance`, `assigned`, R-3.3.79), `agent` (an
+  agent's client, client version and stated model, R-3.3.111), and `coauthors` and `session` (a
+  live co-editing session's write: everyone else whose typing went into it, `user:` actors sorted
+  and each once, and the session's id, R-3.6.177); fields a reader does not know are kept
   with the record; `blobs/<hash>` holds each content once. A write's blobs are stored before its record is
   appended, in one write, under the write lock, so the log order is the write order. Readers read
   only what was appended, leave an unterminated last line for later, skip and count lines they
@@ -1742,7 +1744,8 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   changes are merged per file and UTC day into one record from
   the first change's before-version to the last change's after-version, with the last change's
   id, time and actor, the number of changes merged and the merge decisions of all of them
-  (R-3.4.24); a merged record that ends where it started is dropped, unless the changes it
+  (R-3.4.24), every co-author of them but its own actor, and their live session when all of them
+  were that one session's (R-3.6.177); a merged record that ends where it started is dropped, unless the changes it
   merges carry merge decisions: then one record with the same before and after keeps them, so the
   losing values are never lost (decision 2026-11-27-the-sync-merge-records-its-losing-values-in-history).
   Renames are kept as they are. Lines compaction cannot read (a newer version's records, or
@@ -3028,7 +3031,8 @@ tests, and a runner thread for native clients.
 
 - **R-3.4.20** Revisions, blob hashes (SHA-256, 64 lowercase hex digits), vault ids, store paths,
   actors, changes and manifests have one definition, used by the client, the store and the server,
-  with the JSON shapes of R-3.5.3. A change's optional `client_change_id` is left out when absent. A
+  with the JSON shapes of R-3.5.3. A change's optional `client_change_id`, `coauthors` and `session`
+  are left out when absent (R-3.9.14), in the store's log objects as on the wire. A
   manifest applies a change's ops in order, each against its base hash, all or nothing. Clients and
   the store read an op leniently, ignoring fields they do not know, so a newer server's changes
   still sync; `allmend-server` reads a push's ops strictly and refuses an unknown field (400
@@ -4924,9 +4928,24 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   editor is back to the normal save and merge, and a follower whose typing the writer's last
   write didn't hold saves it as a normal change, merged as any edit is (R-3.10.6), so nothing
   typed is lost. When the writer leaves, the next participant becomes the writer and writes what
-  its document holds. A session's writes are recorded under the writer's actor alone *(assumed
-  2026-12-22, not confirmed: §Q16 (a)'s co-authors and the Changes feed's undo of a session as a
-  whole need a co-author field in history, not built yet)*.
+  its document holds. A session's writes are recorded under the writer's actor, naming the
+  session and everyone else whose typing went into it (§Q16 (a)): the writer puts a new random
+  id in the session's document as it starts it, so a writer who takes over writes under the same
+  id, and each page counts as co-authors the other people (`user:<id>`, never its own person)
+  whose typing reached it while it was in the session; each write names all of them since the
+  session started *(assumed 2026-12-23, not confirmed: from the session's start, not since the
+  last write)*, at most 64 of them (R-3.9.14), the first whose typing reached it *(assumed
+  2026-12-23, not confirmed: the first 64 who typed, so a larger session's writes are not
+  refused)*. A follower's own last write at the session's end names them too. The record
+  (R-3.3.9) and the push (R-3.9.14) carry both, so every device's history and Changes feed name
+  them. The Changes feed shows a session's changes as one group, wherever they fall among other
+  changes, headed by everyone who wrote in it or is named a co-author, in the language's own
+  list form, the one whose write is oldest first ("ana and sam"; on the writer's own device its
+  own writes are named as its other edits are, "This app"), with an "Edited live together" badge
+  and **Undo session**, which takes back exactly the session's changes in the feed, newest first,
+  through the undo of a list of changes (R-3.10.42), having saved any open editor of their notes
+  first; what was changed again since stays and the toast says how many *(assumed 2026-12-23, not
+  confirmed: at once, without the bulk undo's dry run, as a change's own Undo is)*.
 - **R-3.6.178** Presence (§Q15 (a)): under a note's title, after "Last edited by", a line names
   the others with it open ("ana also has this note open"; "Starting to edit live with ana…"
   while joining; "Editing live with ana" in a session, and then also who has it open without
@@ -5335,7 +5354,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   it as the setup trims it. A token the dialog issued is forgotten (as "Stop using") when the
   option is unticked and the step submitted again, and when the dialog closes before the setup was
   given (connected, or its copy or sandbox setup shown); a token the agent had before the dialog
-  is never forgotten there (assumed 2026-12-23, not confirmed). Below the connected agents,
+  is never forgotten there (assumed 2026-12-23, not confirmed), and when the server's list cannot be
+  read before issuing, it is asked once more; still unread, nothing is issued over a token the
+  dialog could not see, and the failure is shown at the option to try again. When the dialog replaced such a token
+  with one of another role or vaults, unticking the option or closing before the setup was given
+  gives the agent a token with the role and vaults it had before, so a cancelled Connect never
+  leaves it with more access; a refused token that was renewed keeps the renewal *(assumed
+  2026-12-23, not confirmed)*. Below the connected agents,
   "Server tokens" lists and revokes the account's agent tokens on each server (R-3.4.36), read
   again when Connect closes and after every sign-in or sign-out in Settings → Accounts; "Stop
   using" that could not reach the server says the token stays valid there, to revoke once the
@@ -6726,7 +6751,7 @@ use a device token or an agent token.
   max_blob_bytes` (32 MiB by default; 413 `payload_too_large`). `POST /vaults/{id}/blobs/missing`
   names which of up to 1000 hashes still need uploading. `GET /vaults/{id}/blobs/{hash}` streams the
   content through `allmend-server` (no presigned URLs).
-- **R-3.9.3** `POST /vaults/{id}/changes` `{ops, client_change_id?, actor?}` (1 to 1000 put, delete and rename ops, each with its
+- **R-3.9.3** `POST /vaults/{id}/changes` `{ops, client_change_id?, actor?, coauthors?, session?}` (1 to 1000 put, delete and rename ops, each with its
   base hash; an empty or a longer list is refused with 422 `validation_failed` on `ops`) is committed only if every op's base hash matches the head (per-file compare-and-swap);
   otherwise nothing is committed and 409 `cas_conflict` lists each conflicting path with the
   expected and the found hash. A change that writes a blob not uploaded to this vault is refused
@@ -6798,6 +6823,23 @@ use a device token or an agent token.
   with the same recorded actor. A vouched-for agent is held to read-only only by the local MCP on
   its device (R-3.3.42); an agent given its own sign-in (§Q22 (b), R-3.4.36) pushes with its own
   agent token, so the server holds it to the token's role.
+  A live co-editing session's write (R-3.6.177) also states `coauthors` (everyone else whose typing
+  went into it, `user:<id>`) and `session` (its id, 1 to 128 of `A-Z a-z 0-9 . _ : -`). The
+  server records them in the change (sorted, each once, the recorded actor left out) and returns
+  them in `GET /vaults/{id}/changes`; a change without them has neither field. It refuses with
+  422 `validation_failed` on `coauthors` a co-author who is not a person or not a member of the
+  vault (in any role; a member of another vault is not one), more than 64, co-authors without a
+  session, or any on an agent's change (agents never take part in a session), and on `session` an
+  id of another form, committing nothing. A vault moved to another server (R-3.8.24) keeps them,
+  each co-author named as its actors are, and an archive naming co-authors or a session no push
+  could state is refused. A client whose push stating co-authors is refused with 422
+  `validation_failed` (a co-author left the vault before the device synced the session's write)
+  first leaves out the co-authors the server no longer lists as members (`GET
+  /vaults/{id}/members`, asked then and kept nowhere, as the member cache never holds an account
+  id, R-3.1.82) and pushes it once more with the others; if none is left, the list can't be had
+  or that push is refused too, it pushes it once more without the co-authors, in its session, so
+  the device's changes are never blocked, and the round reports the files pushed without them
+  *(assumed 2026-12-23, not confirmed)*.
 - **R-3.9.15** Presence (docs/proposals/app-sync.md §3.15, §Q15 (a); R-3.6.176):
   `GET /vaults/{id}/events?live=<participant>` (16 to 64 of `A-Z a-z 0-9 _ -`, else 422
   `validation_failed` on `live`) is the event stream of R-3.9.7 that also hears the vault's live

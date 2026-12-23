@@ -13,7 +13,7 @@ import { yUndoManagerKeymap } from "y-codemirror.next";
 import type { CoreApi } from "../../core/api";
 import type { LiveNote, LivePresence } from "../../core/live";
 import type { ContentHash, CoreEvent, NoteDocument, NotePath, Op, VaultId } from "../../core/types";
-import { colourOf, LiveSession, LIVE_WRITE_MS, type LiveState } from "./liveSession";
+import { coauthorsOf, colourOf, LiveSession, LIVE_WRITE_MS, MAX_COAUTHORS, type LiveState } from "./liveSession";
 import { bridge } from "./liveText";
 import { minimalChange } from "./merge";
 import { acquireNote, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
@@ -34,6 +34,8 @@ class Device {
   text: string;
   readonly versions = new Map<ContentHash, string>();
   readonly writes: string[] = [];
+  /** What each write named of its live session (R-3.6.177), null for a plain one, in order. */
+  readonly credits: ({ readonly session: string; readonly coauthors: readonly string[] } | null)[] = [];
   /** Every write fails (the disk is full, say). */
   failWrites = false;
   private readonly listeners = new Set<(event: CoreEvent) => void>();
@@ -58,7 +60,7 @@ class Device {
       applyOps: (_vault: VaultId, ops: readonly Op[]) => {
         if (this.failWrites) return Promise.reject(Object.assign(new Error("io"), { code: "io" }));
         for (const op of ops) {
-          if (op.kind !== "write_note") continue;
+          if (op.kind !== "write_note" && op.kind !== "write_live_note") continue;
           const base = this.versions.get(op.expected);
           if (base === undefined) return Promise.reject(Object.assign(new Error("conflict"), { code: "conflict" }));
           // The core's merge of the edit onto the file now: never drops either side's text.
@@ -66,6 +68,7 @@ class Device {
           this.text = merged;
           this.versions.set(hashOf(merged), merged);
           this.writes.push(merged);
+          this.credits.push(op.kind === "write_live_note" ? { session: op.session, coauthors: op.coauthors } : null);
         }
         return Promise.resolve({ files: [], change: null, next: null, created: null, merges: [], changes: [] } as never);
       },
@@ -308,12 +311,7 @@ describe("R-3.6.176, R-3.6.177: a live session between two editors", () => {
   it("ends when one is left: the follower's unwritten typing is written as a normal change", async () => {
     const { bo } = await liveTogether();
     // Bo's last typing never reaches Ana: the connection is lost.
-    bo.session.connect({ participant: "bo-participant-00001", send: () => undefined, release: () => undefined });
-    typeAt(bo, text(bo).length, "- [ ] Typed offline\n");
-    await boLeftAlone(bo);
-    await vi.waitFor(() => {
-      expect(bo.device.text).toContain("Typed offline");
-    });
+    await boTypesOffline(bo, "bo-participant-00001");
     // Back to the normal save: what Bo types now is saved on Bo's device.
     await typeUntil(bo, 0, "Later ", () => {
       expect(bo.device.text).toMatch(/^Later # Plan/);
@@ -336,6 +334,70 @@ describe("R-3.6.176, R-3.6.177: a live session between two editors", () => {
   it("the follower becomes the writer when the writer leaves, and writes what it holds", async () => {
     await boTypesThenAnaCloses();
   });
+});
+
+/** Bo's connection is lost (`participant` stays his), he types, is left alone and writes it on his device. */
+async function boTypesOffline(bo: Editor, participant: string): Promise<void> {
+  bo.session.connect({ participant, send: () => undefined, release: () => undefined });
+  typeAt(bo, text(bo).length, "- [ ] Typed offline\n");
+  await boLeftAlone(bo);
+  await vi.waitFor(() => {
+    expect(bo.device.text).toContain("Typed offline");
+  });
+}
+
+describe("R-3.6.177, §Q16 (a): a session's writes name the session and its co-authors", () => {
+  it("names at most as many co-authors as the core and server take: the first who typed, sorted (R-3.9.14)", () => {
+    // 65 typists: one more than a write may name, which the core would refuse with every write.
+    const typists = Array.from({ length: MAX_COAUTHORS + 1 }, (_, i) => `user:u${String(MAX_COAUTHORS - i).padStart(3, "0")}`);
+    const named = coauthorsOf(typists);
+    expect(named).toHaveLength(MAX_COAUTHORS);
+    expect(named).not.toContain(typists.at(-1));
+    fc.assert(
+      fc.property(fc.uniqueArray(fc.string({ minLength: 1, maxLength: 8 }).map((s) => `user:${s}`), { maxLength: 3 * MAX_COAUTHORS }), (all) => {
+        const got = coauthorsOf(all);
+        expect(got).toEqual([...all.slice(0, MAX_COAUTHORS)].sort());
+        expect(got.length).toBe(Math.min(all.length, MAX_COAUTHORS));
+      }),
+    );
+  });
+
+  it("names who typed in it, and keeps naming them in the next writer's writes", async () => {
+    const { ana, bo } = await liveTogether();
+    // Ana typed alone so far: her write names the session and nobody else.
+    await typeUntil(ana, 0, "A ", () => {
+      expect(ana.device.text).toMatch(/^A # Plan/);
+    }, 4000);
+    const first = ana.device.credits.at(-1);
+    expect(first).toEqual({ session: expect.stringMatching(/^[A-Za-z0-9]{22}$/) as unknown, coauthors: [] });
+    // Bo types: the writer's next write names him.
+    await typeUntil(bo, text(bo).length, "- [ ] By Bo\n", () => {
+      expect(ana.device.text).toContain("By Bo");
+    }, 4000);
+    expect(ana.device.credits.at(-1)).toEqual({ session: first?.session, coauthors: [`user:${BO}`] });
+    expect(bo.device.writes).toEqual([]);
+    // Bo's last typing never reaches Ana (the connection is lost): when he is left alone, he
+    // writes it under the same session, naming Ana, whose typing he received.
+    await boTypesOffline(bo, BO);
+    expect(bo.device.credits).toEqual([{ session: first?.session, coauthors: [`user:${ANA}`] }]);
+  }, 15_000);
+
+  it("a write after the session ends names no session", async () => {
+    const { ana, bo } = await liveTogether();
+    await boLeftAlone(bo);
+    await vi.waitFor(() => {
+      expect(ana.session.state().kind).toBe("live");
+    });
+    ana.session.peers([]);
+    await vi.waitFor(() => {
+      expect(ana.session.state().kind).toBe("off");
+    });
+    const before = ana.device.credits.length;
+    await typeUntil(ana, 0, "Alone ", () => {
+      expect(ana.device.text).toMatch(/^Alone /);
+    }, 4000);
+    expect(ana.device.credits.slice(before)).toEqual([null]);
+  }, 15_000);
 });
 
 describe("R-3.6.176, R-3.6.177: more participants, failures and the session's edges", () => {

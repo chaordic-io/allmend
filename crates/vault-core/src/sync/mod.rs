@@ -23,7 +23,7 @@ mod state;
 mod transport;
 pub mod wire;
 
-pub use attribution::{ActorRefusal, pushed_actor};
+pub use attribution::{ActorRefusal, CoauthorRefusal, pushed_actor, pushed_coauthors};
 pub use client::{
     LinkError, LocalChanges, MAX_OPS_PER_PUSH, MergedFile, RoundFailure, SyncClient, SyncError,
     SyncOptions, SyncReport, SyncStatus, WaitingCount, is_synced, waiting_changes,

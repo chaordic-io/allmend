@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Editando en directo con {names}; {viewers} también {count, plural, one {tiene} other {tienen}} abierta esta nota",
   "live.treeOpen": "Abierta ahora por {names}",
   "live.share": "Mostrar a los demás qué nota tengo abierta",
-  "live.shareHint": "Los miembros de tus vaults ven qué nota tienes abierta y, si alguno la abre también, la editáis juntos en directo. Si lo desactivas, nadie lo ve y nunca editas en directo. Tus cambios se siguen sincronizando y fusionando como siempre."
+  "live.shareHint": "Los miembros de tus vaults ven qué nota tienes abierta y, si alguno la abre también, la editáis juntos en directo. Si lo desactivas, nadie lo ve y nunca editas en directo. Tus cambios se siguen sincronizando y fusionando como siempre.",
+  "changes.session.label": "Edición conjunta en directo",
+  "changes.session.undo": "Deshacer la sesión",
+  "changes.session.undoThis": "Deshacer la sesión en directo con {people}",
+  "changes.session.undone": "Sesión en directo deshecha.",
+  "changes.session.partly": "{count, plural, one {Sesión en directo deshecha, salvo # cambio que no se ha podido deshacer.} other {Sesión en directo deshecha, salvo # cambios que no se han podido deshacer.}}",
+  "changes.session.nothing": "No se ha podido deshacer nada de esta sesión en directo.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (dispositivo)} agent {{name} (agente)} app {{first, select, yes {Esta app} other {esta app}}} cli {{first, select, yes {La línea de comandos} other {la línea de comandos}}} system {{first, select, yes {El mantenimiento automático} other {el mantenimiento automático}}} other {{first, select, yes {Otra app} other {otra app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (dispositivo)} agent {{name} (agente)} app {esta app} cli {la línea de comandos} system {el mantenimiento automático} other {otra app}}"
 }

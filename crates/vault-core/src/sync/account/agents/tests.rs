@@ -12,6 +12,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::sync::account::tests::MemoryKeychain;
 use crate::sync::transport::{MemoryServer, MemoryTransport};
+use crate::sync::wire::Actor;
 use crate::sync::wire::{DeviceId, VaultPath};
 
 const SERVER: &str = "https://sync.example.org";
@@ -184,15 +185,15 @@ impl SyncTransport for Refusing {
     fn put_blob(&self, hash: &BlobHash, content: &[u8]) -> Result<(), TransportError> {
         self.0.put_blob(hash, content)
     }
-    fn push_as(
+    fn push_by(
         &self,
         ops: &[Op],
         change_id: &str,
-        actor: Option<&Actor>,
+        by: &PushedBy,
     ) -> Result<PushOutcome, TransportError> {
         match &self.1 {
             Some(e) => Err(e.clone()),
-            None => self.0.push_as(ops, change_id, actor),
+            None => self.0.push_by(ops, change_id, by),
         }
     }
     fn events(&self) -> Result<EventStream, TransportError> {

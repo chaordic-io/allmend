@@ -158,10 +158,9 @@ impl SyncClient {
             // The state as now, with the change id a lost answer left saved.
             let change_id = self.change_id_for(&self.state()?, &ops)?;
             // An agent's claim is pushed as that agent (R-3.9.14).
-            let actor = super::attribution::common_actor(&self.attribute(&ops)?);
+            let by = super::attribution::common_actor(&self.pushed_by(&ops)?);
             let outcome = match self
-                .transport
-                .push_as(&ops, &change_id, actor.as_ref())
+                .push_credited(&ops, &change_id, &by, &mut Vec::new())
                 .await
             {
                 Err(e) if e.is_transient() && !retried => {

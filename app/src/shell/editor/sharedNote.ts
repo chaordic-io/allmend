@@ -33,6 +33,16 @@ export function asEditorText(text: string): string {
 }
 
 /**
+ * What a live session's write names beside its writer (R-3.6.177, §Q16 (a)): the session, the same
+ * in all its writes, and everyone else whose typing went into it (`user:<id>`), so the Changes feed
+ * names them and undoes the session as a whole.
+ */
+export interface LiveCredit {
+  readonly session: string;
+  readonly coauthors: readonly string[];
+}
+
+/**
  * A live session's say in the note while it runs (./liveSession.ts, R-3.6.177): its writer writes
  * the session's text and takes in outside changes; a follower writes nothing until it ends.
  */
@@ -206,8 +216,8 @@ export class SharedNote {
     if (this.edits === editsBefore && !this.dirty()) this.applyDocument(next);
   }
 
-  /** Saves the editors' text; resolves to whether it reached the core. */
-  async save(): Promise<boolean> {
+  /** Saves the editors' text (a live session's last typing names it, `credit`); resolves to whether it reached the core. */
+  async save(credit?: LiveCredit): Promise<boolean> {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     this.saveTimer = null;
     this.saveAsked = null;
@@ -215,12 +225,12 @@ export class SharedNote {
     const text = this.text();
     const expected = this.hash;
     if (text === null || expected === null) return false;
-    return this.write(text, expected);
+    return this.write(text, expected, credit);
   }
 
-  private async write(text: string, expected: ContentHash): Promise<boolean> {
+  private async write(text: string, expected: ContentHash, credit?: LiveCredit): Promise<boolean> {
     return (
-      (await this.writeNote(text, expected, (fresh, editsAtSave) => {
+      (await this.writeNote(text, expected, credit, (fresh, editsAtSave) => {
         // The core's parse of what was saved gives fresh spans.
         if (this.edits === editsAtSave) this.applyDocument(fresh);
         // Typed on meanwhile: the editors now hold `text` plus those keystrokes. Their base moves
@@ -241,18 +251,17 @@ export class SharedNote {
   private async writeNote(
     text: string,
     expected: ContentHash,
+    credit: LiveCredit | undefined,
     saved: (fresh: NoteDocument, editsAtSave: number) => void,
   ): Promise<NoteDocument | null> {
     const editsAtSave = this.edits;
+    const write = { vault: this.vault, path: this.path, expected, text };
     try {
       await this.core.applyOps(this.vault, [
-        {
-          kind: "write_note",
-          vault: this.vault,
-          path: this.path,
-          expected,
-          text,
-        },
+        // A live session's write names the session and its co-authors (R-3.6.177).
+        credit === undefined
+          ? { kind: "write_note", ...write }
+          : { kind: "write_live_note", ...write, session: credit.session, coauthors: credit.coauthors },
       ]);
       this.savedEdits = Math.max(this.savedEdits, editsAtSave);
       this.broadcastError(null);
@@ -293,18 +302,18 @@ export class SharedNote {
   /**
    * Writes `text`, edited from `expected`, for a live session (the core merges another writer's
    * change in, R-3.10.6): the core's version after it, or null when it failed (its error shown,
-   * the text still in the editor).
+   * the text still in the editor). `credit` names the session and its co-authors (R-3.6.177).
    */
-  writeLive(text: string, expected: ContentHash): Promise<NoteDocument | null> {
-    return this.writeNote(text, expected, (fresh) => {
+  writeLive(text: string, expected: ContentHash, credit?: LiveCredit): Promise<NoteDocument | null> {
+    return this.writeNote(text, expected, credit, (fresh) => {
       this.doc = fresh;
       this.hash = fresh.hash;
     });
   }
 
-  /** Writes `text` edited from `expected` the normal way (a live session's end); whether it reached the core. */
-  writeText(text: string, expected: ContentHash): Promise<boolean> {
-    return this.write(text, expected);
+  /** Writes `text` edited from `expected` the normal way (a live session's end, naming it: `credit`); whether it reached the core. */
+  writeText(text: string, expected: ContentHash, credit?: LiveCredit): Promise<boolean> {
+    return this.write(text, expected, credit);
   }
 
   /** The core's version of the note now, read without showing it. */

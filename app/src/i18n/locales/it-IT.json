@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Modifica in tempo reale con {names}; anche {viewers} {count, plural, one {ha} other {hanno}} aperto questa nota",
   "live.treeOpen": "Aperta ora da {names}",
   "live.share": "Mostra agli altri quale nota ho aperto",
-  "live.shareHint": "I membri dei tuoi vault vedono quale nota hai aperto e, se la apre anche uno di loro, la modificate insieme in tempo reale. Se è disattivato, nessuno lo vede e non modifichi mai in tempo reale. Le tue modifiche vengono comunque sincronizzate e unite come sempre."
+  "live.shareHint": "I membri dei tuoi vault vedono quale nota hai aperto e, se la apre anche uno di loro, la modificate insieme in tempo reale. Se è disattivato, nessuno lo vede e non modifichi mai in tempo reale. Le tue modifiche vengono comunque sincronizzate e unite come sempre.",
+  "changes.session.label": "Modificata insieme in tempo reale",
+  "changes.session.undo": "Annulla la sessione",
+  "changes.session.undoThis": "Annulla la sessione in tempo reale con {people}",
+  "changes.session.undone": "Sessione in tempo reale annullata.",
+  "changes.session.partly": "{count, plural, one {Sessione in tempo reale annullata, tranne # modifica che non si è potuta annullare.} other {Sessione in tempo reale annullata, tranne # modifiche che non si sono potute annullare.}}",
+  "changes.session.nothing": "Di questa sessione in tempo reale non si è potuto annullare nulla.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (dispositivo)} agent {{name} (agente)} app {{first, select, yes {Questa app} other {questa app}}} cli {{first, select, yes {La riga di comando} other {la riga di comando}}} system {{first, select, yes {La manutenzione automatica} other {la manutenzione automatica}}} other {{first, select, yes {Un’altra app} other {un’altra app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (dispositivo)} agent {{name} (agente)} app {questa app} cli {la riga di comando} system {la manutenzione automatica} other {un’altra app}}"
 }

@@ -121,6 +121,21 @@ fn digest(actor: &Actor, ops: &[Op]) -> [u8; 32] {
     sha2::Sha256::digest(bytes).into()
 }
 
+/// Who a push is committed as (R-3.9.14, R-3.6.177): the actor, the device it came from, and,
+/// for a live co-editing session's write, everyone else whose typing went into it and the
+/// session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Author {
+    /// The actor it is recorded under.
+    pub actor: Actor,
+    /// The device it came from, if any.
+    pub device: Option<DeviceId>,
+    /// A live session's co-authors: `user:` members of the vault, checked by the caller.
+    pub coauthors: Vec<Actor>,
+    /// The live session it was written in.
+    pub session: Option<String>,
+}
+
 /// A successful push.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pushed {
@@ -970,6 +985,27 @@ impl Sync {
         client_change_id: Option<String>,
         now: i64,
     ) -> Result<Pushed, PushError> {
+        let by = Author {
+            actor,
+            device,
+            coauthors: Vec::new(),
+            session: None,
+        };
+        self.push_by(grant, by, ops, client_change_id, now).await
+    }
+
+    /// [`Sync::push`] as `by`, with a live session's co-authors and session (R-3.6.177).
+    ///
+    /// # Errors
+    /// [`PushError`].
+    pub async fn push_by(
+        &self,
+        grant: &Grant,
+        by: Author,
+        ops: Vec<Op>,
+        client_change_id: Option<String>,
+        now: i64,
+    ) -> Result<Pushed, PushError> {
         require(grant, &Action::Write)?;
         if ops.is_empty() {
             return Err(PushError::Invalid(
@@ -1000,7 +1036,7 @@ impl Sync {
                 };
                 *cached = Some(head);
                 let what = what.map_err(PushError::Store)?;
-                return if what == digest(&actor, &ops) {
+                return if what == digest(&by.actor, &ops) {
                     Ok(Pushed {
                         rev,
                         replayed: true,
@@ -1032,11 +1068,13 @@ impl Sync {
             let change = Change {
                 rev,
                 parent: head.rev,
-                actor: actor.clone(),
-                device: device.clone(),
+                actor: by.actor.clone(),
+                device: by.device.clone(),
                 timestamp: timestamp(now),
                 ops: ops.clone(),
                 client_change_id: client_change_id.clone(),
+                coauthors: by.coauthors.clone(),
+                session: by.session.clone(),
             };
             match vault.commit(&change).await {
                 Ok(()) => {

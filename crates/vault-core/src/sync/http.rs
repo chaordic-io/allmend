@@ -311,16 +311,17 @@ impl SyncTransport for HttpTransport {
         self.send(request).map(drop)
     }
 
-    fn push_as(
+    fn push_by(
         &self,
         ops: &[Op],
         change_id: &str,
-        actor: Option<&Actor>,
+        by: &super::wire::PushedBy,
     ) -> Result<PushOutcome, TransportError> {
         // A retry of the same change carries the same id; the server answers it with the
         // revision it already committed (200, `replayed`) instead of committing it twice. An
-        // agent's change states the agent, which the device vouches for (R-3.9.14).
-        let body = super::wire::push_body(ops, change_id, actor);
+        // agent's change states the agent, which the device vouches for (R-3.9.14); a live
+        // session's write its co-authors and session (R-3.6.177).
+        let body = super::wire::push_body(ops, change_id, by);
         let response = self
             .auth(
                 self.client
@@ -388,6 +389,11 @@ impl SyncTransport for HttpTransport {
     fn members(&self) -> Result<Option<Vec<ListedMember>>, TransportError> {
         let body: MembersAnswer = self.json(self.client.get(format!("{}/members", self.base)))?;
         Ok(Some(body.listed()))
+    }
+
+    fn member_people(&self) -> Result<Option<Vec<Actor>>, TransportError> {
+        let body: MembersAnswer = self.json(self.client.get(format!("{}/members", self.base)))?;
+        Ok(Some(body.people()))
     }
 
     fn round_starts(&self) {
@@ -683,6 +689,22 @@ mod tests {
                     role: None
                 },
             ]))
+        );
+        assert!(heads.lock().unwrap()[0].starts_with("get /vaults/v1/members "));
+    }
+
+    #[test]
+    fn r_3_6_177_lists_the_members_as_people_by_their_account_id() {
+        // R-3.6.177: a refused push's co-authors are checked against the members' accounts;
+        // a member listed without an account id is left out.
+        let (url, heads) = stub_recording(vec![(
+            "200 OK",
+            r#"{"members":[{"user_id":"u1","handle":"ana","role":"owner"},{"handle":"lee","role":"editor"},{"user_id":"","handle":"kim","role":"editor"}]}"#.into(),
+        )]);
+        let t = HttpTransport::new(&url, &"v1".parse().unwrap(), "token").unwrap();
+        assert_eq!(
+            t.member_people(),
+            Ok(Some(vec!["user:u1".parse().unwrap()]))
         );
         assert!(heads.lock().unwrap()[0].starts_with("get /vaults/v1/members "));
     }

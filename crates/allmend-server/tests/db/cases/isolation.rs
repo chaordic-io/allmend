@@ -339,6 +339,40 @@ pub async fn repository_calls_are_scoped_by_the_grant(ctx: Ctx) {
     a_is_untouched(&app, &w).await;
 }
 
+// R-3.6.177 R-3.8.13: a push's co-authors are checked against the grant's vault alone: vault A's
+// members are no members of B, and a grant to read cannot ask.
+pub async fn coauthors_are_members_of_the_grant_s_vault_only(ctx: Ctx) {
+    let (app, w) = setup(&ctx).await;
+    let grant = |action| bob_grant(&w, action);
+    for (users, all) in [
+        (vec![w.bob.0.clone()], true),
+        (Vec::new(), true),
+        (vec![w.alice.0.clone()], false),
+        (vec![w.bob.0.clone(), w.editor.clone()], false),
+        // One query answers for the list: a name twice counts once, an outsider among them still
+        // makes it false.
+        (vec![w.bob.0.clone(), w.bob.0.clone()], true),
+        (
+            vec![w.bob.0.clone(), w.alice.0.clone(), w.bob.0.clone()],
+            false,
+        ),
+    ] {
+        assert_eq!(
+            app.db
+                .all_members(&grant(Action::Write), &users)
+                .await
+                .unwrap(),
+            all
+        );
+    }
+    assert!(matches!(
+        app.db
+            .all_members(&grant(Action::Read), std::slice::from_ref(&w.bob.0))
+            .await,
+        Err(DbError::WrongGrant { .. })
+    ));
+}
+
 // R-3.8.13 R-2.8: a grant for another action, or one decided on a role the caller no longer
 // has, is refused.
 pub async fn repository_refuses_wrong_and_stale_grants(ctx: Ctx) {

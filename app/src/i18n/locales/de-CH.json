@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Du bearbeitest die Notiz live mit {names}; {viewers} {count, plural, one {hat} other {haben}} sie auch geöffnet",
   "live.treeOpen": "Gerade geöffnet von {names}",
   "live.share": "Anderen zeigen, welche Notiz ich geöffnet habe",
-  "live.shareHint": "Die Mitglieder deiner Vaults sehen, welche Notiz du geöffnet hast. Öffnet jemand von ihnen dieselbe Notiz, bearbeitet ihr sie gemeinsam live. Ist das ausgeschaltet, sieht es niemand und du bearbeitest nie live mit. Deine Änderungen werden trotzdem wie gewohnt synchronisiert und zusammengeführt."
+  "live.shareHint": "Die Mitglieder deiner Vaults sehen, welche Notiz du geöffnet hast. Öffnet jemand von ihnen dieselbe Notiz, bearbeitet ihr sie gemeinsam live. Ist das ausgeschaltet, sieht es niemand und du bearbeitest nie live mit. Deine Änderungen werden trotzdem wie gewohnt synchronisiert und zusammengeführt.",
+  "changes.session.label": "Gemeinsam live bearbeitet",
+  "changes.session.undo": "Sitzung rückgängig machen",
+  "changes.session.undoThis": "Live-Sitzung von {people} rückgängig machen",
+  "changes.session.undone": "Live-Sitzung rückgängig gemacht.",
+  "changes.session.partly": "{count, plural, one {Live-Sitzung rückgängig gemacht – nur # Änderung liess sich nicht zurücknehmen.} other {Live-Sitzung rückgängig gemacht – nur # Änderungen liessen sich nicht zurücknehmen.}}",
+  "changes.session.nothing": "An dieser Live-Sitzung liess sich nichts rückgängig machen.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (Gerät)} agent {{name} (Agent)} app {{first, select, yes {Diese App} other {diese App}}} cli {{first, select, yes {Die Kommandozeile} other {die Kommandozeile}}} system {{first, select, yes {Die automatische Pflege} other {die automatische Pflege}}} other {{first, select, yes {Eine andere App} other {eine andere App}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (Gerät)} agent {{name} (Agent)} app {dieser App} cli {der Kommandozeile} system {der automatischen Pflege} other {einer anderen App}}"
 }

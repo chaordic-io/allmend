@@ -84,31 +84,25 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::history::{Actor, ChangeId, ChangeOp, ChangeRecord, History};
+    use crate::history::{Actor, ChangeOp, ChangeRecord, History};
     use crate::vault::{ContentHash, MemoryFs};
 
     fn record(path: &str, from: Option<&str>, secs: i64) -> ChangeRecord {
         ChangeRecord {
-            id: ChangeId::new(Timestamp::from_second(secs).unwrap(), 7),
-            time: Timestamp::from_second(secs).unwrap(),
-            actor: Actor::Cli,
             op: if from.is_some() {
                 ChangeOp::Rename
             } else {
                 ChangeOp::Create
             },
-            path: VaultPath::new(path).unwrap(),
             from: from.map(|f| VaultPath::new(f).unwrap()),
-            before: None,
-            after: Some(ContentHash::of(path.as_bytes())),
-            undoes: None,
-            restores: None,
-            merged: 0,
-            merge: None,
-            conflicts: Vec::new(),
-            claim: None,
-            agent: None,
-            extra: std::collections::BTreeMap::new(),
+            ..ChangeRecord::test_write(
+                Timestamp::from_second(secs).unwrap(),
+                7,
+                Actor::Cli,
+                VaultPath::new(path).unwrap(),
+                None,
+                ContentHash::of(path.as_bytes()),
+            )
         }
     }
 

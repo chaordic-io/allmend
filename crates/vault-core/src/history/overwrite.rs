@@ -478,22 +478,15 @@ mod tests {
 
     fn record(n: u64, actor: Actor, before: &str, after: &str) -> ChangeRecord {
         ChangeRecord {
-            id: ChangeId::new(Timestamp::from_second(1_800_000_000).unwrap(), n),
             time: Timestamp::from_second(1_800_000_000 + i64::try_from(n).unwrap()).unwrap(),
-            actor,
-            op: ChangeOp::Modify,
-            path: VaultPath::new("a.md").unwrap(),
-            from: None,
-            before: Some(ContentHash::of(before.as_bytes())),
-            after: Some(ContentHash::of(after.as_bytes())),
-            undoes: None,
-            restores: None,
-            merged: 0,
-            merge: None,
-            conflicts: Vec::new(),
-            claim: None,
-            agent: None,
-            extra: std::collections::BTreeMap::new(),
+            ..ChangeRecord::test_write(
+                Timestamp::from_second(1_800_000_000).unwrap(),
+                n,
+                actor,
+                VaultPath::new("a.md").unwrap(),
+                Some(ContentHash::of(before.as_bytes())),
+                ContentHash::of(after.as_bytes()),
+            )
         }
     }
 

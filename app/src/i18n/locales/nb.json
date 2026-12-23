@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Du redigerer live med {names}; {viewers} {count, plural, one {har} other {har}} også notatet åpent",
   "live.treeOpen": "Åpent nå hos {names}",
   "live.share": "Vis andre hvilket notat jeg har åpent",
-  "live.shareHint": "Medlemmene i vaultene dine ser hvilket notat du har åpent, og åpner noen av dem det også, redigerer dere det sammen live. Er dette slått av, ser ingen det, og du redigerer aldri live. Endringene dine synkroniseres og slås sammen som vanlig likevel."
+  "live.shareHint": "Medlemmene i vaultene dine ser hvilket notat du har åpent, og åpner noen av dem det også, redigerer dere det sammen live. Er dette slått av, ser ingen det, og du redigerer aldri live. Endringene dine synkroniseres og slås sammen som vanlig likevel.",
+  "changes.session.label": "Redigert live sammen",
+  "changes.session.undo": "Angre økten",
+  "changes.session.undoThis": "Angre liveøkten med {people}",
+  "changes.session.undone": "Liveøkten er angret.",
+  "changes.session.partly": "{count, plural, one {Liveøkten er angret, bortsett fra # endring som ikke kunne angres.} other {Liveøkten er angret, bortsett fra # endringer som ikke kunne angres.}}",
+  "changes.session.nothing": "Ingenting i liveøkten kunne angres.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (enhet)} agent {{name} (agent)} app {{first, select, yes {Denne appen} other {denne appen}}} cli {{first, select, yes {Kommandolinjen} other {kommandolinjen}}} system {{first, select, yes {Det automatiske vedlikeholdet} other {det automatiske vedlikeholdet}}} other {{first, select, yes {En annen app} other {en annen app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (enhet)} agent {{name} (agent)} app {denne appen} cli {kommandolinjen} system {det automatiske vedlikeholdet} other {en annen app}}"
 }

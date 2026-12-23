@@ -70,6 +70,10 @@ pub fn all() -> Vec<(String, CaseFn)> {
         agent_attribution::a_retry_is_the_same_push_only_as_the_same_actor,
         agent_attribution::vouching_never_crosses_vaults,
         agent_attribution::a_round_pushes_a_local_agent_s_work_as_the_agent,
+        agent_attribution::a_session_s_push_names_members_as_its_coauthors,
+        agent_attribution::coauthors_never_cross_vaults,
+        agent_attribution::a_round_pushes_a_session_s_write_with_its_coauthors,
+        agent_attribution::a_round_leaves_out_a_coauthor_who_is_no_member,
     ]);
     // docs/proposals/app-sync.md step 14: live co-editing (R-3.9.15 to R-3.9.18).
     all.extend(cases![
@@ -114,6 +118,7 @@ pub fn all() -> Vec<(String, CaseFn)> {
     // operator's Server page (R-3.8.23).
     all.extend(cases![
         vault_move::a_vault_moves_to_another_server_with_its_history,
+        vault_move::a_session_s_coauthors_and_session_move_with_the_vault,
         vault_move::moving_back_never_names_someone_else_of_this_server,
         vault_move::lost_versions_are_folded_and_a_lost_current_file_is_refused,
         vault_move::a_broken_archive_is_refused_and_leaves_nothing,
@@ -164,6 +169,7 @@ fn core() -> Vec<(String, CaseFn)> {
         isolation::no_vault_endpoint_reaches_another_vault,
         isolation::ids_from_another_vault_never_match,
         isolation::repository_calls_are_scoped_by_the_grant,
+        isolation::coauthors_are_members_of_the_grant_s_vault_only,
         isolation::repository_refuses_wrong_and_stale_grants,
         isolation::revoking_a_demoted_owner_s_invites_stays_in_its_vault,
         health::probes,

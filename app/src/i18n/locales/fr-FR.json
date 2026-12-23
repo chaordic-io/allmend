@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Édition en direct avec {names} ; {viewers} {count, plural, one {a} other {ont}} aussi cette note ouverte",
   "live.treeOpen": "Ouverte en ce moment par {names}",
   "live.share": "Montrer aux autres quelle note j’ai ouverte",
-  "live.shareHint": "Les membres de tes vaults voient quelle note tu as ouverte, et si l’un d’eux l’ouvre aussi, vous la modifiez ensemble en direct. Désactivé, personne ne le voit et tu ne modifies jamais en direct. Tes modifications sont tout de même synchronisées et fusionnées comme d’habitude."
+  "live.shareHint": "Les membres de tes vaults voient quelle note tu as ouverte, et si l’un d’eux l’ouvre aussi, vous la modifiez ensemble en direct. Désactivé, personne ne le voit et tu ne modifies jamais en direct. Tes modifications sont tout de même synchronisées et fusionnées comme d’habitude.",
+  "changes.session.label": "Édition en direct à plusieurs",
+  "changes.session.undo": "Annuler la session",
+  "changes.session.undoThis": "Annuler la session en direct avec {people}",
+  "changes.session.undone": "Session en direct annulée.",
+  "changes.session.partly": "{count, plural, one {Session en direct annulée, sauf # modification qui n’a pas pu l’être.} other {Session en direct annulée, sauf # modifications qui n’ont pas pu l’être.}}",
+  "changes.session.nothing": "Rien n’a pu être annulé dans cette session en direct.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (appareil)} agent {{name} (agent)} app {{first, select, yes {Cette app} other {cette app}}} cli {{first, select, yes {La ligne de commande} other {la ligne de commande}}} system {{first, select, yes {L’entretien automatique} other {l’entretien automatique}}} other {{first, select, yes {Une autre app} other {une autre app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (appareil)} agent {{name} (agent)} app {cette app} cli {la ligne de commande} system {l’entretien automatique} other {une autre app}}"
 }

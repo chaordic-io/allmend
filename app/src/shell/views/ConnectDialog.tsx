@@ -546,6 +546,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const issueToken = accounts?.issueAgentToken?.bind(accounts);
   const forgetToken = accounts?.forgetAgentToken?.bind(accounts);
   const listTokens = accounts?.agentTokens?.bind(accounts);
+  const restoreToken = accounts?.restoreAgentToken?.bind(accounts);
   /**
    * The agent token this dialog issued (R-3.4.36, R-3.6.78; assumed 2026-12-23, not confirmed):
    * forgotten when the option is unticked (or the name or server changed) and the details are
@@ -553,6 +554,14 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
    * uses always matches what the dialog last showed.
    */
   const issuedHere = useRef<{ readonly server: string; readonly agent: string } | null>(null);
+  /**
+   * The token the agent had before the dialog, when the dialog replaced it with one of another
+   * role or scope (R-3.6.78; assumed 2026-12-23, not confirmed): given back with its role and
+   * vaults when the option is unticked (or the name or server changed) and the details are
+   * submitted again, and when the dialog closes before the setup was given, so a cancelled
+   * Connect never leaves the agent with more access than it had.
+   */
+  const replacedHere = useRef<{ readonly server: string; readonly agent: string; readonly role: string; readonly vaultIds: readonly string[] } | null>(null);
   /** The setup was given (connected, or its copy or sandbox setup shown): a token issued for it stays. */
   const settled = useRef(false);
   const [overview, setOverview] = useState<AgentsOverview | null>(null);
@@ -568,6 +577,8 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const [ownToken, setOwnToken] = useState(false);
   /** Why its own sign-in could not be made, shown at the option. */
   const [tokenFailure, setTokenFailure] = useState<AccountsFailure | null>(null);
+  /** Whether giving back the agent's earlier sign-in failed on closing, and was shown. */
+  const closeFailed = useRef(false);
   const [nameError, setNameError] = useState(false);
   const [error, setError] = useState<CoreError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -641,28 +652,45 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
     issuedHere.current = null;
   };
 
+  /** Gives the agent whose token this dialog replaced its earlier role and vaults back (R-3.6.78, assumed 2026-12-23). */
+  const restoreReplaced = async () => {
+    const replaced = replacedHere.current;
+    if (replaced === null || restoreToken === undefined) return;
+    await restoreToken(replaced.server, replaced.agent, replaced.role, replaced.vaultIds);
+    replacedHere.current = null;
+  };
+
   /**
    * Gives the agent its own sign-in when asked for (R-3.4.36), and forgets one this dialog
-   * issued that is no longer asked for: whether the setup may go on.
+   * issued, or gives back one it replaced, that is no longer asked for: whether the setup may go on.
    */
   const ownSignIn = async (): Promise<boolean> => {
     const wanted = offerOwn && ownToken && ownNameOk && vault !== null;
     const issued = issuedHere.current;
-    const same = wanted && issued !== null && issued.server === server && issued.agent === agentName;
-    if (!wanted && issued === null) return true;
+    const replaced = replacedHere.current;
+    const same = (held: { readonly server: string; readonly agent: string } | null) => wanted && held !== null && held.server === server && held.agent === agentName;
+    if (!wanted && issued === null && replaced === null) return true;
     setBusy(true);
     setTokenFailure(null);
     try {
-      if (issued !== null && !same) await forgetIssued();
+      if (issued !== null && !same(issued)) await forgetIssued();
+      if (replaced !== null && !same(replaced)) await restoreReplaced();
       if (!wanted) return true;
       // A token kept for the agent before this dialog is not this dialog's to forget. Listed
       // whenever the dialog holds no token of its own (also after forgetting one for another name).
-      const before = issuedHere.current === null && listTokens !== undefined ? await listTokens(server).catch(() => []) : [];
-      const kept = before.find((token) => token.keptHere && token.name.toLowerCase() === agentName.toLowerCase());
-      await issueToken(vault, agentName, readOnly);
-      // Not by its id: a token of another role (or one refused) is issued anew with a new id, and the
-      // agent still had one before the dialog, so Cancel must leave the new one (R-3.6.78).
+      // A listing that fails says nothing about it, so it is asked once more; failing again, no
+      // token is issued over one the dialog could not see (its role and vaults could not be given
+      // back on Cancel), and the failure is shown at the option to try again (R-3.6.78).
+      const listed = issuedHere.current === null && listTokens !== undefined ? await listTokens(server).catch(() => listTokens(server)) : [];
+      const kept = listed.find((token) => token.keptHere && token.name.toLowerCase() === agentName.toLowerCase());
+      const made = await issueToken(vault, agentName, readOnly);
+      // Not by its id: a token of another role or scope (or one refused) is issued anew with a new
+      // id, and the agent still had one before the dialog, so Cancel must not forget the new one
+      // (R-3.6.78); it gives back the role and vaults of one that worked, never more access.
       if (issuedHere.current === null && kept === undefined) issuedHere.current = { server, agent: agentName };
+      if (kept !== undefined && !kept.refused && made.id !== kept.id && replacedHere.current === null) {
+        replacedHere.current = { server, agent: agentName, role: kept.role, vaultIds: kept.vaultIds };
+      }
       return true;
     } catch (raw: unknown) {
       setTokenFailure(toAccountsFailure(raw));
@@ -672,16 +700,29 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
     }
   };
 
-  /** Closes the dialog; a token it issued for a setup never given is forgotten first. */
+  /**
+   * Closes the dialog; for a setup never given, a token it issued is forgotten and one it
+   * replaced given back first.
+   */
   const close = () => {
-    if (settled.current || issuedHere.current === null) {
+    if (settled.current || closeFailed.current || (issuedHere.current === null && replacedHere.current === null)) {
       onClose();
       return;
     }
     setBusy(true);
-    forgetIssued()
-      .catch(() => undefined)
-      .finally(onClose);
+    // A failure is shown at the option and the dialog stays open, so the agent is never left
+    // with more access unknown to the user (R-3.6.78); closing again then closes.
+    void Promise.allSettled([forgetIssued(), restoreReplaced()]).then((results) => {
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed === undefined) {
+        onClose();
+        return;
+      }
+      closeFailed.current = true;
+      setBusy(false);
+      setTokenFailure(toAccountsFailure(failed.reason));
+      setStep({ kind: "details" });
+    });
   };
 
   const request = (): PlanRequest | null => (choice === null || vault === null ? null : { target: choice === "other" ? "other" : choice.id, vault, agent: name, readOnly });

@@ -56,22 +56,15 @@ fn session(files: &[(&str, &str)]) -> (Session, Arc<MemoryFs>) {
 /// straight to storage (as an earlier session left it), for tests at scale.
 fn modify_line(time: Timestamp, n: u64, actor: Actor, path: &str) -> String {
     crate::history::ChangeRecord {
-        id: crate::history::ChangeId::new(time, n),
-        time,
-        actor,
         op: crate::history::ChangeOp::Modify,
-        path: vp(path),
-        from: None,
-        before: None,
-        after: Some(crate::vault::ContentHash::of(format!("v{n}").as_bytes())),
-        undoes: None,
-        restores: None,
-        merged: 0,
-        merge: None,
-        conflicts: Vec::new(),
-        claim: None,
-        agent: None,
-        extra: std::collections::BTreeMap::new(),
+        ..crate::history::ChangeRecord::test_write(
+            time,
+            n,
+            actor,
+            vp(path),
+            None,
+            crate::vault::ContentHash::of(format!("v{n}").as_bytes()),
+        )
     }
     .to_line()
 }
@@ -2650,6 +2643,7 @@ mod insights;
 mod line_endings;
 mod links;
 mod lists;
+mod live_writes;
 mod overwrites;
 mod pdfs;
 mod people;

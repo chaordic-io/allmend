@@ -22,9 +22,9 @@ pub(super) fn write_as(d: &Device, path: &str, text: Option<&str>, actor: &Actor
     assert!(matches!(out, WriteOutcome::Written(_)), "{out:?}");
 }
 
-/// The actor and device the server recorded for the newest change that touched `path`.
-pub(super) fn recorded(server: &MemoryServer, path: &str) -> (String, Option<String>) {
-    let change = server
+/// The newest change on the server that touched `path`.
+pub(super) fn newest_change(server: &MemoryServer, path: &str) -> wire::Change {
+    server
         .log()
         .into_iter()
         .rev()
@@ -36,7 +36,12 @@ pub(super) fn recorded(server: &MemoryServer, path: &str) -> (String, Option<Str
                 wire::Op::Rename { from, to, .. } => from.as_str() == path || to.as_str() == path,
             })
         })
-        .unwrap();
+        .unwrap()
+}
+
+/// The actor and device the server recorded for the newest change that touched `path`.
+pub(super) fn recorded(server: &MemoryServer, path: &str) -> (String, Option<String>) {
+    let change = newest_change(server, path);
     (
         change.actor.to_string(),
         change.device.map(|d| d.to_string()),
@@ -142,7 +147,7 @@ fn r_3_9_14_a_file_a_person_also_changed_is_the_person_s() {
 }
 
 /// Compacts `d`'s history as it would be once its records are past retention (R-3.3.12).
-fn compact_past_retention(d: &Device) {
+pub(super) fn compact_past_retention(d: &Device) {
     let retention = crate::history::Retention::default();
     let now = d
         .vault
@@ -156,7 +161,7 @@ fn compact_past_retention(d: &Device) {
 }
 
 /// The newest history record of `path` in `d`'s vault.
-fn newest_record(d: &Device, path: &str) -> crate::history::ChangeRecord {
+pub(super) fn newest_record(d: &Device, path: &str) -> crate::history::ChangeRecord {
     d.vault
         .history()
         .records()

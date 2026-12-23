@@ -1882,5 +1882,13 @@
   "live.togetherAlsoOpen": "Du redigerar live med {names}; {viewers} {count, plural, one {har} other {har}} också anteckningen öppen",
   "live.treeOpen": "Öppen just nu hos {names}",
   "live.share": "Visa andra vilken anteckning jag har öppen",
-  "live.shareHint": "Medlemmarna i dina vaults ser vilken anteckning du har öppen, och öppnar någon av dem den också redigerar ni den tillsammans live. När det är avstängt ser ingen det och du redigerar aldrig live. Dina ändringar synkas och slås ihop som vanligt ändå."
+  "live.shareHint": "Medlemmarna i dina vaults ser vilken anteckning du har öppen, och öppnar någon av dem den också redigerar ni den tillsammans live. När det är avstängt ser ingen det och du redigerar aldrig live. Dina ändringar synkas och slås ihop som vanligt ändå.",
+  "changes.session.label": "Redigerat live tillsammans",
+  "changes.session.undo": "Ångra sessionen",
+  "changes.session.undoThis": "Ångra livesessionen med {people}",
+  "changes.session.undone": "Livesessionen är ångrad.",
+  "changes.session.partly": "{count, plural, one {Livesessionen är ångrad, utom # ändring som inte gick att ångra.} other {Livesessionen är ångrad, utom # ändringar som inte gick att ångra.}}",
+  "changes.session.nothing": "Inget i livesessionen gick att ångra.",
+  "changes.session.person": "{kind, select, user {{name}} device {{name} (enhet)} agent {{name} (agent)} app {{first, select, yes {Den här appen} other {den här appen}}} cli {{first, select, yes {Kommandoraden} other {kommandoraden}}} system {{first, select, yes {Det automatiska underhållet} other {det automatiska underhållet}}} other {{first, select, yes {En annan app} other {en annan app}}}}",
+  "changes.session.of": "{kind, select, user {{name}} device {{name} (enhet)} agent {{name} (agent)} app {den här appen} cli {kommandoraden} system {det automatiska underhållet} other {en annan app}}"
 }

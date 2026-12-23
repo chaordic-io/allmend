@@ -947,6 +947,80 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Hold the whole merged file until the agent's sign-in is renewed
   - [ ] Other:
 
+- [ ] **A146. Which co-authors does a session's write name: everyone since the session started, or only those who typed since the last write?** — built (task app-sync/22 · app/src/shell/editor/liveSession.ts (typists); docs/SPEC.md R-3.6.177 (marked assumed 2026-12-23))
+  §Q16 (a) says the writes name everyone in the session but not over which span. The cumulative list makes the session's group name everyone even when compaction merges records.
+  - [x] Everyone whose typing reached the page since the session started (cumulative) _(recommended, built)_
+  - [ ] Only those who typed since the previous write
+  - [ ] Other:
+
+- [ ] **A147. Does Undo session run straight away, or open the bulk undo's dry-run dialog first?** — built (task app-sync/22 · app/src/shell/changes/ChangesView.tsx (SessionGroup); docs/SPEC.md R-3.6.177 (marked assumed 2026-12-23))
+  The proposal says 'undo a session as a whole' without naming a flow. What was changed again since the session stays either way.
+  - [x] Straight away, as a change's own Undo does, with a toast that says how many changes couldn't be undone _(recommended, built)_
+  - [ ] First show the bulk undo dialog with its dry run
+  - [ ] Other:
+
+- [ ] **A148. Can any member of the vault be named as a co-author, or only members who may write?** — built (task app-sync/22 · crates/allmend-server/src/db/members.rs (all_members); crates/allmend-server/src/http/sync.rs; docs/SPEC.md R-3.9.14)
+  A viewer can't type in a live session, so in practice only writers appear. Checking roles too would refuse a write whose co-author was demoted mid-session.
+  - [x] Any member, in any role (a member of another vault never) _(recommended, built)_
+  - [ ] Only editors and owners
+  - [ ] Other:
+
+- [ ] **A149. How does the Changes feed show a session's changes?** — built (task app-sync/22 · app/src/shell/changes/group.ts; docs/SPEC.md R-3.6.177; docs/spec/06-ux.md)
+  Gathering the whole session is what makes 'undo the session as a whole' possible when an agent wrote in between. On the writer's own device, its own writes are named as its other edits are ('This app').
+  - [x] One group per vault and session, gathered wherever its changes fall among others, headed by the people (the oldest writer first) with an 'Edited live together' badge _(recommended, built)_
+  - [ ] Consecutive changes only, like the actor groups
+  - [ ] Other:
+
+- [ ] **A150. What do the new Changes strings say?** — built (task app-sync/22 · app/src/i18n/locales/*.json changes.session.*)
+  Copy choice. It can be changed later.
+  - [x] 'Edited live together' / 'Undo session' / 'Undo the live session of {people}' / 'Live session undone.' plus partial and nothing-undone toasts, written per market in all 12 catalogues _(recommended, built)_
+  - [ ] Other wording
+  - [ ] Other:
+
+- [ ] **A151. More than 64 co-authors makes the core refuse every write for the rest of the session** — built (app/src/shell/editor/liveSession.ts:647)
+  Review (behaviour): A write may name at most 64 co-authors (R-3.9.14), but up to 256 people can join a session. Nothing says which co-authors a write names when more than 64 people typed in it. The app now names the first 64 whose typing reached the page, sorted, so the write is not refused. The spec carries this as (assumed 2026-12-23, not confirmed) in R-3.6.177.
+  - [x] Name the first 64 who typed (built) _(recommended, built)_
+  - [ ] Name the 64 who typed most recently
+  - [ ] Drop all co-authors and name only the session when there are more than 64
+  - [ ] Raise MAX_COAUTHORS in the core and on the server
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/editor/liveSession.ts", "lens": "behaviour", "title": "More than 64 co-authors makes the core refuse every write for the rest of the session", "unit": "app-ui-editor"} -->
+
+- [ ] **A152. Cancel or unticking keeps a reissued token whose role or scope the dialog widened** — built (app/src/shell/views/ConnectDialog.tsx:665)
+  Review (security): Say agent:cursor already has a kept token on the server as a viewer for vault A. The user opens Connect for vault A (or vault B), picks 'Can edit', ticks 'Give agent:cursor its own sign-in' and goes to the review. ownSignIn calls issueToken, and the server replaces the old token with an editor token (scope A, or A+B) under a new id. Because `kept` is defined, issuedHere stays null since this change. The user then presses Cancel, or goes back, unticks the option and submits (`!wanted && issued === null` returns true). Either way the new editor or wider-scope token stays kept and in use. So the local agent's pushes that the server refused before (403 for a viewer) now go through, and it can reach vault B, even though the user never finished the setup. R-3.6.78 only says 'a token the agent had before the dialog is never forgotten there' (assumed 2026-12-23). It does not say whether the role and scope that token had before the dialog should come back. The regression test added in this change (ConnectDialog.test.tsx 'never forgets a token the agent had before the dialog that was reissued (read-only)') locks in the escalated token surviving Cancel.
+  - [x] Option 2. Cancel and unticking leave the agent's own sign-in as it was before the dialog: remember the earlier token's role and vaults from the listing, and reissue with them on close or untick. A refused token that was renewed can keep the renewal, because that restores access the user granted earlier. Record it as an assumption in R-3.6.78 and change the read-only regression test to expect the viewer role back. _(recommended, built)_
+  - [ ] Keep the reissued token with its new role and scope after Cancel or unticking (current behaviour)
+  - [ ] On Cancel or unticking, reissue the agent's token with the role and vaults it had before the dialog, so the agent's access is unchanged
+  - [ ] Ask the server for an existing agent's replacement token only once the setup is given, and refuse a name clash at the access step without issuing
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/views/ConnectDialog.tsx", "lens": "security", "title": "Cancel or unticking keeps a reissued token whose role or scope the dialog widened", "unit": "app-ui-tasks"} -->
+
+- [ ] **A153. A push naming a co-author who has since left the vault is refused with 422, and the round stops on every later sync, so none of the device's changes reach the server** — built (crates/vault-core/src/sync/client.rs:798)
+  Review (behaviour): Ana and Sam edit a note together in a live session. Before Ana's device syncs (it is offline, or the owner acts quickly), the owner removes Sam from the vault. Ana's next round works out the file's PushedBy from the history chain (attribution.rs pushed_by) and includes user:sam. allmend-server (http/sync.rs:298) refuses it with 422 validation_failed (NotAMember). In client.rs the `outcome => outcome.map_err(refused_write)?` arm ends the round with SyncError::Transport. is_retried says false. Every later round lists the same op with the same chain, because the base never moves, and gets the same refusal. Batches are grouped by PushedBy and the round returns at the first refusal, so Ana's other changes queued behind it are blocked as well. The claim path in confirm.rs push_one fails in the same way. R-3.9.14 and R-3.6.177 say the server refuses non-members, but neither the spec nor decision 2026-12-23-a-live-session-s-writes-carry-co-authors... says what the client should do then. Each answer is user-visible: the change could lose its credit, or its sync could stay blocked.
+  - [x] Option 4: before the push, filter co-authors against the cached member list (learn_members). If the server still refuses with 422 validation_failed, retry once without co-authors (option 2). Add a regression test against MemoryServer with a co-author it treats as a non-member, showing the push still commits and the other batches follow. _(recommended, built)_
+  - [ ] Current: the round fails on every sync from then on, and the device's changes stay unpushed until someone edits history or re-adds the co-author
+  - [ ] When a push stating co-authors is refused with 422 validation_failed, retry that batch once with the session but no co-authors (the person's own change), and report that the co-authors were left out
+  - [ ] When it is refused, push it as a plain change (no co-authors, no session)
+  - [ ] Ask the server which co-authors are members (the members list the client already caches) and push only those, falling back to option 2 if it is still refused
+  - [ ] Other:
+  <!-- review: {"file": "crates/vault-core/src/sync/client.rs", "lens": "behaviour", "title": "A push naming a co-author who has since left the vault is refused with 422, and the round stops on every later sync, so none of the device's changes reach the server", "unit": "vault-core-sync"} -->
+
+- [ ] **A154. Co-author refusal is handled only by the all-or-nothing retry; the member-list filter from the chosen Option 4 is missing, so co-authors who are still members lose their credit** — built (crates/vault-core/src/sync/client.rs:851)
+  Review (behaviour): The suggested fix (check co-authors against the cached member list) can't be built: R-3.1.82 says the member cache never holds an account id, and co-authors are `user:<id>`. What I built instead: when a push is refused, the client asks the server's members list (GET /vaults/{id}/members, user_id), keeps that list only in memory, and pushes again naming only the co-authors who are still members. Only if that is refused too, nobody is left, or the list can't be fetched does it push with no co-authors. A file pushed with some of its co-authors left out is not reported in `uncredited`.
+  - [x] On a refusal, ask the server's member list, keep only listed co-authors, then fall back to pushing with no co-authors (built) _(recommended, built)_
+  - [ ] Store account ids in the member cache and filter before every push
+  - [ ] Drop every co-author on any refusal (previous behaviour)
+  - [ ] Other:
+  <!-- review: {"file": "crates/vault-core/src/sync/client.rs", "lens": "behaviour", "title": "Co-author refusal is handled only by the all-or-nothing retry; the member-list filter from the chosen Option 4 is missing, so co-authors who are still members lose their credit", "unit": "vault-core-sync"} -->
+
+- [ ] **A155. When the token listing fails before issuing, a widened token stays after Cancel** — built (app/src/shell/views/ConnectDialog.tsx:364)
+  Review (behaviour): If the server's token list can't be read just before the agent's own sign-in is issued, the dialog can't know which earlier token it would replace. The old behaviour issued the token anyway. Now the dialog asks for the list once more, and if that also fails it issues nothing and shows the failure at the option.
+  - [x] Ask the list once more; if it still fails, issue nothing and show the failure (built) _(recommended, built)_
+  - [ ] Issue anyway and assume the agent had a token (previous behaviour; Cancel could leave more access)
+  - [ ] Refuse at once with no second try
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/views/ConnectDialog.tsx", "lens": "behaviour", "title": "When the token listing fails before issuing, a widened token stays after Cancel", "unit": "app-ui-tasks"} -->
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

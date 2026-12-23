@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use jiff::Timestamp;
 
 use super::state::MemberRole;
-use super::wire::{Actor, BlobHash, Change, DeviceId, Manifest, Op, OpConflict, Rev};
+use super::wire::{Actor, BlobHash, Change, DeviceId, Manifest, Op, OpConflict, PushedBy, Rev};
 
 /// One page of `GET /vaults/{id}/changes?since=`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +71,9 @@ pub struct MembersAnswer {
 struct MemberAnswer {
     handle: String,
     role: String,
+    /// The member's account id: read only for [`MembersAnswer::people`], never for the cache.
+    #[serde(default)]
+    user_id: Option<String>,
 }
 
 impl MembersAnswer {
@@ -83,6 +86,17 @@ impl MembersAnswer {
                 role: MemberRole::parse(&m.role),
                 handle: m.handle,
             })
+            .collect()
+    }
+
+    /// The members as the people a push may name as co-authors (`user:<user_id>`, R-3.6.177),
+    /// in the server's order; a member listed without a usable account id is left out. Asked
+    /// only when a push naming co-authors is refused, and never written anywhere (R-3.1.82).
+    #[must_use]
+    pub fn people(self) -> Vec<Actor> {
+        self.members
+            .into_iter()
+            .filter_map(|m| Actor::new(super::wire::ActorKind::User, &m.user_id?).ok())
             .collect()
     }
 }
@@ -187,10 +201,9 @@ pub trait SyncTransport: Send + Sync {
         self.push_as(ops, change_id, None)
     }
 
-    /// Pushes one change. `change_id` is the client's id for it, the same on every retry of
-    /// the same change, so a server that knows it can recognise a retry (R-3.4.25). `actor` is
-    /// the agent the device vouches for when the change is that agent's work, `None` for the
-    /// caller's own (R-3.9.14).
+    /// Pushes one change stating `actor` alone ([`SyncTransport::push_by`]): the agent the
+    /// device vouches for when the change is that agent's work, `None` for the caller's own
+    /// (R-3.9.14).
     ///
     /// # Errors
     /// Transport errors.
@@ -199,6 +212,22 @@ pub trait SyncTransport: Send + Sync {
         ops: &[Op],
         change_id: &str,
         actor: Option<&Actor>,
+    ) -> Result<PushOutcome, TransportError> {
+        self.push_by(ops, change_id, &PushedBy::actor(actor.cloned()))
+    }
+
+    /// Pushes one change. `change_id` is the client's id for it, the same on every retry of
+    /// the same change, so a server that knows it can recognise a retry (R-3.4.25). `by` says
+    /// whom the push states: the agent the device vouches for when the change is that agent's
+    /// work (R-3.9.14), and a live session's co-authors and session (R-3.6.177).
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn push_by(
+        &self,
+        ops: &[Op],
+        change_id: &str,
+        by: &PushedBy,
     ) -> Result<PushOutcome, TransportError>;
 
     /// Subscribes to the event stream.
@@ -224,6 +253,17 @@ pub trait SyncTransport: Send + Sync {
     /// # Errors
     /// Transport errors.
     fn members(&self) -> Result<Option<Vec<ListedMember>>, TransportError> {
+        Ok(None)
+    }
+
+    /// The vault's members as people (`user:<id>`, from `GET /vaults/{id}/members`), for
+    /// leaving out the co-authors of a refused push who are no members any more (R-3.6.177,
+    /// R-3.9.14); kept in memory only, never in the member cache (R-3.1.82). `None` when the
+    /// transport can't ask, the default.
+    ///
+    /// # Errors
+    /// Transport errors.
+    fn member_people(&self) -> Result<Option<Vec<Actor>>, TransportError> {
         Ok(None)
     }
 
@@ -279,11 +319,25 @@ pub trait AsyncTransport: MaybeSendSync {
         ops: &'a [Op],
         change_id: &'a str,
         actor: Option<&'a Actor>,
+    ) -> TransportFuture<'a, PushOutcome> {
+        let by = PushedBy::actor(actor.cloned());
+        Box::pin(async move { self.push_by(ops, change_id, &by).await })
+    }
+    /// [`SyncTransport::push_by`].
+    fn push_by<'a>(
+        &'a self,
+        ops: &'a [Op],
+        change_id: &'a str,
+        by: &'a PushedBy,
     ) -> TransportFuture<'a, PushOutcome>;
     /// [`SyncTransport::role`].
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>>;
     /// [`SyncTransport::members`]; the default is a transport that can't ask.
     fn members(&self) -> TransportFuture<'_, Option<Vec<ListedMember>>> {
+        ready(Ok(None))
+    }
+    /// [`SyncTransport::member_people`]; the default is a transport that can't ask.
+    fn member_people(&self) -> TransportFuture<'_, Option<Vec<Actor>>> {
         ready(Ok(None))
     }
     /// [`SyncTransport::round_starts`]; the default does nothing.
@@ -325,19 +379,22 @@ impl AsyncTransport for Blocking {
     fn put_blob<'a>(&'a self, hash: &'a BlobHash, content: &'a [u8]) -> TransportFuture<'a, ()> {
         ready(self.0.put_blob(hash, content))
     }
-    fn push_as<'a>(
+    fn push_by<'a>(
         &'a self,
         ops: &'a [Op],
         change_id: &'a str,
-        actor: Option<&'a Actor>,
+        by: &'a PushedBy,
     ) -> TransportFuture<'a, PushOutcome> {
-        ready(self.0.push_as(ops, change_id, actor))
+        ready(self.0.push_by(ops, change_id, by))
     }
     fn role(&self) -> TransportFuture<'_, Option<MemberRole>> {
         ready(self.0.role())
     }
     fn members(&self) -> TransportFuture<'_, Option<Vec<ListedMember>>> {
         ready(self.0.members())
+    }
+    fn member_people(&self) -> TransportFuture<'_, Option<Vec<Actor>>> {
+        ready(self.0.member_people())
     }
     fn round_starts(&self) {
         self.0.round_starts();
@@ -357,6 +414,11 @@ struct ServerState {
     members: Option<Vec<ListedMember>>,
     /// How many times the members were asked for.
     members_asked: usize,
+    /// The members the server lists as people (`user:<id>`); `None`: it doesn't list them.
+    member_people: Option<Vec<Actor>>,
+    /// People who are not members of the vault (any more): a push naming one as a co-author is
+    /// refused, as allmend-server refuses it ([`super::CoauthorRefusal::NotAMember`]).
+    non_members: Vec<Actor>,
 }
 
 /// An in-process sync server with the API's semantics (R-3.9.3: all-or-nothing per-file
@@ -394,6 +456,19 @@ impl MemoryServer {
     /// Lists `members` as the vault's from now on (`None`, the default: doesn't list them).
     pub fn set_members(&self, members: Option<Vec<ListedMember>>) {
         self.state().members = members;
+    }
+
+    /// Treats `people` as no members of the vault from now on: a push naming one of them as a
+    /// co-author is refused with 422 `validation_failed`, as allmend-server refuses it
+    /// (R-3.6.177, R-3.9.14).
+    pub fn set_non_members(&self, people: Vec<Actor>) {
+        self.state().non_members = people;
+    }
+
+    /// Lists `people` as the vault's members' accounts from now on (`None`, the default: doesn't
+    /// list them), as `GET /vaults/{id}/members` names them by `user_id`.
+    pub fn set_member_people(&self, people: Option<Vec<Actor>>) {
+        self.state().member_people = people;
     }
 
     /// How many times a connection asked for the members.
@@ -497,14 +572,14 @@ impl MemoryTransport {
         ops: &[Op],
         change_id: &str,
     ) -> Result<PushOutcome, TransportError> {
-        self.commit(ops, change_id, None, false)
+        self.commit(ops, change_id, &PushedBy::default(), false)
     }
 
     fn commit(
         &self,
         ops: &[Op],
         change_id: &str,
-        stated: Option<&Actor>,
+        stated: &PushedBy,
         check_paths: bool,
     ) -> Result<PushOutcome, TransportError> {
         let mut state = self.check()?;
@@ -515,12 +590,23 @@ impl MemoryTransport {
                 code: "payload_too_large".into(),
             });
         }
-        // The actor it is recorded under, as allmend-server decides it (R-3.9.14).
-        let actor = super::attribution::pushed_actor(&self.actor, self.device.as_ref(), stated)
-            .map_err(|_| TransportError::Server {
-                status: 422,
-                code: "validation_failed".into(),
-            })?;
+        // The actor it is recorded under, and its co-authors, as allmend-server decides them
+        // (R-3.9.14, R-3.6.177; the server also checks each co-author is a member).
+        let actor = super::attribution::pushed_actor(
+            &self.actor,
+            self.device.as_ref(),
+            stated.actor.as_ref(),
+        )
+        .map_err(refused)?;
+        let (coauthors, session) = super::attribution::pushed_coauthors(
+            &actor,
+            &stated.coauthors,
+            stated.session.as_deref(),
+        )
+        .map_err(refused)?;
+        if coauthors.iter().any(|c| state.non_members.contains(c)) {
+            return Err(refused(super::CoauthorRefusal::NotAMember));
+        }
         // A retry of a committed change (same id, same actor and ops) is answered with its
         // revision; the same id with other ops is refused, as allmend-server does (R-3.9.13).
         if let Some((rev, seen, by)) = state.seen_change_ids.get(change_id) {
@@ -582,6 +668,8 @@ impl MemoryTransport {
             timestamp,
             ops: ops.to_vec(),
             client_change_id: Some(change_id.to_owned()),
+            coauthors,
+            session,
         });
         state.manifest = next;
         state
@@ -599,6 +687,14 @@ impl MemoryTransport {
         } else {
             Err(TransportError::Offline("switched off".into()))
         }
+    }
+}
+
+/// A push's actor, co-authors or session refused, as `allmend-server` answers it (422).
+fn refused<E>(_: E) -> TransportError {
+    TransportError::Server {
+        status: 422,
+        code: "validation_failed".into(),
     }
 }
 
@@ -680,14 +776,14 @@ impl SyncTransport for MemoryTransport {
         Ok(())
     }
 
-    fn push_as(
+    fn push_by(
         &self,
         ops: &[Op],
         change_id: &str,
-        actor: Option<&Actor>,
+        by: &PushedBy,
     ) -> Result<PushOutcome, TransportError> {
         self.writable()?;
-        self.commit(ops, change_id, actor, true)
+        self.commit(ops, change_id, by, true)
     }
 
     fn events(&self) -> Result<EventStream, TransportError> {
@@ -707,5 +803,9 @@ impl SyncTransport for MemoryTransport {
         let mut state = self.check()?;
         state.members_asked += 1;
         Ok(state.members.clone())
+    }
+
+    fn member_people(&self) -> Result<Option<Vec<Actor>>, TransportError> {
+        Ok(self.check()?.member_people.clone())
     }
 }

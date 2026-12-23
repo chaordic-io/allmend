@@ -219,6 +219,8 @@ mod tests {
             reviewed: true,
             overwrote: None,
             events: Vec::new(),
+            coauthors: Vec::new(),
+            session: None,
         }
     }
 

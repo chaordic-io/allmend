@@ -1210,8 +1210,9 @@ the real-phone check before a release that changes the phone layout, and the wak
   coming from the server's OAuth consent; R-3.6.78). No token to paste is given for a hosted agent
   without OAuth (assumed 2026-12-23, not confirmed).
 - No "Uploading N of M files" (§3.2; A15, A38, A43).
-- §Q16 (a): co-authors on a session's writes and undo of a session as a whole are not built; the
-  writer is recorded alone (A116). The desktop app takes no part in live co-editing (A115).
+- §Q16 (a): co-authors on a session's writes and undo of a session as a whole are built since
+  task app-sync/22 (R-3.6.177; A116 superseded). The desktop app takes no part in live
+  co-editing (A115).
 - Sign-up is offered from `GET /info` where the app can ask it, not by trying a sign-up (§3.1;
   R-3.6.173).
 - The phone and tablet journeys run in the web projects with touch on, not in Playwright's device

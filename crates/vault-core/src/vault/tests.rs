@@ -1816,3 +1816,143 @@ fn r_3_3_111_an_agent_s_writes_record_its_details_others_and_the_watcher_s_do_no
     vault.set_agent_details(Some(crate::history::AgentDetails::default()));
     assert_eq!(vault.agent_details(), None);
 }
+
+/// The co-authors and session the newest record of `path` names.
+fn credit_of(vault: &Vault, path: &str) -> Coauthorship {
+    let records = vault.history().list(&ChangeFilter::default()).unwrap();
+    let record = records.iter().rev().find(|r| r.path == p(path)).unwrap();
+    Coauthorship::of(record)
+}
+
+fn session_credit(session: &str, coauthors: &[&str]) -> Coauthorship {
+    Coauthorship::new(
+        None,
+        coauthors.iter().map(|c| Actor::User((*c).into())).collect(),
+        Some(session.into()),
+    )
+    .unwrap()
+}
+
+// R-3.6.177: a live session's write names its credit only on that write and only when a person
+// made it; writes made meanwhile from another clone of the vault, on another thread, never pick
+// it up (the credit travels with the write, not on the shared vault).
+#[test]
+fn r_3_6_177_a_credited_write_names_its_credit_and_no_other_write_does() {
+    let (_, vault) = new_vault();
+    let credit = session_credit("s-1", &["sam"]);
+    let other = vault.clone();
+    let writer = std::thread::spawn(move || {
+        let mut current = None;
+        for i in 0..50 {
+            let out = other
+                .write(
+                    &p("b.md"),
+                    current.as_ref(),
+                    &text(&format!("{i}\n")),
+                    &Actor::App,
+                )
+                .unwrap();
+            let WriteOutcome::Written(r) = out else {
+                panic!("{out:?}")
+            };
+            assert!(r.coauthors.is_empty() && r.session.is_none(), "{r:?}");
+            current = r.after;
+        }
+    });
+    let mut current = None;
+    for i in 0..50 {
+        let out = vault
+            .write_credited(
+                &p("a.md"),
+                current.as_ref(),
+                &text(&format!("{i}\n")),
+                &Actor::App,
+                &credit,
+            )
+            .unwrap();
+        let WriteOutcome::Written(r) = out else {
+            panic!("{out:?}")
+        };
+        assert_eq!(Coauthorship::of(&r), credit);
+        current = r.after;
+    }
+    writer.join().unwrap();
+    // Another program's, the core's own and an agent's writes never carry a session's credit.
+    for (i, actor) in [Actor::External, Actor::System, claude()]
+        .iter()
+        .enumerate()
+    {
+        let path = format!("c{i}.md");
+        vault
+            .write_credited(&p(&path), None, &text("x\n"), actor, &credit)
+            .unwrap();
+        assert!(credit_of(&vault, &path).is_empty(), "{actor}");
+    }
+    // A person's, a device's and the CLI's do.
+    for (i, actor) in [
+        Actor::User("ana".into()),
+        Actor::Device("d1".into()),
+        Actor::Cli,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = format!("d{i}.md");
+        vault
+            .write_credited(&p(&path), None, &text("x\n"), actor, &credit)
+            .unwrap();
+        assert_eq!(credit_of(&vault, &path), credit, "{actor}");
+    }
+    // The next plain write names nothing.
+    vault
+        .write(&p("e.md"), None, &text("x\n"), &Actor::App)
+        .unwrap();
+    assert!(credit_of(&vault, "e.md").is_empty());
+}
+
+// R-3.6.177, R-3.3.111: a received write or rename names the credit it was pushed with, and
+// nothing when it came with none, never this vault's agent details.
+#[test]
+fn r_3_6_177_a_received_change_names_only_the_credit_it_came_with() {
+    let (_, vault) = new_vault();
+    let pushed = session_credit("s-2", &["bo"]);
+    let _details = vault.agent_details_scope(Some(AgentDetails {
+        model: Some("m".into()),
+        ..AgentDetails::default()
+    }));
+    let out = vault
+        .write_received(
+            &p("a.md"),
+            None,
+            &text("x\n"),
+            &Actor::User("sam".into()),
+            &pushed,
+        )
+        .unwrap();
+    let WriteOutcome::Written(r) = out else {
+        panic!("{out:?}")
+    };
+    assert_eq!(Coauthorship::of(&r), pushed);
+    vault
+        .write_received(
+            &p("b.md"),
+            None,
+            &text("y\n"),
+            &claude(),
+            &Coauthorship::default(),
+        )
+        .unwrap();
+    let records = vault.history().list(&ChangeFilter::default()).unwrap();
+    let b = records.iter().rev().find(|r| r.path == p("b.md")).unwrap();
+    assert!(Coauthorship::of(b).is_empty() && b.agent.is_none(), "{b:?}");
+    vault
+        .rename_received(
+            &p("a.md"),
+            &p("c.md"),
+            &h("x\n"),
+            &Actor::User("sam".into()),
+            &pushed,
+        )
+        .unwrap();
+    assert_eq!(credit_of(&vault, "c.md"), pushed);
+}

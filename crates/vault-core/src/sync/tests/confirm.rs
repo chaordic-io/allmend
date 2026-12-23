@@ -858,3 +858,40 @@ fn r_3_4_30_a_claim_by_place_never_lands_on_a_task_another_device_put_there() {
     assert!(!on_server(&server).contains("@assign"));
     assert!(!inbox(&a).contains("@assign"));
 }
+
+#[test]
+fn r_3_6_177_a_confirmed_claim_of_a_session_s_text_pushes_its_session() {
+    // The task list was last written in a live session, not synced yet; the claim's confirmed
+    // push carries the file's change from its base, so it names the session and its co-authors.
+    let (server, mut a, _b) = two_devices();
+    let credit = crate::history::Coauthorship::new(
+        None,
+        vec![Actor::User("sam".into())],
+        Some("s-6".into()),
+    )
+    .unwrap();
+    let inbox = p("Inbox.md");
+    let current = a.session.vault().read(&inbox).unwrap().map(|v| v.hash);
+    a.session
+        .vault()
+        .write_credited(
+            &inbox,
+            current.as_ref(),
+            &NewContent::Text(format!("{TASKS}- [ ] Typed with Sam\n")),
+            &Actor::App,
+            &credit,
+        )
+        .unwrap();
+    let won = a
+        .client
+        .confirmed(&mut || local_claim(&mut a.session, &instance("one")))
+        .unwrap();
+    assert!(matches!(won, ClaimResult::Claimed { .. }), "{won:?}");
+    let change = super::attribution::newest_change(&server, "Inbox.md");
+    assert_eq!(change.session.as_deref(), Some("s-6"));
+    assert_eq!(
+        change.coauthors,
+        vec!["user:sam".parse::<wire::Actor>().unwrap()]
+    );
+    assert!(on_server(&server).contains("Typed with Sam"));
+}

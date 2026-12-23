@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
 import type { VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
-import { AccountsFailure } from "../../platform/accounts";
+import { AccountsFailure, type AgentTokenView } from "../../platform/accounts";
 import { createDemoCore } from "../../test/demoData";
 import { accountCalls, agentToken, createFakeAccounts, signedIn } from "../../test/fakeAccounts";
 import { callsOf, type FakeAgents } from "../../test/fakeAgents";
@@ -857,6 +857,24 @@ describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 
     await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
   }
 
+  /** Connect opened on a syncing vault where Cursor has a token kept from before the dialog, as `had` says. */
+  async function withKept(had: Partial<AgentTokenView>) {
+    const { accounts, platform, prepare } = syncing();
+    accounts.issueServer = SERVER;
+    accounts.agentTokensData.set(SERVER, [agentToken("cursor", { keptHere: true, ...had })]);
+    const { dialog, user } = await openConnect({ platform, prepare });
+    return { accounts, dialog, user };
+  }
+
+  /** Cursor's own sign-in reviewed over a token kept from before (`had`), then Cancel: issued once, nothing forgotten. */
+  async function cancelledOverKept(had: Partial<AgentTokenView>) {
+    const { accounts, dialog, user } = await withKept(had);
+    await reviewThenCancel(dialog, user);
+    expect(accountCalls(accounts, "issueAgentToken")).toEqual([{ vault: VAULT.id, agent: "cursor", readOnly: false }]);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+    return accounts;
+  }
+
   /** Cancel on the review: the dialog closes. */
   async function cancelAndClose(dialog: HTMLElement, user: User) {
     await user.click(within(dialog).getByRole("button", { name: en["connect.cancel"] }));
@@ -916,21 +934,102 @@ describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 
   // Regression (review of task app-sync/17, 2026-12-23): a kept token of another role, or one the
   // server refused, is issued anew with a new id; the dialog took that for a token of its own and
   // Cancel forgot it, leaving the agent with no sign-in of its own (R-3.6.78).
-  for (const [what, had] of [
-    ["read-only", { role: "viewer" }],
-    ["refused", { refused: true }],
-  ] as const) {
-    it(`never forgets a token the agent had before the dialog that was reissued (${what})`, async () => {
-      const { accounts, platform, prepare } = syncing();
-      accounts.issueServer = SERVER;
-      accounts.agentTokensData.set(SERVER, [agentToken("cursor", { keptHere: true, ...had })]);
-      const { dialog, user } = await openConnect({ platform, prepare });
-      await reviewThenCancel(dialog, user);
-      expect(accountCalls(accounts, "issueAgentToken")).toEqual([{ vault: VAULT.id, agent: "cursor", readOnly: false }]);
-      expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
-      expect(accounts.agentTokensData.get(SERVER)?.map((t) => t.id)).toEqual(["tok-cursor+"]);
+  it("never forgets a token the agent had before the dialog that was reissued (refused)", async () => {
+    const accounts = await cancelledOverKept({ refused: true });
+    // A refused token that was renewed keeps the renewal: it restores access granted earlier.
+    expect(accountCalls(accounts, "restoreAgentToken")).toEqual([]);
+    expect(accounts.agentTokensData.get(SERVER)?.map((t) => t.id)).toEqual(["tok-cursor+"]);
+  });
+
+  // R-3.6.78 (assumed 2026-12-23, not confirmed; review question app-ui-tasks#1): Cancel never
+  // leaves the agent with more access than it had. A read-only token the dialog reissued able to
+  // edit is given back read-only, with its vaults, never forgotten. (Earlier this test expected the
+  // editor token to stay; the assumption replaced that expectation.)
+  it("never forgets a token the agent had before the dialog that was reissued (read-only), and gives its access back", async () => {
+    const accounts = await cancelledOverKept({ role: "viewer" });
+    expect(accountCalls(accounts, "restoreAgentToken")).toEqual([{ server: SERVER, agent: "cursor", role: "viewer", vaultIds: ["v1"] }]);
+    expect(accounts.agentTokensData.get(SERVER)?.map((t) => [t.id, t.role])).toEqual([["tok-cursor+-", "viewer"]]);
+  });
+
+  it("gives a replaced token's access back when the option is unticked, and not again on Cancel", async () => {
+    const { accounts, dialog, user } = await withKept({ role: "viewer" });
+    await reviewThenBack(dialog, user);
+    // Unticked this time: the review goes on, and the agent has its read-only token back.
+    await ownAndReview(dialog, user);
+    expect(accountCalls(accounts, "restoreAgentToken")).toEqual([{ server: SERVER, agent: "cursor", role: "viewer", vaultIds: ["v1"] }]);
+    await cancelAndClose(dialog, user);
+    expect(accountCalls(accounts, "restoreAgentToken")).toHaveLength(1);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+  });
+
+  // Regression (review delta, 2026-12-23; R-3.6.78, assumed 2026-12-23, not confirmed): Cancel
+  // threw away a failure to give the agent its earlier access back, and closed, leaving it able
+  // to edit unknown to the user.
+  it("shows a failure to give a replaced token's access back on Cancel, and closes on a second Cancel", async () => {
+    const { accounts, dialog, user } = await withKept({ role: "viewer" });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await ownAndReview(dialog, user);
+    accounts.failNext("restoreAgentToken", new AccountsFailure("unavailable", "down"));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.cancel"] }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(accountCalls(accounts, "restoreAgentToken")).toHaveLength(1);
+    await cancelAndClose(dialog, user);
+    expect(accountCalls(accounts, "restoreAgentToken")).toHaveLength(1);
+  });
+
+  it("keeps a token it issued over one the agent had once connected, with the access chosen", async () => {
+    const { accounts, dialog, user } = await withKept({ role: "viewer" });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.click(await within(dialog).findByRole("checkbox", { name: own("cursor") }));
+    await connectReviewed(dialog, user);
+    await within(dialog).findByRole("heading", { name: "Waiting for Cursor…" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
-  }
+    expect(accountCalls(accounts, "restoreAgentToken")).toEqual([]);
+    expect(accounts.agentTokensData.get(SERVER)?.map((t) => t.role)).toEqual(["editor"]);
+  });
+
+  // Regression (review app-ui-tasks#2, 2026-12-23): a listing that failed counted as "no token
+  // before", so Cancel forgot the token the agent had before the dialog.
+  it("never forgets a token when the server's list could not be read before issuing it", async () => {
+    const { accounts, platform, prepare } = syncing();
+    accounts.agentTokensData.set(SERVER, [agentToken("cursor", { keptHere: true })]);
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    // The listing the option asks for just before issuing fails; the issue itself goes through.
+    accounts.failNext("agentTokens", new AccountsFailure("unavailable", "down"));
+    await ownAndReview(dialog, user);
+    await cancelAndClose(dialog, user);
+    expect(accountCalls(accounts, "agentTokens").length).toBeGreaterThan(0);
+    expect(accountCalls(accounts, "issueAgentToken")).toHaveLength(1);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+  });
+
+  // Regression (review delta1#2, 2026-12-23; R-3.6.78, assumed 2026-12-23, not confirmed): when
+  // the list could not be read at all, a read-only token was revoked and an editor one issued
+  // over it, and Cancel left the agent able to edit.
+  it("issues nothing over a token it could not see when the server's list cannot be read", async () => {
+    const { accounts, dialog, user } = await withKept({ role: "viewer" });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    const down = vi.spyOn(accounts, "agentTokens").mockRejectedValue(new AccountsFailure("unavailable", "down"));
+    await user.click(await within(dialog).findByRole("checkbox", { name: own("cursor") }));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await waitFor(() => {
+      expect(down).toHaveBeenCalledTimes(2);
+    });
+    expect(within(dialog).queryByRole("heading", { name: en["connect.step.review"] })).toBeNull();
+    expect(accountCalls(accounts, "issueAgentToken")).toEqual([]);
+    down.mockRestore();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.cancel"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(accounts.agentTokensData.get(SERVER)?.map((t) => [t.id, t.role])).toEqual([["tok-cursor", "viewer"]]);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+  });
 
   it("never forgets a token the agent had before the dialog, after a rename to that agent", async () => {
     const { accounts, platform, prepare } = syncing();

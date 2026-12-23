@@ -90,6 +90,12 @@ struct ChangeIn {
     ops: Vec<Op>,
     #[serde(default)]
     client_change_id: Option<String>,
+    /// A live session's co-authors (R-3.6.177).
+    #[serde(default)]
+    coauthors: Vec<Actor>,
+    /// A live session's id (R-3.6.177).
+    #[serde(default)]
+    session: Option<String>,
 }
 
 /// A line as read.
@@ -446,11 +452,23 @@ pub fn commits(
             timestamp: at,
             ops: chunk.to_vec(),
             client_change_id: None,
+            coauthors: Vec::new(),
+            session: None,
         });
     }
     for change in &plan.replay {
         let (r, parent) = next(&mut rev);
         let (actor, device) = ids.actor(&change.actor, change.device.as_ref());
+        // A live session's co-authors are named as the actors are (R-3.6.177), and kept in the
+        // shape a push records: sorted by their text, each once, the writer left out (R-3.9.14).
+        let mut coauthors: Vec<Actor> = change
+            .coauthors
+            .iter()
+            .map(|c| ids.actor(c, None).0)
+            .filter(|c| *c != actor)
+            .collect();
+        coauthors.sort_by_key(ToString::to_string);
+        coauthors.dedup();
         out.push(Change {
             rev: r,
             parent,
@@ -459,6 +477,8 @@ pub fn commits(
             timestamp: change.timestamp,
             ops: change.ops.clone(),
             client_change_id: change.client_change_id.clone(),
+            coauthors,
+            session: change.session.clone(),
         });
     }
     out
@@ -924,43 +944,63 @@ impl Reader {
                 self.present.insert(hash);
             }
             (LineIn::Change(c), Some(header)) => {
-                // Held until the whole archive is in: bounded by the header's head, a push's
-                // ops per change and the server's limit, before any of it is kept.
-                if self.changes.len() as u64 >= header.head.get() {
-                    return Err(
-                        ArchiveError::at(number, "more changes than the header's head").into(),
-                    );
-                }
-                if !(1..=crate::sync::MAX_OPS).contains(&c.ops.len()) {
-                    return Err(ArchiveError::at(
-                        number,
-                        format!("a change must have 1 to {} ops", crate::sync::MAX_OPS),
-                    )
-                    .into());
-                }
-                self.history_bytes = self.history_bytes.saturating_add(bytes.len());
-                if self.history_bytes > limits.max_history_bytes {
-                    return Err(ImportError::TooLarge);
-                }
-                if c.client_change_id
-                    .as_deref()
-                    .is_some_and(|id| !crate::http::valid_client_change_id(id))
-                {
-                    return Err(
-                        ArchiveError::at(number, "a client change id that is not one").into(),
-                    );
-                }
-                self.changes.push(Change {
-                    rev: c.rev,
-                    parent: c.parent,
-                    actor: c.actor,
-                    device: c.device,
-                    timestamp: c.timestamp,
-                    ops: c.ops,
-                    client_change_id: c.client_change_id,
-                });
+                let head = header.head;
+                self.take_change(number, bytes.len(), c, head, limits)?;
             }
         }
+        Ok(())
+    }
+
+    /// A change line (`bytes` long, a change of a vault whose head is `head`): held, checked as
+    /// a push is, its co-authors and session kept as a push records them (R-3.6.177).
+    fn take_change(
+        &mut self,
+        number: u64,
+        bytes: usize,
+        c: ChangeIn,
+        head: Rev,
+        limits: &Limits,
+    ) -> Result<(), ImportError> {
+        // Held until the whole archive is in: bounded by the header's head, a push's
+        // ops per change and the server's limit, before any of it is kept.
+        if self.changes.len() as u64 >= head.get() {
+            return Err(ArchiveError::at(number, "more changes than the header's head").into());
+        }
+        if !(1..=crate::sync::MAX_OPS).contains(&c.ops.len()) {
+            return Err(ArchiveError::at(
+                number,
+                format!("a change must have 1 to {} ops", crate::sync::MAX_OPS),
+            )
+            .into());
+        }
+        self.history_bytes = self.history_bytes.saturating_add(bytes);
+        if self.history_bytes > limits.max_history_bytes {
+            return Err(ImportError::TooLarge);
+        }
+        if c.client_change_id
+            .as_deref()
+            .is_some_and(|id| !crate::http::valid_client_change_id(id))
+        {
+            return Err(ArchiveError::at(number, "a client change id that is not one").into());
+        }
+        // A live session's co-authors and session as a push may state them, kept as a
+        // push records them: sorted, each once, the writer left out (R-3.6.177, R-3.9.14).
+        let (coauthors, session) =
+            vault_core::sync::pushed_coauthors(&c.actor, &c.coauthors, c.session.as_deref())
+                .map_err(|_| {
+                    ArchiveError::at(number, "co-authors or a session that no push could state")
+                })?;
+        self.changes.push(Change {
+            rev: c.rev,
+            parent: c.parent,
+            actor: c.actor,
+            device: c.device,
+            timestamp: c.timestamp,
+            ops: c.ops,
+            client_change_id: c.client_change_id,
+            coauthors,
+            session,
+        });
         Ok(())
     }
 }

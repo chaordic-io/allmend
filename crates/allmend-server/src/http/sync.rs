@@ -226,6 +226,13 @@ pub(super) struct PushRequest {
     /// vouches for (R-3.9.14).
     #[serde(default)]
     actor: Option<vault_store::Actor>,
+    /// For a live co-editing session's write: everyone else whose typing went into it,
+    /// members of the vault (R-3.6.177).
+    #[serde(default)]
+    coauthors: Vec<vault_store::Actor>,
+    /// For a live co-editing session's write: the session's id (R-3.6.177).
+    #[serde(default)]
+    session: Option<String>,
 }
 
 /// The longest client change id.
@@ -241,10 +248,12 @@ pub fn valid_client_change_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
 }
 
-/// `POST /vaults/{vault_id}/changes` `{ops, client_change_id?, actor?}` → 201 `{rev, replayed: false}` once the revision's log object is
-/// written; 409 `cas_conflict` with `conflicts` when base hashes do not match the head; 422
-/// `blobs_missing` with `missing` (editor+); 422 `validation_failed` on `actor` for an actor
-/// the caller may not state (R-3.9.14).
+/// `POST /vaults/{vault_id}/changes` `{ops, client_change_id?, actor?, coauthors?, session?}` →
+/// 201 `{rev, replayed: false}` once the revision's log object is written; 409 `cas_conflict`
+/// with `conflicts` when base hashes do not match the head; 422 `blobs_missing` with `missing`
+/// (editor+); 422 `validation_failed` on `actor` for an actor the caller may not state
+/// (R-3.9.14), and on `coauthors` or `session` for co-authors who are not people and members
+/// of the vault, on an agent's change, or without a session of the allowed form (R-3.6.177).
 pub(super) async fn push(
     State(state): State<AppState>,
     caller: SyncCaller,
@@ -276,16 +285,30 @@ pub(super) async fn push(
                 field: "actor",
                 detail: e.detail(),
             })?;
+    // A live session's co-authors are people of this vault, never of another (R-3.6.177).
+    let (coauthors, session) =
+        vault_core::sync::pushed_coauthors(&actor, &body.coauthors, body.session.as_deref())
+            .map_err(coauthor_refusal)?;
+    let users: Vec<crate::ids::UserId> = coauthors
+        .iter()
+        .map(|c| crate::ids::UserId::parse(c.id()))
+        .collect::<Option<_>>()
+        .ok_or(vault_core::sync::CoauthorRefusal::NotAMember)
+        .map_err(coauthor_refusal)?;
+    if !state.db().all_members(&grant, &users).await? {
+        return Err(coauthor_refusal(
+            vault_core::sync::CoauthorRefusal::NotAMember,
+        ));
+    }
+    let by = crate::sync::Author {
+        actor,
+        device: caller.device.clone(),
+        coauthors,
+        session,
+    };
     let pushed = state
         .sync()
-        .push(
-            &grant,
-            actor,
-            caller.device.clone(),
-            body.ops,
-            body.client_change_id,
-            state.now(),
-        )
+        .push_by(&grant, by, body.ops, body.client_change_id, state.now())
         .await?;
     // A retry of a push committed before answers 200 with the original revision.
     let status = if pushed.replayed {
@@ -297,6 +320,14 @@ pub(super) async fn push(
         status,
         axum::Json(serde_json::json!({ "rev": pushed.rev.get(), "replayed": pushed.replayed })),
     ))
+}
+
+/// A push's co-authors or session refused (422 `validation_failed`, R-3.6.177).
+fn coauthor_refusal(refusal: vault_core::sync::CoauthorRefusal) -> ApiError {
+    ApiError::Validation {
+        field: refusal.field(),
+        detail: refusal.detail(),
+    }
 }
 
 /// When a stream first re-checks its caller's access: somewhere in the second half of the

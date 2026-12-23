@@ -204,6 +204,7 @@ pub fn with_commands<R: Runtime>(base: Builder<R>) -> Builder<R> {
         accounts::agents::accounts_revoke_agent_token,
         accounts::agents::accounts_issue_agent_token,
         accounts::agents::accounts_forget_agent_token,
+        accounts::agents::accounts_restore_agent_token,
         accounts::accounts_check_certificate,
         accounts::accounts_accept_certificate,
         accounts::accounts_forget_certificate,

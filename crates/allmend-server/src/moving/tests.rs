@@ -28,6 +28,8 @@ fn change(rev: u64, ops: Vec<Op>) -> Change {
         timestamp: Timestamp::from_second(1_000 + i64::try_from(rev).unwrap()).unwrap(),
         ops,
         client_change_id: None,
+        coauthors: Vec::new(),
+        session: None,
     }
 }
 
@@ -224,6 +226,91 @@ fn another_account_of_this_server_is_marked_moved() {
     // An agent is a name, not an account.
     let agent = Actor::new(ActorKind::Agent, OTHER).unwrap();
     assert_eq!(ids.actor(&agent, None).0, agent);
+}
+
+/// The one change `commits` replays from a session change by `actor` naming `coauthors`: its
+/// co-authors as text, and its session.
+fn replayed_session(actor: &str, coauthors: &[&str]) -> (Vec<String>, Option<String>) {
+    let mut live = change(1, vec![put("a.md", "x", None)]);
+    live.actor = user(actor);
+    live.coauthors = coauthors.iter().map(|c| user(c)).collect();
+    live.session = Some("s-1".into());
+    let plan = Plan {
+        squashed: Rev::ZERO,
+        base: Manifest::new(),
+        squashed_at: None,
+        replay: vec![live],
+    };
+    let out = commits(&plan, &user(IMPORTER), None, &identities());
+    let [replayed] = &out[..] else {
+        panic!("{out:?}");
+    };
+    (
+        replayed.coauthors.iter().map(ToString::to_string).collect(),
+        replayed.session.clone(),
+    )
+}
+
+// R-3.8.24, R-3.6.177: a replayed session's change keeps its session and its co-authors, each
+// named as the actors are; R-3.9.14: sorted as the server records them (`moved-<OTHER>` sorts
+// after STRANGER).
+#[test]
+fn a_replayed_session_s_coauthors_are_named_as_actors_are() {
+    assert_eq!(
+        replayed_session("a", &[OTHER, STRANGER]),
+        (
+            vec![format!("user:{STRANGER}"), format!("user:moved-{OTHER}")],
+            Some("s-1".to_owned())
+        )
+    );
+}
+
+// R-3.6.177, R-3.9.14: an archive's session change is kept in the shape a push records, its
+// co-authors sorted, each once, the writer left out, however the archive lists them.
+#[test]
+fn an_archive_change_s_coauthors_are_kept_as_a_push_records_them() {
+    let limits = Limits {
+        max_blob_bytes: 1 << 20,
+        snapshot_every: 100,
+        max_history_bytes: 1 << 20,
+        max_vaults: None,
+    };
+    let mut reader = Reader::default();
+    // More raw entries than a push may name, but only two other people.
+    let mut coauthors = vec![user("c"), user("b"), user("a")];
+    coauthors.extend(std::iter::repeat_n(
+        user("b"),
+        vault_core::history::MAX_COAUTHORS + 10,
+    ));
+    let line = ChangeIn {
+        rev: Rev::new(1).unwrap(),
+        parent: Rev::ZERO,
+        actor: user("a"),
+        device: None,
+        timestamp: Timestamp::from_second(1_000).unwrap(),
+        ops: vec![put("a.md", "x", None)],
+        client_change_id: None,
+        coauthors,
+        session: Some("s-1".into()),
+    };
+    reader
+        .take_change(1, 100, line, Rev::new(1).unwrap(), &limits)
+        .unwrap();
+    let [kept] = &reader.changes[..] else {
+        panic!("{:?}", reader.changes);
+    };
+    assert_eq!(kept.coauthors, [user("b"), user("c")]);
+    assert_eq!(kept.session.as_deref(), Some("s-1"));
+}
+
+// R-3.8.24, R-3.9.14: co-authors mapped as the actors are stay each once, the writer left out,
+// whatever the plan holds.
+#[test]
+fn replayed_coauthors_stay_once_and_without_the_writer() {
+    assert_eq!(
+        replayed_session(IMPORTER, &[STRANGER, IMPORTER, STRANGER]).0,
+        [format!("user:{STRANGER}")]
+    );
 }
 
 #[test]

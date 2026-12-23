@@ -31,7 +31,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "http")]
 pub use agent_api::{
-    AgentToken, AgentTokenError, forget_agent_token, issue_agent_token, revoke_agent_token,
+    AgentToken, AgentTokenError, forget_agent_token, issue_agent_token, restore_agent_token,
+    revoke_agent_token,
 };
 pub use agents::{
     AGENT_TOKEN_REFUSED, AgentRefusal, AgentTokens, ConnectAgent, KeptAgent, agent_token_name_ok,

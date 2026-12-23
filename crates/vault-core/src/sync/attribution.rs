@@ -4,18 +4,25 @@
 //!
 //! - [`pushed_actor`] is the one rule for the actor a push states and the actor it is recorded
 //!   under, which `allmend-server` and [`super::MemoryServer`] both apply (E2).
-//! - [`SyncClient::attribute`] decides, for each local change a round pushes, whether it is one
+//! - [`SyncClient::pushed_by`] decides, for each local change a round pushes, whether it is one
 //!   agent's work: every local write from the file's base to the file as it is now was that
 //!   agent's (history's records chain from one to the other). Anything else, a person's edit
 //!   among them included, is pushed as the device's own (the caller's), never as an agent's.
+//!   For the caller's own changes it adds the co-authors and the live session of the writes
+//!   they hold (R-3.6.177).
+//! - [`pushed_coauthors`] is the one rule for which co-authors a push may state, which
+//!   `allmend-server` and [`super::MemoryServer`] both apply (the server also checks that each
+//!   is a member of the vault).
 
 use std::collections::HashMap;
 
-use crate::history::{Actor as LocalActor, ChangeFilter, ChangeRecord};
+use crate::history::{
+    Actor as LocalActor, ChangeFilter, ChangeRecord, Coauthorship, CoauthorshipError, MAX_COAUTHORS,
+};
 use crate::vault::ContentHash;
 
 use super::client::{SyncClient, SyncError};
-use super::wire::{Actor, ActorKind, DeviceId, Op};
+use super::wire::{Actor, ActorKind, DeviceId, Op, PushedBy};
 
 /// Why the actor a push states is refused (422 `validation_failed` on `actor`, R-3.9.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -86,26 +93,106 @@ pub fn pushed_actor(
     }
 }
 
+/// Why the co-authors or the session a push states are refused (422 `validation_failed` on
+/// `coauthors` or `session`, R-3.9.14, R-3.6.177).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CoauthorRefusal {
+    /// A co-author that is not a person, more than [`MAX_COAUTHORS`], co-authors on an agent's
+    /// change (agents never take part in a session), or co-authors without a session.
+    #[error("{}", self.detail())]
+    NotCoauthors,
+    /// A co-author who is not a member of the vault (the server's check).
+    #[error("{}", self.detail())]
+    NotAMember,
+    /// A session id that is not 1 to 128 of `A-Z a-z 0-9 . _ : -`.
+    #[error("{}", self.detail())]
+    BadSession,
+}
+
+impl CoauthorRefusal {
+    /// The refusal in words, for its message and the API's `detail` (one text per rule).
+    #[must_use]
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::NotCoauthors => {
+                "co-authors are at most 64 people (user:<id>) of a person's change, with its session"
+            }
+            Self::NotAMember => "every co-author is a member of the vault",
+            Self::BadSession => "a session id is 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'",
+        }
+    }
+
+    /// The push body's field the refusal is about.
+    #[must_use]
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::NotCoauthors | Self::NotAMember => "coauthors",
+            Self::BadSession => "session",
+        }
+    }
+}
+
+/// The co-authors and session a push is recorded with (R-3.6.177, R-3.9.14), once the actor it
+/// is recorded under is known (`recorded`, from [`pushed_actor`]): the rules of
+/// [`Coauthorship::new`], the one place that decides a credit's shape and order (the stated
+/// co-authors sorted, each once, the recorded actor left out), and on top of them that an
+/// agent's change states neither co-authors nor a session (agents never take part in a
+/// session). The vault's membership of each is the server's check
+/// ([`CoauthorRefusal::NotAMember`]).
+///
+/// # Errors
+/// [`CoauthorRefusal`]: a co-author that is not a person, too many, any on an agent's change
+/// or without a session, or a session id of another form.
+pub fn pushed_coauthors(
+    recorded: &Actor,
+    coauthors: &[Actor],
+    session: Option<&str>,
+) -> Result<(Vec<Actor>, Option<String>), CoauthorRefusal> {
+    // The wire ids as they are (no sanitising: what is recorded is what was stated).
+    let local = |a: &Actor| {
+        let id = a.id().to_owned();
+        match a.kind() {
+            ActorKind::User => LocalActor::User(id),
+            ActorKind::Device => LocalActor::Device(id),
+            ActorKind::Agent => LocalActor::Agent(id),
+        }
+    };
+    let credit = Coauthorship::new(
+        Some(&local(recorded)),
+        coauthors.iter().map(local).collect(),
+        session.map(str::to_owned),
+    )
+    .map_err(|e| match e {
+        CoauthorshipError::BadSession => CoauthorRefusal::BadSession,
+        CoauthorshipError::NotAPerson
+        | CoauthorshipError::TooMany
+        | CoauthorshipError::NoSession => CoauthorRefusal::NotCoauthors,
+    })?;
+    if recorded.kind() == ActorKind::Agent && !credit.is_empty() {
+        return Err(CoauthorRefusal::NotCoauthors);
+    }
+    // Every co-author is a person (Coauthorship::new), with a wire id, so each maps back.
+    let out = credit
+        .coauthors
+        .iter()
+        .filter_map(|c| match c {
+            LocalActor::User(id) => Actor::new(ActorKind::User, id).ok(),
+            _ => None,
+        })
+        .collect();
+    Ok((out, credit.session))
+}
+
 /// Where the look back through history starts and where it must arrive: a path and its content
 /// (`None`: no file there).
 type Point<'a> = (&'a str, Option<ContentHash>);
 
 impl SyncClient {
-    /// For each op, the agent it is pushed as (`agent:<name>`), or `None` for the caller's own
-    /// (R-3.9.14): an op is an agent's when every local write that took the file from its base
-    /// to what the op pushes was that one agent's (its name's letter case folded, R-3.3.88), as
-    /// history recorded them. A file a person, the app, the CLI or an outside program also
-    /// changed since its base is the device's, as is any file history cannot account for.
-    ///
-    /// # Errors
-    /// History cannot be read.
-    pub(super) fn attribute(&self, ops: &[Op]) -> Result<Vec<Option<Actor>>, SyncError> {
-        if ops.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Read under the vault's write lock: a write swaps its file in and appends its record
-        // under that one lock, so a file the listing already found with its new content has its
-        // record by the time the lock is ours (a write from another process included).
+    /// Every history record, read under the vault's write lock: a write swaps its file in and
+    /// appends its record under that one lock, so a file the listing already found with its new
+    /// content has its record by the time the lock is ours (a write from another process
+    /// included).
+    fn locked_records(&self) -> Result<Vec<ChangeRecord>, SyncError> {
         let mut records = Vec::new();
         self.vault()
             .fs()
@@ -114,67 +201,172 @@ impl SyncClient {
                 Ok(())
             })
             .map_err(crate::vault::VaultError::Fs)?;
-        if !records
-            .iter()
-            .any(|r| matches!(r.actor, LocalActor::Agent(_)))
-        {
-            return Ok(vec![None; ops.len()]);
+        Ok(records)
+    }
+
+    /// For each op, whom its push states (R-3.9.14, R-3.6.177): the agent it is pushed as,
+    /// `None` for the caller's own: an op is an agent's when every local write that took the
+    /// file from its base to what the op pushes was that one agent's (its name's letter case
+    /// folded, R-3.3.88), as history recorded them; a file a person, the app, the CLI or an
+    /// outside program also changed since its base is the device's, as is any file history
+    /// cannot account for. For the caller's own, the co-authors and the live session
+    /// of the local writes that took the file from its base to what the op pushes (every
+    /// co-author of any of them; the newest one's session). A file history cannot account for
+    /// all the way back states what it found.
+    ///
+    /// # Errors
+    /// History cannot be read.
+    pub(super) fn pushed_by(&self, ops: &[Op]) -> Result<Vec<PushedBy>, SyncError> {
+        if ops.is_empty() {
+            return Ok(Vec::new());
         }
-        let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (i, record) in records.iter().enumerate() {
-            by_path.entry(record.path.as_str()).or_default().push(i);
+        let records = self.locked_records()?;
+        let actors = agents_of(&records, ops);
+        if !records.iter().any(|r| r.session.is_some()) {
+            return Ok(actors.into_iter().map(PushedBy::actor).collect());
         }
+        let by_path = by_path(&records);
         Ok(ops
             .iter()
-            .map(|op| {
-                let (start, origin) = match op {
-                    Op::Put {
-                        path,
-                        hash,
-                        base_hash,
-                    } => ((path.as_str(), Some(*hash)), (path.as_str(), *base_hash)),
-                    Op::Delete { path, base_hash } => {
-                        ((path.as_str(), None), (path.as_str(), Some(*base_hash)))
+            .zip(actors)
+            .map(|(op, actor)| {
+                if actor.is_some() {
+                    return PushedBy::actor(actor);
+                }
+                let (start, origin) = points(op);
+                let (chain, _) = chain(&records, &by_path, start, origin);
+                let mut coauthors: Vec<Actor> = Vec::new();
+                let mut session = None;
+                for record in chain.iter().filter_map(|&i| records.get(i)) {
+                    session = session.or_else(|| record.session.clone());
+                    for c in &record.coauthors {
+                        if let LocalActor::User(id) = c
+                            && let Ok(user) = Actor::new(ActorKind::User, id)
+                            && !coauthors.contains(&user)
+                        {
+                            coauthors.push(user);
+                        }
                     }
-                    Op::Rename {
-                        from,
-                        to,
-                        base_hash,
-                    } => (
-                        (to.as_str(), Some(*base_hash)),
-                        (from.as_str(), Some(*base_hash)),
-                    ),
-                };
-                chain_agent(&records, &by_path, start, origin)
-                    .and_then(|name| Actor::new(ActorKind::Agent, &name).ok())
+                }
+                coauthors.sort_by_key(ToString::to_string);
+                coauthors.truncate(MAX_COAUTHORS);
+                PushedBy {
+                    actor: None,
+                    // Co-authors only travel with the session they wrote in.
+                    coauthors: if session.is_some() {
+                        coauthors
+                    } else {
+                        Vec::new()
+                    },
+                    session,
+                }
             })
             .collect())
     }
 }
 
-/// The agent whose writes alone lead from `origin` to `start`, looking back from the newest
-/// record: each step takes the newest record (older than the last one taken) that left the
-/// path with the content looked for, and goes on from what it found there (across a rename to
-/// the path it came from). `None` when a step finds no record or another actor's, or a
-/// record compaction merged (R-3.3.12): it carries only its last writer's actor, so it cannot
-/// vouch that the agent made every change it stands for.
+/// Where the look back through history for `op` starts (what it pushes) and where it must
+/// arrive (its base).
+fn points(op: &Op) -> (Point<'_>, Point<'_>) {
+    match op {
+        Op::Put {
+            path,
+            hash,
+            base_hash,
+        } => ((path.as_str(), Some(*hash)), (path.as_str(), *base_hash)),
+        Op::Delete { path, base_hash } => {
+            ((path.as_str(), None), (path.as_str(), Some(*base_hash)))
+        }
+        Op::Rename {
+            from,
+            to,
+            base_hash,
+        } => (
+            (to.as_str(), Some(*base_hash)),
+            (from.as_str(), Some(*base_hash)),
+        ),
+    }
+}
+
+/// The records whose writes lead from `origin` to `start`, newest first, as far as history
+/// accounts for them, and whether they arrive at `origin`: each step takes the newest record
+/// (older than the last one taken) that left the path with the content looked for, and goes on
+/// from what it found there (across a rename to the path it came from); it stops where no
+/// record is found.
+fn chain(
+    records: &[ChangeRecord],
+    by_path: &HashMap<&str, Vec<usize>>,
+    start: Point<'_>,
+    origin: Point<'_>,
+) -> (Vec<usize>, bool) {
+    let (mut path, mut content) = start;
+    let mut older_than = records.len();
+    let mut out = Vec::new();
+    while (path, content) != origin {
+        let Some(index) = by_path.get(path).and_then(|at| {
+            at.iter()
+                .rev()
+                .copied()
+                .find(|&i| i < older_than && records.get(i).is_some_and(|r| r.after == content))
+        }) else {
+            return (out, false);
+        };
+        let Some(record) = records.get(index) else {
+            return (out, false);
+        };
+        out.push(index);
+        content = record.before;
+        if let Some(from) = &record.from {
+            path = from.as_str();
+        }
+        older_than = index;
+    }
+    (out, true)
+}
+
+/// For each op, the agent it is pushed as ([`SyncClient::pushed_by`]), from `records`.
+fn agents_of(records: &[ChangeRecord], ops: &[Op]) -> Vec<Option<Actor>> {
+    if !records
+        .iter()
+        .any(|r| matches!(r.actor, LocalActor::Agent(_)))
+    {
+        return vec![None; ops.len()];
+    }
+    let by_path = by_path(records);
+    ops.iter()
+        .map(|op| {
+            let (start, origin) = points(op);
+            chain_agent(records, &by_path, start, origin)
+                .and_then(|name| Actor::new(ActorKind::Agent, &name).ok())
+        })
+        .collect()
+}
+
+/// Each path's records, by their place in `records`.
+fn by_path(records: &[ChangeRecord]) -> HashMap<&str, Vec<usize>> {
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, record) in records.iter().enumerate() {
+        by_path.entry(record.path.as_str()).or_default().push(i);
+    }
+    by_path
+}
+
+/// The agent whose writes alone lead from `origin` to `start` ([`chain`]). `None` when the
+/// chain stops short, a record in it is another actor's, or a record compaction merged
+/// (R-3.3.12): it carries only its last writer's actor, so it cannot vouch that the agent made
+/// every change it stands for.
 fn chain_agent(
     records: &[ChangeRecord],
     by_path: &HashMap<&str, Vec<usize>>,
     start: Point<'_>,
     origin: Point<'_>,
 ) -> Option<String> {
-    let (mut path, mut content) = start;
-    let mut older_than = records.len();
+    let (found, whole) = chain(records, by_path, start, origin);
+    if !whole {
+        return None;
+    }
     let mut agent: Option<&str> = None;
-    while (path, content) != origin {
-        let index = by_path
-            .get(path)?
-            .iter()
-            .rev()
-            .copied()
-            .find(|&i| i < older_than && records.get(i).is_some_and(|r| r.after == content))?;
-        let record = records.get(index)?;
+    for record in found.iter().filter_map(|&i| records.get(i)) {
         if record.merged > 0 {
             return None;
         }
@@ -186,24 +378,19 @@ fn chain_agent(
             Some(_) => {}
             None => agent = Some(name),
         }
-        content = record.before;
-        if let Some(from) = &record.from {
-            path = from.as_str();
-        }
-        older_than = index;
     }
     agent.map(str::to_owned)
 }
 
-/// `ops` and their actors (from [`SyncClient::attribute`]) ordered so that each actor's ops
+/// `ops` and their actors (from [`SyncClient::pushed_by`]) ordered so that each actor's ops
 /// are together: renames, then deletes, then puts as before (a path a rename or delete frees
 /// is free before a put needs it), and within each of those the actors in the order they first
 /// appear, each keeping its ops' order. With one actor nothing moves.
-pub(super) fn group_by_actor(
+pub(super) fn group_by_actor<T: PartialEq + Clone>(
     ops: Vec<Op>,
-    actors: Vec<Option<Actor>>,
-) -> (Vec<Op>, Vec<Option<Actor>>) {
-    let mut order: Vec<Option<Actor>> = Vec::new();
+    actors: Vec<T>,
+) -> (Vec<Op>, Vec<T>) {
+    let mut order: Vec<T> = Vec::new();
     for actor in &actors {
         if !order.contains(actor) {
             order.push(actor.clone());
@@ -217,7 +404,7 @@ pub(super) fn group_by_actor(
         Op::Delete { .. } => 1,
         Op::Put { .. } => 2,
     };
-    let mut paired: Vec<(Op, Option<Actor>)> = ops.into_iter().zip(actors).collect();
+    let mut paired: Vec<(Op, T)> = ops.into_iter().zip(actors).collect();
     paired.sort_by_key(|(op, actor)| {
         (
             class(op),
@@ -230,11 +417,11 @@ pub(super) fn group_by_actor(
 /// `ops` and their actors without those of the actors in `held` (R-3.4.36: a local agent whose
 /// own token the round's push refused): their changes wait for a later round, never pushed as
 /// anyone else's. Nothing else moves.
-pub(super) fn hold_back(
+pub(super) fn hold_back<T: PartialEq>(
     ops: Vec<Op>,
-    actors: Vec<Option<Actor>>,
-    held: &[Option<Actor>],
-) -> (Vec<Op>, Vec<Option<Actor>>) {
+    actors: Vec<T>,
+    held: &[T],
+) -> (Vec<Op>, Vec<T>) {
     if held.is_empty() {
         return (ops, actors);
     }
@@ -244,21 +431,25 @@ pub(super) fn hold_back(
         .unzip()
 }
 
-/// How many of the first ops share the first one's actor.
-pub(super) fn same_actor_run(actors: &[Option<Actor>]) -> usize {
+/// How many of the first ops share the first one's actor (and, for [`PushedBy`], co-authors
+/// and session: one push states one of each).
+pub(super) fn same_actor_run<T: PartialEq>(actors: &[T]) -> usize {
     actors
         .first()
         .map_or(0, |first| actors.iter().take_while(|a| *a == first).count())
 }
 
-/// The one actor all of `actors` share, or `None` (the caller's own) when they differ.
-pub(super) fn common_actor(actors: &[Option<Actor>]) -> Option<Actor> {
-    let first = actors.first()?.clone();
-    actors
-        .iter()
-        .all(|a| *a == first)
-        .then_some(first)
-        .flatten()
+/// The one actor all of `actors` share, or the default (the caller's own, stating nothing)
+/// when they differ.
+pub(super) fn common_actor<T: PartialEq + Clone + Default>(actors: &[T]) -> T {
+    let Some(first) = actors.first() else {
+        return T::default();
+    };
+    if actors.iter().all(|a| a == first) {
+        first.clone()
+    } else {
+        T::default()
+    }
 }
 
 #[cfg(test)]
@@ -435,13 +626,104 @@ mod tests {
         );
     }
 
+    // R-3.6.177: a push's co-authors are people, each once and sorted, never the actor it is
+    // recorded under, only with their session and never on an agent's change.
+    #[test]
+    fn r_3_6_177_coauthors_a_push_may_state() {
+        let ana = a("user:ana");
+        let s1 = Some("s-1");
+        let ok = pushed_coauthors(
+            &ana,
+            &[a("user:sam"), a("user:bo"), ana.clone(), a("user:sam")],
+            s1,
+        );
+        assert_eq!(
+            ok,
+            Ok((vec![a("user:bo"), a("user:sam")], Some("s-1".to_owned())))
+        );
+        // A device's own push, a session alone, nothing at all.
+        assert!(pushed_coauthors(&a("device:laptop"), &[a("user:sam")], s1).is_ok());
+        assert_eq!(
+            pushed_coauthors(&ana, &[], s1),
+            Ok((Vec::new(), Some("s-1".to_owned())))
+        );
+        assert_eq!(pushed_coauthors(&ana, &[], None), Ok((Vec::new(), None)));
+        let refused = |recorded: &str, coauthors: &[&str], session: Option<&str>| {
+            let coauthors: Vec<Actor> = coauthors.iter().map(|c| a(c)).collect();
+            pushed_coauthors(&a(recorded), &coauthors, session).unwrap_err()
+        };
+        assert_eq!(
+            refused("user:ana", &["agent:claude"], s1),
+            CoauthorRefusal::NotCoauthors
+        );
+        assert_eq!(
+            refused("user:ana", &["device:phone"], s1),
+            CoauthorRefusal::NotCoauthors
+        );
+        assert_eq!(
+            refused("user:ana", &["user:sam"], None),
+            CoauthorRefusal::NotCoauthors
+        );
+        assert_eq!(
+            refused("agent:claude", &["user:sam"], s1),
+            CoauthorRefusal::NotCoauthors
+        );
+        assert_eq!(
+            refused("agent:claude", &[], s1),
+            CoauthorRefusal::NotCoauthors
+        );
+        assert_eq!(
+            refused("user:ana", &[], Some("a b")),
+            CoauthorRefusal::BadSession
+        );
+        let many: Vec<String> = (0..=MAX_COAUTHORS).map(|i| format!("user:u{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            refused("user:ana", &many, s1),
+            CoauthorRefusal::NotCoauthors
+        );
+        // Each refusal says its rule, about its own field.
+        for r in [
+            CoauthorRefusal::NotCoauthors,
+            CoauthorRefusal::NotAMember,
+            CoauthorRefusal::BadSession,
+        ] {
+            assert_eq!(r.to_string(), r.detail());
+        }
+        assert_eq!(CoauthorRefusal::BadSession.field(), "session");
+        assert_eq!(CoauthorRefusal::NotAMember.field(), "coauthors");
+    }
+
+    proptest! {
+        // R-3.6.177: whatever a push states, what is recorded are people other than its actor,
+        // sorted and each once.
+        #[test]
+        fn recorded_coauthors_are_other_people_each_once(
+            ids in prop::collection::vec((0..3u8, "[a-c]{1,2}"), 0..8),
+            actor in 0..3u8,
+        ) {
+            let kinds = ["user", "device", "agent"];
+            let stated: Vec<Actor> = ids.iter().map(|(k, id)| a(&format!("{}:{id}", kinds[usize::from(*k)]))).collect();
+            let recorded = a(&format!("{}:a", kinds[usize::from(actor)]));
+            if let Ok((out, _)) = pushed_coauthors(&recorded, &stated, Some("s")) {
+                prop_assert!(out.iter().all(|c| c.kind() == ActorKind::User && *c != recorded));
+                let texts: Vec<String> = out.iter().map(ToString::to_string).collect();
+                let mut sorted = texts.clone();
+                sorted.sort();
+                sorted.dedup();
+                prop_assert_eq!(texts, sorted);
+                prop_assert!(stated.iter().filter(|c| c.kind() == ActorKind::User && **c != recorded).all(|c| out.contains(c)));
+            }
+        }
+    }
+
     #[test]
     fn runs_and_the_common_actor() {
         let claude = Some(a("agent:claude"));
-        assert_eq!(same_actor_run(&[]), 0);
+        assert_eq!(same_actor_run::<Option<Actor>>(&[]), 0);
         assert_eq!(same_actor_run(&[claude.clone(), claude.clone(), None]), 2);
         assert_eq!(common_actor(&[claude.clone(), claude.clone()]), claude);
         assert_eq!(common_actor(&[claude.clone(), None]), None);
-        assert_eq!(common_actor(&[]), None);
+        assert_eq!(common_actor::<Option<Actor>>(&[]), None);
     }
 }

@@ -571,6 +571,8 @@ async fn verify_reports_damage(config: &std::path::Path, store: &vault_store::St
             timestamp: jiff::Timestamp::now(),
             ops,
             client_change_id: None,
+            coauthors: Vec::new(),
+            session: None,
         })
         .await
         .unwrap();

@@ -82,4 +82,9 @@ status=0
 bounded 30 sh -c 'exit 7' || status=$?
 [ "$status" -eq 7 ] || fail "a command that ended by itself reported as $status, not its own 7"
 
+# bounded as a bare statement under errexit: stopping the watcher (its kill, its `wait` reporting
+# the TERM) never ends the call, so a command that succeeds returns 0 and the caller goes on.
+bare=$(bash -c 'set -eu; . "$1"; bounded 5 true; echo ok' _ "$here/bounded.sh" 2>&1) || true
+[ "$bare" = ok ] || fail "a bare bounded call under set -e did not return 0: $bare"
+
 echo "smoke.test: ok"

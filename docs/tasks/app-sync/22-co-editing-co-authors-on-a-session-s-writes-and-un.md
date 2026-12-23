@@ -1,18 +1,18 @@
 ---
 title: 'Co-editing: co-authors on a session''s writes and undoing a session as a whole in Changes'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/vault-core/src/history, crates/vault-core/src/sync, crates/vault-core/src/vault, crates/vault-core/src/session, app/src/shell/editor, app/src/i18n/locales, crates/vault-wasm/src, crates/vault-store, crates/allmend-server, app/src/core, app/src/shell/changes, docs/SPEC.md, docs/spec, docs/decisions, docs/DECISIONS.md, docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.176]            # the docs/SPEC.md section(s)
 acceptance: [crates/vault-core/src/history/tests.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
-started: '2026-12-23T14:14:05.242Z'
-base: a8908a86c338afd550126cbb7dd4c09b4bd5d807
-built:
-built-tree:
-units: []
+started: '2026-12-23T17:30:56.783Z'
+base: 338de6f55ff82e5d7c601b479b293adbde609b4c
+built: '2026-12-23T18:30:22.635Z'
+built-tree: 705ffbbc3d649c0bba680d5b2c5c13c2fbdfb3dd
+units: [app-ui-core, app-ui-editor, vault-core-session, vault-core-sync, vault-core-vault-history, vault-store, vault-wasm, vaultd, vaultd-db, vaultd-http]
 blocked-by:
 ---
 
