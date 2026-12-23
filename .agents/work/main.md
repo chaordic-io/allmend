@@ -75,7 +75,7 @@ notes-round.md assumed. Follow-ups: callouts raw in previews; split-pane "Source
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Committing the review of 17s units + fixes. make scale fails on this machine now for old code too (7562399: neighbourhood 284ms/200, query 58ms/50): rerun make scale later. Then follow-up tasks, proposals -> built, retro.
+follow-up tasks app-sync/21-25 added (Connect by URL, co-authors, desktop co-editing, agent-refusal scope, CLI login + loose ends); build loop running. After: make scale again (failed on machine speed, old code too), slow suites (app-e2e-web/desktop, make smoke), proposals -> built, retro.
 build loop resuming 2026-12-22 ~21:00 for 08, 10, 15, 16, 17 (reviews of 14/18 done, 0 findings). Progress `discipline tasks list`. Commit at verified points.
 build loop wf_42c45cca-4df running (after b9ea1c4): as of 10:57 2026-12-22 app-sync/02, 05 done and 06, 14 built (uncommitted, review pending); 07-12, 15-17, review-answers/09 to go. Progress `discipline tasks list`. Commit at verified points.
 build loop wf_e287373c-761 (maxTasks 24) running since 2026-12-22 for the remaining 22 tasks; 01, 03, 04 committed. Progress `discipline tasks list`. Commit at verified points.
