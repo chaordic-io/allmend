@@ -474,6 +474,17 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const heading = useRef<HTMLHeadingElement>(null);
   const accounts = usePlatform().accounts;
   const issueToken = accounts?.issueAgentToken?.bind(accounts);
+  const forgetToken = accounts?.forgetAgentToken?.bind(accounts);
+  const listTokens = accounts?.agentTokens?.bind(accounts);
+  /**
+   * The agent token this dialog issued (R-3.4.36, R-3.6.78; assumed 2026-12-23, not confirmed):
+   * forgotten when the option is unticked (or the name or server changed) and the details are
+   * submitted again, and when the dialog closes before the setup was given, so what the sync
+   * uses always matches what the dialog last showed.
+   */
+  const issuedHere = useRef<{ readonly server: string; readonly agent: string } | null>(null);
+  /** The setup was given (connected, or its copy or sandbox setup shown): a token issued for it stays. */
+  const settled = useRef(false);
   const [overview, setOverview] = useState<AgentsOverview | null>(null);
   const [step, setStepState] = useState<Step>({ kind: "agent" });
   const [moved, setMoved] = useState(0);
@@ -543,15 +554,40 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const vaultSync = vault === null ? null : stateOf(syncStates, vault);
   const server = vaultSync !== null && vaultSync.state !== "local" ? vaultSync.server : undefined;
   const offerOwn = issueToken !== undefined && server !== undefined;
-  const ownNameOk = tokenNameOk(name);
+  // The setup trims the name (as the engine does), so a stray space never refuses the option.
+  const agentName = name.trim();
+  const ownNameOk = tokenNameOk(agentName);
 
-  /** Gives the agent its own sign-in when asked for (R-3.4.36): whether the setup may go on. */
+  /** Forgets the token this dialog issued, if any (R-3.4.36, assumed 2026-12-23). */
+  const forgetIssued = async () => {
+    const issued = issuedHere.current;
+    if (issued === null || forgetToken === undefined) return;
+    await forgetToken(issued.server, issued.agent);
+    issuedHere.current = null;
+  };
+
+  /**
+   * Gives the agent its own sign-in when asked for (R-3.4.36), and forgets one this dialog
+   * issued that is no longer asked for: whether the setup may go on.
+   */
   const ownSignIn = async (): Promise<boolean> => {
-    if (!offerOwn || !ownToken || !ownNameOk || vault === null) return true;
+    const wanted = offerOwn && ownToken && ownNameOk && vault !== null;
+    const issued = issuedHere.current;
+    const same = wanted && issued !== null && issued.server === server && issued.agent === agentName;
+    if (!wanted && issued === null) return true;
     setBusy(true);
     setTokenFailure(null);
     try {
-      await issueToken(vault, name, readOnly);
+      if (issued !== null && !same) await forgetIssued();
+      if (!wanted) return true;
+      // A token kept for the agent before this dialog is not this dialog's to forget. Listed
+      // whenever the dialog holds no token of its own (also after forgetting one for another name).
+      const before = issuedHere.current === null && listTokens !== undefined ? await listTokens(server).catch(() => []) : [];
+      const kept = before.find((token) => token.keptHere && token.name.toLowerCase() === agentName.toLowerCase());
+      await issueToken(vault, agentName, readOnly);
+      // Not by its id: a token of another role (or one refused) is issued anew with a new id, and the
+      // agent still had one before the dialog, so Cancel must leave the new one (R-3.6.78).
+      if (issuedHere.current === null && kept === undefined) issuedHere.current = { server, agent: agentName };
       return true;
     } catch (raw: unknown) {
       setTokenFailure(toAccountsFailure(raw));
@@ -559,6 +595,18 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Closes the dialog; a token it issued for a setup never given is forgotten first. */
+  const close = () => {
+    if (settled.current || issuedHere.current === null) {
+      onClose();
+      return;
+    }
+    setBusy(true);
+    forgetIssued()
+      .catch(() => undefined)
+      .finally(onClose);
   };
 
   const request = (): PlanRequest | null => (choice === null || vault === null ? null : { target: choice === "other" ? "other" : choice.id, vault, agent: name, readOnly });
@@ -615,12 +663,14 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
         const setup = await agents.sandbox(asked);
         setNameError(false);
         setMount(setup.mount);
+        settled.current = true;
         setStep({ kind: "sandbox", setup });
         register(asked, targetName, false);
         return;
       }
       const planned = await agents.plan(asked);
       setNameError(false);
+      if (how !== "connect") settled.current = true;
       setStep(how === "connect" ? { kind: "review", plan: planned, changed, failed: null } : { kind: "copy", plan: planned });
       if (how !== "connect") register(asked, targetName, false);
     });
@@ -631,6 +681,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
       if (asked === null) return;
       const outcome = await agents.connect(asked, planned.token);
       if (outcome.kind === "connected") {
+        settled.current = true;
         onConnected();
         register(asked, targetName, true);
         setStep({ kind: "check" });
@@ -829,14 +880,14 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
                   setTokenFailure(null);
                 }}
               />
-              {t("connect.ownToken", { agent: `${AGENT_PREFIX}${name}`, server })}
+              {t("connect.ownToken", { agent: `${AGENT_PREFIX}${agentName}`, server })}
             </label>
             <p id={ownHintId} className="dialog__note">
-              {ownNameOk || name === "" ? t("connect.ownToken.hint") : t("connect.ownToken.badName")}
+              {ownNameOk || agentName === "" ? t("connect.ownToken.hint") : t("connect.ownToken.badName")}
             </p>
             {tokenFailure !== null && (
               <p className="dialog__note dialog__note--error" role="alert">
-                {tokenFailure.serverCode === "token_name_taken" ? t("connect.ownToken.nameTaken", { agent: `${AGENT_PREFIX}${name}` }) : t(accountsErrorKey(tokenFailure))}
+                {tokenFailure.serverCode === "token_name_taken" ? t("connect.ownToken.nameTaken", { agent: `${AGENT_PREFIX}${agentName}` }) : t(accountsErrorKey(tokenFailure))}
               </p>
             )}
           </div>
@@ -993,7 +1044,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   }
 
   return (
-    <Dialog labelledBy={titleId} onClose={onClose} className="dialog--connect">
+    <Dialog labelledBy={titleId} onClose={close} className="dialog--connect">
       <h2 id={titleId} className="dialog__title">
         {t("connect.title")}
       </h2>
@@ -1006,7 +1057,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
       )}
       {step.kind !== "check" && (
         <div className="dialog__actions connect__close">
-          <button type="button" className="button" onClick={onClose}>
+          <button type="button" className="button" onClick={close}>
             {t("connect.cancel")}
           </button>
         </div>

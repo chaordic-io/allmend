@@ -296,6 +296,72 @@ fn r_3_4_36_an_unreadable_agent_token_refuses_without_marking() {
     assert_eq!(rig.last(), ("agent:claude".to_owned(), None));
 }
 
+/// R-3.4.36: the transport tells which agent the round refused, and why (the server refused its
+/// token, or it could not be read here), so `allmend sync` names that agent with the right
+/// advice; a new round forgets it.
+#[test]
+fn r_3_4_36_the_round_s_refused_agent_is_told_with_why() {
+    let keychain = Arc::new(MemoryKeychain::default());
+    let (_dir, store) = store(Some(Arc::clone(&keychain)));
+    for name in ["claude", "codex"] {
+        store
+            .keep_agent(SERVER, &kept(name, &[VAULT]), &format!("vlt_agt_{name}"))
+            .unwrap();
+    }
+    let rig = Rig::new();
+    let t = rig.transport(&store);
+    assert_eq!(t.last_refusal(), None);
+
+    keychain.broken.store(true, Ordering::SeqCst);
+    Rig::push(&t, "a.md", Some("agent:codex")).unwrap_err();
+    assert_eq!(
+        t.last_refusal(),
+        Some(("codex".to_owned(), AgentRefusal::Unreadable))
+    );
+    keychain.broken.store(false, Ordering::SeqCst);
+
+    t.round_starts();
+    assert_eq!(t.last_refusal(), None);
+    *rig.refuse.lock().unwrap() = Some(TransportError::Unauthorized);
+    Rig::push(&t, "b.md", Some("agent:claude")).unwrap_err();
+    assert_eq!(
+        t.last_refusal(),
+        Some(("claude".to_owned(), AgentRefusal::Server))
+    );
+    // Marked now: refused again at once, for the same reason.
+    t.round_starts();
+    Rig::push(&t, "c.md", Some("agent:claude")).unwrap_err();
+    assert_eq!(
+        t.last_refusal(),
+        Some(("claude".to_owned(), AgentRefusal::Server))
+    );
+}
+
+/// R-3.4.36, R-3.3.61: a token renewed while the keychain refused it goes to the credentials
+/// file; once the keychain answers again, the revoked one it still holds never wins over it.
+#[test]
+fn r_3_4_36_a_renewed_token_in_the_file_wins_over_a_stale_keychain_one() {
+    let keychain = Arc::new(MemoryKeychain::default());
+    let (_dir, store) = store(Some(Arc::clone(&keychain)));
+    let old = kept("claude", &[VAULT]);
+    assert_eq!(
+        store.keep_agent(SERVER, &old, "vlt_agt_old").unwrap(),
+        Stored::Keychain
+    );
+    keychain.broken.store(true, Ordering::SeqCst);
+    let renewed = KeptAgent {
+        token_id: "tok-claude-2".to_owned(),
+        ..old
+    };
+    let stored = store.keep_agent(SERVER, &renewed, "vlt_agt_new").unwrap();
+    assert!(matches!(stored, Stored::File(_)));
+    keychain.broken.store(false, Ordering::SeqCst);
+    assert_eq!(
+        store.agent_secret(SERVER, "claude").as_deref(),
+        Some("vlt_agt_new")
+    );
+}
+
 /// R-3.4.36: an `accounts.json` that cannot be read refuses an agent's push (whether it has a
 /// token is unknown), and only an agent's.
 #[test]

@@ -9,7 +9,7 @@ import en from "../../i18n/locales/en-US.json";
 import { AccountsFailure } from "../../platform/accounts";
 import { createDemoCore } from "../../test/demoData";
 import { accountCalls, agentToken, createFakeAccounts, signedIn } from "../../test/fakeAccounts";
-import { createFakePlatform, renderApp } from "../../test/render";
+import { createFakePlatform, present, renderApp } from "../../test/render";
 
 const HOME = "https://home.example.com";
 const WORK = "https://work.example.com";
@@ -89,6 +89,83 @@ describe("Settings → Agents: server tokens", () => {
     await userEvent.click(await within(group).findByRole("button", { name: "Revoke the token of agent:ci" }));
     expect(await within(group).findByRole("alert")).toHaveTextContent(en["accounts.error.unavailable"]);
     expect(within(group).getByText("agent:ci")).toBeInTheDocument();
+  });
+
+  it("follows a sign-in and a sign-out in Settings → Accounts on the same page", async () => {
+    // Review app-ui#1: the tokens part was read only when Settings opened.
+    const accounts = openSettings((fake) => {
+      fake.accountsData = [{ ...signedIn(HOME), signedIn: false, storedIn: null }];
+      fake.agentTokensData.set(HOME, [agentToken("claude", { keptHere: true })]);
+    });
+    const section = await screen.findByRole("region", { name: en["accounts.title"] });
+    const row = await within(section).findByRole("listitem", { name: HOME });
+    expect(screen.queryByRole("group", { name: en["agents.tokens.title"] })).toBeNull();
+    await userEvent.click(within(row).getByRole("button", { name: en["accounts.signIn"] }));
+    const dialog = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
+    await userEvent.type(within(dialog).getByLabelText(en["accounts.email"]), "me@example.com");
+    await userEvent.type(within(dialog).getByLabelText(en["accounts.password"]), "correct horse");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["accounts.signIn"] }));
+    expect(await within(await tokens()).findByText("agent:claude")).toBeInTheDocument();
+    await userEvent.click(within(await within(section).findByRole("listitem", { name: HOME })).getByRole("button", { name: en["accounts.signOut"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: en["agents.tokens.title"] })).toBeNull();
+    });
+    expect(accountCalls(accounts, "signOut")).toEqual([{ server: HOME }]);
+  });
+
+  it("says when Stop using could not tell the server, so the token stays valid there", async () => {
+    // Review app-ui#2: the token is forgotten here, but still works on the server.
+    openSettings((accounts) => {
+      accounts.accountsData = [signedIn(HOME)];
+      accounts.agentTokensData.set(HOME, [agentToken("claude", { keptHere: true })]);
+      accounts.forgetTold = false;
+    });
+    const group = await tokens();
+    await userEvent.click(await within(group).findByRole("button", { name: "Stop using the token of agent:claude" }));
+    const said = en["agents.tokens.stoppedUntold"].replace("{name}", "agent:claude").replace("{server}", HOME);
+    expect(await within(group).findByRole("status")).toHaveTextContent(said);
+  });
+
+  it("says nothing more when Stop using told the server", async () => {
+    openSettings((accounts) => {
+      accounts.accountsData = [signedIn(HOME)];
+      accounts.agentTokensData.set(HOME, [agentToken("claude", { keptHere: true })]);
+    });
+    const group = await tokens();
+    await userEvent.click(await within(group).findByRole("button", { name: "Stop using the token of agent:claude" }));
+    expect(await within(group).findByText(en["agents.tokens.none"])).toBeInTheDocument();
+    expect(within(group).queryByRole("status")).toBeNull();
+  });
+
+  it("shows one server's failure under its own heading, and the other server's tokens all the same", async () => {
+    // Review app-ui#3: a server whose list can't be read never blanks the others.
+    openSettings((accounts) => {
+      accounts.accountsData = [signedIn(HOME), signedIn(WORK)];
+      accounts.agentTokensData.set(HOME, [agentToken("claude")]);
+      accounts.agentTokensData.set(WORK, [agentToken("ci")]);
+      accounts.failNext("agentTokens", new AccountsFailure("unavailable", "offline"));
+    });
+    const group = await tokens();
+    expect(await within(group).findByRole("alert")).toHaveTextContent(en["accounts.error.unavailable"]);
+    // The first server asked is the one that failed: its part says so, the second lists its own.
+    const parts = within(group).getAllByRole("heading", { level: 4 }).map((h) => present(h.parentElement));
+    const [home, work] = parts as [HTMLElement, HTMLElement];
+    expect(home).toHaveTextContent(HOME);
+    expect(within(home).getByRole("alert")).toHaveTextContent(en["accounts.error.unavailable"]);
+    expect(within(work).getByText("agent:ci")).toBeInTheDocument();
+    expect(within(group).queryByText("agent:claude")).toBeNull();
+  });
+
+  it("says why when the accounts can't be read", async () => {
+    openSettings((accounts) => {
+      accounts.accountsData = [signedIn(HOME)];
+      // Every read fails, so Settings → Accounts' own read can't take the one failure first.
+      accounts.list = () => Promise.reject(new AccountsFailure("io", "keychain"));
+    });
+    const section = await screen.findByRole("region", { name: en["agents.title"] });
+    await waitFor(() => {
+      expect(within(section).getAllByRole("alert").map((a) => a.textContent)).toContain(en["accounts.error.io"]);
+    });
   });
 
   it("says nothing before this computer is signed in to a server", async () => {

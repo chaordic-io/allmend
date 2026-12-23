@@ -186,6 +186,18 @@ impl HttpTransport {
         }
     }
 
+    /// The same server vault with another `token` (a local agent's own, R-3.4.36): its requests
+    /// go through the same clients (no new connection pool or TLS setup per push) and in the same
+    /// round's trace, so a round is one trace whoever's token a request carries (R-3.4.28) and
+    /// the trace id logged with a failed round finds the agent's requests too.
+    #[must_use]
+    pub fn with_token(&self, token: &str) -> Self {
+        Self {
+            token: token.to_owned(),
+            ..self.clone()
+        }
+    }
+
     /// The trace id of the round in progress, or of the last one: what the shell logs with a
     /// round that failed (docs/proposals/app-sync.md §3.12).
     #[must_use]
@@ -549,6 +561,34 @@ mod tests {
         }
         // The token is sent as before.
         assert!(heads[0].contains("authorization: bearer token"));
+    }
+
+    #[test]
+    fn r_3_4_28_an_agent_s_requests_are_in_the_round_s_trace() {
+        // R-3.4.28, R-3.4.36: a local agent's push with its own token is part of the round's
+        // trace, also in the next round, with the agent's token.
+        let ok = || ("200 OK", "{\"rev\":1}".to_owned());
+        let (url, heads) = stub_recording(vec![ok(), ok(), ok(), ok()]);
+        let t = HttpTransport::new(&url, &"v1".parse().unwrap(), "device").unwrap();
+        let agent = t.with_token("agent");
+        t.round_starts();
+        let first = t.trace_id();
+        t.head().unwrap();
+        agent.head().unwrap();
+        t.round_starts();
+        let second = t.trace_id();
+        agent.head().unwrap();
+        t.head().unwrap();
+        let heads = heads.lock().unwrap().clone();
+        let traces: Vec<String> = heads.iter().map(|h| trace_of(h).0).collect();
+        assert_eq!(
+            traces,
+            [&first, &first, &second, &second].map(String::clone)
+        );
+        assert_eq!(agent.trace_id(), second);
+        assert!(heads[0].contains("authorization: bearer device"));
+        assert!(heads[1].contains("authorization: bearer agent"));
+        assert!(heads[2].contains("authorization: bearer agent"));
     }
 
     proptest::proptest! {

@@ -214,7 +214,7 @@ impl Opened {
             store.clone(),
             &server,
             &remote.vault_id,
-            agent_connect(&server, &id, pinned),
+            agent_connect(&transport),
         ));
         Ok(Self {
             server,
@@ -284,25 +284,12 @@ impl Opened {
     }
 }
 
-/// How the app reaches the server vault `id` on `server` with a local agent's own token
-/// (R-3.4.36): over the app's TLS, with the certificate accepted for the server (R-3.4.33).
-fn agent_connect(server: &str, id: &VaultId, pinned: Option<String>) -> ConnectAgent {
-    let server = server.to_owned();
-    let id = id.clone();
-    Arc::new(move |token: &str| {
-        let made = |silence| {
-            tls::client(&server, pinned.clone(), silence)
-                .map(|(client, _)| client)
-                .map_err(TransportError::Protocol)
-        };
-        Ok(Arc::new(HttpTransport::with_clients(
-            &server,
-            &id,
-            token,
-            made(ROUND_TIMEOUT)?,
-            made(EVENT_SILENCE)?,
-        )) as Arc<dyn SyncTransport>)
-    })
+/// How the app reaches `device`'s server vault with a local agent's own token (R-3.4.36): the
+/// device's clients, so over the app's TLS with the certificate accepted for the server
+/// (R-3.4.33), and in the device's round trace (R-3.4.28).
+fn agent_connect(device: &Arc<HttpTransport>) -> ConnectAgent {
+    let device = Arc::clone(device);
+    Arc::new(move |token: &str| Ok(Arc::new(device.with_token(token)) as Arc<dyn SyncTransport>))
 }
 
 /// The files that differ between a vault and the server vault it was to be linked to
@@ -355,7 +342,9 @@ fn log_round(vault: &str, trace: &str, e: &SyncError) {
             e,
             SyncError::Transport(TransportError::Unauthorized | TransportError::Forbidden)
                 | SyncError::ReadOnly
-        );
+        )
+        // A local agent's own token refused (R-3.4.36): revoked or read-only, as the user chose.
+        || matches!(e, SyncError::Transport(t) if account::is_agent_token_refused(t));
     if expected {
         tracing::info!(vault, trace_id = trace, "sync round failed: {e}");
     } else {
@@ -1158,6 +1147,41 @@ mod tests {
         assert_eq!(
             differ.paths,
             Some(vec!["a.md".to_owned(), "b.md".to_owned()])
+        );
+    }
+
+    /// Regression (review app-shell#2), E9: a round refused for a local agent's own token (a
+    /// token the user revoked, R-3.4.36) is an expected outcome, logged at info with its trace,
+    /// never as a warning; an unexpected failure still warns.
+    #[test]
+    fn r_3_4_36_a_refused_agent_token_is_no_warning() {
+        // What `log_round` logs for a round that failed with `e`, at info and above.
+        let logged = |trace: &str, e: SyncError| {
+            let logs = test_support::LogBuffer::default();
+            let writer = logs.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(move || writer.clone())
+                .finish();
+            tracing::subscriber::with_default(subscriber, || log_round("v1", trace, &e));
+            logs.text()
+        };
+        let server = |status: u16, code: &str| {
+            SyncError::Transport(TransportError::Server {
+                status,
+                code: code.to_owned(),
+            })
+        };
+        let text = logged("trace-1", server(401, account::AGENT_TOKEN_REFUSED));
+        assert_eq!(
+            test_support::warn_log_lines(&text),
+            Vec::<&str>::new(),
+            "{text}"
+        );
+        assert!(text.contains("trace-1"), "{text}");
+        test_support::assert_one_warning(
+            &logged("trace-2", server(422, "invalid_path")),
+            "trace-2",
         );
     }
 

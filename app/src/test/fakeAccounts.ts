@@ -21,6 +21,10 @@ export interface FakeAccounts extends AccountsApi {
   failNext(method: keyof AccountsApi, failure: AccountsFailure): void;
   /** Whether sign-out reached the server (false: "the server couldn't be reached"). */
   serverTold: boolean;
+  /** Whether "Stop using" reached the server (false: the token stays valid there). */
+  forgetTold: boolean;
+  /** The server an issued agent token is listed on (its vault's), when a test wants it listed. */
+  issueServer: string | null;
   /** What `open` answers: the vault id the shell opened, set by the test with the vault in the core. */
   openedVault: string;
   /** Every call, by method and arguments (no password: it is never kept). */
@@ -68,6 +72,8 @@ export function createFakeAccounts(): FakeAccounts {
     peopleData: new Map(),
     certificates: new Map(),
     serverTold: true,
+    forgetTold: true,
+    issueServer: null,
     openedVault: "",
     calls: [],
     failNext: (method, failure) => failures.set(method, failure),
@@ -114,11 +120,22 @@ export function createFakeAccounts(): FakeAccounts {
           tokens.filter((t) => t.id !== id || t.keptHere).map((t) => (t.id === id ? { ...t, refused: true, createdAt: null } : t)),
         );
       }),
-    issueAgentToken: (vault, agent, readOnly) => answer("issueAgentToken", { vault, agent, readOnly }, () => agentToken(agent, { role: readOnly ? "viewer" : "editor", keptHere: true })),
+    issueAgentToken: (vault, agent, readOnly) =>
+      answer("issueAgentToken", { vault, agent, readOnly }, () => {
+        // As the core does (issue_agent_token): a kept token of the same role, not refused, is
+        // reused; any other is revoked and issued anew, with a new id.
+        const role = readOnly ? "viewer" : "editor";
+        const server = fake.issueServer;
+        const had = server === null ? undefined : fake.agentTokensData.get(server)?.find((t) => t.name === agent && t.keptHere);
+        if (had?.role === role && !had.refused) return had;
+        const made = agentToken(agent, { id: had === undefined ? `tok-${agent}` : `${had.id}+`, role, keptHere: true });
+        if (server !== null) fake.agentTokensData.set(server, [...(fake.agentTokensData.get(server) ?? []).filter((t) => t.name !== agent), made]);
+        return made;
+      }),
     forgetAgentToken: (server, agent) =>
       answer("forgetAgentToken", { server, agent }, () => {
         fake.agentTokensData.set(server, (fake.agentTokensData.get(server) ?? []).filter((t) => t.name !== agent));
-        return true;
+        return fake.forgetTold;
       }),
   };
   return fake;

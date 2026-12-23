@@ -868,6 +868,15 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] A separate Renew button in Settings → Agents
   - [ ] Other:
 
+- [ ] **A133. An agent token issued in Connect stays kept and in use after the user unticks the option or cancels the dialog** — built (app/src/shell/views/ConnectDialog.tsx:549)
+  Review (behaviour): ownSignIn issues the token when the details step is submitted, before anything is planned, as R-3.6.78 says. The token is kept on this computer, and R-3.4.36 says every later sync pushes that agent's work with it. Now suppose the user ticks "Give agent:cursor its own sign-in", presses Review, then presses Back and unticks the box, or cancels the dialog at the review step. The token is still kept and still used for the agent's pushes, but the dialog's last visible state said "off" (or nothing was connected at all). Nothing in the dialog calls forgetAgentToken. The spec says when the token is asked for, but not what unticking or cancelling afterwards should do.
+  - [x] Option 2: a token this dialog issued is forgotten (forgetAgentToken) when the user unticks the box and submits again, or closes the dialog before connecting. The visible state then matches what the sync uses. Record the answer in R-3.4.36 and R-3.6.78. _(recommended, built)_
+  - [ ] Keep it as now: the token stays kept once issued, and the user removes it from Settings → Agents → Server tokens
+  - [ ] Unticking after a token was issued in this dialog calls forgetAgentToken on the next submit, and so does closing the dialog before Connect completes
+  - [ ] Ask for the token only when the change is actually connected (after the review step), not before planning
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/views/ConnectDialog.tsx", "lens": "behaviour", "title": "An agent token issued in Connect stays kept and in use after the user unticks the option or cancels the dialog", "unit": "app-ui-tasks"} -->
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

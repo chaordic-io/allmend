@@ -9,7 +9,11 @@
 //! device's.
 //!
 //! In the binary's own tests rather than `tests/`, so the commands run in this process with the
-//! test's account store instead of the user's (`ALLMEND_KEYRING`, `XDG_CONFIG_HOME`).
+//! test's account store instead of the user's (`ALLMEND_KEYRING`, `XDG_CONFIG_HOME`). The vault
+//! is opened with this user's device file, if the computer has one (`device::user_device`), as
+//! the CLI always does: every open in a test reads the same one, so the vault's per-computer
+//! stamp always matches and nothing here depends on which device it is; what the server records
+//! comes from the sign-in's device and the agents' tokens, both the test's own.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 
@@ -17,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser as _;
 use serde_json::{Value, json};
-use test_support::{Method, Seaweed, Server};
+use test_support::{LogBuffer, Method, Proxy, Seaweed, Server};
 use vault_core::history::Actor;
 use vault_core::sync::account::{self, AccountApi, AccountStore, KeptAgent};
 use vault_mcp::VaultService;
@@ -116,10 +120,23 @@ fn names_agent(failure: &Failure, agent: &str) -> bool {
         && failure.message.contains("Settings → Agents")
 }
 
+/// Captures what the code under test logs on this thread until the guard drops (E9: tests fail
+/// on error logs they did not expect).
+fn capture() -> (LogBuffer, tracing::subscriber::DefaultGuard) {
+    let logs = LogBuffer::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || writer.clone())
+        .finish();
+    (logs, tracing::subscriber::set_default(subscriber))
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // one scenario against one server, step by step
 fn r_3_4_36_a_local_agent_pushes_with_its_own_token() {
     // R-3.4.36, R-3.9.8, R-3.9.14, R-3.8.7, R-3.4.30
+    let (logs, _guard) = capture();
     let store = Seaweed::start(false);
     let server = Server::start(&store, &format!("agent-tokens-{}", std::process::id()));
     let url = server.url.clone();
@@ -243,6 +260,118 @@ fn r_3_4_36_a_local_agent_pushes_with_its_own_token() {
     assert!(account::forget_agent_token(&accounts, &api, &device.token, "claude").unwrap());
     assert_eq!(kept(&accounts, &url, "claude"), None);
     server.assert_no_error_lines();
+    // The refusals are expected outcomes: nothing on this side logged an error or a warning.
+    let logs = logs.text();
+    assert_eq!(
+        test_support::error_log_lines(&logs),
+        Vec::<&str>::new(),
+        "{logs}"
+    );
+    assert_eq!(
+        test_support::warn_log_lines(&logs),
+        Vec::<&str>::new(),
+        "{logs}"
+    );
+}
+
+/// R-3.4.36 (assumed 2026-12-23, not confirmed), R-3.8.7: connecting an agent again for another
+/// vault or with other access replaces its token by one for both vaults with the access chosen
+/// last; a vault the account can no longer give an agent a token in drops out of the scope
+/// rather than lock the agent out; a vault it may not give one in is refused before the working
+/// token is revoked; a token that cannot be made after the old one was revoked leaves it kept
+/// and refused; a token that cannot be kept is revoked again.
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario against one server, step by step
+fn r_3_4_36_an_agent_token_s_scope_and_role_follow_connect() {
+    let (logs, _guard) = capture();
+    let seaweed = Seaweed::start(false);
+    let server = Server::start(&seaweed, &format!("agent-scopes-{}", std::process::id()));
+    // Requests go through a proxy, so the token's creation can be made to fail.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let proxy = runtime.block_on(Proxy::start(&server.url, &[]));
+    let url = proxy.endpoint.clone();
+    let (owner, first) =
+        test_support::owner_with_vault(&server.url, "scopes@example.com", SECRET, "First");
+    let laptop = Computer::new();
+    let accounts = laptop.accounts();
+    let api = AccountApi::new(&url, AccountApi::default_client().unwrap());
+    let device = account::sign_in(&accounts, &api, "scopes@example.com", SECRET, "laptop")
+        .unwrap()
+        .credentials;
+    let second = api.create_vault(&device.token, "Second").unwrap().id;
+    let issue = |vault: &str, agent: &str, role: &str| {
+        account::issue_agent_token(&accounts, &api, &device.token, vault, agent, role)
+    };
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    let listed = || api.agent_tokens(&device.token).unwrap();
+
+    // Another vault, other access: one token, both vaults, the access chosen last.
+    let claude = issue(&first, "claude", "editor").unwrap();
+    let both = issue(&second, "claude", "viewer").unwrap();
+    assert_ne!(both.token_id, claude.token_id);
+    assert_eq!(both.role, "viewer");
+    assert_eq!(
+        sorted(both.vault_ids.clone()),
+        sorted(vec![first.clone(), second.clone()])
+    );
+    let tokens = listed();
+    assert_eq!(tokens.len(), 1, "the old token is revoked: {tokens:?}");
+    assert_eq!(tokens[0].id, both.token_id);
+    assert_eq!(kept(&accounts, &url, "claude").unwrap(), both);
+
+    // The second vault is deleted: connecting claude to the first with other access gives a
+    // token for the first alone, not a scope the server refuses whole.
+    test_support::api(
+        Method::DELETE,
+        &format!("{}/vaults/{second}", server.url),
+        Some(&owner),
+        &Value::Null,
+    );
+    let first_only = issue(&first, "claude", "editor").unwrap();
+    assert_eq!(first_only.vault_ids, std::slice::from_ref(&first));
+    assert_eq!(first_only.role, "editor");
+    assert!(!kept(&accounts, &url, "claude").unwrap().refused);
+
+    // A vault the account cannot give an agent a token in: refused, and the working token
+    // stays as it was.
+    let e = issue("no-such-vault", "claude", "editor").unwrap_err();
+    assert!(
+        matches!(
+            e,
+            account::AgentTokenError::Api(account::ApiFailure::Refused { status: 403, .. })
+        ),
+        "{e}"
+    );
+    assert_eq!(kept(&accounts, &url, "claude").unwrap(), first_only);
+    assert_eq!(listed()[0].id, first_only.token_id);
+
+    // The new token cannot be made once the old one is revoked: the old one stays kept, refused.
+    proxy.fail_requests_to(Some("POST /agent-tokens"));
+    issue(&first, "claude", "viewer").unwrap_err();
+    proxy.fail_requests_to(None);
+    let refused = kept(&accounts, &url, "claude").unwrap();
+    assert!(refused.refused);
+    assert_eq!(refused.token_id, first_only.token_id);
+    assert_eq!(listed(), Vec::new());
+
+    // A token that cannot be kept here is revoked again on the server.
+    let credentials = laptop.config.path().join("allmend").join("credentials");
+    std::fs::remove_file(&credentials).unwrap();
+    std::fs::create_dir(&credentials).unwrap();
+    let e = issue(&first, "writer", "editor").unwrap_err();
+    assert!(matches!(e, account::AgentTokenError::Store(_)), "{e}");
+    assert_eq!(kept(&accounts, &url, "writer"), None);
+    assert_eq!(listed(), Vec::new());
+    server.assert_no_error_lines();
+    let logs = logs.text();
+    assert_eq!(
+        test_support::error_log_lines(&logs),
+        Vec::<&str>::new(),
+        "{logs}"
+    );
 }
 
 /// R-3.8.7: a name the server cannot take for a token, or a role it has not, is refused before

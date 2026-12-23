@@ -20,6 +20,7 @@ import { Dialog } from "../Dialog";
 import { formatInstant, GLYPHS } from "../format";
 import { useLoad } from "../useLoad";
 import { accountsErrorKey } from "./accountErrors";
+import { accountsChanged, useAccountsRevision } from "./accountsRevision";
 import { ServerPanel } from "./ServerPanel";
 import { LiveSharing } from "./LiveSharing";
 
@@ -43,9 +44,10 @@ export function AccountsSection() {
 function Accounts({ api }: { readonly api: AccountsApi }) {
   const t = useT();
   const headingId = useId();
-  const [revision, setRevision] = useState(0);
+  // Shared with Settings → Agents' server tokens, which follow every sign-in and sign-out here.
+  const revision = useAccountsRevision();
   const reload = useCallback(() => {
-    setRevision((n) => n + 1);
+    accountsChanged();
   }, []);
   const accounts = useLoad(() => api.list(), [api, revision], toAccountsFailure);
   // The server the sign-in dialog is for: "" for a new one, null while it is closed.

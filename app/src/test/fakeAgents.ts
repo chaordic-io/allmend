@@ -64,7 +64,8 @@ export function createFakeAgents(): FakeAgents {
   const lineOf = (request: PlanRequest, cli: string, folder: string) =>
     `${cli} mcp --vault ${folder} --as agent:${request.agent}${request.readOnly ? " --read-only" : ""}`;
   const check = (request: PlanRequest) => {
-    if (!validName(request.agent)) return Promise.reject(new CoreError("invalid", "not a valid agent name", "agent"));
+    // The engine trims the name first (check_agent, src-tauri/src/connect/engine.rs).
+    if (!validName(request.agent.trim())) return Promise.reject(new CoreError("invalid", "not a valid agent name", "agent"));
     return null;
   };
   const planOf = (request: PlanRequest): AgentPlan => {

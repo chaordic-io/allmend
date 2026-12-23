@@ -34,7 +34,7 @@ pub use agent_api::{
     AgentToken, AgentTokenError, forget_agent_token, issue_agent_token, revoke_agent_token,
 };
 pub use agents::{
-    AGENT_TOKEN_REFUSED, AgentTokens, ConnectAgent, KeptAgent, agent_token_name_ok,
+    AGENT_TOKEN_REFUSED, AgentRefusal, AgentTokens, ConnectAgent, KeptAgent, agent_token_name_ok,
     is_agent_token_refused,
 };
 #[cfg(feature = "http")]
@@ -323,6 +323,23 @@ impl AccountStore {
     /// entry left from an earlier sign-in never wins over the file's newer one.
     #[must_use]
     pub fn load(&self, server: &str) -> Option<(Credentials, Stored)> {
+        let listed = || {
+            self.server(server)
+                .ok()
+                .and_then(|entry| entry.account)
+                .map(|account| account.device_id)
+        };
+        self.load_expecting(server, listed)
+    }
+
+    /// The credentials kept under `key`, as [`AccountStore::load`] reads them, but where the
+    /// keychain and the file both hold some, the ones whose id is `expected()` come first: an
+    /// entry the keychain kept from before, when it refused the newer one, never wins over it.
+    pub(crate) fn load_expecting(
+        &self,
+        server: &str,
+        expected: impl FnOnce() -> Option<String>,
+    ) -> Option<(Credentials, Stored)> {
         let in_keychain = self
             .keychain
             .as_ref()
@@ -350,11 +367,7 @@ impl AccountStore {
         });
         match (in_keychain, in_file) {
             (Some(kept), Some(file)) => {
-                let listed = self
-                    .server(server)
-                    .ok()
-                    .and_then(|entry| entry.account)
-                    .map(|account| account.device_id);
+                let listed = expected();
                 if listed.as_ref() == Some(&file.0.device_id)
                     && listed.as_ref() != Some(&kept.device_id)
                 {

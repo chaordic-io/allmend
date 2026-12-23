@@ -202,19 +202,58 @@ function serverBinary(): string {
   return built;
 }
 
-/** A port free at the moment. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise<void>((resolve) =>
-    probe.close(() => {
-      resolve();
-    }),
+/**
+ * The ports the server and the proxy take, as `crates/test-support/src/server.rs` takes its
+ * (`PORTS`, read from there so the range is kept in one place): below every system's ephemeral
+ * range (task app-sync/19).
+ */
+export function testPorts(): { readonly start: number; readonly end: number } {
+  const source = readFileSync(
+    join(root, "crates", "test-support", "src", "server.rs"),
+    "utf8",
   );
-  if (address === null || typeof address === "string")
-    throw new Error("no port");
-  return address.port;
+  const found = /const PORTS: std::ops::Range<u16> = ([\d_]+)\.\.([\d_]+);/.exec(source);
+  if (found?.[1] === undefined || found[2] === undefined)
+    throw new Error("no PORTS in crates/test-support/src/server.rs");
+  return {
+    start: Number(found[1].replaceAll("_", "")),
+    end: Number(found[2].replaceAll("_", "")),
+  };
+}
+
+/** Whether `port` can be listened on now. */
+async function bindable(port: number): Promise<boolean> {
+  const probe = createServer();
+  const bound = await new Promise<boolean>((resolve) => {
+    probe.once("error", () => {
+      resolve(false);
+    });
+    probe.listen(port, "127.0.0.1", () => {
+      resolve(true);
+    });
+  });
+  if (bound)
+    await new Promise<void>((resolve) =>
+      probe.close(() => {
+        resolve();
+      }),
+    );
+  return bound;
+}
+
+/**
+ * A port free at the moment, from {@link testPorts}. Not port 0: a port the system handed out and
+ * this released could go to a container's published port (another journey's SeaweedFS, `-p 8333`)
+ * before allmend-server bound it, and the server then answered that store's S3 requests (the
+ * failure of 2026-12-22, task app-sync/19), as test-support's `free_port` says.
+ */
+export async function freePort(): Promise<number> {
+  const { start, end } = testPorts();
+  for (let tries = 0; tries < 1_000; tries++) {
+    const port = start + Math.floor(Math.random() * (end - start));
+    if (await bindable(port)) return port;
+  }
+  throw new Error(`no free port in ${String(start)}..${String(end)} after 1000 tries`);
 }
 
 /** What the proxy in front of the server does with the app's requests. */

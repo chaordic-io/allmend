@@ -11,6 +11,7 @@ import { toAccountsFailure, type AccountsApi, type AccountsFailure, type AgentTo
 import { usePlatform } from "../../platform/PlatformProvider";
 import { formatInstant, GLYPHS } from "../format";
 import { accountsErrorKey } from "./accountErrors";
+import { useAccountsRevision } from "./accountsRevision";
 
 /** `agent:`, as every agent's name is written (R-3.6.75); never translated. */
 const AGENT = "agent:";
@@ -70,6 +71,10 @@ function TokensOf({ api, refresh }: { readonly api: TokenApi; readonly refresh: 
   const [servers, setServers] = useState<ReadonlyMap<string, Listed> | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<AccountsFailure | null>(null);
+  /** A token whose use was stopped here while its server could not be told: it stays valid there. */
+  const [untold, setUntold] = useState<{ readonly server: string; readonly name: string } | null>(null);
+  // A sign-in or sign-out in Settings → Accounts changes which servers are listed here.
+  const accounts = useAccountsRevision();
 
   const load = useCallback(async () => {
     const signedIn = (await api.list()).filter((account) => account.signedIn).map((account) => account.server);
@@ -98,11 +103,12 @@ function TokensOf({ api, refresh }: { readonly api: TokenApi; readonly refresh: 
     return () => {
       current = false;
     };
-  }, [load, refresh]);
+  }, [load, refresh, accounts]);
 
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
     setFailure(null);
+    setUntold(null);
     work()
       .then(load)
       .then(setServers, (raw: unknown) => {
@@ -139,7 +145,11 @@ function TokensOf({ api, refresh }: { readonly api: TokenApi; readonly refresh: 
                     act(() => api.revokeAgentToken(server, token.id));
                   }}
                   onStop={() => {
-                    act(() => api.forgetAgentToken(server, token.name));
+                    act(async () => {
+                      // Forgotten here either way; a server that wasn't told still takes it (R-3.4.36).
+                      const told = await api.forgetAgentToken(server, token.name);
+                      if (!told) setUntold({ server, name: AGENT + token.name });
+                    });
                   }}
                 />
               ))}
@@ -147,6 +157,11 @@ function TokensOf({ api, refresh }: { readonly api: TokenApi; readonly refresh: 
           )}
         </div>
       ))}
+      {untold !== null && (
+        <p role="status" className="section__status">
+          {t("agents.tokens.stoppedUntold", untold)}
+        </p>
+      )}
       {failure !== null && (
         <p role="alert" className="section__status section__status--error">
           {t(accountsErrorKey(failure))}

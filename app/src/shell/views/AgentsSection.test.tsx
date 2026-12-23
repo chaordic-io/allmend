@@ -9,6 +9,7 @@ import en from "../../i18n/locales/en-US.json";
 import { decodeTerminal } from "../../platform/agents";
 import { CHANGE_CHECK_STORAGE_KEY, parseChangeCheck, readChangeCheck } from "../../platform/changeCheck";
 import { createDemoCore } from "../../test/demoData";
+import { accountCalls, createFakeAccounts, signedIn } from "../../test/fakeAccounts";
 import { AGENTS_FIXTURE, callsOf, type FakeAgents } from "../../test/fakeAgents";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
 
@@ -541,5 +542,45 @@ describe("R-3.6.95: Settings → Agents links the Recommended setup", () => {
   it("offers “Why a sandbox?”, which opens the help page", async () => {
     const { section } = await openSettings();
     expect(within(section).getByRole("link", { name: en["help.agents.link"] })).toHaveAttribute("href", "#/help/agents");
+  });
+});
+
+describe("R-3.4.36, R-3.6.78: Server tokens after Connect", () => {
+  // Review app-ui-tasks#2, app-ui#3: the list is read again when Connect closes, as Connect may
+  // have issued the agent its own token.
+  it("reads the server tokens again when Connect closes, and lists the token it issued", async () => {
+    const SERVER = "https://sync.example.com";
+    const accounts = createFakeAccounts();
+    accounts.accountsData = [signedIn(SERVER)];
+    accounts.issueServer = SERVER;
+    const platform = createFakePlatform("desktop");
+    platform.accounts = accounts;
+    const core = createDemoCore({ conflicts: false });
+    core.data.sync = { state: "synced", server: SERVER };
+    window.location.hash = "#/settings";
+    renderApp({ core, platform });
+    const section = await screen.findByRole("region", { name: en["agents.title"] });
+    const group = await within(section).findByRole("group", { name: en["agents.tokens.title"] });
+    expect(await within(group).findByText(en["agents.tokens.none"])).toBeInTheDocument();
+
+    await userEvent.click(within(section).getByRole("button", { name: en["agents.connect"] }));
+    const dialog = await screen.findByRole("dialog", { name: en["connect.title"] });
+    await userEvent.click(await within(dialog).findByRole("button", { name: /^Cursor/ }));
+    await userEvent.click(await within(dialog).findByRole("button", { name: new RegExp(`^${en["connect.how.connect"]}`) }));
+    await userEvent.click(await within(dialog).findByRole("checkbox", { name: `Give agent:cursor its own sign-in on ${SERVER}` }));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
+    await within(dialog).findByRole("heading", { name: "Waiting for Cursor…" });
+    const asked = accountCalls(accounts, "agentTokens").length;
+    // Still the list from before: nothing is read again while the dialog is open.
+    expect(within(group).queryByText("agent:cursor")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(await within(group).findByText("agent:cursor")).toBeInTheDocument();
+    expect(accountCalls(accounts, "agentTokens").length).toBeGreaterThan(asked);
+    expect(within(group).getByRole("listitem")).toHaveTextContent(en["agents.tokens.keptHere"]);
   });
 });

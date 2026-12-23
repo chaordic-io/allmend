@@ -114,6 +114,52 @@ fn gone(e: &ApiFailure) -> bool {
     matches!(e, ApiFailure::Refused { status: 404, .. })
 }
 
+/// The most vaults one agent token reaches (the server's limit, R-3.8.7).
+const MAX_SCOPE: usize = 50;
+
+/// The scope of the token that replaces `old`'s for `vault_id`: `vault_id`, then the vaults of
+/// `old`'s scope the account may still give an agent a token for (it is an owner or editor
+/// there, R-2.4), up to the server's limit. A vault the account left, or one deleted, or one
+/// where it is now a viewer, drops out, so it never makes the server refuse the whole scope.
+///
+/// # Errors
+/// The vaults cannot be listed; the account may not give an agent a token in `vault_id` itself
+/// (403 `forbidden`, as the server would answer), so the old token is not revoked for nothing.
+fn renewed_scope(
+    api: &AccountApi,
+    device_token: &str,
+    vault_id: &str,
+    old: &KeptAgent,
+) -> Result<Vec<String>, ApiFailure> {
+    let may: Vec<String> = api
+        .vaults(device_token)?
+        .into_iter()
+        .filter(|v| v.role == "owner" || v.role == "editor")
+        .map(|v| v.id)
+        .collect();
+    if !may.iter().any(|v| v == vault_id) {
+        return Err(ApiFailure::Refused {
+            status: 403,
+            code: "forbidden".to_owned(),
+            message: "this account may not give an agent a token in this vault".to_owned(),
+            field: None,
+            paths: Vec::new(),
+        });
+    }
+    Ok(merged_scope(vault_id, &old.vault_ids, &may))
+}
+
+/// `vault_id`, then the vaults of `old` that are in `may`, each once, up to [`MAX_SCOPE`].
+fn merged_scope(vault_id: &str, old: &[String], may: &[String]) -> Vec<String> {
+    let mut scope = vec![vault_id.to_owned()];
+    for v in old {
+        if scope.len() < MAX_SCOPE && may.contains(v) && !scope.contains(v) {
+            scope.push(v.clone());
+        }
+    }
+    scope
+}
+
 /// Issues the local agent `agent` its own token on `api`'s server for the server vault
 /// `vault_id` with `role`, and keeps it on this computer for that agent's pushes (R-3.4.36;
 /// docs/proposals/app-sync.md §3.17, §Q22 (b)). `device_token` is this computer's sign-in.
@@ -121,9 +167,11 @@ fn gone(e: &ApiFailure) -> bool {
 /// One token per agent and server: a token kept for the agent that already reaches the vault
 /// with the role, and is not refused, is kept as it is; any other is revoked first (a name is
 /// unique among the account's active tokens, R-3.8.7) and the new one reaches its vaults and this
-/// one. When the new one then cannot be made, the old one stays kept but refused, so the agent's
-/// pushes are refused rather than vouched for until it is renewed or forgotten. A new token that
-/// cannot be kept is revoked again (best effort).
+/// one, as far as the account may still give an agent a token there (`renewed_scope`); a vault
+/// where it may not is refused before the old token is revoked. When the new one then cannot be
+/// made, the old one stays kept but refused, so the agent's pushes are refused rather than
+/// vouched for until it is renewed or forgotten. A new token that cannot be kept is revoked again
+/// (best effort).
 ///
 /// # Errors
 /// [`AgentTokenError::Name`], [`AgentTokenError::Role`]; the server's refusal (a name the account
@@ -151,11 +199,7 @@ pub fn issue_agent_token(
         {
             return Ok(old.clone());
         }
-        for v in &old.vault_ids {
-            if !vault_ids.contains(v) {
-                vault_ids.push(v.clone());
-            }
-        }
+        vault_ids = renewed_scope(api, device_token, vault_id, old)?;
         match api.delete_agent_token(device_token, &old.token_id) {
             Ok(()) => {}
             Err(e) if gone(&e) => {}
@@ -240,4 +284,38 @@ pub fn forget_agent_token(
     };
     store.forget_agent(api.server(), agent)?;
     Ok(told)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
+mod tests {
+    use proptest::prelude::*;
+
+    use super::{MAX_SCOPE, merged_scope};
+
+    proptest! {
+        /// R-3.4.36: a renewed token reaches the vault being connected first, then the old
+        /// scope's vaults the account may still give an agent a token in, each once, never more
+        /// than the server takes (R-3.8.7).
+        #[test]
+        fn r_3_4_36_a_renewed_scope_is_this_vault_and_the_reachable_old_ones(
+            vault in "[a-e]",
+            old in proptest::collection::vec("[a-z]{1,2}", 0..80),
+            may in proptest::collection::vec("[a-z]{1,2}", 0..80),
+        ) {
+            let scope = merged_scope(&vault, &old, &may);
+            prop_assert_eq!(&scope[0], &vault);
+            prop_assert!(scope.len() <= MAX_SCOPE);
+            for (i, v) in scope.iter().enumerate().skip(1) {
+                prop_assert!(may.contains(v) && old.contains(v));
+                prop_assert!(!scope[..i].contains(v));
+            }
+            let reachable = old
+                .iter()
+                .filter(|v| may.contains(v) && **v != vault)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            prop_assert_eq!(scope.len(), (reachable + 1).min(MAX_SCOPE));
+        }
+    }
 }

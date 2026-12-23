@@ -10,7 +10,7 @@ import type { VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { AccountsFailure } from "../../platform/accounts";
 import { createDemoCore } from "../../test/demoData";
-import { accountCalls, createFakeAccounts, signedIn } from "../../test/fakeAccounts";
+import { accountCalls, agentToken, createFakeAccounts, signedIn } from "../../test/fakeAccounts";
 import { callsOf, type FakeAgents } from "../../test/fakeAgents";
 import { agentOf, VAULT, type FakeCore } from "../../test/fakeCore";
 import { createFakePlatform, present, renderApp, type FakePlatform } from "../../test/render";
@@ -53,6 +53,11 @@ async function toDetails(dialog: HTMLElement, user: User, target: string, way?: 
 /** Picks Cursor's Connect, reviews the change and presses Connect. */
 async function connectCursor(dialog: HTMLElement, user: User) {
   await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+  await connectReviewed(dialog, user);
+}
+
+/** From the name and access step: reviews the change and presses Connect. */
+async function connectReviewed(dialog: HTMLElement, user: User) {
   await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
   await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
   await user.click(within(dialog).getByRole("button", { name: en["connect.connect"] }));
@@ -817,6 +822,128 @@ describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["connect.ownToken.nameTaken"].replace("{agent}", "agent:cursor"));
     expect(within(dialog).getByRole("heading", { name: en["connect.step.details"] })).toBeInTheDocument();
     expect(callsOf(agents, "plan")).toEqual([]);
+  });
+
+  it("trims the name as the setup does: a stray space still offers the option, for the trimmed name", async () => {
+    const { accounts, platform, prepare } = syncing();
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    await user.type(name, " ");
+    const box = await within(dialog).findByRole("checkbox", { name: own("cursor") });
+    expect(box).toBeEnabled();
+    expect(box).toHaveAccessibleDescription(en["connect.ownToken.hint"]);
+    await user.click(box);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    expect(accountCalls(accounts, "issueAgentToken")).toEqual([{ vault: VAULT.id, agent: "cursor", readOnly: false }]);
+  });
+
+  // R-3.4.36, R-3.6.78 (assumed 2026-12-23, not confirmed): what the sync uses matches what the
+  // dialog last showed.
+  /** Ticks the own sign-in for Cursor and reviews the change, which issues the token. */
+  async function ownAndReview(dialog: HTMLElement, user: User) {
+    await user.click(await within(dialog).findByRole("checkbox", { name: own("cursor") }));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+  }
+
+  /** Cursor's Connect with its own sign-in, reviewed (which issues the token), then Back. */
+  async function reviewThenBack(dialog: HTMLElement, user: User) {
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await ownAndReview(dialog, user);
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+  }
+
+  /** Cancel on the review: the dialog closes. */
+  async function cancelAndClose(dialog: HTMLElement, user: User) {
+    await user.click(within(dialog).getByRole("button", { name: en["connect.cancel"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  }
+
+  /** Cursor's Connect with its own sign-in, reviewed, then Cancel: the dialog closes. */
+  async function reviewThenCancel(dialog: HTMLElement, user: User) {
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await ownAndReview(dialog, user);
+    await cancelAndClose(dialog, user);
+  }
+
+  it("forgets the token it issued when the option is unticked and the details submitted again", async () => {
+    const { accounts, platform, prepare } = syncing();
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await reviewThenBack(dialog, user);
+    // Unticked this time: the review goes on without the token.
+    await ownAndReview(dialog, user);
+    expect(accountCalls(accounts, "issueAgentToken")).toHaveLength(1);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([{ server: SERVER, agent: "cursor" }]);
+  });
+
+  it("forgets the token it issued when closed before connecting, and keeps it once connected", async () => {
+    const { accounts, platform, prepare } = syncing();
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await reviewThenCancel(dialog, user);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([{ server: SERVER, agent: "cursor" }]);
+
+    // Connected: the token is the connection's, and closing keeps it.
+    await user.click(screen.getByRole("button", { name: en["agents.connect"] }));
+    const again = await screen.findByRole("dialog", { name: en["connect.title"] });
+    await within(again).findByRole("heading", { name: en["connect.step.agent"] });
+    await toDetails(again, user, "Cursor", en["connect.how.connect"]);
+    await user.click(await within(again).findByRole("checkbox", { name: own("cursor") }));
+    await connectReviewed(again, user);
+    await within(again).findByRole("heading", { name: "Waiting for Cursor…" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(accountCalls(accounts, "issueAgentToken")).toHaveLength(2);
+    expect(accountCalls(accounts, "forgetAgentToken")).toHaveLength(1);
+  });
+
+  it("never forgets a token the agent had before the dialog", async () => {
+    const { accounts, platform, prepare } = syncing();
+    accounts.agentTokensData.set(SERVER, [agentToken("cursor", { keptHere: true })]);
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await reviewThenCancel(dialog, user);
+    expect(accountCalls(accounts, "issueAgentToken")).toHaveLength(1);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+  });
+
+  // Regression (review of task app-sync/17, 2026-12-23): a kept token of another role, or one the
+  // server refused, is issued anew with a new id; the dialog took that for a token of its own and
+  // Cancel forgot it, leaving the agent with no sign-in of its own (R-3.6.78).
+  for (const [what, had] of [
+    ["read-only", { role: "viewer" }],
+    ["refused", { refused: true }],
+  ] as const) {
+    it(`never forgets a token the agent had before the dialog that was reissued (${what})`, async () => {
+      const { accounts, platform, prepare } = syncing();
+      accounts.issueServer = SERVER;
+      accounts.agentTokensData.set(SERVER, [agentToken("cursor", { keptHere: true, ...had })]);
+      const { dialog, user } = await openConnect({ platform, prepare });
+      await reviewThenCancel(dialog, user);
+      expect(accountCalls(accounts, "issueAgentToken")).toEqual([{ vault: VAULT.id, agent: "cursor", readOnly: false }]);
+      expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+      expect(accounts.agentTokensData.get(SERVER)?.map((t) => t.id)).toEqual(["tok-cursor+"]);
+    });
+  }
+
+  it("never forgets a token the agent had before the dialog, after a rename to that agent", async () => {
+    const { accounts, platform, prepare } = syncing();
+    accounts.agentTokensData.set(SERVER, [agentToken("claude", { keptHere: true })]);
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await reviewThenBack(dialog, user);
+    const name = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+    await user.clear(name);
+    await user.type(name, "claude");
+    expect(within(dialog).getByRole("checkbox", { name: own("claude") })).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    await cancelAndClose(dialog, user);
+    expect(accountCalls(accounts, "issueAgentToken")).toHaveLength(2);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([{ server: SERVER, agent: "cursor" }]);
   });
 });
 

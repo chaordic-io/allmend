@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
 use vault_core::sync::account::{
-    self, AccountApi, AccountError, AccountStore, AgentTokens, ApiFailure, ConnectAgent,
-    Credentials, KEYCHAIN_SERVICE, Keychain, SignInError, Stored,
+    self, AccountApi, AccountError, AccountStore, AgentRefusal, AgentTokens, ApiFailure,
+    ConnectAgent, Credentials, KEYCHAIN_SERVICE, Keychain, SignInError, Stored,
 };
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
@@ -408,19 +408,22 @@ fn transport(
     store: &AccountStore,
     remote: &Remote,
     creds: &Credentials,
-) -> Result<Arc<dyn SyncTransport>, Failure> {
+) -> Result<Arc<AgentTokens>, Failure> {
     let id: VaultId = remote
         .vault_id
         .parse()
         .map_err(|_| fail(1, "the remote's vault id is not valid"))?;
-    let device = HttpTransport::new(&remote.server, &id, &creds.token)
-        .map_err(|e| fail(EXIT_SERVER, e.to_string()))?;
-    let server = remote.server.clone();
+    let device = Arc::new(
+        HttpTransport::new(&remote.server, &id, &creds.token)
+            .map_err(|e| fail(EXIT_SERVER, e.to_string()))?,
+    );
+    // The agent's requests share the device's clients and round trace (R-3.4.28).
+    let shared = Arc::clone(&device);
     let connect: ConnectAgent = Arc::new(move |token: &str| {
-        HttpTransport::new(&server, &id, token).map(|t| Arc::new(t) as Arc<dyn SyncTransport>)
+        Ok(Arc::new(shared.with_token(token)) as Arc<dyn SyncTransport>)
     });
     Ok(Arc::new(AgentTokens::new(
-        Arc::new(device),
+        device,
         store.clone(),
         &remote.server,
         &remote.vault_id,
@@ -523,9 +526,15 @@ fn sync_failure(e: &vault_core::sync::SyncError) -> Failure {
 /// naming the agents whose sign-in needs renewing; `None` for any other failure. The agent's
 /// changes wait: they are never pushed with the device's token instead (assumed 2026-12-23, not
 /// confirmed).
+///
+/// `last` is the agent the round refused and why ([`AgentTokens::last_refusal`]): a token the
+/// server refused is renewed in Settings → Agents; one that could not be read here needs the
+/// keychain unlocked, not renewing. Without it, the agents whose token kept for `remote`'s vault
+/// is marked refused are named.
 fn agent_failure(
     store: &AccountStore,
-    server: &str,
+    remote: &Remote,
+    last: Option<(String, AgentRefusal)>,
     e: &vault_core::sync::SyncError,
 ) -> Option<Failure> {
     let vault_core::sync::SyncError::Transport(t) = e else {
@@ -534,17 +543,32 @@ fn agent_failure(
     if !account::is_agent_token_refused(t) {
         return None;
     }
-    let refused: Vec<String> = store
-        .agents(server)
-        .unwrap_or_default()
-        .into_values()
-        .filter(|a| a.refused)
-        .map(|a| format!("agent:{}", a.name))
-        .collect();
-    let who = if refused.is_empty() {
-        "an agent".to_owned()
-    } else {
-        refused.join(", ")
+    let who = match last {
+        Some((agent, AgentRefusal::Unreadable)) => {
+            return Some(fail(
+                1,
+                format!(
+                    "the own sign-in of agent:{agent} cannot be read from the keychain or the \
+                     credentials file; its changes wait and are not pushed as this device's: \
+                     unlock the keychain and sync again"
+                ),
+            ));
+        }
+        Some((agent, AgentRefusal::Server)) => format!("agent:{agent}"),
+        None => {
+            let refused: Vec<String> = store
+                .agents(&remote.server)
+                .unwrap_or_default()
+                .into_values()
+                .filter(|a| a.refused && a.vault_ids.contains(&remote.vault_id))
+                .map(|a| format!("agent:{}", a.name))
+                .collect();
+            if refused.is_empty() {
+                "an agent".to_owned()
+            } else {
+                refused.join(", ")
+            }
+        }
     };
     Some(fail(
         1,
@@ -554,6 +578,20 @@ fn agent_failure(
              Settings → Agents, or stop using it there to have this device vouch for the agent"
         ),
     ))
+}
+
+/// The line `allmend watch` prints for a round that failed with `e`: the agent's refusal as
+/// [`agent_failure`] words it, else the error.
+fn watch_failure_line(
+    store: &AccountStore,
+    remote: Option<&Remote>,
+    last: Option<(String, AgentRefusal)>,
+    e: &vault_core::sync::SyncError,
+) -> String {
+    let said = remote
+        .and_then(|remote| agent_failure(store, remote, last, e))
+        .map_or_else(|| e.to_string(), |f| f.message);
+    format!("sync: {said}")
 }
 
 /// A clone whose first sync failed (R-3.3.63): the error, then how to finish the vault that is
@@ -620,14 +658,20 @@ pub fn clone(
     Ok(0)
 }
 
-fn open_client(store: &AccountStore, root: &Path) -> Result<(SyncClient, Vault), Failure> {
+/// The sync client of the vault at `root`, the vault, its remote and the transport that pushes
+/// local agents' work with their own tokens (for naming one the server refused).
+fn open_client(
+    store: &AccountStore,
+    root: &Path,
+) -> Result<(SyncClient, Vault, Remote, Arc<AgentTokens>), Failure> {
     let remote = read_remote(root)?;
     let creds = load_credentials(store, &remote.server, Some(root))?;
     let vault = Vault::open(Arc::new(crate::commands::native_fs(root)), env()?)
         .map_err(|e| fail(3, e.to_string()))?;
     crate::commands::warn_compaction(&vault);
-    let client = client(vault.clone(), transport(store, &remote, &creds)?, &creds)?;
-    Ok((client, vault))
+    let agents = transport(store, &remote, &creds)?;
+    let client = client(vault.clone(), Arc::clone(&agents) as _, &creds)?;
+    Ok((client, vault, remote, agents))
 }
 
 /// How claims in `vault`, the open vault at `root`, are confirmed (R-3.4.30): no remote,
@@ -676,11 +720,10 @@ pub(crate) fn sync_in(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
-    let (client, _) = open_client(store, root)?;
-    let server = read_remote(root)?.server;
-    let report = client
-        .sync()
-        .map_err(|e| agent_failure(store, &server, &e).unwrap_or_else(|| sync_failure(&e)))?;
+    let (client, _, remote, agents) = open_client(store, root)?;
+    let report = client.sync().map_err(|e| {
+        agent_failure(store, &remote, agents.last_refusal(), &e).unwrap_or_else(|| sync_failure(&e))
+    })?;
     crate::commands::print(out, json, &report_json(&report), report_text)?;
     Ok(0)
 }
@@ -722,10 +765,11 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
     // Only a vault without a remote is watched without syncing; a damaged remote file is an
     // error, as for `allmend sync`, not a silent end of syncing.
     let remote = find_remote(root)?;
-    let server = remote.as_ref().map(|r| r.server.clone());
+    let mut agents = None;
     let (runner, vault) = match remote {
         Some(_) => {
-            let (client, vault) = open_client(&accounts(), root)?;
+            let (client, vault, _, tokens) = open_client(&accounts(), root)?;
+            agents = Some(tokens);
             (
                 Some(SyncRunner::start(
                     Arc::new(client),
@@ -783,11 +827,9 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
                 match round {
                     Ok(report) => write!(out, "{}", report_text(&report_json(&report)))?,
                     Err(e) => {
-                        let said = server
-                            .as_deref()
-                            .and_then(|server| agent_failure(&accounts(), server, &e))
-                            .map_or_else(|| e.to_string(), |f| f.message);
-                        writeln!(out, "sync: {said}")?;
+                        let last = agents.as_ref().and_then(|a| a.last_refusal());
+                        let line = watch_failure_line(&accounts(), remote.as_ref(), last, &e);
+                        writeln!(out, "{line}")?;
                     }
                 }
             }
@@ -969,6 +1011,158 @@ mod tests {
             transport_failure(&T::Unauthorized)
                 .message
                 .contains("allmend login")
+        );
+    }
+
+    /// The refusal of an agent's push for its own token, as `AgentTokens` answers it.
+    fn agent_refused() -> vault_core::sync::SyncError {
+        vault_core::sync::SyncError::Transport(vault_core::sync::TransportError::Server {
+            status: 401,
+            code: account::AGENT_TOKEN_REFUSED.to_owned(),
+        })
+    }
+
+    /// A store with `agents` kept on `remote`'s server: (name, vault, refused).
+    fn agents_kept(
+        remote: &Remote,
+        agents: &[(&str, &str, bool)],
+    ) -> (tempfile::TempDir, AccountStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccountStore::new(None, Some(dir.path().join("allmend")));
+        for (name, vault, refused) in agents {
+            let kept = account::KeptAgent {
+                name: (*name).to_owned(),
+                token_id: format!("tok-{name}"),
+                role: "editor".to_owned(),
+                vault_ids: vec![(*vault).to_owned()],
+                refused: *refused,
+                other: std::collections::BTreeMap::new(),
+            };
+            store
+                .keep_agent(&remote.server, &kept, "vlt_agt_x")
+                .unwrap();
+        }
+        (dir, store)
+    }
+
+    fn remote() -> Remote {
+        Remote {
+            server: "https://sync.example.org".to_owned(),
+            vault_id: "v1".to_owned(),
+        }
+    }
+
+    /// R-3.4.36: `allmend sync` names the agent whose own token the server refused, and only
+    /// that one; a token that could not be read here is said to be unreadable, not refused.
+    #[test]
+    fn r_3_4_36_a_refused_agent_is_named_with_why() {
+        let remote = remote();
+        let (_dir, store) = agents_kept(
+            &remote,
+            &[
+                ("claude", "v1", true),
+                ("codex", "v1", true),
+                ("other", "v2", true),
+            ],
+        );
+        let e = agent_refused();
+        // Another failure is not an agent's.
+        let other =
+            vault_core::sync::SyncError::Transport(vault_core::sync::TransportError::Server {
+                status: 401,
+                code: "unauthorized".to_owned(),
+            });
+        assert!(agent_failure(&store, &remote, None, &other).is_none());
+        assert!(
+            agent_failure(
+                &store,
+                &remote,
+                None,
+                &vault_core::sync::SyncError::ReadOnly
+            )
+            .is_none()
+        );
+
+        // The agent the round refused, alone.
+        let named = agent_failure(
+            &store,
+            &remote,
+            Some(("claude".to_owned(), AgentRefusal::Server)),
+            &e,
+        )
+        .unwrap();
+        assert_eq!(named.exit, 1);
+        assert!(
+            named
+                .message
+                .contains("server refused the own sign-in of agent:claude (")
+        );
+        assert!(named.message.contains("Settings → Agents"));
+        assert!(!named.message.contains("codex"), "{}", named.message);
+
+        // A token that could not be read: unlock the keychain, nothing about the server.
+        let unread = agent_failure(
+            &store,
+            &remote,
+            Some(("codex".to_owned(), AgentRefusal::Unreadable)),
+            &e,
+        )
+        .unwrap();
+        assert_eq!(unread.exit, 1);
+        assert!(unread.message.contains("agent:codex"), "{}", unread.message);
+        assert!(unread.message.contains("unlock the keychain"));
+        assert!(
+            !unread.message.contains("server refused"),
+            "{}",
+            unread.message
+        );
+
+        // Without the round's own word: every agent marked refused for this vault, never one
+        // of another vault.
+        let marked = agent_failure(&store, &remote, None, &e).unwrap();
+        assert!(
+            marked.message.contains("agent:claude, agent:codex ("),
+            "{}",
+            marked.message
+        );
+        assert!(
+            !marked.message.contains("agent:other"),
+            "{}",
+            marked.message
+        );
+    }
+
+    /// R-3.4.36: with no agent marked refused for the vault, the refusal names "an agent".
+    #[test]
+    fn r_3_4_36_an_unknown_refused_agent_is_an_agent() {
+        let remote = remote();
+        let (_dir, store) = agents_kept(&remote, &[("claude", "v1", false), ("other", "v2", true)]);
+        let f = agent_failure(&store, &remote, None, &agent_refused()).unwrap();
+        assert!(
+            f.message.contains("the own sign-in of an agent ("),
+            "{}",
+            f.message
+        );
+    }
+
+    /// R-3.3.65, R-3.4.36: `allmend watch` words a round an agent's token stopped as `allmend
+    /// sync` does, any other failed round as its error, and one without a remote as its error.
+    #[test]
+    fn r_3_4_36_watch_words_an_agent_s_refusal() {
+        let remote = remote();
+        let (_dir, store) = agents_kept(&remote, &[]);
+        let last = Some(("claude".to_owned(), AgentRefusal::Server));
+        let line = watch_failure_line(&store, Some(&remote), last.clone(), &agent_refused());
+        assert!(line.starts_with("sync: the server refused the own sign-in of agent:claude"));
+        assert!(!line.contains(account::AGENT_TOKEN_REFUSED), "{line}");
+        let e = vault_core::sync::SyncError::ReadOnly;
+        assert_eq!(
+            watch_failure_line(&store, Some(&remote), last.clone(), &e),
+            format!("sync: {e}")
+        );
+        assert_eq!(
+            watch_failure_line(&store, None, last, &agent_refused()),
+            format!("sync: {}", agent_refused())
         );
     }
 }

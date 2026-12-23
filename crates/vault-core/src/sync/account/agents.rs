@@ -17,7 +17,7 @@
 //!   2026-12-23, not confirmed).
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,17 @@ const fn token_name_byte(b: u8) -> bool {
 #[must_use]
 pub fn is_agent_token_refused(e: &TransportError) -> bool {
     matches!(e, TransportError::Server { code, .. } if code == AGENT_TOKEN_REFUSED)
+}
+
+/// Why [`AgentTokens`] refused an agent's push ([`AGENT_TOKEN_REFUSED`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRefusal {
+    /// The server refused the agent's own token (401, 403), now or in an earlier round: its
+    /// sign-in needs renewing in Connect, or its use stopping.
+    Server,
+    /// The token kept for the agent, or `accounts.json`, could not be read here (a keychain that
+    /// does not answer): nothing is known to be wrong with the token itself.
+    Unreadable,
 }
 
 /// An agent token kept on this computer, as `accounts.json` lists it (nothing secret).
@@ -104,10 +115,18 @@ impl AccountStore {
     }
 
     /// The secret of the agent token kept for `name` on `server`: `None` when there is none, or
-    /// the keychain does not answer.
+    /// the keychain does not answer. Where the keychain and the credentials file both hold one,
+    /// the one of the token `accounts.json` lists for the agent comes first, so a revoked token
+    /// the keychain kept while it refused the renewed one never wins over it.
     #[must_use]
     pub fn agent_secret(&self, server: &str, name: &str) -> Option<String> {
-        self.load(&secret_key(server, name))
+        let listed = || {
+            self.agent(server, name)
+                .ok()
+                .flatten()
+                .map(|kept| kept.token_id)
+        };
+        self.load_expecting(&secret_key(server, name), listed)
             .map(|(creds, _)| creds.token)
     }
 
@@ -190,6 +209,8 @@ pub struct AgentTokens {
     server: String,
     vault_id: String,
     connect: ConnectAgent,
+    /// The agent whose push this round refused, and why.
+    last: Mutex<Option<(String, AgentRefusal)>>,
 }
 
 impl std::fmt::Debug for AgentTokens {
@@ -218,11 +239,25 @@ impl AgentTokens {
             server: server.to_owned(),
             vault_id: vault_id.to_owned(),
             connect,
+            last: Mutex::new(None),
         }
     }
 
-    /// The refusal of `agent`'s push with `status`, marked in `accounts.json` when `mark`.
-    fn refused(&self, agent: &str, status: u16, mark: bool) -> TransportError {
+    /// The agent (its name, without `agent:`) whose push the current round refused for its own
+    /// token, and why: what the CLI names when the round fails with [`AGENT_TOKEN_REFUSED`].
+    /// `None` before any refusal in the round.
+    #[must_use]
+    pub fn last_refusal(&self) -> Option<(String, AgentRefusal)> {
+        self.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The refusal of `agent`'s push with `status`, marked in `accounts.json` when `mark`; `why`
+    /// is kept for [`AgentTokens::last_refusal`].
+    fn refused(&self, agent: &str, status: u16, mark: bool, why: AgentRefusal) -> TransportError {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some((agent.to_owned(), why));
         if mark && let Err(e) = self.store.mark_agent_refused(&self.server, agent) {
             // The push is refused all the same; only the mark that says why is missing.
             tracing::warn!(error = %e, "the agent token's refusal could not be noted");
@@ -245,20 +280,20 @@ impl AgentTokens {
             // work is not pushed as vouched for either.
             Err(e) => {
                 tracing::warn!(error = %e, "the kept agent tokens cannot be read");
-                return Err(self.refused(agent, 401, false));
+                return Err(self.refused(agent, 401, false, AgentRefusal::Unreadable));
             }
         };
         let Some(kept) = kept.filter(|k| k.vault_ids.contains(&self.vault_id)) else {
             return Ok(None);
         };
         if kept.refused {
-            return Err(self.refused(agent, 401, false));
+            return Err(self.refused(agent, 401, false, AgentRefusal::Server));
         }
         match self.store.agent_secret(&self.server, agent) {
             Some(secret) => Ok(Some(secret)),
             // Kept, but its secret is gone or the keychain does not answer: refused, not marked,
             // so an unlocked keychain lets it through again.
-            None => Err(self.refused(agent, 401, false)),
+            None => Err(self.refused(agent, 401, false, AgentRefusal::Unreadable)),
         }
     }
 }
@@ -302,8 +337,12 @@ impl SyncTransport for AgentTokens {
         };
         let own = (self.connect)(&secret)?;
         match own.push_as(ops, change_id, actor) {
-            Err(TransportError::Unauthorized) => Err(self.refused(agent.id(), 401, true)),
-            Err(TransportError::Forbidden) => Err(self.refused(agent.id(), 403, true)),
+            Err(TransportError::Unauthorized) => {
+                Err(self.refused(agent.id(), 401, true, AgentRefusal::Server))
+            }
+            Err(TransportError::Forbidden) => {
+                Err(self.refused(agent.id(), 403, true, AgentRefusal::Server))
+            }
             outcome => outcome,
         }
     }
@@ -321,6 +360,7 @@ impl SyncTransport for AgentTokens {
     }
 
     fn round_starts(&self) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.device.round_starts();
     }
 }

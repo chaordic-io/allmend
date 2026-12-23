@@ -801,3 +801,182 @@ fn r_3_4_30_claims_in_the_app_are_confirmed_by_the_server() {
     );
     assert_eq!(read(&b, "Inbox.md"), laptop_before);
 }
+
+/// Writes `name` in the vault at `root` as the local agent `agent`, from a process of its own
+/// (as `allmend --as agent:<name>` or its MCP would), so history records the agent's write.
+fn write_as_agent(root: &Path, agent: &str, name: &str, text: &str) {
+    let vault = vault_core::vault::Vault::open(
+        std::sync::Arc::new(vault_core::vault::NativeFs::new(root)),
+        vault_core::vault::VaultEnv::system().unwrap(),
+    )
+    .unwrap();
+    let outcome = vault
+        .write(
+            &name.parse().unwrap(),
+            None,
+            &vault_core::vault::NewContent::Text(text.to_owned()),
+            &vault_core::history::Actor::Agent(agent.into()),
+        )
+        .unwrap();
+    assert!(
+        matches!(outcome, vault_core::vault::WriteOutcome::Written(_)),
+        "{outcome:?}"
+    );
+}
+
+/// Who the server recorded the newest change of `vault` as, and its device (`None`: none).
+fn newest_change(url: &str, token: &str, vault: &str) -> (String, Option<String>) {
+    let page = api(
+        Method::GET,
+        &format!("{url}/vaults/{vault}/changes?since=0&limit=1000"),
+        Some(token),
+        &Value::Null,
+    );
+    let last = page["changes"].as_array().unwrap().last().unwrap().clone();
+    (
+        last["actor"].as_str().unwrap().to_owned(),
+        last["device"].as_str().map(str::to_owned),
+    )
+}
+
+/// R-3.4.36 (§Q22 (b)) in the desktop app, against the real server at `direct` reached as `url`
+/// (itself, or the self-signed TLS proxy whose certificate was accepted, R-3.4.33): Connect's
+/// `accounts_issue_agent_token` refuses a vault that is not open, one that does not sync and a
+/// name a token cannot have; it issues the role the access asks for and keeps the token; the
+/// vault's rounds push the agent's work with it, so the server records the agent with no
+/// device; revoked, the agent's work waits and the vault's status is `agentSignIn`, logged as
+/// an expected outcome.
+fn agent_sign_in_journey(desk: &Desk, url: &str, direct: &str, work: &Path, config: &Path) {
+    let token = other_device(direct);
+    let a = work.join("Work");
+    let a_id = desk.open(&a);
+    desk.ok("sync_upload", json!({"vault": a_id, "server": url}));
+    desk.heard(&a_id, |s| s["state"] == "synced");
+    let (_, vault_id) = remote_of(&a);
+    let issue = |vault: &str, agent: &str, read_only: bool| {
+        desk.invoke(
+            "accounts_issue_agent_token",
+            json!({"vault": vault, "agent": agent, "readOnly": read_only}),
+        )
+    };
+
+    // Refusals before the server is asked.
+    let local = desk.open(&work.join("Local"));
+    assert_eq!(
+        issue(&local, "claude", false).unwrap_err()["code"],
+        "notConnected"
+    );
+    let bad = issue(&a_id, "clöde", false).unwrap_err();
+    assert_eq!(
+        (&bad["code"], &bad["field"]),
+        (&json!("invalid"), &json!("agent"))
+    );
+    assert_eq!(
+        issue("not-open", "claude", false).unwrap_err()["code"],
+        "notFound"
+    );
+
+    // The access chosen is the token's role, and the token is kept for the agent.
+    let store = vault_core::sync::account::AccountStore::new(None, Some(config.to_path_buf()));
+    for (agent, read_only, role) in [("reader", true, "viewer"), ("claude", false, "editor")] {
+        let view = issue(&a_id, agent, read_only).unwrap();
+        assert_eq!(view["name"], agent);
+        assert_eq!(view["role"], role);
+        assert_eq!(view["keptHere"], true);
+        assert_eq!(view["refused"], false);
+        assert_eq!(view["vaultIds"], json!([vault_id]));
+        let kept = store.agent(url, agent).unwrap().unwrap();
+        assert_eq!(
+            (kept.role.as_str(), kept.token_id.as_str()),
+            (role, view["id"].as_str().unwrap())
+        );
+        assert!(store.agent_secret(url, agent).is_some());
+    }
+
+    // The vault's round pushes claude's work with claude's own token.
+    write_as_agent(&a, "claude", "Claude.md", "by claude\n");
+    wait_until("claude's work on the server", || {
+        server_files(direct, &token, &vault_id).contains(&"Claude.md".to_owned())
+    });
+    assert_eq!(
+        newest_change(direct, &token, &vault_id),
+        ("agent:claude".to_owned(), None)
+    );
+
+    // Revoked on the server: claude's work waits, and the vault says its sign-in needs renewing.
+    let claude = store.agent(url, "claude").unwrap().unwrap();
+    api(
+        Method::DELETE,
+        &format!("{direct}/agent-tokens/{}", claude.token_id),
+        Some(&token),
+        &Value::Null,
+    );
+    desk.events.lock().unwrap().clear();
+    write_as_agent(&a, "claude", "Waits.md", "waits\n");
+    desk.heard(&a_id, |s| {
+        s["state"] == "error" && s["code"] == "agentSignIn"
+    });
+    assert!(!server_files(direct, &token, &vault_id).contains(&"Waits.md".to_owned()));
+    assert!(store.agent(url, "claude").unwrap().unwrap().refused);
+    // An expected outcome: the failed round is logged at info, never as a warning (E9).
+    let log = shell_log().text();
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("sync round failed") && l.contains(&a_id))
+        .collect();
+    assert!(!lines.is_empty(), "no failed round in {log}");
+    assert!(lines.iter().all(|l| l.contains(" INFO ")), "{lines:?}");
+
+    // Renewed in Connect: a new token, and the waiting work goes as claude.
+    let renewed = issue(&a_id, "claude", false).unwrap();
+    assert_ne!(renewed["id"].as_str().unwrap(), claude.token_id);
+    wait_until("the waiting work on the server", || {
+        server_files(direct, &token, &vault_id).contains(&"Waits.md".to_owned())
+    });
+    assert_eq!(
+        newest_change(direct, &token, &vault_id),
+        ("agent:claude".to_owned(), None)
+    );
+}
+
+/// R-3.4.36 against the server itself (review app-shell#3, app-shell#4).
+#[test]
+fn r_3_4_36_a_local_agent_s_own_sign_in_in_the_app() {
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, "vaults-agents");
+    let url = server.url.clone();
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("allmend");
+    let desk = Desk::new(&config);
+    let work = tempfile::tempdir().unwrap();
+    desk.ok(
+        "accounts_sign_up",
+        json!({"server": url, "email": EMAIL, "password": PASSWORD, "deviceName": "desk"}),
+    );
+    agent_sign_in_journey(&desk, &url, &url, work.path(), &config);
+    server.assert_no_error_lines();
+}
+
+/// R-3.4.36, R-3.4.33: the agent's own pushes go over the certificate accepted for a
+/// self-signed server, as the device's do (review app-shell#3).
+#[test]
+fn r_3_4_36_a_local_agent_s_own_sign_in_over_an_accepted_certificate() {
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, "vaults-agents-tls");
+    let proxy = TlsProxy::start(&server.url, "self-signed");
+    let url = format!("https://127.0.0.1:{}", proxy.port);
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("allmend");
+    let desk = Desk::new(&config);
+    let work = tempfile::tempdir().unwrap();
+    desk.ok(
+        "accounts_accept_certificate",
+        json!({"server": url, "fingerprint": fingerprint_of("self-signed")}),
+    );
+    desk.ok(
+        "accounts_sign_up",
+        json!({"server": url, "email": EMAIL, "password": PASSWORD, "deviceName": "desk"}),
+    );
+    agent_sign_in_journey(&desk, &url, &server.url, work.path(), &config);
+    server.assert_no_error_lines();
+}

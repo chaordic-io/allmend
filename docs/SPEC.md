@@ -3294,7 +3294,9 @@ tests, and a runner thread for native clients.
   One token per agent and server: connecting the agent for another vault of that server, or with
   other access, replaces the token by one whose scope is both vaults and whose role is the one
   chosen last (assumed 2026-12-23, not confirmed); the same agent, vault and access again keeps the
-  token it has. Every sync on this computer (the app's runners, `allmend sync`, `allmend watch`
+  token it has. The earlier vaults stay in the scope only where the account may still give an
+  agent a token (an owner or editor there, R-2.4), up to the server's 50; a vault where it may not
+  is refused before the old token is revoked. Every sync on this computer (the app's runners, `allmend sync`, `allmend watch`
   and the confirmed claims of `allmend mcp`, R-3.4.30) then pushes that agent's work (R-3.4.27)
   with the agent's own token, stating its name, so the server records the agent with no device
   (R-3.9.8) and holds it to its token's role; an agent without a kept token for the vault stays
@@ -3303,8 +3305,11 @@ tests, and a runner thread for native clients.
   and never sent with the device's token instead; the round stops there, so its changes and those
   the round had not pushed yet wait (assumed 2026-12-23, not confirmed); the kept token is marked
   refused, and every later round refuses the agent's push at once until it is renewed or no longer
-  used. The app reports it as the error `agentSignIn` (R-3.4.35), `allmend sync` exits 1 naming
-  the agent and Settings → Agents, and a claim through the MCP fails with the server's refusal. In
+  used. The app reports it as the error `agentSignIn` (R-3.4.35), logged as an expected outcome,
+  `allmend sync` exits 1 naming the agent and Settings → Agents (a secret that could not be read
+  is said so, with the keychain to unlock, not as the server's refusal), and a claim through the
+  MCP fails with the server's refusal. An agent's own requests are part of the round's trace
+  (R-3.4.28). In
   Settings → Agents (R-3.6.78) the app lists, for every server this computer is signed in to, the
   account's agent tokens there (`GET /agent-tokens`: name, access, vault count, last used), marks
   the ones kept here and adds kept ones the server no longer lists, as refused; Revoke ends a token
@@ -5300,8 +5305,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   and access step also offers "Give agent:<name> its own sign-in on <server>" (off; disabled,
   with the reason, for a name a token cannot have), which asks the server for the agent's token
   before the change is planned; a refusal (a token of that name already on the account: 409
-  `token_name_taken`) is shown there and nothing is planned (R-3.4.36). Below the connected
-  agents, "Server tokens" lists and revokes the account's agent tokens on each server (R-3.4.36).
+  `token_name_taken`) is shown there and nothing is planned (R-3.4.36). The name is trimmed for
+  it as the setup trims it. A token the dialog issued is forgotten (as "Stop using") when the
+  option is unticked and the step submitted again, and when the dialog closes before the setup was
+  given (connected, or its copy or sandbox setup shown); a token the agent had before the dialog
+  is never forgotten there (assumed 2026-12-23, not confirmed). Below the connected agents,
+  "Server tokens" lists and revokes the account's agent tokens on each server (R-3.4.36), read
+  again when Connect closes and after every sign-in or sign-out in Settings → Accounts; "Stop
+  using" that could not reach the server says the token stays valid there, to revoke once the
+  server answers.
   The web build shows "Connect
   agents from the desktop app; connecting from here comes with sync." instead. Product names,
   commands and file contents are never translated. Connecting records the agent in the vault
