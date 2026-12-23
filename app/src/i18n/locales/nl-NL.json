@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "De server legt de wijzigingen dan vast als die van de agent en houdt hem aan de toegang die je hierboven kiest. Intrekken kan via Instellingen → Agents.",
   "connect.ownToken.badName": "Voor een eigen aanmelding mag de naam alleen letters zonder accenten (A tot Z), cijfers, punten, streepjes en underscores bevatten, maximaal 64 tekens.",
   "connect.ownToken.nameTaken": "Je account heeft al een servertoken met de naam {agent}. Trek het in via Instellingen → Agents of kies een andere naam.",
+  "connect.ownToken.restoreFailed": "{agent} houdt de aanmelding op {server} die je hier hebt gekozen: die kon niet worden teruggedraaid. Trek hem in via Instellingen → Agents bij Servertokens zodra de server weer reageert. Klik je nog een keer op Annuleren, dan sluit het venster en blijft alles zoals het is.",
   "connect.step.review": "Wijziging controleren",
   "connect.review.changed": "De configuratie is gewijzigd terwijl je hem controleerde. Dit is de wijziging zoals die nu is.",
   "connect.review.file": "Bestand:",

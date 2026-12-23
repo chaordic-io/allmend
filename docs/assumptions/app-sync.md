@@ -1041,6 +1041,14 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] A new `local` code, which would need wording in all twelve catalogues
   - [ ] Other:
 
+- [ ] **A160. The new behaviour on Cancel (stay open, show the failure, close on a second Cancel) is not in the spec** — built (app/src/shell/views/ConnectDialog.tsx:713)
+  Review (contracts): What Connect's Cancel does when it cannot forget the token the dialog issued, or give back the one it replaced (the server does not answer). R-3.6.78 does not say.
+  - [x] The dialog stays open on the details step and says agent:<name> still has the sign-in chosen there on <server>, to revoke under Server tokens. The next Cancel closes and leaves the token as it is. Changing the option, name or access, or submitting the step again, makes the next Cancel try again (built) _(recommended, built)_
+  - [ ] Every Cancel tries again, and the dialog closes only once the token has been given back or forgotten (with the server down, the user can't close it)
+  - [ ] Close at once and show the failure somewhere else, such as a toast or Server tokens
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/views/ConnectDialog.tsx", "lens": "contracts", "title": "The new behaviour on Cancel (stay open, show the failure, close on a second Cancel) is not in the spec", "unit": "app-ui-tasks"} -->
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

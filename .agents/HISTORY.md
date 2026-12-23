@@ -17,7 +17,7 @@ end-to-end and smoke numbers). Example:
 - **<date>, feedback round.** The user's findings, grouped by area, each with its decision.
 -->
 
-- **2026-11-25 to 2026-12-09 (assumptions confirmed, desktop driver fixes):** moved to docs/history.md (kickoff through task comments, the chosen vault, the owner confirming every assumption, the first CI fixes, the CLI's 8 MiB thread, CI scale budgets, README screenshots, reorganising notes).
+- **2026-11-25 to 2026-12-09 (assumptions confirmed, desktop driver fixes):** moved to docs/history.md (with 2026-12-10 and the first two 2026-12-11 batches; kickoff through task comments, the chosen vault, the owner confirming every assumption, the first CI fixes, the CLI's 8 MiB thread, CI scale budgets, README screenshots, reorganising notes).
 
 ## 2026-12-09: Large single vaults and large multi-vault setups
 
@@ -122,22 +122,6 @@ end-to-end and smoke numbers). Example:
   R-3.10.53, 06-ux.md); docs/proposals/procedure-guidance.md is built.
 - Open: CI's gate failed on a71401e in `mcp_session_database_failures_are_logged_once::sqlite`
   (passes locally, also under coverage); the panic message is needed.
-- **2026-12-10 (follow-ups):** a section link whose heading is gone draws as a missing link and still
-  opens the note (R-3.6.96, `link.chip.missingHeading` in 12 catalogues); a note's "Linked from" leaves
-  out its own links to itself and its headings and lists a line once (R-3.6.166; MCP `backlinks`
-  unchanged); the owner confirmed the run preview's assumptions (f)–(i). Decisions
-  2026-12-10-a-section-link-…, 2026-12-10-the-owner-confirms-the-run-preview-…. Verified 21:28.
-- **2026-12-11 (one batch):** task descriptions where tasks are added and edited in place, and the
-  first line under each row (R-3.6.167, proposal task-description-field, decision 2026-12-11-tasks-
-  get-a-description-field-…; capture `description` R-3.10.8; the panel's box drops blank lines);
-  CI: the Windows CLI names the vault's local files with `\` throughout, the gate installs every
-  rust-toolchain.toml target (portability); Kiritimati's skipped day in the ready property test.
-  Small fixes are batched into verified points from now on (owner). Verified 10:39.
-- **2026-12-11 (second batch):** a task needs a title: saving with only a description marks the title
-  and keeps the box (R-3.6.158, R-3.6.167, decision 2026-12-11-a-task-needs-a-title-…); "Linked from"
-  shows each line as text (R-3.6.166, assumed); a procedure block that would take an indented line
-  below it is refused (R-3.10.53, assumed); serde 1.0.230 (1.0.229 yanked, CI gate) and `make deny`
-  fetches the index first. Verified 13:29.
 - **2026-12-11 (mac-bundles, merged 0ff48b1):** Mac bundle built and checked on a Mac (`make
   bundles`/`bundle-smoke`, also in release.yml); no licence prompt on dmg or msi; Intel Macs dropped;
   sync notice says Allmend works with iCloud Drive and the like; fixed Connect's Undo through a linked
@@ -200,3 +184,10 @@ end-to-end and smoke numbers). Example:
   likely way 0.1.1's start-up offer was lost; owner: "It should show until accepted or
   dismissed"); decision 2026-12-13-the-update-offer-stays-until-one-of-its-buttons-is-chosen; tag
   v0.1.3 moved to it. Gate 16:17–16:33, e2e web 229, desktop 128, bundles, AppImage 16:54.
+- **2026-12-21 to 2026-12-23 (app sync and the review answers, built):** docs/proposals/app-sync.md
+  (tasks 01–25) and review-answers-2026-12-21 (01–09) built by the build loop, from 7562399 to
+  81761bb; decisions of 2026-12-21 to 12-23 in docs/DECISIONS.md. Races found only under load fixed
+  with tests (sync attribution under the write lock, presence never repeated, bounded.sh, free_port
+  outside the ephemeral range). `make scale` blocked a day by a host at half speed (old code failed
+  the same). Verified 2026-12-23: gate, e2e web 263 / desktop 136, smoke. Retro:
+  docs/proposals/retro-2026-12-23.md.

@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "Der Server verbucht die Änderungen dann als die des Agenten und hält ihn an den oben gewählten Zugriff. Widerrufen kannst du sie unter Einstellungen → Agenten.",
   "connect.ownToken.badName": "Für eine eigene Anmeldung darf der Name nur Buchstaben von A bis Z ohne Umlaute oder Akzente, Ziffern, Punkte, Binde- und Unterstriche enthalten, höchstens 64 Zeichen.",
   "connect.ownToken.nameTaken": "Dein Konto hat schon ein Server-Token namens {agent}. Widerrufe es unter Einstellungen → Agenten oder wähle einen anderen Namen.",
+  "connect.ownToken.restoreFailed": "{agent} behält die hier gewählte Anmeldung auf {server} – sie liess sich nicht zurücknehmen. Widerrufe sie unter Einstellungen → Agenten bei den Server-Token, sobald der Server wieder antwortet. Klickst du noch einmal auf Abbrechen, schliesst sich der Dialog und alles bleibt, wie es ist.",
   "connect.step.review": "Änderung prüfen",
   "connect.review.changed": "Die Konfiguration hat sich geändert, während du sie geprüft hast. So sieht die Änderung jetzt aus.",
   "connect.review.file": "Datei:",

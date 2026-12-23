@@ -1,6 +1,6 @@
 ---
 title: Answers to the 22 open review questions (owner, 2026-12-21)
-status: building             # proposal | accepted | building | built | dropped
+status: built                # proposal | accepted | building | built | dropped
 date: 2026-12-21
 area: [format, ux]
 decisions: [2026-12-21-the-owner-answers-the-21-open-review-questions.md]

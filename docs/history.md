@@ -285,3 +285,19 @@ Verified 15:04.
   "Could not parse script result"; a click scrolls the element into view and clicks only when the
   point at its in-view centre is it (in its own shadow root) or its label. Two one-off failures
   in the gate chains (procedures, colour scheme) were these.
+- **2026-12-10 (follow-ups):** a section link whose heading is gone draws as a missing link and still
+  opens the note (R-3.6.96, `link.chip.missingHeading` in 12 catalogues); a note's "Linked from" leaves
+  out its own links to itself and its headings and lists a line once (R-3.6.166; MCP `backlinks`
+  unchanged); the owner confirmed the run preview's assumptions (f)–(i). Decisions
+  2026-12-10-a-section-link-…, 2026-12-10-the-owner-confirms-the-run-preview-…. Verified 21:28.
+- **2026-12-11 (one batch):** task descriptions where tasks are added and edited in place, and the
+  first line under each row (R-3.6.167, proposal task-description-field, decision 2026-12-11-tasks-
+  get-a-description-field-…; capture `description` R-3.10.8; the panel's box drops blank lines);
+  CI: the Windows CLI names the vault's local files with `\` throughout, the gate installs every
+  rust-toolchain.toml target (portability); Kiritimati's skipped day in the ready property test.
+  Small fixes are batched into verified points from now on (owner). Verified 10:39.
+- **2026-12-11 (second batch):** a task needs a title: saving with only a description marks the title
+  and keeps the box (R-3.6.158, R-3.6.167, decision 2026-12-11-a-task-needs-a-title-…); "Linked from"
+  shows each line as text (R-3.6.166, assumed); a procedure block that would take an indented line
+  below it is refused (R-3.10.53, assumed); serde 1.0.230 (1.0.229 yanked, CI gate) and `make deny`
+  fetches the index first. Verified 13:29.

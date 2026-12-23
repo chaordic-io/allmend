@@ -11,13 +11,15 @@ The phases in docs/SPEC.md section 7, as discussed with the product owner on 202
 1. **Local core:** built (vault-core, `allmend` CLI, stdio MCP, desktop app). The product is named
    **Allmend** (docs/decisions/2026-11-29-the-product-is-renamed-to-allmend.md).
 2. **Sync server:** built (`allmend-server`, S3-compatible store only, SQLite/Postgres accounts, remote MCP,
-   web client). **App sync** (docs/proposals/app-sync.md) built 2026-12-21 to 2026-12-23 but for
-   its task 17 (per-agent tokens from Connect): the desktop and web apps sign in, upload, open and
+   web client). **App sync** (docs/proposals/app-sync.md) and review-answers-2026-12-21 are built
+   (2026-12-21 to 2026-12-23, through 81761bb): the desktop and web apps sign in, upload, open and
    link vaults and sync in the background; conflict cards; server-confirmed claims; the phone on the
-   web (bottom bar, installable, offline); hosting (`GET /info`, two doors, invite links,
-   well-known discovery, quotas, the Server page, vault moves with history); stateless replicas;
-   devices vouching for their agents; live co-editing in the web app. Its "Built" section lists
-   what is assumed or left open; docs/assumptions/app-sync.md holds the questions for the owner.
+   web (bottom bar, installable, offline); hosting (`GET /info`, invite links, well-known discovery,
+   quotas, the Server page); stateless replicas; devices vouching for their agents and agents'
+   own tokens (Connect, Settings → Agents, Connect by URL); live co-editing on web and desktop with
+   co-authors and undo of a session. docs/assumptions/app-sync.md holds the owner's questions
+   (A145 and the review's Connect/co-author assumptions matter most). Retro proposal:
+   docs/proposals/retro-2026-12-23.md (status proposal, §Q1–3 for the owner).
    MVP (local app) committed by the product owner as 62f80ec; MVP+ round (UX feedback, UTC times,
    rename, editor round) in progress on main.
 3. **Mobile:** iOS and Android shells, capture, widgets, notifications. iOS needs macOS.
@@ -53,13 +55,10 @@ points gathered for the next report). `discipline assumptions` lists the spec ma
   MCP write by another process waits for the runner's next round, at most the 5-minute interval
   round (vault-cli/src/remote.rs, R-3.4.26); start one on every reported file instead (decision
   2026-11-30-the-watcher-reports-what-changed-on-disk).
-- App sync, left open (docs/proposals/app-sync.md "Built"): task app-sync/17 (per-agent server
-  tokens for local agents); Settings → Agents' list and revoke of agent tokens (§Q11 (a)) and
-  "Connect by URL" for cloud agents (§3.13a), answered but not built, no task yet; §Q16 (a)'s co-authors and undo of a session as a whole (assumption
-  A116); the desktop app in live co-editing (A115); a real-phone check of the phone layout before
-  the release that ships it (decision 2026-12-23-app-sync-s-last-conventions-…; A111); A112
-  (service workers behind an untrusted certificate) and A113 (`tailscale serve`) to verify; the
-  keychain on Windows and macOS only in CI.
+- App sync, to check on real devices or in CI: a real-phone check of the phone layout before the
+  release that ships it (decision 2026-12-23-app-sync-s-last-conventions-…; A111); A112 (service
+  workers behind an untrusted certificate) and A113 (`tailscale serve`); the keychain on Windows
+  and macOS only in CI.
 
 - allmend-server's per-vault history GC inside `gc_once` (server.rs ~165) reads `jiff::Timestamp::now()`
   instead of the server's `Clock`, so tests can't freeze it (found 2026-11-29; no test depends on it yet).

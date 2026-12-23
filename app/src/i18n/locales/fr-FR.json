@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "Le serveur enregistre alors ses modifications au nom de l’agent et ne lui accorde que l’accès choisi plus haut. Tu peux la révoquer dans Réglages → Agents.",
   "connect.ownToken.badName": "Pour une connexion propre, le nom ne peut contenir que des lettres sans accent (de A à Z), des chiffres, des points, des tirets et des tirets bas, 64 caractères au plus.",
   "connect.ownToken.nameTaken": "Ton compte a déjà un jeton de serveur nommé {agent}. Révoque-le dans Réglages → Agents ou choisis un autre nom.",
+  "connect.ownToken.restoreFailed": "{agent} garde l’accès choisi ici sur {server} : impossible de revenir en arrière pour l’instant. Révoque-le dans Réglages → Agents, sous Jetons de serveur, dès que le serveur répond. Si tu cliques encore sur Annuler, la fenêtre se ferme et l’accès reste tel quel.",
   "connect.step.review": "Vérifier la modification",
   "connect.review.changed": "La configuration a changé pendant que tu la vérifiais. Voici la modification telle qu’elle se présente maintenant.",
   "connect.review.file": "Fichier :",

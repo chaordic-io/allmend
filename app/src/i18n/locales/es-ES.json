@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "Así el servidor registra sus cambios como del agente y solo le permite el acceso elegido arriba. Puedes revocarlo en Ajustes → Agentes.",
   "connect.ownToken.badName": "Para un inicio de sesión propio, el nombre solo puede llevar letras de la A a la Z sin tildes ni eñes, cifras, puntos, guiones y guiones bajos, con 64 caracteres como máximo.",
   "connect.ownToken.nameTaken": "Tu cuenta ya tiene un token de servidor llamado {agent}. Revócalo en Ajustes → Agentes o elige otro nombre.",
+  "connect.ownToken.restoreFailed": "{agent} conserva el acceso que elegiste aquí en {server}: no se ha podido deshacer. Revócalo en Ajustes → Agentes, en Tokens del servidor, cuando el servidor vuelva a responder. Si pulsas Cancelar otra vez, se cierra la ventana y el acceso se queda como está.",
   "connect.step.review": "Revisa el cambio",
   "connect.review.changed": "La configuración ha cambiado mientras la revisabas. Este es el cambio tal como está ahora.",
   "connect.review.file": "Archivo:",

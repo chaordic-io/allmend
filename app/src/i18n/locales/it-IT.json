@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "Il server registra così le sue modifiche come fatte dall’agente e gli concede solo l’accesso scelto sopra. Puoi revocarlo in Impostazioni → Agenti.",
   "connect.ownToken.badName": "Per un accesso tutto suo il nome può contenere solo lettere non accentate (dalla A alla Z), cifre, punti, trattini e trattini bassi, al massimo 64 caratteri.",
   "connect.ownToken.nameTaken": "Il tuo account ha già un token del server chiamato {agent}. Revocalo in Impostazioni → Agenti oppure scegli un altro nome.",
+  "connect.ownToken.restoreFailed": "{agent} mantiene l’accesso scelto qui su {server}: non è stato possibile annullarlo. Revocalo in Impostazioni → Agenti, alla voce Token del server, appena il server torna a rispondere. Se premi di nuovo Annulla, la finestra si chiude e l’accesso resta com’è.",
   "connect.step.review": "Controlla la modifica",
   "connect.review.changed": "La configurazione è cambiata mentre la controllavi. Ecco la modifica com’è adesso.",
   "connect.review.file": "File:",

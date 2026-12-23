@@ -577,8 +577,12 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const [ownToken, setOwnToken] = useState(false);
   /** Why its own sign-in could not be made, shown at the option. */
   const [tokenFailure, setTokenFailure] = useState<AccountsFailure | null>(null);
-  /** Whether giving back the agent's earlier sign-in failed on closing, and was shown. */
-  const closeFailed = useRef(false);
+  /**
+   * The agent and server whose sign-in could not be forgotten or given back on the Cancel just
+   * shown (R-3.6.78): the next Cancel closes and leaves it. Cleared once the dialog takes up the
+   * token work again, so a later Cancel tries once more.
+   */
+  const [closeFailed, setCloseFailed] = useState<{ readonly server: string; readonly agent: string } | null>(null);
   const [nameError, setNameError] = useState(false);
   const [error, setError] = useState<CoreError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -669,6 +673,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
     const issued = issuedHere.current;
     const replaced = replacedHere.current;
     const same = (held: { readonly server: string; readonly agent: string } | null) => wanted && held !== null && held.server === server && held.agent === agentName;
+    setCloseFailed(null);
     if (!wanted && issued === null && replaced === null) return true;
     setBusy(true);
     setTokenFailure(null);
@@ -705,22 +710,23 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
    * replaced given back first.
    */
   const close = () => {
-    if (settled.current || closeFailed.current || (issuedHere.current === null && replacedHere.current === null)) {
+    if (settled.current || closeFailed !== null || (issuedHere.current === null && replacedHere.current === null)) {
       onClose();
       return;
     }
     setBusy(true);
-    // A failure is shown at the option and the dialog stays open, so the agent is never left
-    // with more access unknown to the user (R-3.6.78); closing again then closes.
+    // A failure says that the agent keeps the sign-in chosen here and the dialog stays open, so
+    // the agent is never left with more access unknown to the user (R-3.6.78, assumed 2026-12-23,
+    // not confirmed); the next Cancel closes and leaves it.
+    const held = replacedHere.current ?? issuedHere.current;
     void Promise.allSettled([forgetIssued(), restoreReplaced()]).then((results) => {
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed === undefined) {
+      if (results.every((result) => result.status === "fulfilled")) {
         onClose();
         return;
       }
-      closeFailed.current = true;
       setBusy(false);
-      setTokenFailure(toAccountsFailure(failed.reason));
+      setTokenFailure(null);
+      if (held !== null) setCloseFailed({ server: held.server, agent: held.agent });
       setStep({ kind: "details" });
     });
   };
@@ -744,6 +750,8 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
     // Another agent: an earlier one's failed recording no longer applies.
     registering.current++;
     setRegisterFailed(null);
+    // A changed name makes the next Cancel try giving back the token again.
+    setCloseFailed(null);
     setChoice(next);
     setName(next === "other" ? "" : next.defaultAgent);
     setNameError(false);
@@ -959,6 +967,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
               onChange={(event) => {
                 setName(event.target.value);
                 setNameError(false);
+                setCloseFailed(null);
               }}
             />
           </div>
@@ -982,12 +991,14 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
           <label className="connect__radio">
             <input type="radio" name="access" checked={!readOnly} onChange={() => {
               setReadOnly(false);
+              setCloseFailed(null);
             }} />
             {t("agents.access.edit")}
           </label>
           <label className="connect__radio">
             <input type="radio" name="access" checked={readOnly} onChange={() => {
               setReadOnly(true);
+              setCloseFailed(null);
             }} />
             {t("agents.access.read")}
           </label>
@@ -1004,6 +1015,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
                 onChange={(event) => {
                   setOwnToken(event.target.checked);
                   setTokenFailure(null);
+                  setCloseFailed(null);
                 }}
               />
               {t("connect.ownToken", { agent: `${AGENT_PREFIX}${agentName}`, server })}
@@ -1017,6 +1029,12 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
               </p>
             )}
           </div>
+        )}
+        {closeFailed !== null && (
+          // Shown whether or not the option is still offered: the agent holds the sign-in either way (R-3.6.78).
+          <p className="dialog__note dialog__note--error" role="alert">
+            {t("connect.ownToken.restoreFailed", { agent: `${AGENT_PREFIX}${closeFailed.agent}`, server: closeFailed.server })}
+          </p>
         )}
         <div className="dialog__actions">
           {back(ways.length > 1 ? { kind: "how" } : { kind: "agent" })}

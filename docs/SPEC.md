@@ -5362,6 +5362,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   with one of another role or vaults, unticking the option or closing before the setup was given
   gives the agent a token with the role and vaults it had before, so a cancelled Connect never
   leaves it with more access; a refused token that was renewed keeps the renewal *(assumed
+  2026-12-23, not confirmed)*. When closing cannot forget or give back that token (the server
+  does not answer), the dialog stays open on the name and access step and says that agent:<name>
+  still has the sign-in chosen there on <server>, to revoke under Server tokens once the server
+  answers; the next Cancel closes and leaves it, unless the option, the name or the access was
+  changed or the step submitted again first, which makes the next Cancel try again *(assumed
   2026-12-23, not confirmed)*. Below the connected agents,
   "Server tokens" lists and revokes the account's agent tokens on each server (R-3.4.36), read
   again when Connect closes and after every sign-in or sign-out in Settings → Accounts; "Stop

@@ -49,3 +49,4 @@
 {"agents": 15, "finished": 1798055135285, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-23T18:48:14.344Z", "started": 1798051694344, "units": ["app-ui-tasks", "vault-core-vault-history", "vault-core-sync", "infra"]}
 {"agents": 11, "finished": 1798059809983, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-23T20:28:20.376Z", "started": 1798057700376, "units": ["app-ui-core", "app-shell"]}
 {"agents": 8, "finished": 1798059825765, "flakes": [], "loop": "build", "repairs": 0, "run": "build-2026-12-23T19:57:57.791Z", "started": 1798055877791, "tasks": ["app-sync/23"]}
+{"agents": 11, "finished": 1798065694681, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-23T22:29:53.879Z", "started": 1798064993879, "units": ["app-ui-tasks", "app-ui-core", "app-ui"]}

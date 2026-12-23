@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "The server then records its changes as the agent’s and holds it to the access chosen above. You can revoke it in Settings → Agents.",
   "connect.ownToken.badName": "Its own sign-in needs a name of unaccented letters (A–Z), digits, dots, hyphens and underscores, 64 characters at most.",
   "connect.ownToken.nameTaken": "Your account already has a server token named {agent}. Revoke it in Settings → Agents, or choose another name.",
+  "connect.ownToken.restoreFailed": "{agent} still has the sign-in chosen here on {server}: it couldn’t be taken back. Revoke it under Server tokens in Settings → Agents once the server answers. Cancel again closes the dialog and leaves it as it is.",
   "connect.step.review": "Review the change",
   "connect.review.changed": "The setup changed while you were reviewing it. This is the change as it is now.",
   "connect.review.file": "File:",

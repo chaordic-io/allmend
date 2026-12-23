@@ -883,6 +883,13 @@ describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 
     });
   }
 
+  /** The details submitted again, reviewed, then Cancel: the dialog closes. */
+  async function reviewAgainThenCancel(dialog: HTMLElement, user: User) {
+    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
+    await cancelAndClose(dialog, user);
+  }
+
   /** Cursor's Connect with its own sign-in, reviewed, then Cancel: the dialog closes. */
   async function reviewThenCancel(dialog: HTMLElement, user: User) {
     await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
@@ -969,13 +976,101 @@ describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 
     const { accounts, dialog, user } = await withKept({ role: "viewer" });
     await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
     await ownAndReview(dialog, user);
-    accounts.failNext("restoreAgentToken", new AccountsFailure("unavailable", "down"));
-    await user.click(within(dialog).getByRole("button", { name: en["connect.cancel"] }));
-    expect(await within(dialog).findByRole("alert")).toBeTruthy();
-    expect(screen.getByRole("dialog")).toBe(dialog);
-    expect(accountCalls(accounts, "restoreAgentToken")).toHaveLength(1);
+    await cancelFailingRestore(accounts, dialog, user);
     await cancelAndClose(dialog, user);
     expect(accountCalls(accounts, "restoreAgentToken")).toHaveLength(1);
+  });
+
+  /**
+   * Cancel while the server can't do `failing` (give the replaced token's access back, or forget
+   * the token issued here): the dialog stays open and says the agent keeps it.
+   */
+  async function cancelFailing(accounts: ReturnType<typeof syncing>["accounts"], dialog: HTMLElement, user: User, failing: "restoreAgentToken" | "forgetAgentToken") {
+    accounts.failNext(failing, new AccountsFailure("unavailable", "down"));
+    await user.click(within(dialog).getByRole("button", { name: en["connect.cancel"] }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      en["connect.ownToken.restoreFailed"].replace("{agent}", "agent:cursor").replace("{server}", SERVER),
+    );
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(accountCalls(accounts, failing)).toHaveLength(1);
+  }
+
+  /** {@link cancelFailing} for the give-back of a replaced token's access. */
+  const cancelFailingRestore = (accounts: ReturnType<typeof syncing>["accounts"], dialog: HTMLElement, user: User) => cancelFailing(accounts, dialog, user, "restoreAgentToken");
+
+  // Regression (review of the Cancel failure path, 2026-12-23; R-3.6.78, assumed 2026-12-23, not
+  // confirmed): the failure stayed noted for the rest of the dialog's life, so after the details
+  // were submitted again a later Cancel closed without giving the access back.
+  it("tries again to give a replaced token's access back on a Cancel after the details were submitted again", async () => {
+    const { accounts, dialog, user } = await withKept({ role: "viewer" });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await ownAndReview(dialog, user);
+    await cancelFailingRestore(accounts, dialog, user);
+    // The option is still ticked: submitting the details again takes up the token work.
+    await reviewAgainThenCancel(dialog, user);
+    expect(accountCalls(accounts, "restoreAgentToken")).toEqual([
+      { server: SERVER, agent: "cursor", role: "viewer", vaultIds: ["v1"] },
+      { server: SERVER, agent: "cursor", role: "viewer", vaultIds: ["v1"] },
+    ]);
+  });
+
+  // Regression (review delta1#1, 2026-12-23; R-3.6.78, assumed 2026-12-23, not confirmed): picking
+  // another agent changed the name but kept the failure noted, so the next Cancel closed without
+  // trying again to give the access back.
+  it("tries again to give a replaced token's access back on a Cancel after another agent was picked", async () => {
+    const { accounts, dialog, user } = await withKept({ role: "viewer" });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await ownAndReview(dialog, user);
+    await cancelFailingRestore(accounts, dialog, user);
+    // Back from the details to the ways, and from there to the agents.
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    await within(dialog).findByRole("heading", { name: /^How should/ });
+    await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    await within(dialog).findByRole("heading", { name: en["connect.step.agent"] });
+    await toDetails(dialog, user, "Claude Code", en["connect.how.copy"]);
+    await cancelAndClose(dialog, user);
+    expect(accountCalls(accounts, "restoreAgentToken")).toHaveLength(2);
+  });
+
+  // R-3.6.78 (assumed 2026-12-23, not confirmed): after a failed give-back, changing the access,
+  // the name or the option makes the next Cancel try again (review of the Cancel failure path:
+  // each of these clears the noted failure, and none was pinned).
+  for (const [what, change] of [
+    ["the access", async (dialog: HTMLElement, user: User) => {
+      await user.click(within(dialog).getByRole("radio", { name: en["agents.access.read"] }));
+    }],
+    ["the name", async (dialog: HTMLElement, user: User) => {
+      const field = within(dialog).getByRole("textbox", { name: en["connect.name"] });
+      await user.type(field, "x");
+      await user.type(field, "{Backspace}");
+    }],
+    ["the option", async (dialog: HTMLElement, user: User) => {
+      const option = within(dialog).getByRole("checkbox", { name: own("cursor") });
+      await user.click(option);
+      await user.click(option);
+    }],
+  ] as const) {
+    it(`tries again to give a replaced token's access back on a Cancel after ${what} changed`, async () => {
+      const { accounts, dialog, user } = await withKept({ role: "viewer" });
+      await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+      await ownAndReview(dialog, user);
+      await cancelFailingRestore(accounts, dialog, user);
+      await change(dialog, user);
+      await cancelAndClose(dialog, user);
+      expect(accountCalls(accounts, "restoreAgentToken")).toHaveLength(2);
+    });
+  }
+
+  // R-3.6.78 (assumed 2026-12-23, not confirmed): a token the dialog issued that Cancel cannot
+  // forget is said so, naming the agent and the server; the next Cancel closes and leaves it.
+  it("shows a failure to forget the token it issued on Cancel, and closes on a second Cancel", async () => {
+    const { accounts, platform, prepare } = syncing();
+    const { dialog, user } = await openConnect({ platform, prepare });
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await ownAndReview(dialog, user);
+    await cancelFailing(accounts, dialog, user, "forgetAgentToken");
+    await cancelAndClose(dialog, user);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([{ server: SERVER, agent: "cursor" }]);
   });
 
   it("keeps a token it issued over one the agent had once connected, with the access chosen", async () => {
@@ -1040,9 +1135,7 @@ describe("R-3.4.36, R-3.6.78: the agent's own sign-in in Connect (§3.17, §Q22 
     await user.clear(name);
     await user.type(name, "claude");
     expect(within(dialog).getByRole("checkbox", { name: own("claude") })).toBeChecked();
-    await user.click(within(dialog).getByRole("button", { name: en["connect.review"] }));
-    await within(dialog).findByRole("heading", { name: en["connect.step.review"] });
-    await cancelAndClose(dialog, user);
+    await reviewAgainThenCancel(dialog, user);
     expect(accountCalls(accounts, "issueAgentToken")).toHaveLength(2);
     expect(accountCalls(accounts, "forgetAgentToken")).toEqual([{ server: SERVER, agent: "cursor" }]);
   });

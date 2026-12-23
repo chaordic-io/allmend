@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "Palvelin kirjaa silloin muutokset agentin tekemiksi ja rajaa sen yllä valittuun käyttöoikeuteen. Voit peruuttaa sen kohdassa Asetukset → Agentit.",
   "connect.ownToken.badName": "Omaa kirjautumista varten nimessä saa olla vain kirjaimia A–Z (ei ä, ö tai å), numeroita, pisteitä, yhdysmerkkejä ja alaviivoja, enintään 64 merkkiä.",
   "connect.ownToken.nameTaken": "Tililläsi on jo palvelinavain nimeltä {agent}. Peruuta se kohdassa Asetukset → Agentit tai valitse toinen nimi.",
+  "connect.ownToken.restoreFailed": "{agent} pitää täällä valitun kirjautumisen palvelimelle {server}, koska sitä ei voitu perua. Peruuta se kohdassa Asetukset → Agentit kohdan Palvelinavaimet alta, kun palvelin vastaa taas. Jos valitset Peruuta vielä kerran, ikkuna sulkeutuu ja kaikki jää ennalleen.",
   "connect.step.review": "Tarkista muutos",
   "connect.review.changed": "Asetukset muuttuivat sillä välin, kun tarkistit niitä. Tältä muutos näyttää nyt.",
   "connect.review.file": "Tiedosto:",

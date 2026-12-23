@@ -783,6 +783,7 @@
   "connect.ownToken.hint": "Servern registrerar då ändringarna som agentens och begränsar den till åtkomsten du valde ovan. Du kan återkalla den under Inställningar → Agenter.",
   "connect.ownToken.badName": "För en egen inloggning får namnet bara innehålla bokstäverna A–Z (inte å, ä eller ö), siffror, punkter, bindestreck och understreck, högst 64 tecken.",
   "connect.ownToken.nameTaken": "Ditt konto har redan ett servertoken som heter {agent}. Återkalla det under Inställningar → Agenter eller välj ett annat namn.",
+  "connect.ownToken.restoreFailed": "{agent} har kvar inloggningen på {server} som du valde här – den gick inte att ta tillbaka. Återkalla den under Servertoken i Inställningar → Agenter när servern svarar igen. Klickar du på Avbryt en gång till stängs fönstret och allt blir kvar som det är.",
   "connect.step.review": "Granska ändringen",
   "connect.review.changed": "Inställningarna ändrades medan du granskade dem. Så här ser ändringen ut nu.",
   "connect.review.file": "Fil:",
