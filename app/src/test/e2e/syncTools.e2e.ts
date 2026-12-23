@@ -33,8 +33,10 @@ test("R-3.6.142: conflict copies from Dropbox and Syncthing are cards whose choi
   const { app, vault } = await launch({ files: { [MEETING_COPY]: MEETING_OTHER, [LANDING_COPY]: LANDING_OTHER } });
   const meeting = await vault.read("Meeting notes.md");
   const landing = await vault.read("Landing page.md");
-  // The copies are counted as conflicts and listed on the conflicts page, not as notes.
-  await app.click({ role: "link", name: "2 conflicts" });
+  // The copies are counted as conflicts and listed on the conflicts page, not as notes. The
+  // count also holds the fixture's callout in "Meeting notes" (R-3.6.24: every open conflict,
+  // callouts and copies together; vault.e2e.ts's "1 conflict"): two copies make 3.
+  await app.click({ role: "link", name: "3 conflicts" });
   await app.waitFor(card("Meeting notes"), 15_000);
   await app.waitFor(card("Landing page"));
   await app.waitFor({ role: "button", name: "Keep the copy", within: card("Landing page") });

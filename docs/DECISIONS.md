@@ -8,6 +8,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-23 | [The web app reports nothing while its page is going away](decisions/2026-12-23-the-web-app-reports-nothing-while-its-page-is-going-away.md) | technical | agent | ux/platform |  |
 | 2026-12-23 | [The desktop app joins live co-editing, as the proposal says (A115 closed by task app-sync/23)](decisions/2026-12-23-the-desktop-app-joins-live-co-editing-as-the-proposal-says-a.md) | technical | agent | sync |  |
 | 2026-12-23 | [Task app-sync/22 also owns the vault and session history writers, the live editor and the catalogues](decisions/2026-12-23-task-app-sync-22-also-owns-the-vault-and-session-history-wri.md) | technical | agent | sync |  |
 | 2026-12-23 | [Desktop live co-editing goes through the shell: it holds the stream and posts, the page hears events](decisions/2026-12-23-desktop-live-co-editing-goes-through-the-shell-it-holds-the-.md) | technical | agent | sync, app |  |

@@ -181,4 +181,31 @@ describe("the web platform served by a server (R-3.6.35, R-3.8.18)", () => {
     expect(alone.accounts).toBeUndefined();
     alone.reportError(new CoreError("internal", "broken"), "x");
   });
+
+  // Regression: in WebKit a round in flight as the page navigated away failed with "Responsible
+  // document is not fully active" (its Web Lock) or "Promise was rejected because the browsing
+  // context is going away", and the page reported that to the server as an internal error.
+  it("reports nothing while the page is going away, and again once it is back (R-3.12.8)", () => {
+    const reports: string[] = [];
+    const page = new EventTarget();
+    const platform = createWebPlatform(
+      true,
+      { can: () => false, pick: () => Promise.reject(new Error("no")) },
+      {
+        accounts: setUp().api,
+        report: (r) => {
+          reports.push(r.detail);
+          return Promise.resolve();
+        },
+      },
+      undefined,
+      page,
+    );
+    page.dispatchEvent(new Event("pagehide"));
+    platform.reportError(new CoreError("internal", "Responsible document is not fully active"), "syncRound");
+    expect(reports).toEqual([]);
+    page.dispatchEvent(new Event("pageshow"));
+    platform.reportError(new CoreError("internal", "broken"), "syncRound");
+    expect(reports).toEqual(["broken"]);
+  });
 });

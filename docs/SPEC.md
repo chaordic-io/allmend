@@ -7813,7 +7813,10 @@ through `AsyncTransport` over `fetch` (`crates/vault-wasm/src/sync.rs`; the port
   server is never synced with this one: it shows its own state, signed out of that server, and
   sends nothing (assumed 2026-12-22, not confirmed).
   An internal error is reported to `POST /client-errors` with platform `web` while signed in
-  (R-3.6.35, R-3.8.18); else nowhere.
+  (R-3.6.35, R-3.8.18); else nowhere. Nothing is reported while the page is going away (from its
+  `pagehide` until a `pageshow`: navigated away from, closed, or in the back-forward cache): the
+  browser then stops what the page had in flight, a round's Web Lock, storage calls and requests,
+  which is no bug of the app's.
 - **R-3.12.9** The event stream (R-3.9.7) is a streamed `fetch` of `GET /vaults/{id}/events`, read
   as it arrives: events split on blank lines whatever the chunks, `\r` dropped, a comment between
   events a keep-alive; an event with a missing or unreadable `rev` is an error. A refused stream is

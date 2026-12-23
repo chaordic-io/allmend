@@ -13,7 +13,9 @@ test("R-3.3.3, R-3.1.88, R-3.6.104: a new vault lists the starter templates; Mee
   const { app, vault } = await launch();
   // The fixture folder held no vault: the app made one, with the starters (R-3.3.3).
   await expect.poll(() => vault.readIfThere("templates/Meeting notes.md"), { timeout: 15_000 }).toContain("# Meeting notes\n");
-  expect(await vault.read("templates/1-1 notes.md")).toContain("# 1:1 notes\n");
+  // The starters are written one after another, Meeting notes first and 1:1 notes seventh
+  // (crates/vault-core/src/vault/starter.rs): under load the later ones can still be on their way.
+  await expect.poll(() => vault.readIfThere("templates/1-1 notes.md"), { timeout: 15_000 }).toContain("# 1:1 notes\n");
   await openTemplatePicker(app);
   const picker = TEMPLATE_PICKER;
   for (const name of STARTERS) await app.waitFor({ role: "option", name: new RegExp(`^${name}`, "u"), within: picker }, 15_000);

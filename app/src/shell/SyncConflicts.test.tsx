@@ -64,6 +64,17 @@ describe("R-3.6.142: the conflict card for a sync tool's copy or git's markers",
     await settle();
   });
 
+  it("counts a vault's conflict callouts and its sync tools' copies together in the sidebar (R-3.6.24)", async () => {
+    // The e2e fixture vault's "Meeting notes" holds a callout; with two sync-tool copies the
+    // sidebar says 3 conflicts, never only the copies (syncTools.e2e.ts).
+    window.location.hash = "#/today";
+    const core = createDemoCore();
+    core.data.syncConflicts = [demoSyncCopy(), demoSyncMarkers()];
+    renderApp({ core });
+    expect(await screen.findByRole("link", { name: "3 conflicts" })).toBeInTheDocument();
+    await settle();
+  });
+
   it("Keep the copy writes the choice as shown, then offers Undo, which undoes newest first", async () => {
     const { core, card } = await copyCard();
     await userEvent.click(within(card).getByRole("button", { name: en["syncConflict.keepCopy"] }));

@@ -11,6 +11,21 @@ import type { OfflineUse } from "../pwa/register";
 import type { LiveApi } from "../core/live";
 
 /**
+ * Whether the page is going away: from its `pagehide` (navigated away from, closed, or put in the
+ * back-forward cache) until a `pageshow` brings it back.
+ */
+function pageLeaving(page: Pick<EventTarget, "addEventListener"> | undefined): () => boolean {
+  let leaving = false;
+  page?.addEventListener("pagehide", () => {
+    leaving = true;
+  });
+  page?.addEventListener("pageshow", () => {
+    leaving = false;
+  });
+  return () => leaving;
+}
+
+/**
  * The browser build: a folder the user picks where the browser can (File System Access API,
  * Chromium-based), and the browser's own storage where it keeps files (`keepsFiles`, from
  * `canKeepFiles`); a browser that doesn't is taken for a private window (R-3.12.7). A browser has
@@ -23,7 +38,9 @@ export function createWebPlatform(
   picker: { can: () => boolean; pick: (id: string) => Promise<unknown> } = { can: canPickFolder, pick: pickFolder },
   served?: { readonly accounts: AccountsApi; readonly report: (report: ClientErrorReport) => Promise<void>; readonly live?: LiveApi },
   offline?: Promise<OfflineUse>,
+  page: Pick<EventTarget, "addEventListener"> | undefined = globalThis.window,
 ): PlatformApi {
+  const leaving = pageLeaving(page);
   return {
     kind: "web",
     canPickFolder: picker.can(),
@@ -51,8 +68,11 @@ export function createWebPlatform(
     },
     onQuickCapture: () => () => undefined,
     // To the server that serves the app, when there is one and this browser is signed in to it
-    // (R-3.6.35, R-3.8.18); else nowhere. A report that fails is dropped.
+    // (R-3.6.35, R-3.8.18); else nowhere. A report that fails is dropped. Nothing is reported
+    // while the page is going away: the browser stops what the page had in flight as it leaves
+    // (a round's Web Lock, its storage calls, its requests), which is no bug of the app's.
     reportError: (error, operation) => {
+      if (leaving()) return;
       void served?.report({ code: error.code, operation, detail: error.message, appVersion: version });
     },
     ...(served === undefined ? {} : { accounts: served.accounts }),
