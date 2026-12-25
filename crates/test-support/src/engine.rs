@@ -245,21 +245,69 @@ impl Container {
 /// Whether `addr` answers an HTTP request (any status).
 #[must_use]
 pub fn answers_http(addr: &str) -> bool {
-    let Ok(sock) = addr.parse().or_else(|_| {
-        std::net::ToSocketAddrs::to_socket_addrs(addr)
-            .map_err(|_| ())
-            .and_then(|mut a| a.next().ok_or(()))
-    }) else {
+    let Some(mut s) = connect(addr) else {
         return false;
     };
-    let Ok(mut s) = TcpStream::connect_timeout(&sock, Duration::from_secs(1)) else {
-        return false;
-    };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
     let mut buf = [0u8; 12];
     s.write_all(b"GET / HTTP/1.0\r\n\r\n").is_ok()
         && s.read_exact(&mut buf).is_ok()
         && buf.starts_with(b"HTTP/1.")
+}
+
+/// Whether `addr` answers an HTTP request with a `Server` header that starts with `server`.
+///
+/// A readiness check for a container must know the container answered: in a container whose
+/// engine runs elsewhere (rootless Podman here, .agents/ENVIRONMENT.md), `127.0.0.1:<published
+/// port>` is this machine's own port, where any other local process may listen. Taking that
+/// process's answer for the container's sent a test's server to a store that wasn't there.
+#[must_use]
+pub fn answers_http_from(addr: &str, server: &str) -> bool {
+    let Some(mut s) = connect(addr) else {
+        return false;
+    };
+    if s.write_all(b"GET / HTTP/1.0\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut head = Vec::new();
+    let mut buf = [0u8; 512];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 16 * 1024 {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => head.extend_from_slice(&buf[..n]),
+        }
+    }
+    let head = String::from_utf8_lossy(&head);
+    head.starts_with("HTTP/1.")
+        && head.lines().any(|l| {
+            l.split_once(':').is_some_and(|(name, value)| {
+                name.eq_ignore_ascii_case("server") && value.trim().starts_with(server)
+            })
+        })
+}
+
+/// Whether `addr` speaks the Postgres protocol: it answers an `SSLRequest` with `S` or `N`
+/// (see [`answers_http_from`] for why a readiness check must know who answered).
+#[must_use]
+pub fn speaks_postgres(addr: &str) -> bool {
+    let Some(mut s) = connect(addr) else {
+        return false;
+    };
+    // Length 8, then the SSLRequest code 80877103 (1234 << 16 | 5679), both big-endian.
+    let mut request = 8u32.to_be_bytes().to_vec();
+    request.extend_from_slice(&80_877_103u32.to_be_bytes());
+    let mut answer = [0u8; 1];
+    s.write_all(&request).is_ok()
+        && s.read_exact(&mut answer).is_ok()
+        && matches!(answer[0], b'S' | b'N')
+}
+
+fn connect(addr: &str) -> Option<TcpStream> {
+    let sock = std::net::ToSocketAddrs::to_socket_addrs(addr)
+        .ok()?
+        .next()?;
+    let s = TcpStream::connect_timeout(&sock, Duration::from_secs(1)).ok()?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+    Some(s)
 }
 
 /// Whether `addr` accepts a TCP connection.
@@ -269,4 +317,58 @@ pub fn accepts(addr: &str) -> bool {
         .ok()
         .and_then(|mut a| a.next())
         .is_some_and(|sock| TcpStream::connect_timeout(&sock, Duration::from_secs(1)).is_ok())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // tests: a panic is the failure report
+mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    use super::{answers_http, answers_http_from, speaks_postgres};
+
+    /// A local listener that answers the first connection with `reply` (after reading what was
+    /// sent), as another process on this machine would on the published port number.
+    fn local(reply: &'static [u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 64];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(reply);
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn another_local_http_server_is_not_taken_for_the_container() {
+        // Regression (gate 2026-12-25): SeaweedFS's readiness took any HTTP answer on
+        // 127.0.0.1:<published port>, a local process's included, and the server it started
+        // then found no store there.
+        let other = local(b"HTTP/1.1 200 OK\r\nServer: allmend-server\r\n\r\n");
+        assert!(!crate::seaweed::is_seaweed(&other));
+        assert!(
+            answers_http(&local(b"HTTP/1.1 200 OK\r\n\r\n")),
+            "what readiness took before"
+        );
+        let plain = local(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        assert!(!answers_http_from(&plain, "SeaweedFS"));
+        let seaweed = local(
+            b"HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nserver: SeaweedFS 30GB 4.55\r\n\r\n",
+        );
+        assert!(answers_http_from(&seaweed, "SeaweedFS"));
+        assert!(!answers_http_from("127.0.0.1:1", "SeaweedFS"));
+    }
+
+    #[test]
+    fn only_a_postgres_answer_is_postgres() {
+        let http = local(b"HTTP/1.1 200 OK\r\n\r\n");
+        assert!(!speaks_postgres(&http));
+        assert!(speaks_postgres(&local(b"N")));
+        assert!(speaks_postgres(&local(b"S")));
+        assert!(!speaks_postgres("127.0.0.1:1"));
+        assert!(answers_http(&local(b"HTTP/1.0 404 Not Found\r\n\r\n")));
+    }
 }

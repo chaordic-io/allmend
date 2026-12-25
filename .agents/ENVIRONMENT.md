@@ -12,7 +12,9 @@
   - From here, a sibling container's own IP works, and so do published ports via the gateway
     (10.88.0.1) and `host.docker.internal`. **`localhost` does not**, and that is testcontainers'
     default `get_host()`. The shared harness in `crates/test-support` (used by every crate's
-    tests) tries the working addresses in order.
+    tests) tries the working addresses in order. `127.0.0.1:<published port>` is this container's own port, where another
+    test's server can listen: readiness checks must know who answered (`is_seaweed`, `speaks_postgres`;
+    gate 2026-12-25 took a local server for SeaweedFS).
   - Rootless Podman races when allocating random host ports for containers started at the same
     moment ("address already in use"), and testcontainers leaks the container whose start failed.
     Publish only the ports needed, use unique container names, and on exactly that error remove the

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::engine::{Container, ContainerSpec, accepts};
+use crate::engine::{Container, ContainerSpec, speaks_postgres};
 
 /// `postgres:17-alpine` (17.12), pinned by its multi-arch index digest.
 pub const POSTGRES_IMAGE: &str = "docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73";
@@ -49,7 +49,7 @@ impl Postgres {
             assert!(Instant::now() < deadline, "Postgres did not become ready");
             std::thread::sleep(Duration::from_millis(250));
         }
-        let endpoint = container.reachable(Duration::from_secs(30), accepts);
+        let endpoint = container.reachable(Duration::from_secs(30), speaks_postgres);
         Self {
             container,
             endpoint,

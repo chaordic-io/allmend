@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::engine::{Container, ContainerSpec, answers_http};
+use crate::engine::{Container, ContainerSpec, answers_http_from};
 
 /// `chrislusf/seaweedfs:latest` pulled on 2026-11-25, pinned by its multi-arch index digest: the
 /// image `deploy/compose.yml` ships (a test below keeps the two the same).
@@ -55,7 +55,7 @@ impl Seaweed {
         });
         let endpoint = format!(
             "http://{}",
-            container.reachable(Duration::from_secs(90), answers_http)
+            container.reachable(Duration::from_secs(90), is_seaweed)
         );
         let script = format!("echo 's3.bucket.create -name {BUCKET}' | weed shell");
         let deadline = Instant::now() + Duration::from_secs(90);
@@ -96,6 +96,13 @@ impl Seaweed {
              credentials = {{ access_key_id = \"{ACCESS_KEY}\", secret_access_key = \"{SECRET_KEY}\" }}"
         )
     }
+}
+
+/// Whether `addr` is a `SeaweedFS` S3 API: its answer names `SeaweedFS` as the server, so another
+/// local process on the published port number is never taken for it.
+#[must_use]
+pub fn is_seaweed(addr: &str) -> bool {
+    answers_http_from(addr, "SeaweedFS")
 }
 
 #[cfg(test)]

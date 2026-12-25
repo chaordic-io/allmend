@@ -16,7 +16,10 @@ mod proxy;
 mod seaweed;
 mod server;
 
-pub use engine::{Container, ContainerSpec, Engine, accepts, answers_http, engine};
+pub use engine::{
+    Container, ContainerSpec, Engine, accepts, answers_http, answers_http_from, engine,
+    speaks_postgres,
+};
 pub use postgres::{PASSWORD as POSTGRES_PASSWORD, POSTGRES_IMAGE, Postgres};
 pub use proxy::Proxy;
 pub use seaweed::{ACCESS_KEY, BUCKET, S3_PORT, SEAWEEDFS_IMAGE, SECRET_KEY, Seaweed};
