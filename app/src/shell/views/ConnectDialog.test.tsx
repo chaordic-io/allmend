@@ -1196,6 +1196,73 @@ describe("R-3.6.78: connect by URL, for an agent in the cloud (docs/proposals/ap
     expect(within(dialog).getByText(`${SERVER}/mcp`)).toBeInTheDocument();
   });
 
+  /** A fake whose cloud agent tokens are made as the shell makes them: never kept here. */
+  function withCloudTokens(failure?: AccountsFailure) {
+    const accounts = createFakeAccounts();
+    const issue = vi.fn((vault: string, agent: string, readOnly: boolean) =>
+      failure === undefined
+        ? Promise.resolve({ token: agentToken(agent, { role: readOnly ? "viewer" : "editor", vaultIds: [vault] }), secret: `vlt_agt_secret_${agent}` })
+        : Promise.reject(failure),
+    );
+    accounts.issueCloudAgentToken = issue;
+    return { accounts, issue };
+  }
+  const tokenForm = (dialog: HTMLElement) => within(dialog).getByRole("form", { name: en["connect.cloud.token"] });
+
+  it("issues a token for the vault, name and access chosen, and shows its secret once beside the address (product owner 2026-12-25)", async () => {
+    const { accounts, issue } = withCloudTokens();
+    const { dialog, user } = await toCloud(accounts);
+    const form = tokenForm(dialog);
+    expect(form).toHaveTextContent(en["connect.cloud.token.intro"]);
+    expect(form).toHaveTextContent(en["agents.vault"].replace("{vault}", VAULT.name));
+    const create = within(form).getByRole("button", { name: en["connect.cloud.token.create"] });
+    // No name yet: nothing to create.
+    expect(create).toBeDisabled();
+    await user.type(within(form).getByRole("textbox", { name: en["connect.name"] }), "  chatgpt ");
+    await user.click(within(form).getByRole("radio", { name: en["agents.access.read"] }));
+    await user.click(create);
+    const label = en["connect.cloud.token.secret"].replace("{agent}", "agent:chatgpt").replace("{server}", SERVER);
+    const secret = await within(dialog).findByText("vlt_agt_secret_chatgpt");
+    expect(secret).toHaveAccessibleName(label);
+    // The trimmed name, the vault open here, and viewer for "Can only read".
+    expect(issue).toHaveBeenCalledExactlyOnceWith(VAULT.id, "chatgpt", true);
+    expect(dialog).toHaveTextContent(en["connect.cloud.token.once"]);
+    // Beside the address: the server's address, then its token.
+    expect(within(dialog).getAllByRole("button", { name: en["connect.copy"] })).toHaveLength(2);
+    const block = secret.closest<HTMLElement>(".connect__block");
+    expect(block?.previousElementSibling).toHaveTextContent(`${SERVER}/mcp`);
+    await user.click(within(block ?? dialog).getByRole("button", { name: en["connect.copy"] }));
+    expect(await navigator.clipboard.readText()).toBe("vlt_agt_secret_chatgpt");
+    // Done closes and revokes nothing: the token is listed and revoked under Server tokens (A163).
+    await user.click(within(dialog).getByRole("button", { name: en["connect.done"] }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(accountCalls(accounts, "revokeAgentToken")).toEqual([]);
+    expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+  });
+
+  it("refuses a name a token cannot have before asking, and says when the account has a token of that name", async () => {
+    const { accounts, issue } = withCloudTokens(new AccountsFailure("refused", "taken", { serverCode: "token_name_taken" }));
+    const { dialog, user } = await toCloud(accounts);
+    const form = tokenForm(dialog);
+    const name = within(form).getByRole("textbox", { name: en["connect.name"] });
+    await user.type(name, "chat gpt");
+    expect(name).toHaveAccessibleDescription(en["connect.ownToken.badName"]);
+    expect(within(form).getByRole("button", { name: en["connect.cloud.token.create"] })).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, "chatgpt");
+    await user.click(within(form).getByRole("button", { name: en["connect.cloud.token.create"] }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(en["connect.ownToken.nameTaken"].replace("{agent}", "agent:chatgpt"));
+    expect(issue).toHaveBeenCalledExactlyOnceWith(VAULT.id, "chatgpt", false);
+    expect(within(dialog).getAllByRole("button", { name: en["connect.copy"] })).toHaveLength(1);
+  });
+
+  it("offers no token where the platform cannot issue one", async () => {
+    const { dialog } = await toCloud();
+    expect(within(dialog).queryByRole("form", { name: en["connect.cloud.token"] })).toBeNull();
+  });
+
   it("is not offered when no open vault syncs", async () => {
     const { dialog } = await openConnect();
     expect(within(dialog).queryByRole("button", { name: new RegExp(`^${en["connect.cloud"]}`) })).toBeNull();

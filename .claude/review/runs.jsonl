@@ -57,3 +57,4 @@
 {"agents": 15, "finished": 1798209610079, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-25T14:26:10.353Z", "started": 1798208770353, "units": ["app-ui-core", "app-ui", "vaultd-http", "vaultd-db", "vaultd"]}
 {"agents": 14, "finished": 1798212799877, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T15:18:38.780Z", "started": 1798211918780, "units": ["app-ui-core", "app-ui", "vaultd-http", "vaultd-db", "vaultd"]}
 {"agents": 40, "finished": 1798213485417, "flakes": [], "loop": "build", "repairs": 1, "run": "build-2026-12-25T12:18:36.466Z", "started": 1798201116466, "tasks": ["app-sync/29", "app-sync/31", "app-sync/32", "app-sync/33", "app-sync/34", "app-sync/35"]}
+{"agents": 10, "finished": 1798215592894, "flakes": [], "loop": "build", "repairs": 1, "run": "build-2026-12-25T15:57:29.705Z", "started": 1798214249705, "tasks": ["app-sync/36"]}

@@ -174,20 +174,8 @@ pub fn accounts_issue_agent_token<R: Runtime>(
     agent: String,
     read_only: bool,
 ) -> Result<AgentTokenView, AccountsError> {
-    let open = vaults
-        .get(&vault)
-        .map_err(|e| AccountsError::new("notFound", e.message.clone()))?;
-    let remote = Remote::load(open.session().vault().fs().as_ref())
-        .map_err(|e| AccountsError::new("vaultIo", e.to_string()))?
-        .ok_or_else(|| AccountsError::new("notConnected", "this vault does not sync"))?;
-    if !agent_token_name_ok(&agent) {
-        return Err(AccountsError::new(
-            "invalid",
-            "an agent token's name is 1 to 64 of A-Z, a-z, 0-9, '.', '-' and '_'",
-        )
-        .on("agent"));
-    }
-    let role = if read_only { "viewer" } else { "editor" };
+    let remote = token_remote(&vaults, &vault, &agent)?;
+    let role = role_of(read_only);
     let store = accounts.store();
     let result = blocking(|| {
         let connection = Connection::open(store.clone(), &remote.server)?;
@@ -196,6 +184,104 @@ pub fn accounts_issue_agent_token<R: Runtime>(
         })
     });
     then_sync(&app, &remote.server, true, result).map(AgentTokenView::kept)
+}
+
+/// `viewer` for an agent that may only read, else `editor` (R-3.8.7).
+const fn role_of(read_only: bool) -> &'static str {
+    if read_only { "viewer" } else { "editor" }
+}
+
+/// The server and server vault the open vault `vault` syncs with, for a token named `agent`.
+///
+/// # Errors
+/// `notFound` for a vault that is not open; `vaultIo`; `notConnected` for one that does not
+/// sync; `invalid` (field `agent`) for a name a token cannot have.
+fn token_remote(vaults: &Vaults, vault: &str, agent: &str) -> Result<Remote, AccountsError> {
+    let open = vaults
+        .get(vault)
+        .map_err(|e| AccountsError::new("notFound", e.message.clone()))?;
+    let remote = Remote::load(open.session().vault().fs().as_ref())
+        .map_err(|e| AccountsError::new("vaultIo", e.to_string()))?
+        .ok_or_else(|| AccountsError::new("notConnected", "this vault does not sync"))?;
+    if !agent_token_name_ok(agent) {
+        return Err(AccountsError::new(
+            "invalid",
+            "an agent token's name is 1 to 64 of A-Z, a-z, 0-9, '.', '-' and '_'",
+        )
+        .on("agent"));
+    }
+    Ok(remote)
+}
+
+/// A token Connect issued an agent in the cloud (R-3.6.78): the token as Server tokens lists
+/// it, and its secret, shown once and never kept on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAgentToken {
+    /// The token, not kept here.
+    pub token: AgentTokenView,
+    /// Its secret, which the server shows only now.
+    pub secret: String,
+}
+
+/// Issues the agent in the cloud `agent` a token on `server` with `role` in the server vault
+/// `vault_id`, with this computer's sign-in, keeping nothing (R-3.6.78).
+fn cloud_token(
+    store: &account::AccountStore,
+    server: &str,
+    vault_id: &str,
+    agent: &str,
+    role: &str,
+) -> Result<CloudAgentToken, AccountsError> {
+    let connection = Connection::open(store.clone(), server)?;
+    let (token, secret) = agent_call(&connection, |api, device| {
+        account::issue_cloud_agent_token(api, device, vault_id, agent, role)
+    })?;
+    Ok(CloudAgentToken {
+        token: AgentTokenView {
+            id: token.id,
+            name: token.name,
+            role: token.role,
+            vault_ids: token.vault_ids,
+            created_at: Some(token.created_at),
+            last_used_at: token.last_used_at,
+            kept_here: false,
+            refused: false,
+        },
+        secret,
+    })
+}
+
+/// "An agent in the cloud" in Connect (R-3.6.78; product owner 2026-12-25): for a hosted agent
+/// that cannot sign in through OAuth, issues `agent` a token on the server the open vault `vault`
+/// syncs with, for its server vault, `viewer` when `read_only`, else `editor`, and returns its
+/// secret to show once. Nothing is kept on this computer and no sync changes: the token is listed
+/// and revoked under Server tokens as any agent token is.
+///
+/// # Errors
+/// As [`accounts_issue_agent_token`].
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn accounts_issue_cloud_agent_token<R: Runtime>(
+    app: AppHandle<R>,
+    vaults: State<'_, Vaults>,
+    accounts: State<'_, Accounts>,
+    vault: String,
+    agent: String,
+    read_only: bool,
+) -> Result<CloudAgentToken, AccountsError> {
+    let remote = token_remote(&vaults, &vault, &agent)?;
+    let store = accounts.store();
+    let result = blocking(|| {
+        cloud_token(
+            &store,
+            &remote.server,
+            &remote.vault_id,
+            &agent,
+            role_of(read_only),
+        )
+    });
+    then_sync(&app, &remote.server, false, result)
 }
 
 /// Stops using the token kept for `agent` on `server` (R-3.4.36): the server revokes it (a token
@@ -254,6 +340,8 @@ pub fn accounts_restore_agent_token<R: Runtime>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // tests: a panic is the failure report
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     fn token(id: &str, name: &str) -> AgentToken {
@@ -279,6 +367,67 @@ mod tests {
                 other: BTreeMap::new(),
             },
         )
+    }
+
+    /// R-3.6.78 (product owner 2026-12-25), against a real allmend-server (E5): a cloud agent's
+    /// token has the role and vault chosen, its secret signs in to the server, and nothing of it
+    /// is kept on this computer; the name again is the server's 409 `token_name_taken`.
+    #[test]
+    fn r_3_6_78_a_cloud_agent_token_is_issued_shown_and_never_kept() {
+        use test_support::{Method, Seaweed, Server, api};
+        let seaweed = Seaweed::start(false);
+        let server = Server::start(&seaweed, "cloud-token");
+        let url = server.url.clone();
+        let (_, vault_id) =
+            test_support::owner_with_vault(&url, "a@example.org", "correct horse battery", "V");
+        let login = api(
+            Method::POST,
+            &format!("{url}/auth/login"),
+            None,
+            &serde_json::json!({"email": "a@example.org", "password": "correct horse battery",
+                "device_name": "desk"}),
+        );
+        let config = tempfile::tempdir().unwrap();
+        let store = account::AccountStore::new(None, Some(config.path().to_path_buf()));
+        let credentials = vault_core::sync::account::Credentials {
+            token: login["token"].as_str().unwrap().to_owned(),
+            device_id: login["device"]["id"].as_str().unwrap().to_owned(),
+            device_name: "desk".to_owned(),
+        };
+        store.store(&url, &credentials).unwrap();
+
+        let made = cloud_token(&store, &url, &vault_id, "chatgpt", role_of(true)).unwrap();
+        assert_eq!(
+            (made.token.name.as_str(), made.token.role.as_str()),
+            ("chatgpt", "viewer")
+        );
+        assert_eq!(made.token.vault_ids, std::slice::from_ref(&vault_id));
+        assert!(!made.token.kept_here && made.token.created_at.is_some());
+        // The secret is the agent's own sign-in: the server takes it for the vault.
+        let head = api(
+            Method::GET,
+            &format!("{url}/vaults/{vault_id}/head"),
+            Some(&made.secret),
+            &Value::Null,
+        );
+        assert!(head.is_object(), "{head}");
+        // Listed under Server tokens, not kept here, and nowhere in this computer's files.
+        let listed = store.agents(&url).unwrap();
+        assert!(listed.is_empty(), "{listed:?}");
+        for entry in std::fs::read_dir(config.path()).unwrap() {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
+            assert!(!text.contains(&made.secret));
+        }
+        let json = serde_json::to_value(&made).unwrap();
+        assert_eq!(json["token"]["keptHere"], false);
+        assert_eq!(json["secret"], made.secret.as_str());
+
+        let taken = cloud_token(&store, &url, &vault_id, "chatgpt", "editor").unwrap_err();
+        assert_eq!(taken.code, "refused");
+        assert_eq!(taken.server_code.as_deref(), Some("token_name_taken"));
+        let bad = cloud_token(&store, &url, &vault_id, "agent:x", "editor").unwrap_err();
+        assert_eq!((bad.code, bad.field.as_deref()), ("invalid", Some("agent")));
+        server.assert_no_error_lines();
     }
 
     /// R-3.4.36, §Q11 (a): the server's tokens in its order, those kept here marked (with their

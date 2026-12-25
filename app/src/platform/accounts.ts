@@ -51,6 +51,15 @@ export interface AgentTokenView {
   readonly refused: boolean;
 }
 
+/**
+ * A token Connect issued an agent in the cloud (R-3.6.78; accounts::agents `CloudAgentToken`): the
+ * token as Server tokens lists it, never kept here, and its secret, shown once.
+ */
+export interface CloudAgentToken {
+  readonly token: AgentTokenView;
+  readonly secret: string;
+}
+
 /** A server vault the account is a member of (`GET /vaults`). */
 export interface ServerVault {
   readonly id: string;
@@ -282,6 +291,12 @@ export interface AccountsApi {
    * `readOnly`, kept on this computer for the agent's pushes; renews a refused one.
    */
   issueAgentToken?(vault: string, agent: string, readOnly: boolean): Promise<AgentTokenView>;
+  /**
+   * Gives an agent in the cloud that cannot sign in through OAuth its own token on an open vault's
+   * server (R-3.6.78), `viewer` when `readOnly`; its secret is returned to show once and is never
+   * kept on this computer (the desktop app).
+   */
+  issueCloudAgentToken?(vault: string, agent: string, readOnly: boolean): Promise<CloudAgentToken>;
   /** Stops using the token kept for `agent`: revoked on the server, forgotten here, and the device vouches for the agent again; whether the server was told. */
   forgetAgentToken?(server: string, agent: string): Promise<boolean>;
   /**
@@ -337,6 +352,7 @@ export const ACCOUNT_COMMANDS = {
   agentTokens: "accounts_agent_tokens",
   revokeAgentToken: "accounts_revoke_agent_token",
   issueAgentToken: "accounts_issue_agent_token",
+  issueCloudAgentToken: "accounts_issue_cloud_agent_token",
   forgetAgentToken: "accounts_forget_agent_token",
   restoreAgentToken: "accounts_restore_agent_token",
 } as const;
@@ -410,6 +426,15 @@ export function decodeAgentToken(raw: unknown, command: string = ACCOUNT_COMMAND
   if (!optionalString(createdAt) || !optionalString(lastUsedAt)) fail(command, "createdAt or lastUsedAt");
   if (typeof keptHere !== "boolean" || typeof refused !== "boolean") fail(command, "keptHere or refused");
   return { id, name, role, vaultIds: [...vaultIds], createdAt: createdAt ?? null, lastUsedAt: lastUsedAt ?? null, keptHere, refused };
+}
+
+/** Checks the shell's `CloudAgentToken`: a token not kept here, and a secret that is not empty. */
+export function decodeCloudAgentToken(raw: unknown): CloudAgentToken {
+  const command = ACCOUNT_COMMANDS.issueCloudAgentToken;
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { token, secret } = raw;
+  if (typeof secret !== "string" || secret === "") fail(command, "secret");
+  return { token: decodeAgentToken(token, command), secret };
 }
 
 export function decodeAgentTokens(raw: unknown): readonly AgentTokenView[] {

@@ -62,7 +62,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Building the owner's 2026-12-25 changes. Committed: 26 (2232035), 29 and 31–35 (04fca71). Follow-up tasks app-sync/41 (the desktop Server page's operator controls and storage limit) and 42 (a quota 403 during sync said as the limit, not read-only) were added. Next: the build loop for 36–38, 41 and 42, then the review loop, make check, the slow suites and a commit. Afterwards, merge the duplicate assumptions the builders added (A175 = A161, A178–180 = A181–183) and give the 9 bare markers items.
+Building the owner's 2026-12-25 changes. Committed: 26, 29, 31–36, and tasks 41 and 42. Next: the build loop for 37, 38, 41 and 42, then the review loop, make check, the slow suites and a commit. Then merge the duplicate assumptions (A175 = A161, A178–180 = A181–183) and give the 9 bare markers items.
 
 ## State
 

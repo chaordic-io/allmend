@@ -403,20 +403,40 @@ export function mcpAddress(server: string, publicUrl: string | null): string {
   return `${(publicUrl ?? server).replace(/\/+$/, "")}/mcp`;
 }
 
+/** An open vault that syncs, as connect by URL offers it for a cloud agent's token. */
+export interface CloudVault {
+  readonly id: VaultId;
+  readonly name: string;
+  readonly server: string;
+}
+
+/** A token Connect issued an agent in the cloud, shown once beside its server's address. */
+interface Issued {
+  readonly server: string;
+  readonly agent: string;
+  readonly secret: string;
+}
+
 /**
  * Connect by URL (R-3.6.78; docs/proposals/app-sync.md §3.13a): for each server an open vault
  * syncs with, its `/mcp` address to copy. The agent signs in through the server's OAuth pages
  * (R-3.11.4), where the user picks the vaults and the access; the token it gets is an agent token
- * named after the agent (R-3.11.6), listed and revoked under Server tokens.
+ * named after the agent (R-3.11.6), listed and revoked under Server tokens. For a hosted agent
+ * that cannot sign in through OAuth, it also issues a token for the vault, name and access chosen
+ * here and shows its secret once, beside the address (product owner 2026-12-25); the secret is
+ * never kept, and closing doesn't revoke it (assumed 2026-12-25, not confirmed; A163).
  */
 function CloudConnect({
-  servers,
+  vaults,
+  preferred,
   back,
   onDone,
   headingRef,
   headingId,
 }: {
-  readonly servers: readonly string[];
+  readonly vaults: readonly CloudVault[];
+  /** The vault chosen first, when it syncs: the one open. */
+  readonly preferred: VaultId | null;
   readonly back: ReactNode;
   readonly onDone: () => void;
   readonly headingRef: React.RefObject<HTMLHeadingElement | null>;
@@ -424,7 +444,19 @@ function CloudConnect({
 }) {
   const t = useT();
   const accounts = usePlatform().accounts;
+  const issue = accounts?.issueCloudAgentToken?.bind(accounts);
+  const tokenId = useId();
+  const vaultId = useId();
+  const nameId = useId();
+  const nameHintId = useId();
   const [publicUrls, setPublicUrls] = useState<ReadonlyMap<string, string>>(new Map());
+  const [vault, setVault] = useState<VaultId | null>(preferred);
+  const [name, setName] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<AccountsFailure | null>(null);
+  const [issued, setIssued] = useState<readonly Issued[]>([]);
+  const servers = [...new Set(vaults.map((v) => v.server))];
   // By value: the list is made anew on every render of the dialog.
   const asked = servers.join("\n");
   useEffect(() => {
@@ -442,6 +474,32 @@ function CloudConnect({
       active = false;
     };
   }, [accounts, asked]);
+  const chosen = vaults.find((v) => v.id === vault) ?? vaults[0] ?? null;
+  // Trimmed as the setup trims a name (R-3.6.78).
+  const agent = name.trim();
+  const nameOk = tokenNameOk(agent);
+  const create = () => {
+    if (issue === undefined || chosen === null || !nameOk) return;
+    setBusy(true);
+    setFailure(null);
+    issue(chosen.id, agent, readOnly).then(
+      (made) => {
+        setIssued((now) => [...now, { server: chosen.server, agent: made.token.name, secret: made.secret }]);
+        setName("");
+        setBusy(false);
+      },
+      (raw: unknown) => {
+        setFailure(toAccountsFailure(raw));
+        setBusy(false);
+      },
+    );
+  };
+  const failureText = (shown: AccountsFailure) =>
+    shown.serverCode === "token_name_taken"
+      ? t("connect.ownToken.nameTaken", { agent: `${AGENT_PREFIX}${agent}` })
+      : shown.code === "invalid" && shown.field === "agent"
+        ? t("connect.ownToken.badName")
+        : t(accountsErrorKey(shown));
   return (
     <>
       <h3 ref={headingRef} id={headingId} className="connect__step" tabIndex={-1}>
@@ -449,10 +507,108 @@ function CloudConnect({
       </h3>
       <p className="connect__field">{t("connect.cloud.intro")}</p>
       {servers.map((server) => (
-        <Copyable key={server} label={t("connect.cloud.address", { server })} text={mcpAddress(server, publicUrls.get(server) ?? null)} />
+        <div key={server}>
+          <Copyable label={t("connect.cloud.address", { server })} text={mcpAddress(server, publicUrls.get(server) ?? null)} />
+          {issued
+            .filter((made) => made.server === server)
+            .map((made) => (
+              <Copyable key={made.secret} label={t("connect.cloud.token.secret", { agent: `${AGENT_PREFIX}${made.agent}`, server })} text={made.secret} />
+            ))}
+        </div>
       ))}
+      {issued.length > 0 && (
+        <p className="dialog__note" role="status">
+          {t("connect.cloud.token.once")}
+        </p>
+      )}
       <p className="dialog__note">{t("connect.cloud.signIn")}</p>
       <p className="dialog__note">{t("connect.cloud.reach")}</p>
+      {issue !== undefined && chosen !== null && (
+        <form
+          aria-labelledby={tokenId}
+          onSubmit={(event) => {
+            event.preventDefault();
+            create();
+          }}
+        >
+          <h4 id={tokenId} className="connect__substep">
+            {t("connect.cloud.token")}
+          </h4>
+          <p className="dialog__note">{t("connect.cloud.token.intro")}</p>
+          {vaults.length === 1 ? (
+            <p className="connect__field">{t("agents.vault", { vault: chosen.name })}</p>
+          ) : (
+            <div className="connect__field">
+              <label htmlFor={vaultId} className="connect__label">
+                {t("connect.vault")}
+              </label>
+              <select id={vaultId} className="settings__select" value={chosen.id} onChange={(event) => {
+                setVault(event.target.value as VaultId);
+              }}>
+                {vaults.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="connect__field">
+            <label htmlFor={nameId} className="connect__label">
+              {t("connect.name")}
+            </label>
+            <div className="connect__name">
+              <span className="connect__prefix" aria-hidden="true">
+                {AGENT_PREFIX}
+              </span>
+              <input
+                id={nameId}
+                className="connect__input"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={name}
+                aria-invalid={agent !== "" && !nameOk}
+                aria-describedby={agent !== "" && !nameOk ? nameHintId : undefined}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setFailure(null);
+                }}
+              />
+            </div>
+            {agent !== "" && !nameOk && (
+              <p id={nameHintId} className="dialog__note dialog__note--error">
+                {t("connect.ownToken.badName")}
+              </p>
+            )}
+          </div>
+          <fieldset className="connect__field connect__access">
+            <legend className="connect__label">{t("connect.access")}</legend>
+            <label className="connect__radio">
+              <input type="radio" name="cloud-access" checked={!readOnly} onChange={() => {
+                setReadOnly(false);
+              }} />
+              {t("agents.access.edit")}
+            </label>
+            <label className="connect__radio">
+              <input type="radio" name="cloud-access" checked={readOnly} onChange={() => {
+                setReadOnly(true);
+              }} />
+              {t("agents.access.read")}
+            </label>
+          </fieldset>
+          {failure !== null && (
+            <p className="dialog__note dialog__note--error" role="alert">
+              {failureText(failure)}
+            </p>
+          )}
+          <div className="dialog__actions">
+            <button type="submit" className="button" disabled={busy || !nameOk}>
+              {t("connect.cloud.token.create")}
+            </button>
+          </div>
+        </form>
+      )}
       <div className="dialog__actions">
         {back}
         <button type="button" className="button button--primary" onClick={onDone}>
@@ -637,11 +793,11 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   // The vault's server, when it syncs: the agent's own sign-in is offered there.
   const syncStates = useSyncStates(folders.map((v) => v.id));
   const vaultSync = vault === null ? null : stateOf(syncStates, vault);
-  // The servers the open vaults sync with: a cloud agent connects to one of them by URL (§3.13a).
-  const cloudServers = [...new Set(folders.flatMap((v) => {
+  // The open vaults that sync, with their servers: a cloud agent connects to one of them by URL (§3.13a).
+  const cloudVaults: CloudVault[] = folders.flatMap((v) => {
     const known = stateOf(syncStates, v.id);
-    return known === null || known.state === "local" || known.server === undefined ? [] : [known.server];
-  }))];
+    return known === null || known.state === "local" || known.server === undefined ? [] : [{ id: v.id, name: v.name, server: known.server }];
+  });
   const server = vaultSync !== null && vaultSync.state !== "local" ? vaultSync.server : undefined;
   const offerOwn = issueToken !== undefined && server !== undefined;
   // The setup trims the name (as the engine does), so a stray space never refuses the option.
@@ -875,7 +1031,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
               <span className="connect__choice-detail">{t("connect.other.detail")}</span>
             </button>
           </li>
-          {cloudServers.length > 0 && (
+          {cloudVaults.length > 0 && (
             <li>
               <button type="button" className="connect__choice" onClick={() => {
                 setStep({ kind: "cloud" });
@@ -1178,7 +1334,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
       />
     );
   } else if (step.kind === "cloud") {
-    body = <CloudConnect servers={cloudServers} back={back({ kind: "agent" })} onDone={close} headingRef={heading} headingId={stepId} />;
+    body = <CloudConnect vaults={cloudVaults} preferred={vault} back={back({ kind: "agent" })} onDone={close} headingRef={heading} headingId={stepId} />;
   } else if (step.kind === "why") {
     body = <SandboxWhy back={back(step.from)} headingRef={heading} headingId={stepId} />;
   } else if (vault !== null) {

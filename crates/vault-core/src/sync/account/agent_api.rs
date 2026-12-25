@@ -211,6 +211,26 @@ pub fn issue_agent_token(
     replace_agent_token(store, api, device_token, agent, role, &vault_ids, before)
 }
 
+/// Issues an agent in the cloud its own token (R-3.6.78, connect by URL; product owner
+/// 2026-12-25): named `agent`, with `role` in the server vault `vault_id`, for a hosted agent
+/// that cannot sign in through OAuth. The secret is returned to be shown once and is never kept on
+/// this computer; nothing pushes with it here. A name the account uses for another token is the
+/// server's 409 `token_name_taken`; no token is revoked or replaced.
+///
+/// # Errors
+/// [`AgentTokenError::Name`], [`AgentTokenError::Role`] before the server is asked; the server's
+/// refusal.
+pub fn issue_cloud_agent_token(
+    api: &AccountApi,
+    device_token: &str,
+    vault_id: &str,
+    agent: &str,
+    role: &str,
+) -> Result<(AgentToken, String), AgentTokenError> {
+    token_name_and_role(agent, role)?;
+    Ok(api.create_agent_token(device_token, agent, role, &[vault_id.to_owned()])?)
+}
+
 /// Gives the local agent `agent` back the token it had before Connect replaced it (R-3.6.78;
 /// assumed 2026-12-23, not confirmed): a token with `role` reaching `vault_ids`, as far as the
 /// account may still give an agent a token there (an owner or editor, R-2.4), so a Connect that
@@ -368,7 +388,20 @@ pub fn forget_agent_token(
 mod tests {
     use proptest::prelude::*;
 
-    use super::{MAX_SCOPE, merged_scope};
+    use super::{AccountApi, AgentTokenError, MAX_SCOPE, issue_cloud_agent_token, merged_scope};
+
+    /// R-3.6.78, R-3.8.7: a cloud agent's token is refused for a name a token cannot have or a
+    /// role other than viewer or editor before the server is asked (nothing listens there).
+    #[test]
+    fn r_3_6_78_a_cloud_agent_token_checks_its_name_and_role_first() {
+        let api = AccountApi::new("http://127.0.0.1:9", AccountApi::default_client().unwrap());
+        let name = issue_cloud_agent_token(&api, "device", "v1", "agent:claude", "editor");
+        assert!(matches!(name, Err(AgentTokenError::Name(n)) if n == "agent:claude"));
+        let role = issue_cloud_agent_token(&api, "device", "v1", "claude", "owner");
+        assert!(matches!(role, Err(AgentTokenError::Role(r)) if r == "owner"));
+        let asked = issue_cloud_agent_token(&api, "device", "v1", "claude", "viewer");
+        assert!(matches!(asked, Err(AgentTokenError::Api(_))));
+    }
 
     proptest! {
         /// R-3.4.36: a renewed token reaches the vault being connected first, then the old

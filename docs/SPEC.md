@@ -5404,7 +5404,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (viewer or editor) and the agent's name, the app asks the server for an agent token as R-3.4.36
   does (`POST /agent-tokens`) and shows its secret once to copy, beside the address; it is listed
   and revoked under "Server tokens" as any agent token is (product owner 2026-12-25, decision
-  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-). The secret is never
+  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-). The step's "An agent
+  that can't sign in" part holds the vault (the open one when it syncs; a choice when several
+  open vaults sync), the agent's name (`agent:` and the name, empty at first; a name a token
+  cannot have, R-3.8.7, is said there and nothing is asked) and the access, and "Create token";
+  the agent sends the secret as its bearer token (R-3.11.6). A name the account has a token for
+  already is the server's refusal (409 `token_name_taken`), shown there; nothing is revoked or
+  replaced. Each token made shows under its server's address, with a note that it is shown only
+  this once, and the form can make another *(assumed 2026-12-25, not confirmed)*. Only the desktop
+  app offers it (`accounts_issue_cloud_agent_token`). The secret is never
   kept on this computer, and closing the dialog doesn't revoke the token *(assumed 2026-12-25, not
   confirmed; docs/assumptions/app-sync.md#a163)*. Nothing is planned or recorded in the vault there; Back returns to the agents and
   Done closes the dialog.

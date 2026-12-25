@@ -257,6 +257,30 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Yes: forget them whenever the sign-in is forgotten
   - [ ] Other:
 
+- [ ] **A198. Does the cloud agent's name field start empty or with a default name?** — built (task app-sync/36 · app/src/shell/views/ConnectDialog.tsx (CloudConnect); docs/SPEC.md R-3.6.78)
+  The brief says to issue for the agent's name but gives no default for a hosted agent.
+  - [x] Empty: the user types the agent's name, and Create token stays disabled until it is a valid token name _(recommended, built)_
+  - [ ] A default such as "cloud" or the provider's name
+  - [ ] Other:
+
+- [ ] **A199. Can one visit to the cloud step create more than one token?** — built (task app-sync/36 · app/src/shell/views/ConnectDialog.tsx (CloudConnect); docs/SPEC.md R-3.6.78)
+  The spec says the secret is shown once beside the address, and says nothing about issuing several.
+  - [x] Yes: each token is shown under its server's address, and the form clears so another can be made _(recommended, built)_
+  - [ ] One token per visit, then the form is hidden
+  - [ ] Other:
+
+- [ ] **A200. Where does the token form sit, and which vault does it start on?** — built (task app-sync/36 · app/src/shell/views/ConnectDialog.tsx (CloudConnect))
+  The spec says "the vault and access chosen there" without saying how they are chosen.
+  - [x] Below the addresses and notes, as an "An agent that can't sign in" part; it starts on the open vault when that vault syncs, and offers a vault choice when several open vaults sync _(recommended, built)_
+  - [ ] A separate step after the address
+  - [ ] Other:
+
+- [ ] **A201. Is this offered only in the desktop app?** — built (task app-sync/36 · app/src/platform/accounts.ts (issueCloudAgentToken); app/src/platform/web.ts unchanged)
+  R-3.6.78 says Connect is desktop-only on the web.
+  - [x] Only the desktop app (the platform call is optional, and the web adapter doesn't offer it) _(recommended, built)_
+  - [ ] The web app too
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

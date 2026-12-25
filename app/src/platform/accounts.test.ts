@@ -13,6 +13,7 @@ import {
   decodeAccounts,
   decodeAgentToken,
   decodeAgentTokens,
+  decodeCloudAgentToken,
   decodeCertificateCheck,
   decodeDevices,
   decodeImported,
@@ -114,6 +115,15 @@ describe("R-3.4.36, R-3.8.7: agent tokens", () => {
     expect(() => decodeAgentTokens({})).toThrow(TypeError);
   });
 
+  it("R-3.6.78: decodes a cloud agent's token with its secret, and refuses one without", () => {
+    const cloud = { token: { ...token, keptHere: false }, secret: "vlt_agt_s" };
+    expect(decodeCloudAgentToken(cloud)).toEqual(cloud);
+    expect(() => decodeCloudAgentToken({ ...cloud, secret: "" })).toThrow(TypeError);
+    expect(() => decodeCloudAgentToken({ token: cloud.token })).toThrow(TypeError);
+    expect(() => decodeCloudAgentToken({ ...cloud, token: { ...token, refused: 1 } })).toThrow(TypeError);
+    expect(() => decodeCloudAgentToken(null)).toThrow(TypeError);
+  });
+
   it("decodes back any token the shell can send", () => {
     const view = fc.record({
       id: fc.string(),
@@ -180,6 +190,7 @@ describe("the Tauri accounts adapter", () => {
       if (cmd === ACCOUNT_COMMANDS.agentTokens) return [];
       if (cmd === ACCOUNT_COMMANDS.issueAgentToken || cmd === ACCOUNT_COMMANDS.restoreAgentToken) return { id: "t1", name: "claude", role: "viewer", vaultIds: ["v1"], createdAt: null, lastUsedAt: null, keptHere: true, refused: false };
       if (cmd === ACCOUNT_COMMANDS.forgetAgentToken) return true;
+      if (cmd === ACCOUNT_COMMANDS.issueCloudAgentToken) return { token: { id: "t2", name: "chatgpt", role: "editor", vaultIds: ["v1"], createdAt: "2026-12-25T08:00:00Z", lastUsedAt: null, keptHere: false, refused: false }, secret: "vlt_agt_s" };
       return null;
     });
     const api = createTauriAccounts(() => undefined);
@@ -213,6 +224,8 @@ describe("the Tauri accounts adapter", () => {
     expect((await api.issueAgentToken?.("v1", "claude", true))?.keptHere).toBe(true);
     expect(await api.forgetAgentToken?.(SERVER, "claude")).toBe(true);
     expect((await api.restoreAgentToken?.(SERVER, "claude", "viewer", ["v1"]))?.role).toBe("viewer");
+    // An agent in the cloud's token, shown once (R-3.6.78).
+    expect((await api.issueCloudAgentToken?.("v1", "chatgpt", false))?.secret).toBe("vlt_agt_s");
     expect(calls).toEqual([
       // An empty device name is left to the shell, which takes the host name.
       { cmd: ACCOUNT_COMMANDS.signIn, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null } },
@@ -243,6 +256,7 @@ describe("the Tauri accounts adapter", () => {
       { cmd: ACCOUNT_COMMANDS.issueAgentToken, args: { vault: "v1", agent: "claude", readOnly: true } },
       { cmd: ACCOUNT_COMMANDS.forgetAgentToken, args: { server: SERVER, agent: "claude" } },
       { cmd: ACCOUNT_COMMANDS.restoreAgentToken, args: { server: SERVER, agent: "claude", role: "viewer", vaultIds: ["v1"] } },
+      { cmd: ACCOUNT_COMMANDS.issueCloudAgentToken, args: { vault: "v1", agent: "chatgpt", readOnly: false } },
     ]);
     // Every command the adapter has, once at least.
     expect(new Set(calls.map((c) => c.cmd))).toEqual(new Set(Object.values(ACCOUNT_COMMANDS)));
