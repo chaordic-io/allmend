@@ -343,7 +343,7 @@ impl Db {
     }
 
     /// The agent behind a presented agent token, or `None` if it is unknown, revoked or expired
-    /// (OAuth-issued tokens expire, R-3.11.6).
+    /// (OAuth-issued tokens expire, R-3.11.6), or its creator's account is disabled (R-3.8.23).
     ///
     /// # Errors
     /// Database failures.
@@ -354,7 +354,8 @@ impl Db {
     ) -> Result<Option<AgentPrincipal>, DbError> {
         let row: Option<HashedTokenRow> = sqlx::query_as(
             "SELECT id, name, role, created_by, created_at, last_used_at, token_hash FROM agent_tokens \
-             WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)",
+             WHERE token_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2) \
+             AND EXISTS (SELECT 1 FROM users u WHERE u.id = agent_tokens.created_by AND u.disabled_at IS NULL)",
         )
         .bind(hash.to_hex())
         .bind(now)
@@ -405,7 +406,8 @@ impl Db {
         })
     }
 
-    /// The agent token with this id, if it is still active (not revoked, not expired): for
+    /// The agent token with this id, if it is still active (not revoked, not expired, its
+    /// creator's account not disabled): for
     /// re-checking a long-lived caller (remote MCP) before each write.
     ///
     /// # Errors
@@ -417,7 +419,8 @@ impl Db {
     ) -> Result<Option<AgentPrincipal>, DbError> {
         let row: Option<(String, String, String)> = sqlx::query_as(
             "SELECT name, role, created_by FROM agent_tokens \
-             WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)",
+             WHERE id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2) \
+             AND EXISTS (SELECT 1 FROM users u WHERE u.id = agent_tokens.created_by AND u.disabled_at IS NULL)",
         )
         .bind(id.as_str())
         .bind(now)

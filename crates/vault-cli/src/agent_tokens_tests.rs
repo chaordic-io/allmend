@@ -578,3 +578,60 @@ fn r_3_6_78_a_cancelled_connect_gives_the_agent_its_earlier_access_back() {
         "{logs}"
     );
 }
+
+/// R-3.4.36, R-3.4.32 (owner 2026-12-25, A130): signing out of a server revokes the agent tokens
+/// this computer keeps for it, with the device's token before that is revoked, and forgets them
+/// here; a server that cannot revoke one is reported as not told, and the token is forgotten
+/// here all the same, left listed in Settings → Agents to revoke from another device.
+#[test]
+fn r_3_4_36_sign_out_revokes_and_forgets_the_agent_tokens() {
+    let (logs, _guard) = capture();
+    let seaweed = Seaweed::start(false);
+    let server = Server::start(&seaweed, &format!("agent-signout-{}", std::process::id()));
+    // Requests go through a proxy, so an agent token's revocation can be made to fail.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let proxy = runtime.block_on(Proxy::start(&server.url, &[]));
+    let url = proxy.endpoint.clone();
+    let email = "signout@example.com";
+    let (owner, vault_id) = test_support::owner_with_vault(&server.url, email, SECRET, "Out");
+    let laptop = Computer::new();
+    let accounts = laptop.accounts();
+    let api = AccountApi::new(&url, AccountApi::default_client().unwrap());
+    let sign_in_with_agents = || {
+        let device = account::sign_in(&accounts, &api, email, SECRET, "laptop")
+            .unwrap()
+            .credentials;
+        for agent in ["claude", "codex"] {
+            account::issue_agent_token(&accounts, &api, &device.token, &vault_id, agent, "editor")
+                .unwrap();
+        }
+        assert_eq!(api.agent_tokens(&owner).unwrap().len(), 2);
+    };
+    let secrets = || {
+        std::fs::read_to_string(laptop.config.path().join("allmend").join("credentials"))
+            .unwrap_or_default()
+    };
+
+    sign_in_with_agents();
+    assert!(account::sign_out(&accounts, &api).unwrap());
+    assert_eq!(api.agent_tokens(&owner).unwrap(), Vec::new());
+    assert!(accounts.agents(&url).unwrap().is_empty());
+    assert!(!secrets().contains("vlt_"), "{}", secrets());
+    assert_eq!(accounts.load(&url), None);
+
+    // The server does not revoke them: not told, forgotten here, still on the server.
+    sign_in_with_agents();
+    proxy.fail_requests_to(Some("DELETE /agent-tokens"));
+    assert!(!account::sign_out(&accounts, &api).unwrap());
+    proxy.fail_requests_to(None);
+    assert!(accounts.agents(&url).unwrap().is_empty());
+    assert!(!secrets().contains("vlt_"), "{}", secrets());
+    assert_eq!(api.agent_tokens(&owner).unwrap().len(), 2);
+    server.assert_no_error_lines();
+    let logs = logs.text();
+    assert_eq!(
+        test_support::error_log_lines(&logs),
+        Vec::<&str>::new(),
+        "{logs}"
+    );
+}

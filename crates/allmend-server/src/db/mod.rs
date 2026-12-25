@@ -10,6 +10,7 @@
 //! only vault-scoped reads without a grant are the ones that load the caller's standing for
 //! `authz` itself ([`Db::vault_role`], [`Db::agent_subject`]), which are keyed by the caller.
 
+mod admin;
 mod agents;
 mod devices;
 mod imports;
@@ -100,6 +101,12 @@ pub enum StoreError {
     /// The change would leave the vault without an owner (R-2.8).
     #[error("last owner")]
     LastOwner,
+    /// The change would leave the server without an operator (R-3.8.23).
+    #[error("last operator")]
+    LastOperator,
+    /// An operator disabling or removing their own account (R-3.8.23): another operator does.
+    #[error("own account")]
+    OwnAccount,
     /// The user is the vault's account owner, who stays an owner until the vault is
     /// transferred (R-3.8.15).
     #[error("account owner")]
@@ -122,8 +129,8 @@ pub enum StoreError {
     QuotaExceeded {
         /// Which quota.
         quota: Quota,
-        /// Its limit.
-        limit: u32,
+        /// Its limit (bytes for the storage quota).
+        limit: u64,
     },
     /// The caller's role changed since the grant was decided, and no longer allows this.
     #[error("no longer allowed: {0:?}")]
@@ -142,6 +149,11 @@ impl From<sqlx::Error> for StoreError {
 /// Whether an error is a unique-constraint violation (a conflict, not a failure).
 fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.is_unique_violation())
+}
+
+/// Whether an error is a foreign-key violation (a row still refers to the one written).
+fn is_foreign_key_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(d) if d.is_foreign_key_violation())
 }
 
 /// The account database.

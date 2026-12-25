@@ -486,6 +486,8 @@ pub async fn the_operator_lists_the_accounts(ctx: Ctx) {
     assert_eq!(accounts.len(), 2);
     assert_eq!(accounts[0]["id"], op_id.to_string());
     assert_eq!(accounts[0]["email"], "op@example.com");
+    assert_eq!(accounts[0]["operator"], true);
+    assert_eq!(accounts[1]["operator"], false);
     assert_eq!(accounts[0]["vaults_owned"], 0);
     assert_eq!(accounts[0]["devices"], 1);
     assert_eq!(accounts[1]["email"], "member@example.com");
@@ -631,7 +633,7 @@ where
         max_blob_bytes: 1024 * 1024,
         snapshot_every: 100,
         max_history_bytes: 1024 * 1024,
-        max_vaults: None,
+        quotas: allmend_server::config::HostedConfig::default(),
     };
     tokio::spawn(async move {
         allmend_server::moving::import(
@@ -1176,10 +1178,18 @@ pub async fn an_import_coming_back_while_gc_holds_its_row_stops(ctx: Ctx) {
         &allmend_server::email::Email::parse("me@example.com").unwrap(),
     );
     assert!(
-        a.db.finish_import(&id, &me, "Late", &handle, None, now)
-            .await
-            .unwrap()
-            .is_none()
+        a.db.finish_import(
+            &id,
+            &me,
+            "Late",
+            &handle,
+            &[],
+            allmend_server::config::HostedConfig::default(),
+            now
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
     assert!(!a.db.vault_recorded(&id).await.unwrap());
     assert_eq!(

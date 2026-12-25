@@ -459,6 +459,31 @@ impl StoreFs {
         io(op, self.mirror.vault.as_str(), ErrorKind::Other, message)
     }
 
+    /// A refused or failed upload: the storage quota (R-3.8.21) is the refusal it is, an
+    /// expected outcome told to the agent and never logged as an error (E9); anything else is a
+    /// failed dependency.
+    fn upload_failed(&self, e: &crate::sync::SyncError) -> FsError {
+        match e {
+            crate::sync::SyncError::Account(crate::db::StoreError::QuotaExceeded {
+                quota,
+                limit,
+            }) => {
+                tracing::debug!(vault_id = %self.mirror.vault, quota = quota.as_str(), "upload refused");
+                io(
+                    "upload",
+                    self.mirror.vault.as_str(),
+                    ErrorKind::QuotaExceeded,
+                    format!(
+                        "this would take the vault's account past this server's storage quota \
+                         ({}: {limit} bytes)",
+                        quota.as_str()
+                    ),
+                )
+            }
+            e => self.failed("upload", &e.to_string()),
+        }
+    }
+
     /// Uploads `content` (if any) and pushes `ops` as the agent; refreshes the mirror after.
     fn commit(&self, ops: Vec<Op>, content: Option<&[u8]>) -> Result<Committed, FsError> {
         self.handle.block_on(async {
@@ -469,9 +494,14 @@ impl StoreFs {
             if let (Some(hash), Some(bytes)) = (&hash, content) {
                 self.state
                     .sync()
-                    .put_blob(&grant, hash, bytes.to_vec())
+                    .put_blob(
+                        &grant,
+                        hash,
+                        bytes.to_vec(),
+                        self.state.quotas().storage_per_account,
+                    )
                     .await
-                    .map_err(|e| self.failed("upload", &e.to_string()))?;
+                    .map_err(|e| self.upload_failed(&e))?;
             }
             let actor = vault_store::Actor::new(vault_store::ActorKind::Agent, &agent.name)
                 .map_err(|_| self.failed("write", "the token name is not an actor"))?;

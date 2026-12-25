@@ -263,7 +263,7 @@ async fn import(
         max_blob_bytes: config.sync.max_blob_bytes,
         snapshot_every: config.sync.snapshot_every,
         max_history_bytes: config.sync.max_import_history_bytes,
-        max_vaults: config.hosted.vaults_per_account,
+        quotas: config.hosted,
     };
     let clock = crate::clock::Clock::default();
     let imported = crate::moving::import(&db, &store, &who, name.as_deref(), body, limits, &clock)

@@ -153,12 +153,21 @@ export interface ServerAccount {
   readonly devices: number;
   /** RFC 3339; null when no device of it was ever used. */
   readonly lastUsedAt: string | null;
+  /** Whether it is one of the server's operators (R-3.8.23); absent where the platform doesn't say (the desktop shell's page). */
+  readonly operator?: boolean;
+  /** Whether an operator disabled it (R-3.8.23); absent where the platform doesn't say (the desktop shell's page). */
+  readonly disabled?: boolean;
 }
+
+/** Who may sign up, as an operator sets it on the Server page (R-3.8.23): anyone, or only with an invite. */
+export type SignupChoice = "open" | "invite";
 
 /** What the Server page shows of a server signed in to (R-3.6.175): every account for its operator, and the vaults this account owns there. */
 export interface ServerPage {
-  /** Whether this account runs the server (its first account, R-3.8.23). */
+  /** Whether this account is one of the server's operators (R-3.8.23: its first account until the role is stored). */
   readonly operator: boolean;
+  /** This account's id on the server, where the platform says it (the web app): the row its operator steps down from. */
+  readonly userId?: string;
   /** Every account, oldest first; empty unless `operator`. */
   readonly accounts: readonly ServerAccount[];
   /** The vaults this account owns (as account owner, R-3.8.15), which it can move elsewhere. */
@@ -232,6 +241,26 @@ export interface AccountsApi {
   acceptInvite?(server: string, token: string): Promise<InviteOutcome>;
   /** The Server page of a server signed in to (R-3.6.175, R-3.8.23), where the platform can (the web and desktop apps). */
   serverPage?(server: string): Promise<ServerPage>;
+  /**
+   * For an operator (R-3.8.23), where the platform can (the web app): makes `userId` an operator
+   * too, or with `operator` false steps this account down from the role (the last operator can't:
+   * `last_operator`).
+   */
+  setOperator?(server: string, userId: string, operator: boolean): Promise<void>;
+  /** For an operator (R-3.8.23), where the platform can (the web app): who may sign up from now on. */
+  setSignup?(server: string, mode: SignupChoice): Promise<void>;
+  /**
+   * For an operator (R-3.8.23), where the platform can (the web app): disables another account
+   * (it can't sign in, its devices and agent tokens are refused; nothing is removed), or with
+   * `disabled` false enables it again.
+   */
+  setAccountDisabled?(server: string, userId: string, disabled: boolean): Promise<void>;
+  /**
+   * For an operator (R-3.8.23), where the platform can (the web app): removes another account with
+   * its devices, agent tokens, memberships and the invites it sent; refused (`account_owner`) while
+   * it owns a vault.
+   */
+  removeAccount?(server: string, userId: string): Promise<void>;
   /**
    * Where a server vault's history archive (R-3.8.24) is downloaded from, where the platform can
    * (the web app), once the server has said the vault is there for this account: the browser then

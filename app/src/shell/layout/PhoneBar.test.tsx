@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { TaskRow } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { cssMedia, cssRule } from "../../test/css";
-import { createFakeCore, task, VAULT } from "../../test/fakeCore";
+import { demoConflict, demoSyncCopy, withAgents } from "../../test/demoData";
+import { createFakeCore, task, VAULT, type FakeCore } from "../../test/fakeCore";
 import { present, ready, renderApp, rowOf } from "../../test/render";
 import { media } from "../../test/setup";
 import { settle } from "../../test/settle";
@@ -31,10 +32,11 @@ const bar = () => screen.getByRole("navigation", { name: en["nav.bar"] });
 const sidebar = () => present(document.getElementById("sidebar"));
 const drawerOpen = () => sidebar().classList.contains("sidebar--open");
 
-async function phone(tasks: Record<string, TaskRow[]> = {}, hash = "") {
+async function phone(tasks: Record<string, TaskRow[]> = {}, hash = "", setUp: (core: FakeCore) => void = () => undefined) {
   media.width = PHONE;
   window.location.hash = hash;
   const core = createFakeCore({ vaults: [VAULT], tasks });
+  setUp(core);
   renderApp({ core });
   await ready();
   return core;
@@ -102,6 +104,29 @@ describe("R-3.6.171: the phone's bottom bar", () => {
       expect(within(bar()).getByRole("button", { name: en["nav.notes"] })).toHaveAttribute("aria-current", "page");
     });
     expect(within(bar()).getByRole("link", { name: en["nav.upcoming"] })).not.toHaveAttribute("aria-current");
+  });
+
+  it("badges More with what in the drawer needs attention: the decisions waiting on you and the open conflicts (A70, A161)", async () => {
+    await phone({}, "", (core) => {
+      withAgents(core); // one decision waiting on you
+      core.data.conflicts = [demoConflict()];
+      core.data.syncConflicts = [demoSyncCopy()];
+    });
+    const intl = createIntl({ locale: "en-US", messages: en });
+    const more = await within(bar()).findByRole("button", { name: `${en["nav.more"]} ${intl.formatMessage({ id: "nav.moreBadge" }, { count: 3 })}` });
+    expect(within(more).getByText("3")).toHaveClass("badge");
+    // Notes carries none: what needs attention is reached from More.
+    expect(within(bar()).getByRole("button", { name: en["nav.notes"] }).querySelector(".badge")).toBeNull();
+    // The same things the drawer shows: the Agents item's badge and the conflicts indicator.
+    await userEvent.click(more);
+    expect(within(sidebar()).getByLabelText(intl.formatMessage({ id: "agentsPage.waitingBadge" }, { count: 1 }))).toHaveTextContent("1");
+    expect(within(sidebar()).getByRole("link", { name: intl.formatMessage({ id: "conflict.indicator" }, { count: 2 }) })).toHaveAttribute("href", "#/conflicts");
+  });
+
+  it("shows no badge on More while nothing needs attention", async () => {
+    await phone();
+    await settle();
+    expect(within(bar()).getByRole("button", { name: en["nav.more"] }).querySelector(".badge")).toBeNull();
   });
 
   it("is not there on a tablet: from 768 px the desktop layout, the sidebar beside the page", async () => {

@@ -3,6 +3,7 @@
 
 use super::{Db, DbError, StoreError, lock_and_recheck, quotas, require};
 use crate::authz::{Action, Grant, Role};
+use crate::config::HostedConfig;
 use crate::handle::Handle;
 use crate::ids::{UserId, VaultId};
 use sqlx::{Any, Transaction};
@@ -196,13 +197,14 @@ impl Db {
     /// [`StoreError::NotFound`] if the vault was deleted or `to` is not a member;
     /// [`StoreError::NotAnOwner`] if `to` is a member but not an owner;
     /// [`StoreError::Denied`] when the caller is not the account owner;
-    /// [`StoreError::QuotaExceeded`] when `to` owns `max_vaults` vaults already (R-3.8.21);
+    /// [`StoreError::QuotaExceeded`] when `to` owns `quotas.vaults_per_account` vaults already,
+    /// or the vault's bytes would take `to` past `quotas.storage_per_account` (R-3.8.21);
     /// database failures.
     pub async fn transfer_vault(
         &self,
         grant: &Grant,
         to: &UserId,
-        max_vaults: Option<u32>,
+        quotas: HostedConfig,
         now: i64,
     ) -> Result<Vault, StoreError> {
         require(grant, &Action::ChangeRole)?;
@@ -230,7 +232,9 @@ impl Db {
         }
         // To oneself changes nothing, so it counts nothing.
         if to.as_str() != owner {
-            quotas::vaults_left(&mut tx, to, max_vaults).await?;
+            quotas::vaults_left(&mut tx, to, quotas.vaults_per_account).await?;
+            let vault = grant.vault_id().as_str();
+            quotas::storage_left_for(&mut tx, to, quotas.storage_per_account, vault).await?;
         }
         sqlx::query("UPDATE vaults SET owner_id = $1 WHERE id = $2")
             .bind(to.as_str())
@@ -292,7 +296,8 @@ impl Db {
     /// still deleted, inside the `keep_secs` after its deletion and not being purged, so it never
     /// races a purge.
     ///
-    /// A restored vault counts towards its account owner's `max_vaults` again (R-3.8.21).
+    /// A restored vault counts towards its account owner's vaults and storage again
+    /// (`quotas`, R-3.8.21).
     ///
     /// # Errors
     /// [`StoreError::NotFound`] when the vault may no longer be restored;
@@ -301,14 +306,15 @@ impl Db {
         &self,
         grant: &Grant,
         keep_secs: i64,
-        max_vaults: Option<u32>,
+        quotas: HostedConfig,
         now: i64,
     ) -> Result<Vault, StoreError> {
         require(grant, &Action::Restore)?;
         let user = grant.user().ok_or(StoreError::NotFound)?;
         let vault_id = grant.vault_id().as_str();
         let mut tx = self.pool.begin().await?;
-        quotas::vaults_left(&mut tx, user, max_vaults).await?;
+        quotas::vaults_left(&mut tx, user, quotas.vaults_per_account).await?;
+        quotas::storage_left_for(&mut tx, user, quotas.storage_per_account, vault_id).await?;
         let restored = sqlx::query(
             "UPDATE vaults SET deleted_at = NULL, updated_at = $1 WHERE id = $2 AND owner_id = $3 \
              AND deleted_at IS NOT NULL AND deleted_at > $4 AND purge_started_at IS NULL",
@@ -343,14 +349,16 @@ impl Db {
         Ok(vault_from_row(&id, name, &owner, created)?)
     }
 
-    /// The deleted vaults whose purge is due: deleted at or before `cutoff` (for the purge job,
-    /// never for a request; R-3.8.12).
+    /// The deleted vaults whose purge is due: deleted at or before `cutoff`, or with their purge
+    /// begun (a failed one, or a removed account's, R-3.8.23) (for the purge job, never for a
+    /// request; R-3.8.12).
     ///
     /// # Errors
     /// Database failures.
     pub async fn vaults_due_for_purge(&self, cutoff: i64) -> Result<Vec<VaultId>, DbError> {
         let rows: Vec<(String,)> = sqlx::query_as(
-            "SELECT id FROM vaults WHERE deleted_at IS NOT NULL AND deleted_at <= $1 ORDER BY id",
+            "SELECT id FROM vaults WHERE deleted_at IS NOT NULL \
+             AND (deleted_at <= $1 OR purge_started_at IS NOT NULL) ORDER BY id",
         )
         .bind(cutoff)
         .fetch_all(&self.pool)
@@ -361,7 +369,8 @@ impl Db {
     }
 
     /// Marks the purge of a deleted vault as begun, if it is still deleted and was deleted at
-    /// or before `cutoff`; from then on it can no longer be restored. Returns whether the purge
+    /// or before `cutoff` (or its purge was begun already); from then on it can no longer be
+    /// restored. Returns whether the purge
     /// may go ahead (a vault restored meanwhile is left alone).
     ///
     /// # Errors
@@ -374,7 +383,8 @@ impl Db {
     ) -> Result<bool, DbError> {
         let done = sqlx::query(
             "UPDATE vaults SET purge_started_at = COALESCE(purge_started_at, $1) \
-             WHERE id = $2 AND deleted_at IS NOT NULL AND deleted_at <= $3",
+             WHERE id = $2 AND deleted_at IS NOT NULL \
+             AND (deleted_at <= $3 OR purge_started_at IS NOT NULL)",
         )
         .bind(now)
         .bind(vault_id.as_str())
@@ -385,7 +395,7 @@ impl Db {
     }
 
     /// Deletes a purged vault's account record and every row of it (memberships, invites, its
-    /// place in agent tokens' scopes), once its store data is gone. Only a vault whose purge has
+    /// place in agent tokens' scopes, its stored blobs' sizes), once its store data is gone. Only a vault whose purge has
     /// begun ([`Db::begin_vault_purge`]) is deleted.
     ///
     /// # Errors
@@ -405,6 +415,8 @@ impl Db {
             "DELETE FROM agent_token_vaults WHERE vault_id = $1",
             "DELETE FROM invites WHERE vault_id = $1",
             "DELETE FROM memberships WHERE vault_id = $1",
+            "DELETE FROM vault_blobs WHERE vault_id = $1",
+            "DELETE FROM storage_uncounted WHERE vault_id = $1",
             "DELETE FROM vaults WHERE id = $1",
         ] {
             sqlx::query(delete)

@@ -7,5 +7,20 @@
   "affectedTests": "Rust: `cargo test -p <crate>` for each crate you changed and the crates depending on it (`cargo tree -i <crate>`); app: `npx vitest related <files>` in app/",
   "targetedChecks": "Rust: `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>`; app: `npx tsc --noEmit`, `npx eslint <files>`, `npx vitest run <files>`",
   "scriptCheckable": "lockfiles (Cargo.lock, package-lock.json: check them through the manifest, `git diff` and targeted searches) and translation catalogues (app/src/i18n/locales/*.json: check keys with the i18n completeness test, not by reading)",
-  "deltaFocus": "bugs or regressions introduced, new code without tests (or tests that don't assert the behaviour), and tests weakened or re-pinned to match the code without a spec change or decision behind it"
+  "deltaFocus": "bugs or regressions introduced, new code without tests (or tests that don't assert the behaviour), and tests weakened or re-pinned to match the code without a spec change or decision behind it",
+  "testGlobs": [
+    "**/test_*",
+    "**/*_test.*",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/tests/**",
+    "**/test/**",
+    "**/__tests__/**",
+    "**/spec/**",
+    "**/specs/**",
+    "**/tests.rs",
+    "**/*_tests.rs",
+    "**/tests_*.rs",
+    "**/proptest-regressions/**"
+  ]
 }

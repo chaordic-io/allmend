@@ -40,6 +40,22 @@ function setUp(session: WebSession | null = SESSION) {
     vaults: () => Promise.resolve([{ id: "sv1", name: "Work", role: "owner" }]),
     info: () => Promise.resolve(null),
     serverPage: () => Promise.resolve({ operator: true, accounts: [], ownVaults: [] }),
+    setOperator: (userId: string, operator: boolean) => {
+      calls.push(`operator ${userId} ${String(operator)}`);
+      return Promise.resolve();
+    },
+    setSignup: (mode: string) => {
+      calls.push(`signup ${mode}`);
+      return Promise.resolve();
+    },
+    setAccountDisabled: (userId: string, disabled: boolean) => {
+      calls.push(`disabled ${userId} ${String(disabled)}`);
+      return Promise.resolve();
+    },
+    removeAccount: (userId: string) => {
+      calls.push(`remove ${userId}`);
+      return Promise.resolve();
+    },
     exportVault: (id: string) => {
       calls.push(`export ${id}`);
       return Promise.resolve(`/vaults/${id}/export`);
@@ -116,18 +132,27 @@ describe("createWebAccounts (R-3.12.8)", () => {
     await expect(api.info?.("https://elsewhere.example")).rejects.toMatchObject({ code: "invalidAddress" });
   });
 
-  it("R-3.8.23, R-3.8.24: reads its own server's page, exports and imports there, and nowhere else", async () => {
+  it("R-3.8.23, R-3.8.24: reads its own server's page, changes its operators, sign-up and accounts, exports and imports there, and nowhere else", async () => {
     const { calls, api } = setUp();
     expect(await api.serverPage?.(ORIGIN)).toEqual({ operator: true, accounts: [], ownVaults: [] });
     // Where the browser downloads it from (the archive is never read into the page, R-3.8.24).
     expect(await api.exportVault?.(ORIGIN, "sv1")).toBe("/vaults/sv1/export");
     expect(await api.importVault?.(ORIGIN, new Blob(["a"]), "Moved")).toMatchObject({ vault: { id: "sv3" }, head: 3 });
-    expect(calls).toEqual(["export sv1", "import Moved"]);
+    await api.setOperator?.(ORIGIN, "u2", true);
+    await api.setSignup?.(ORIGIN, "open");
+    await api.setAccountDisabled?.(ORIGIN, "u2", true);
+    await api.removeAccount?.(ORIGIN, "u2");
+    const asked = ["export sv1", "import Moved", "operator u2 true", "signup open", "disabled u2 true", "remove u2"];
+    expect(calls).toEqual(asked);
     const elsewhere = "https://elsewhere.example";
     await expect(api.serverPage?.(elsewhere)).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.setOperator?.(elsewhere, "u2", true)).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.setSignup?.(elsewhere, "open")).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.setAccountDisabled?.(elsewhere, "u2", true)).rejects.toMatchObject({ code: "invalidAddress" });
+    await expect(api.removeAccount?.(elsewhere, "u2")).rejects.toMatchObject({ code: "invalidAddress" });
     await expect(api.exportVault?.(elsewhere, "sv1")).rejects.toMatchObject({ code: "invalidAddress" });
     await expect(api.importVault?.(elsewhere, new Blob(["a"]))).rejects.toMatchObject({ code: "invalidAddress" });
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(asked.length);
   });
 
   it("revokes another device, and signs out for this browser's own", async () => {

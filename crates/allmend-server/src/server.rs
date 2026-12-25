@@ -119,14 +119,25 @@ fn first_gc_delay(interval: std::time::Duration, jitter: f64) -> std::time::Dura
         .min(interval)
 }
 
-/// A GC pass stops after this many vaults in a row failed on the store: the store itself is then
-/// taken to be down, and the remaining vaults would fail the same way.
+/// A GC pass stops after this many vaults in a row failed on the store or the account database:
+/// that dependency is then taken to be down, and the remaining vaults would fail the same way.
 const GC_STORE_FAILURES_TO_STOP: usize = 3;
+
+/// Whether a vault's GC failed because the store or the account database did (likely down for
+/// the next vaults too), not because of something in the vault.
+fn dependency_failed(e: &crate::sync::GcError) -> bool {
+    matches!(
+        e,
+        crate::sync::GcError::Store(vault_store::StoreError::Backend(_))
+            | crate::sync::GcError::Db(crate::db::DbError::Sqlx(_))
+    )
+}
 
 /// One GC pass over every vault that is not deleted, starting at a random one so a pass that
 /// stops early does not leave the same vaults uncollected every time. A vault whose lease another
-/// process holds is skipped. A store failure in one vault does not stop the pass; after
-/// [`GC_STORE_FAILURES_TO_STOP`] in a row it stops. Store failures are logged once per pass, not
+/// process holds is skipped. A store or account-database failure in one vault does not stop the
+/// pass; after [`GC_STORE_FAILURES_TO_STOP`] in a row it stops (the database can go away part-way
+/// through a pass, after the vaults were listed). These failures are logged once per pass, not
 /// once per vault (E9); any other failure is logged for its vault.
 pub async fn gc_once(state: &AppState, config: &GcConfig) {
     let span = crate::telemetry::job_span("gc");
@@ -199,14 +210,14 @@ pub async fn gc_once(state: &AppState, config: &GcConfig) {
                 pass.leased += 1;
                 span.in_scope(|| tracing::debug!(vault_id = %id, "gc: lease held elsewhere"));
             }
-            Err(e @ vault_store::StoreError::Backend(_)) => {
+            Err(e) if dependency_failed(&e) => {
                 failed += 1;
                 in_a_row += 1;
                 if first_failure.is_none() {
                     first_failure = Some((id.clone(), e));
                 } else {
                     span.in_scope(
-                        || tracing::debug!(vault_id = %id, error = %e, "gc: the store failed"),
+                        || tracing::debug!(vault_id = %id, error = %e, "gc: a dependency failed"),
                     );
                 }
                 if in_a_row == GC_STORE_FAILURES_TO_STOP {
@@ -227,9 +238,9 @@ pub async fn gc_once(state: &AppState, config: &GcConfig) {
     record(pass);
     if let Some((id, e)) = first_failure {
         if in_a_row == GC_STORE_FAILURES_TO_STOP {
-            span.in_scope(|| tracing::error!(vault_id = %id, error = %e, failed, skipped, "gc: the store failed; pass stopped"));
+            span.in_scope(|| tracing::error!(vault_id = %id, error = %e, failed, skipped, "gc: the store or the account database failed; pass stopped"));
         } else {
-            span.in_scope(|| tracing::error!(vault_id = %id, error = %e, failed, "gc: the store failed for some vaults; the pass went on"));
+            span.in_scope(|| tracing::error!(vault_id = %id, error = %e, failed, "gc: the store or the account database failed for some vaults; the pass went on"));
         }
     }
 }

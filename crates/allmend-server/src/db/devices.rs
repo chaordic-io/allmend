@@ -80,7 +80,8 @@ impl Db {
         ))
     }
 
-    /// The session behind a presented device token, or `None` if it is unknown or revoked.
+    /// The session behind a presented device token, or `None` if it is unknown or revoked, or
+    /// its account is disabled (R-3.8.23).
     ///
     /// # Errors
     /// Database failures.
@@ -92,7 +93,7 @@ impl Db {
         let row: Option<(String, String, Option<i64>, String, String, i64)> = sqlx::query_as(
             "SELECT d.id, d.token_hash, d.last_used_at, u.id, u.email, u.created_at \
              FROM device_tokens d JOIN users u ON u.id = d.user_id \
-             WHERE d.token_hash = $1 AND d.revoked_at IS NULL",
+             WHERE d.token_hash = $1 AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
         )
         .bind(hash.to_hex())
         .fetch_optional(&self.pool)

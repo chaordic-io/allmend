@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The cases, each run once per backend.
 
+mod account_admin;
 mod accounts;
 mod agent_attribution;
 mod agent_tokens;
@@ -12,9 +13,11 @@ mod mcp;
 mod mcp_http;
 mod members;
 mod oauth;
+mod operators;
 mod process;
 mod replicas;
 mod shared_state;
+mod storage;
 mod sync;
 mod telemetry;
 mod vault_move;
@@ -27,6 +30,49 @@ macro_rules! cases {
     ($($path:path),* $(,)?) => {
         vec![$((stringify!($path).replace(' ', ""), (|ctx| Box::pin($path(ctx))) as CaseFn)),*]
     };
+}
+
+/// R-3.8.21: the storage quota per account (product owner 2026-12-25).
+fn storage_cases() -> Vec<(String, CaseFn)> {
+    cases![
+        storage::an_account_stores_at_most_its_storage_quota,
+        storage::restores_and_transfers_bring_their_bytes,
+        storage::racing_uploads_never_pass_the_storage_quota,
+        storage::gc_frees_the_storage_of_what_it_deletes,
+        storage::gc_counts_a_vault_made_before_the_accounting,
+        storage::a_purged_vault_takes_its_bytes,
+        storage::an_import_past_the_storage_quota_is_refused,
+        storage::storage_never_crosses_vaults,
+        storage::an_agent_s_write_past_the_storage_quota_is_the_quota,
+        storage::an_upload_racing_a_transfer_counts_towards_the_receiver,
+        storage::a_deleted_vault_records_no_blob,
+        storage::a_blob_with_the_wrong_hash_counts_nothing,
+        storage::an_import_is_checked_again_as_it_is_recorded,
+        storage::a_gc_pass_stopped_part_way_is_counted_again,
+        storage::a_database_outage_during_gc_is_logged_once,
+    ]
+}
+
+/// R-3.8.23: the server's operators, handed over or shared, and the accounts and sign-up they
+/// manage (product owner 2026-12-25).
+fn operator_cases() -> Vec<(String, CaseFn)> {
+    cases![
+        operators::the_first_account_shares_the_role_and_hands_it_over,
+        operators::only_an_operator_changes_the_operators,
+        operators::operators_stepping_down_together_leave_one,
+        operators::an_undecodable_account_id_is_not_found,
+        operators::the_store_checks_the_caller_is_still_an_operator,
+        account_admin::an_operator_sets_who_may_sign_up,
+        account_admin::a_disabled_account_is_refused_until_it_is_enabled,
+        account_admin::an_operator_never_disables_or_removes_their_own_account,
+        account_admin::operators_disabling_each_other_leave_one,
+        account_admin::removing_an_account_takes_its_access_and_keeps_its_history,
+        account_admin::only_an_operator_disables_or_removes_accounts,
+        account_admin::a_removal_racing_a_new_account_owner_is_refused,
+        account_admin::a_disabled_account_s_open_streams_end,
+        account_admin::a_disabled_account_s_invites_wait_until_it_is_enabled,
+        oauth::oauth_a_disabled_account_s_grant_waits_until_it_is_enabled,
+    ]
 }
 
 pub fn all() -> Vec<(String, CaseFn)> {
@@ -114,6 +160,8 @@ pub fn all() -> Vec<(String, CaseFn)> {
         hosting::an_accept_past_the_member_quota_is_refused,
         hosting::without_hosted_nothing_is_limited,
     ]);
+    all.extend(storage_cases());
+    all.extend(operator_cases());
     // docs/proposals/app-sync.md step 13: moving a vault with its history (R-3.8.24), and the
     // operator's Server page (R-3.8.23).
     all.extend(cases![

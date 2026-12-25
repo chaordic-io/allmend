@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Smoke test of the self-hosting setup (deploy/compose.yml) through allmend-server's HTTP API:
-# sign up → device login → create vault → push a change with a blob → pull it → a second device
+# Smoke test of the self-hosting setup (deploy/compose.yml) through allmend-server's HTTP API, after
+# checking the image's example config and its THIRD-PARTY-NOTICES.txt: sign up → device login → create vault → push a change with a blob → pull it → a second device
 # sees it → an agent token scoped to another vault is refused → the web app served at `/` → a
 # cookie sign-in and one sync round with it → an agent on the server completes a task through
 # `/mcp` → `allmend-server verify` → the vault moved with its history (export, then import) →
@@ -87,8 +87,17 @@ if [ -z "$rc" ]; then
   esac
 fi
 docker logs "$cid" >"$TMP/example.log" 2>&1 || true
+# The image's third-party notices (R-3.8.19), read from the same container (no shell in the image).
+docker cp "$cid:/usr/share/doc/allmend-server/THIRD-PARTY-NOTICES.txt" "$TMP/notices.txt" >/dev/null 2>&1 || true
 docker rm -f "$cid" >/dev/null
 [ "$rc" = 0 ] || fail "deploy/allmend-server.toml: allmend-server migrate exited $rc: $(cat "$TMP/example.log")"
+
+# --- the image carries the third-party notices ------------------------------------------------
+# The server's crates and the web app's npm packages, each listed (`- name version (licence)`).
+step "check the image's THIRD-PARTY-NOTICES.txt"
+[ -s "$TMP/notices.txt" ] || fail "the image has no /usr/share/doc/allmend-server/THIRD-PARTY-NOTICES.txt"
+grep -q '^- tokio [^ ]* (' "$TMP/notices.txt" || fail "THIRD-PARTY-NOTICES.txt does not list the server's crates (tokio)"
+grep -q '^- react [^ ]* (' "$TMP/notices.txt" || fail "THIRD-PARTY-NOTICES.txt does not list the web app's npm packages (react)"
 
 # --- start ------------------------------------------------------------------------------------
 # Rootless Podman can race when publishing host ports; try a few random ones.

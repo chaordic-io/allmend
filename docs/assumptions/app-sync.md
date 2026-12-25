@@ -100,6 +100,163 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] The button's label replaced by the count
   - [ ] Other:
 
+- [ ] **A173. Which platforms should the image's notices cover for the server's crates?** — built (task app-sync/29 · app/scripts/notices.ts IMAGE_TARGETS; docs/SPEC.md R-3.8.19)
+  The Dockerfile names no platform; `make image` builds for the host. Covering both architectures can only list more crates than one build uses, never fewer.
+  - [x] Linux x86-64 and ARM64 (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu), the platforms of the distroless base, so one file holds for an image built on either _(recommended, built)_
+  - [ ] Only the platform of the machine building the image
+  - [ ] Other:
+
+- [ ] **A174. How should the smoke tell that the notices cover the server and the web app?** — built (task app-sync/29 · deploy/smoke.sh, the step that checks the image's THIRD-PARTY-NOTICES.txt)
+  The complete check against cargo tree and the lockfiles already runs in the build. The smoke only guards the copy into the runtime image and that both halves are there.
+  - [x] Check that `tokio` (a server crate) and `react` (a web app package) are listed _(recommended, built)_
+  - [ ] Only check that the file exists and is not empty
+  - [ ] Other:
+
+- [ ] **A175. Is the badge on More a count or a dot?** — built (task app-sync/31 · app/src/shell/layout/PhoneBar.tsx (More's label); docs/SPEC.md R-3.6.171; already listed as docs/assumptions/app-sync.md#a161)
+  The owner answered A70 with 'a dot or count' and didn't say which. A161 was already recorded and marked (assumed 2026-12-25, not confirmed) in the spec.
+  - [x] A count of the waiting decisions plus the open conflicts _(recommended, built)_
+  - [ ] A dot only
+  - [ ] Other:
+
+- [ ] **A176. What goes into the count?** — built (task app-sync/31 · app/src/shell/layout/PhoneBar.tsx useAttention)
+  The answer names only waiting decisions and conflicts. The drawer also shows an unreviewed-changes count and an unavailable-vault indicator.
+  - [x] Only waiting decisions and conflicts (callouts plus sync and git conflicts), counted the way the drawer counts them _(recommended, built)_
+  - [ ] Also unreviewed changes and unavailable vaults
+  - [ ] Other:
+
+- [ ] **A177. What does the badge look like and what does a screen reader hear?** — built (task app-sync/31 · app/src/shell/layout/PhoneBar.tsx; app/src/i18n/locales/*.json nav.moreBadge; docs/SPEC.md R-3.6.171)
+  styles.css is outside this task's paths, so I reused the badge style the sidebar already has.
+  - [x] The existing .badge pill placed inline after 'More', and the button is read as 'More, N items need your attention' (new key nav.moreBadge, written for each of the 12 locales) _(recommended, built)_
+  - [ ] A dot over the icon, which needs new CSS in styles.css (outside this task's paths)
+  - [ ] Other:
+
+- [ ] **A178. Does a deleted vault's storage still count until it is purged?** — built (task app-sync/32 · crates/allmend-server/src/db/quotas.rs OWNED_BYTES; docs/SPEC.md R-3.8.21)
+  The store keeps a deleted vault's blobs until its purge (30 days). Counting them would leave an account that deletes a vault to make room blocked until then.
+  - [x] No: a deleted vault's bytes count again when it is restored, as its place in the vault quota does, and a restore past the storage quota is refused _(recommended, built)_
+  - [ ] Yes: its bytes count until the purge, so a restore never passes the quota
+  - [ ] Other:
+
+- [ ] **A179. Is a transfer refused when the vault's bytes would take the new account owner past its storage quota?** — built (task app-sync/32 · crates/allmend-server/src/db/vaults.rs transfer_vault; docs/SPEC.md R-3.8.21)
+  The spec listed transfers only under the vault quota. Without the check, a transfer would let an account hold more than its quota.
+  - [x] Yes, 403 quota_exceeded naming storage_per_account, and the vault stays where it was _(recommended, built)_
+  - [ ] No: only the vault quota applies to a transfer
+  - [ ] Other:
+
+- [ ] **A180. Is a push ever refused for storage?** — built (task app-sync/32 · crates/allmend-server/src/sync.rs put_blob; docs/SPEC.md R-3.8.21)
+  The spec listed 'a push' among the storage refusals, but a push stores no bytes of its own: its contents are uploaded, and counted, first. A blob the vault already has is never refused, so a retry or a re-upload always passes.
+  - [x] No: the refusal comes at the upload; a push of contents already uploaded is never refused for storage _(recommended, built)_
+  - [ ] Also check the account's storage again on every push (refusing pushes once an operator has lowered the quota below what is stored)
+  - [ ] Other:
+
+- [ ] **A181. Does a deleted vault's storage still count until it is purged?** — built (task app-sync/32 · crates/allmend-server/src/db/quotas.rs (OWNED_BYTES), crates/allmend-server/src/db/vaults.rs restore_vault; docs/SPEC.md R-3.8.21; docs/assumptions/app-sync.md#a178)
+  The store keeps a deleted vault's blobs for 30 days. Counting them would leave an account that deletes a vault to make room blocked until the purge.
+  - [x] No: its bytes count again when it is restored (as its place in the vault quota does), and a restore past the storage quota is refused _(recommended, built)_
+  - [ ] Yes: its bytes count until the purge, so a restore never passes the quota
+  - [ ] Other:
+
+- [ ] **A182. Is a transfer refused when the vault's bytes would take the new account owner past its storage quota?** — built (task app-sync/32 · crates/allmend-server/src/db/vaults.rs transfer_vault; docs/SPEC.md R-3.8.21; docs/assumptions/app-sync.md#a179)
+  The spec listed transfers only under the vault quota. Without this check, a transfer could let an account hold more than its quota.
+  - [x] Yes: 403 quota_exceeded naming storage_per_account, and the vault stays where it was _(recommended, built)_
+  - [ ] No: only the vault quota applies to a transfer
+  - [ ] Other:
+
+- [ ] **A183. Is a push ever refused for storage?** — built (task app-sync/32 · crates/allmend-server/src/sync.rs put_blob; docs/SPEC.md R-3.8.21 (reworded from 'a push, a blob upload or an import'); docs/assumptions/app-sync.md#a180)
+  A push stores no bytes of its own: its contents are uploaded, and counted, first.
+  - [x] No: the refusal comes at the upload; a push of contents already uploaded is never refused for storage _(recommended, built)_
+  - [ ] Also check the account's storage on every push, refusing pushes once an operator has lowered the quota below what is stored
+  - [ ] Other:
+
+- [ ] **A184. Can an operator take the operator role away from another operator, or only give up their own?** — built (task app-sync/33 · crates/allmend-server/src/http/operators.rs (stop_being_operator); docs/SPEC.md R-3.8.23; app/src/shell/settings/ServerPanel.tsx (Stop being operator only on your own row))
+  The owner's answer (A80) and R-3.8.23 say an operator can make others operators and stop being one; they don't say whether one operator can remove another. Only-yourself is the conservative choice: nobody loses the role without acting themselves.
+  - [x] Only their own: DELETE /server/accounts/{id}/operator works for the caller's own id; another operator's gets 403 forbidden _(recommended, built)_
+  - [ ] Any operator can remove any other operator's role (the last one still can't go)
+  - [ ] Other:
+
+- [ ] **A185. What do the role controls say?** — built (task app-sync/33 · app/src/i18n/locales/*.json server.operator.*)
+  Wording only, easy to change later. It follows the button names already in R-3.6.175 (whose wording is assumption A162, task app-sync/34).
+  - [x] 'Make operator' (aria label 'Make {email} an operator'), 'Stop being operator', an 'Operator' marker in the account's detail line, and for the last operator 'You're the only operator. Make someone else an operator first.', written per market in all 12 catalogues _(recommended, built)_
+  - [ ] Other wording
+  - [ ] Other:
+
+- [ ] **A186. Should Make operator ask first, given that the operator who grants the role can never take it back?** — built (app/src/shell/settings/ServerPanel.tsx:91)
+  Review (security): Make operator gives server-wide operator rights the moment it is clicked. It is one button per account row in a list of email addresses. Under R-3.8.23 only the new operator can give the role up (`DELETE` is own-id only, 403 for another's), so clicking the wrong row hands a stranger permanent rights to see every account, disable or remove accounts and change sign-up, and nobody can undo it. Stop being operator likewise locks the user out of the operator role at once with no confirmation. R-3.6.175 says only that Remove 'asks first'. The buttons and their words are assumption a162, so the documents don't settle whether these two ask.
+  - [x] Have Make operator ask first, naming the email and saying the grant can't be taken back by you. This is the more restrictive choice and can be loosened later. Stop being operator can stay a single click, or ask too if the owner prefers. _(recommended, built)_
+  - [ ] No confirmation for either button (current behaviour)
+  - [ ] Make operator asks first, naming the account and saying that only that person can give the role up; Stop being operator acts at once
+  - [ ] Both ask first
+  - [ ] Other:
+  <!-- review: {"file": "app/src/shell/settings/ServerPanel.tsx", "lens": "security", "title": "Should Make operator ask first, given that the operator who grants the role can never take it back?", "unit": "app-ui"} -->
+
+- [ ] **A187. Can an operator disable or remove their own account?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs (checked_other); docs/SPEC.md R-3.8.23; app/src/shell/settings/ServerPanel.tsx (no buttons on one's own row))
+  Self-removal would also leave nobody to hold the account's deleted vaults until their purge. The spec only said neither action applies to the last operator.
+  - [x] No: 403 forbidden; another operator does it (so the operator acting always stays one who can sign in) _(recommended, built)_
+  - [ ] Yes, unless they are the last operator who can sign in
+  - [ ] Other:
+
+- [ ] **A188. Can an operator disable or remove another operator?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs; docs/SPEC.md R-3.8.23)
+  The owner wants the role shared to reduce the bus factor, so co-operators can deal with one who has left. It is in tension with the A184 rule that an operator never takes the role from another.
+  - [x] Yes; the actor is an enabled operator, so a server always keeps one who can sign in _(recommended, built)_
+  - [ ] No: the other operator has to step down first
+  - [ ] Other:
+
+- [ ] **A189. What does a disabled account see when it signs in?** — built (task app-sync/34 · crates/allmend-server/src/http/accounts.rs authenticate_password; crates/allmend-server/src/db/users.rs sign_in_account; docs/SPEC.md R-3.8.23)
+  A distinct code would need new wording in every sign-in flow, including the desktop shell, which is outside this task.
+  - [x] invalid_credentials, the same answer as a wrong password _(recommended, built)_
+  - [ ] A distinct account_disabled code, given only after the correct password
+  - [ ] Other:
+
+- [ ] **A190. What happens to the deleted vaults (waiting for their 30-day purge) of an account that is removed?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs remove_account; crates/allmend-server/src/db/vaults.rs vaults_due_for_purge; docs/SPEC.md R-3.8.12, R-3.8.23)
+  vaults.owner_id references users without a cascade. No client lists deleted vaults, and only the removed account could have restored them.
+  - [x] They can no longer be restored and are purged by the next GC pass; the removing operator holds them until then _(recommended, built)_
+  - [ ] Removal is refused until they are purged
+  - [ ] They pass to the removing operator, who can still restore them for the rest of the 30 days
+  - [ ] Other:
+
+- [ ] **A191. Do the open invites a removed account sent stay open?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs remove_account; docs/SPEC.md R-3.8.23; the removeBody string)
+  invites.created_by already cascades on delete, so keeping them would need a schema change.
+  - [x] No, they go with the account _(recommended, built)_
+  - [ ] Yes, they stay usable
+  - [ ] Other:
+
+- [ ] **A192. Does Disable ask first, as Remove does?** — built (task app-sync/34 · app/src/shell/settings/ServerPanel.tsx (ManageButtons, AskFirst))
+  Belongs to A162, the page's buttons and their words.
+  - [x] No: Disable and Enable act at once (reversible); only Remove asks _(recommended, built)_
+  - [ ] Both ask
+  - [ ] Other:
+
+- [ ] **A193. How does the operator change the sign-up mode?** — built (task app-sync/34 · app/src/shell/settings/ServerPanel.tsx SignupChooser; server.signup.choose* strings)
+  Choosing the config file's mode stores nothing, so the config file applies again (A166).
+  - [x] A dropdown: Anyone / Only people with an invitation, in place of the read-only line _(recommended, built)_
+  - [ ] Two buttons, or a toggle
+  - [ ] Other:
+
+- [ ] **A194. Open invites sent by a disabled account can still be accepted, including to sign up where sign-up is closed** — built (crates/allmend-server/src/http/invites.rs:201)
+  Review (behaviour): R-3.8.23 lists what disabling stops: signing in, device tokens, sessions, and agent tokens including OAuth refresh tokens. It says nothing about the invites the account sent. Every token lookup now filters on `users.disabled_at` (devices.rs:96, agents.rs:358/423, oauth.rs:353, users.rs:122), but invite acceptance and invite-backed sign-up (`invited()` in accounts.rs) do not. So an operator who disables an abusive account does not stop the open invites it handed out. Anyone holding one can still join that account's vaults. Where sign-up is closed (R-3.8.2) they can still create an account on the server. Removal deletes those invites (admin.rs), so disabling and removing treat them differently. Nothing in the spec, the decisions (2026-12-25-a-disabled-account-is-a-column-on-users-...) or task app-sync/34 covers this.
+  - [x] Option 2. It is the more restrictive choice, it matches 'nothing of it is removed' and 'refused until it is enabled again', and it can be loosened later. Add `AND creator not disabled` to the invite lookups used by accept and sign-up, and record the rule in R-3.8.23. _(recommended, built)_
+  - [ ] Current: a disabled account's open invites still work, both for joining a vault and for signing up
+  - [ ] Refuse invites created by a disabled account while it is disabled, answered as a closed or unknown invite, and keep them so they work again once it is enabled (nothing removed)
+  - [ ] Revoke the account's open invites when it is disabled
+  - [ ] Other:
+  <!-- review: {"file": "crates/allmend-server/src/http/invites.rs", "lens": "behaviour", "title": "Open invites sent by a disabled account can still be accepted, including to sign up where sign-up is closed", "unit": "vaultd-http"} -->
+
+- [ ] **A195. When the server logs this computer out but fails to revoke one of its agent tokens, does the sign-out count as 'server told'?** — built (task app-sync/35 · crates/vault-core/src/sync/account/api.rs (sign_out); docs/SPEC.md R-3.4.32)
+  Reporting not told is the cautious choice because the agent token still works on the server. The cost is that in this rare case the note's line that the device stays in the account's list is wrong.
+  - [x] No: it counts as not told, and the app shows its existing 'server couldn't be reached' note _(recommended, built)_
+  - [ ] Yes: only the logout itself counts
+  - [ ] Other:
+
+- [ ] **A196. Should the 'Signed out, server couldn't be reached' note also mention the agent tokens left on the server?** — built (task app-sync/35 · app/src/i18n/locales/*.json accounts.signedOutNotTold; app/src/shell/settings/Accounts.tsx)
+  The current wording makes no claim about agents, so it isn't wrong. Changing it would mean passing a new field through app/src/platform/accounts.ts, which this task doesn't own.
+  - [x] Leave the wording unchanged (it names only the device) _(recommended, built)_
+  - [ ] Add that the agents' sign-ins stay in Settings → Agents until revoked from another device, in all 12 locales
+  - [ ] Other:
+
+- [ ] **A197. When the server rejects this computer's token as no longer valid (401) and the app forgets the sign-in, should it also forget the agent tokens?** — built (task app-sync/35 · app/src-tauri/src/accounts/mod.rs forget_refused; AccountStore::forget_sign_in)
+  The owner's answer covers signing out. Agent tokens stay valid on the server after the device token is revoked, and forgetting them here without revoking them would leave them on the server with nothing on this computer to show they exist.
+  - [x] No: only an explicit sign-out forgets them _(recommended, built)_
+  - [ ] Yes: forget them whenever the sign-in is forgotten
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

@@ -3212,7 +3212,10 @@ tests, and a runner thread for native clients.
   revokes the token (`POST /auth/logout`) and forgets it here, keeping the accepted certificate;
   a server that cannot be reached is not told, the sign-in is forgotten all the same, and the
   device stays in the account's list until revoked from another device. Sign-out also revokes and
-  forgets the agent tokens this computer keeps for that server (R-3.4.36). A sign-in `allmend login` made to a server the app may not reach (plain `http://`
+  forgets the agent tokens this computer keeps for that server (R-3.4.36; owner 2026-12-25), revoked
+  with the device's token before it is (`DELETE /agent-tokens/{id}`, one already gone counting as
+  revoked); one the server does not revoke is forgotten here all the same, stays in Settings → Agents
+  to revoke from another device, and the sign-out reports the server as not told. A sign-in `allmend login` made to a server the app may not reach (plain `http://`
   to another computer, R-3.4.33) is signed out the same way, without telling it. A keychain that
   does not answer (locked) keeps the sign-in, which the sign-out reports (`io`), rather than
   forgetting it here while the token comes back once the keychain answers. A request the server answers 401 (the token signed out or revoked on the server)
@@ -4839,7 +4842,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   and Settings below both tabs). More shows a badge when something in the drawer needs attention
   (waiting decisions, conflicts; product owner 2026-12-25, decision
   2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-): their count, summed from
-  their items in the drawer *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a161: a count rather than a dot)*; Notes or More pressed again while the drawer shows its tab closes
+  their items in the drawer (the Agents item's badge and the conflicts indicator), beside More's name and
+  said with it ("More, 3 items need your attention"); none while nothing does *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a161: a count rather than a dot)*; Notes or More pressed again while the drawer shows its tab closes
   the drawer, and choosing a place in the drawer closes it. Capture is the round button above the
   bar's right end; search is the top bar's magnifying glass (R-3.6.11). The bar, the top bar and the
   drawer keep clear of the notch and the home indicator (the safe areas), and the bar's items are
@@ -4894,11 +4898,17 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   It says what the server offers (R-3.8.20: its name and address, who may create an account, the
   vault, member and storage limits it sets); for an operator, every account (R-3.8.23) with the
   vaults it owns, its devices signed in, when one was last used and whether it is an operator or
-  disabled, with **Make operator** or **Stop being operator** (off, with the reason, for the last
-  one), **Disable** or **Enable**, and **Remove**, which asks first and says why it was refused
-  (an account owner of a vault), and who may create an account, which the operator can change
-  and set back to the config file's *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a162: the buttons and their
-  words)* (product owner 2026-12-25, decision
+  disabled, with **Make operator** on an account that isn't one, which asks first, naming the account and
+  saying only they can give the role up *(assumed 2026-12-25, not confirmed)*, or **Stop being
+  operator** on the operator's own row, at once (off, with the reason, for the last one; in the web app, the desktop app's
+  shell not yet asking for the role), **Disable** or **Enable** and **Remove** on every other
+  account's row (never the operator's own), Remove asking first, naming the account and what
+  goes with it, and saying why it was refused (an account owner of a vault), and who may create
+  an account, a choice of **Anyone** or **Only people with an invitation** in place of the line
+  that says it, which the operator can change and set back to the config file's; each change
+  reads the accounts and what the server offers again, after a refusal too (in the web app, the
+  desktop app's shell not yet asking for them) *(assumed 2026-12-25, not confirmed;
+  docs/assumptions/app-sync.md#a162: the buttons and their words)* (product owner 2026-12-25, decision
   2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-); and the vaults this account owns there,
   each with **Export with history**, which has the browser download the vault's history archive
   (R-3.8.24) from the server straight to disk as `<vault>.allmend-history.jsonl` (the page never
@@ -6585,7 +6595,7 @@ OIDC (05 "Identity and auth") comes later.
   new. A server error (500 `internal`) shows no internals.
 - **R-3.8.12** Deleting a vault removes it for all its members, invites and agent tokens at once.
   Its account record is kept, marked deleted, until the vault store's data is purged; that happens 30 days after the
-  deletion, and until then the account owner can restore the vault (product owner, 2026-11-28;
+  deletion (or with the next GC pass once its account owner's account is removed, R-3.8.23), and until then the account owner can restore the vault (product owner, 2026-11-28;
   docs/decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md).
   The 30 days are `[gc] deleted_vault_days` (at least 1). `POST /vaults/{id}/restore` → `{vault}`
   restores it, for its account owner with a device token only; anyone else, a vault that is not
@@ -6667,6 +6677,11 @@ OIDC (05 "Identity and auth") comes later.
   WebAssembly modules the web build embeds, made the same way as the desktop bundles' (R-3.6.145:
   cargo-about and `app/scripts/notices.ts`, checked before it is written; product owner
   2026-12-25, decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-).
+  `notices.ts --for image` resolves the server's crates for the image's Linux platforms (x86-64
+  and ARM64) and the modules' for wasm32, and takes the same npm lockfiles; the Dockerfile's
+  `notices` stage runs it, `make notices-check` checks it in the gate beside the bundles', and
+  `make smoke` fails on an image without it
+  (docs/decisions/2026-12-25-the-server-image-writes-its-third-party-notices-in-a-stage-o.md).
 - **R-3.8.20** `GET /info` → `{name, url, signup, sign_in, limits}`, with no sign-in, says what
   the server offers (docs/proposals/app-sync.md §3.16), so an app reads it from the server rather
   than from which door it came through: `name`, the config's `name` (1 to 64 characters) or else
@@ -6686,15 +6701,31 @@ OIDC (05 "Identity and auth") comes later.
   storage_per_account` bounds the bytes stored for the vaults an account owns (product owner
   2026-12-25, decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-; in bytes, counting
   each blob the vault store keeps for those vaults once per vault, history versions included until
-  GC removes them, R-3.9.9: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a164). A quota left out is no limit, and a server without `[hosted]` has none; 0 is
+  GC removes them, R-3.9.9: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a164;
+  a deleted vault's bytes count again when it is restored, as its place in the vault quota does
+  *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a178)*). A quota left out is no limit, and a server without `[hosted]` has none; 0 is
   refused at start. Creating a vault, restoring one and a transfer to an account at its quota,
-  and an invite or an accept past a vault's, and a push, a blob upload or an import that would
-  take an account past its storage, are refused with 403 `quota_exceeded`, whose body names the
-  `quota` and its `limit`; nothing is changed.
+  and an invite or an accept past a vault's, and a blob upload (also an agent's write through
+  MCP, R-3.13.2), an import, a restore or a transfer that would take an account past its storage
+  *(the transfer: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a179)*, are
+  refused with 403 `quota_exceeded`, whose body names the `quota` and its `limit` (bytes for
+  storage); nothing is changed, and a refused blob is not stored. Filling the storage exactly
+  passes. A blob the vault has already counts nothing and is never refused, so a retried upload
+  passes; a push stores no bytes of its own (its contents were counted when they were uploaded),
+  so it is never refused for storage *(assumed 2026-12-25, not confirmed;
+  docs/assumptions/app-sync.md#a180)*. An agent's write through MCP past the storage quota is
+  refused to the agent as that quota, never logged as an error.
   The count is taken in the transaction that would pass it, under the account's row lock (vaults,
   storage) or the vault's (members), so requests racing each other never pass a quota together; a vault
-  creation checks before it touches the vault store too. `[sync] max_blob_bytes` still bounds each
-  file.
+  creation checks before it touches the vault store too, and an import checks as it reads the
+  archive and again when it records the vault. `[sync] max_blob_bytes` still bounds each
+  file. The sizes are kept in the account database, derived from the vault store
+  (docs/decisions/2026-12-25-the-storage-quota-counts-blob-sizes-in-the-account-database.md): a
+  blob's row is written, after the check, before the blob is stored; it goes when GC deletes the
+  blob for good (R-3.9.9; a blob uploaded again after it was trashed keeps its row) or with the
+  vault's purge (R-3.8.12). A vault made before the accounting is counted from the store by the
+  next GC pass (each blob its log wrote that the store still keeps, its size read from the
+  store), and counts nothing until then.
 - **R-3.8.22** An app finds a server without an address typed (docs/proposals/app-sync.md §3.16,
   §Q19 (a)): an invite's answer carries `link`, the server's public URL followed by
   `/#/settings?invite=<token>`, which opens the server's web app on Settings with the invite to
@@ -6720,24 +6751,47 @@ OIDC (05 "Identity and auth") comes later.
   operator. An operator can make another account an operator and stop being one, so the role can
   be shared or handed over and a server never depends on one person; the last operator can't give
   the role up, so a server always has one (409 `last_operator`) *(assumed 2026-12-25, not
-  confirmed; docs/assumptions/app-sync.md#a165)*. `GET /me` → `{user, operator}` says whether the caller is one. `GET
+  confirmed; docs/assumptions/app-sync.md#a165)*. `PUT /server/accounts/{user_id}/operator` → 204
+  makes an account an operator too (one already is stays one; 404 `not_found` for no such
+  account); while no role is stored, the first account is stored with it, so it stays one.
+  `DELETE /server/accounts/{user_id}/operator` → 204 is the caller stepping down, for their own
+  id only (403 `forbidden` for another operator's: an operator never takes the role from
+  another) *(assumed 2026-12-25, not confirmed: who can take the role away)*. Changes of the
+  operators are serialised on the server's settings row, so operators stepping down together
+  never leave it without one. `GET /me` → `{user, operator}` says whether the caller is one. `GET
   /server/accounts` → `{accounts: [{id, email, created_at, operator, disabled, vaults_owned,
   devices, last_used_at}]}` lists every account, oldest first, with the vaults it owns as account
   owner (R-3.8.15, not deleted), its active devices and when one was last used, never a password
   hash; for an operator's device token or session only, anyone else getting 404 `not_found` as
-  for a route that isn't there, as for every operator route here. An operator also:
+  for a route that isn't there, as for every operator route here (a malformed body too, the
+  caller checked first). An operator also:
   - sets who may sign up (`open`, or by invite after the first account), stored in the account
     database, which wins over the config file's `[signup] mode` until it is set back to the
-    config file's *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a166)*;
-  - disables an account: it can't sign in, and its device tokens, sessions and agent tokens are
-    refused (401) until it is enabled again; nothing of it is removed *(assumed 2026-12-25, not
-    confirmed; docs/assumptions/app-sync.md#a167: what disabling stops)*;
-  - removes an account: its device tokens, sessions, agent tokens and vault memberships go, and
-    history keeps naming it as it wrote; an account that is the account owner of a vault
-    (R-3.8.15) is refused until that vault is transferred or deleted, so no vault is left without
-    one *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a168: what removal takes and what it refuses)*.
-  Neither applies to the last operator, who stays able to sign in (docs/proposals/app-sync.md
-  §3.16, §Q20 (a); decision
+    config file's *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a166)*:
+    `PUT /server/signup` `{mode: "open" | "invite"}` → 200 `{signup}`, as `GET /info` then says
+    it (R-3.8.20); the config file's mode chosen is stored as none, so the file holds again
+    (400 `invalid_body` for any other mode);
+  - disables an account: it can't sign in (answered `invalid_credentials`, as a wrong password
+    is, R-3.8.4), and its device tokens, sessions and agent tokens, OAuth refresh tokens included,
+    are refused (401; `invalid_grant`) until it is enabled again; nothing of it is removed
+    *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a167: what disabling
+    stops)*. `PUT /server/accounts/{user_id}/disabled` → 204 disables it, `DELETE` → 204
+    enables it again (either one twice changes nothing);
+  - removes an account: `DELETE /server/accounts/{user_id}` → 204. Its device tokens, sessions,
+    agent tokens, vault memberships and the invites it sent go, and history keeps naming it as
+    it wrote (its changes keep their `user:` actor); its address is free for a new account. An
+    account that is the account owner of a vault (R-3.8.15) is refused (409 `account_owner`)
+    until that vault is transferred or deleted, so no vault is left without one; the vaults it
+    deleted that wait for their purge (R-3.8.12) can no longer be restored and are purged by the
+    next GC pass, held by the operator who removed it until then *(assumed 2026-12-25, not
+    confirmed; docs/assumptions/app-sync.md#a168: what removal takes and what it refuses)*.
+  An operator disables or removes only other accounts (403 `forbidden` for their own: another
+  operator does it) *(assumed 2026-12-25, not confirmed)*, and every change is checked again
+  under the settings row's lock against an operator who can still sign in, so neither ever
+  reaches the last operator who can: two operators disabling each other at once leave one. A
+  disabled operator stays one, but doesn't count as one who can sign in, so the last enabled
+  operator can't step down (409 `last_operator`); 404 `not_found` for no such account
+  (docs/proposals/app-sync.md §3.16, §Q20 (a); decision
   2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv).
 - **R-3.8.24** A vault moves between servers with its history (docs/proposals/app-sync.md §3.16,
   §Q21 (a); decision 2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv).
@@ -6832,8 +6886,9 @@ use a device token or an agent token.
   every `[gc] interval_secs` (a day), keeping every change's blobs for `retention_days` (30, per
   docs/decisions/2026-11-25-merge-winner-rules-and-history-retention.md) and never trashing blobs
   younger than `grace_hours` (24). A vault whose lease another process holds is skipped. Each
-  pass starts at a random vault; a store failure in one vault does not stop it, three vaults in
-  a row failing on the store do, and store failures are logged once per pass (E9). The same pass
+  pass starts at a random vault; a store or account-database failure in one vault does not stop
+  it, three vaults in a row failing on either do, and those failures are logged once per pass
+  (E9). The same pass
   purges the deleted vaults past `[gc] deleted_vault_days` (R-3.8.12).
 - **R-3.9.10** `GET /vaults/{id}/changes?since=&limit=` returns up to `limit` (default 100, at most
   1000) changes after `since`, in order, and the head; `GET /vaults/{id}/head` the head revision;
@@ -8038,7 +8093,8 @@ docs/decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-
   decision 2026-12-03-the-publishing-pass-s-assumed-answers-are-confirmed-holder-s). Linked dependencies carry only
   AGPL-compatible licences (`deny.toml`). `make licence-check` keeps the headers, the licence
   metadata, the holder and the version consistent. The app shows the licence and links to the
-  source, and every desktop bundle carries the third-party notices (R-3.6.145).
+  source, and every desktop bundle carries the third-party notices (R-3.6.145), as does the server
+  image (R-3.8.19).
 
 ## 6. Quality workflow
 

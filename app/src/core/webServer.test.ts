@@ -290,22 +290,64 @@ describe("createWebServer (R-3.12.8)", () => {
       { id: "v1", name: "Mine", role: "owner", account_owner_id: "u1" },
       { id: "v2", name: "Shared", role: "owner", account_owner_id: "u9" },
     ];
-    const account = { id: "u1", email: "sam@example.org", created_at: "2026-12-01T10:00:00Z", vaults_owned: 1, devices: 2, last_used_at: null };
-    const operator = server({ "GET /me": () => json(200, { user: USER, operator: true }), "GET /vaults": () => json(200, { vaults }), "GET /server/accounts": () => json(200, { accounts: [account] }) });
+    const account = { id: "u1", email: "sam@example.org", created_at: "2026-12-01T10:00:00Z", operator: true, vaults_owned: 1, devices: 2, last_used_at: null };
+    const other = { id: "u2", email: "kim@example.org", created_at: "2026-12-02T10:00:00Z", vaults_owned: 0, devices: 0, last_used_at: null };
+    const disabled = { id: "u3", email: "lee@example.org", created_at: "2026-12-03T10:00:00Z", operator: false, disabled: true, vaults_owned: 0, devices: 1, last_used_at: null };
+    const operator = server({ "GET /me": () => json(200, { user: USER, operator: true }), "GET /vaults": () => json(200, { vaults }), "GET /server/accounts": () => json(200, { accounts: [account, other, disabled] }) });
     expect(await operator.api.serverPage()).toEqual({
       operator: true,
-      accounts: [{ id: "u1", email: "sam@example.org", createdAt: "2026-12-01T10:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: null }],
+      userId: "u1",
+      accounts: [
+        // `disabled` since accounts can be disabled (R-3.8.23, product owner 2026-12-25).
+        { id: "u1", email: "sam@example.org", createdAt: "2026-12-01T10:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: null, operator: true, disabled: false },
+        // An older server says nothing of who else is an operator, or of disabled accounts: neither.
+        { id: "u2", email: "kim@example.org", createdAt: "2026-12-02T10:00:00Z", vaultsOwned: 0, devices: 0, lastUsedAt: null, operator: false, disabled: false },
+        { id: "u3", email: "lee@example.org", createdAt: "2026-12-03T10:00:00Z", vaultsOwned: 0, devices: 1, lastUsedAt: null, operator: false, disabled: true },
+      ],
       ownVaults: [{ id: "v1", name: "Mine", role: "owner" }],
     });
     // Anyone else isn't asked for the accounts at all.
     const member = server({ "GET /me": () => json(200, { user: USER, operator: false }), "GET /vaults": () => json(200, { vaults }) });
-    expect(await member.api.serverPage()).toEqual({ operator: false, accounts: [], ownVaults: [{ id: "v1", name: "Mine", role: "owner" }] });
+    expect(await member.api.serverPage()).toEqual({ operator: false, userId: "u1", accounts: [], ownVaults: [{ id: "v1", name: "Mine", role: "owner" }] });
     expect(member.calls.map((c) => c.key)).toEqual(["GET /me", "GET /vaults"]);
     // An older server says nothing of an operator: not one.
     const older = server({ "GET /me": () => json(200, { user: USER }), "GET /vaults": () => json(200, { vaults: [] }) });
     expect((await older.api.serverPage()).operator).toBe(false);
     const broken = server({ "GET /me": () => json(200, { user: USER, operator: true }), "GET /vaults": () => json(200, { vaults }), "GET /server/accounts": () => json(200, { accounts: [{ ...account, devices: -1 }] }) });
     await expect(broken.api.serverPage()).rejects.toMatchObject({ code: "internal" });
+  });
+
+  it("R-3.8.23: makes another account an operator, and steps this one down", async () => {
+    const { calls, api } = server({
+      "PUT /server/accounts/u%202/operator": () => new Response(null, { status: 204 }),
+      "DELETE /server/accounts/u1/operator": () => new Response(null, { status: 204 }),
+    });
+    await api.setOperator("u 2", true);
+    await api.setOperator("u1", false);
+    expect(calls.map((c) => c.key)).toEqual(["PUT /server/accounts/u%202/operator", "DELETE /server/accounts/u1/operator"]);
+    for (const { init } of calls) expect(init).toMatchObject({ headers: { "x-allmend-client": "web" } });
+    // The last operator is refused, with the server's code for the page to say why.
+    const last = server({ "DELETE /server/accounts/u1/operator": () => problem(409, "last_operator") });
+    await expect(last.api.setOperator("u1", false)).rejects.toMatchObject({ serverCode: "last_operator" });
+  });
+
+  it("R-3.8.23: sets who may sign up, disables and enables an account, and removes one", async () => {
+    const { calls, api } = server({
+      "PUT /server/signup": () => json(200, { signup: "open" }),
+      "PUT /server/accounts/u%202/disabled": () => new Response(null, { status: 204 }),
+      "DELETE /server/accounts/u%202/disabled": () => new Response(null, { status: 204 }),
+      "DELETE /server/accounts/u%202": () => new Response(null, { status: 204 }),
+    });
+    await api.setSignup("open");
+    await api.setAccountDisabled("u 2", true);
+    await api.setAccountDisabled("u 2", false);
+    await api.removeAccount("u 2");
+    expect(calls.map((c) => c.key)).toEqual(["PUT /server/signup", "PUT /server/accounts/u%202/disabled", "DELETE /server/accounts/u%202/disabled", "DELETE /server/accounts/u%202"]);
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ mode: "open" });
+    for (const { init } of calls) expect(init).toMatchObject({ headers: { "x-allmend-client": "web" } });
+    // An account that still owns a vault is refused, with the server's code for the page to say why.
+    const owner = server({ "DELETE /server/accounts/u2": () => problem(409, "account_owner") });
+    await expect(owner.api.removeAccount("u2")).rejects.toMatchObject({ serverCode: "account_owner" });
   });
 
   it("R-3.8.24: exports a vault's history archive and imports one as it is, as the web app", async () => {

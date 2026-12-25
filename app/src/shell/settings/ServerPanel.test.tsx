@@ -9,7 +9,8 @@ import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import en from "../../i18n/locales/en-US.json";
-import { AccountsFailure, type ImportedVault, type ServerPage } from "../../platform/accounts";
+import type { ServerInfo } from "../../core/hosting";
+import { AccountsFailure, type ImportedVault, type ServerAccount, type ServerPage, type SignupChoice } from "../../platform/accounts";
 import type * as AttachmentsModule from "../attachments/Attachments";
 import { createDemoCore } from "../../test/demoData";
 import { createFakeAccounts, signedIn } from "../../test/fakeAccounts";
@@ -36,21 +37,34 @@ const OPERATOR: ServerPage = {
 
 interface Setup {
   page?: ServerPage;
+  /** The page as it is at each ask, where it changes (over `page`). */
+  serve?: () => ServerPage;
+  /** The platform's role change (R-3.8.23); absent, as on the desktop app, none is offered. */
+  setOperator?: (userId: string, operator: boolean) => Promise<void>;
+  /** Who may sign up as the server says it at each ask (`GET /info`); "invite" when absent. */
+  signup?: () => ServerInfo["signup"];
+  /** The platform's account management (R-3.8.23); absent, as on the desktop app, none is offered. */
+  manage?: {
+    readonly setSignup: (mode: SignupChoice) => Promise<void>;
+    readonly setDisabled: (userId: string, disabled: boolean) => Promise<void>;
+    readonly remove: (userId: string) => Promise<void>;
+  };
   importing?: () => Promise<ImportedVault>;
   exporting?: (id: string) => Promise<string>;
   /** The desktop app: the archive goes through the system's file dialogs, answered by these. */
   desktop?: { readonly saved: (fileName: string) => Promise<boolean>; readonly picked: () => Promise<ImportedVault | null> };
 }
 
-async function openServer({ page = OPERATOR, importing, exporting, desktop }: Setup = {}) {
+async function openServer({ page = OPERATOR, serve, setOperator, signup, manage, importing, exporting, desktop }: Setup = {}) {
   window.location.hash = "#/settings";
   const accounts = createFakeAccounts();
   accounts.accountsData = [signedIn(SERVER, "op@example.org", "Firefox on Linux")];
   const imports: { archive: Blob; name: string | undefined }[] = [];
   const exports: string[] = [];
   Object.assign(accounts, {
-    info: () => Promise.resolve({ name: "Home", url: SERVER, signup: "invite", signIn: ["password"], vaultsPerAccount: 3, membersPerVault: null, fileBytes: 1 }),
-    serverPage: () => Promise.resolve(page),
+    info: () => Promise.resolve({ name: "Home", url: SERVER, signup: signup?.() ?? "invite", signIn: ["password"], vaultsPerAccount: 3, membersPerVault: null, fileBytes: 1 }),
+    serverPage: () => Promise.resolve(serve?.() ?? page),
+    setOperator: setOperator === undefined ? undefined : (_server: string, userId: string, operator: boolean) => setOperator(userId, operator),
     exportVault: (_server: string, id: string) => {
       exports.push(id);
       return exporting?.(id) ?? Promise.resolve(`/vaults/${id}/export`);
@@ -60,6 +74,13 @@ async function openServer({ page = OPERATOR, importing, exporting, desktop }: Se
       return importing?.() ?? Promise.resolve({ vault: { id: "sv9", name: "Moved", role: "owner" }, head: 4, squashed: 0 });
     },
   });
+  if (manage !== undefined) {
+    Object.assign(accounts, {
+      setSignup: (_server: string, mode: SignupChoice) => manage.setSignup(mode),
+      setAccountDisabled: (_server: string, userId: string, disabled: boolean) => manage.setDisabled(userId, disabled),
+      removeAccount: (_server: string, userId: string) => manage.remove(userId),
+    });
+  }
   if (desktop !== undefined) {
     Object.assign(accounts, {
       exportVault: undefined,
@@ -113,6 +134,220 @@ describe("R-3.6.175: the Server page", () => {
     expect(rows[0]).toHaveTextContent("1 vault, 2 devices signed in");
     expect(rows[1]).toHaveTextContent("0 vaults, 1 device signed in");
     expect(rows[1]).toHaveTextContent(en["accounts.neverUsed"]);
+  });
+
+  it("R-3.8.23: an operator shares the role, steps down only once another has it, and the platform without the change offers none", async () => {
+    const changes: string[] = [];
+    let operators = new Set(["u1"]);
+    const serve = (): ServerPage => ({
+      operator: operators.has("u1"),
+      userId: "u1",
+      accounts: operators.has("u1") ? OPERATOR.accounts.map((a) => ({ ...a, operator: operators.has(a.id) })) : [],
+      ownVaults: [],
+    });
+    const { panel } = await openServer({
+      serve,
+      setOperator: (userId, operator) => {
+        changes.push(`${userId} ${String(operator)}`);
+        operators = new Set(operator ? [...operators, userId] : [...operators].filter((o) => o !== userId));
+        return Promise.resolve();
+      },
+    });
+    const own = await within(panel).findByRole("listitem", { name: "op@example.org" });
+    expect(own).toHaveTextContent(en["server.operator.badge"]);
+    // Alone, the operator can't step down, and is told why.
+    const stop = within(own).getByRole("button", { name: en["server.operator.stop"] });
+    expect(stop).toBeDisabled();
+    expect(stop).toHaveAccessibleDescription(en["server.operator.last"]);
+    const sam = within(panel).getByRole("listitem", { name: "sam@example.org" });
+    expect(sam).not.toHaveTextContent(en["server.operator.badge"]);
+    await userEvent.click(within(sam).getByRole("button", { name: "Make sam@example.org an operator" }));
+    // Make operator asks first (assumed 2026-12-25, not confirmed; docs/assumptions/).
+    const ask = await screen.findByRole("dialog", { name: "Make sam@example.org an operator?" });
+    await userEvent.click(within(ask).getByRole("button", { name: en["server.operator.make"] }));
+    await waitFor(() => {
+      expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).toHaveTextContent(en["server.operator.badge"]);
+    });
+    // Another operator's row offers no step-down: each steps down only themselves.
+    expect(within(within(panel).getByRole("listitem", { name: "sam@example.org" })).queryByRole("button")).toBeNull();
+    const enabled = within(within(panel).getByRole("listitem", { name: "op@example.org" })).getByRole("button", { name: en["server.operator.stop"] });
+    expect(enabled).toBeEnabled();
+    await userEvent.click(enabled);
+    await within(panel).findByText(en["server.noVaults"]);
+    expect(within(panel).queryByRole("list", { name: en["server.accounts"] })).toBeNull();
+    expect(changes).toEqual(["u2 true", "u1 false"]);
+  });
+
+  it("R-3.8.23: a disabled operator doesn't count, so the last operator who can sign in can't step down", async () => {
+    // The server counts only enabled operators (crates/allmend-server/src/db/operator.rs).
+    const serve = (): ServerPage => ({ ...OPERATOR, userId: "u1", accounts: OPERATOR.accounts.map((a) => ({ ...a, operator: true, disabled: a.id === "u2" })) });
+    const { panel } = await openServer({ serve, setOperator: () => Promise.resolve() });
+    const own = await within(panel).findByRole("listitem", { name: "op@example.org" });
+    const stop = within(own).getByRole("button", { name: en["server.operator.stop"] });
+    expect(stop).toBeDisabled();
+    expect(stop).toHaveAccessibleDescription(en["server.operator.last"]);
+  });
+
+  it("R-3.8.23: says why a step-down was refused when another operator stepped down first, and lists the accounts as they now are", async () => {
+    // Both operators when the page was opened; the other one stepped down before this one did.
+    let operators = ["u1", "u2"];
+    const serve = (): ServerPage => ({ ...OPERATOR, userId: "u1", accounts: OPERATOR.accounts.map((a) => ({ ...a, operator: operators.includes(a.id) })) });
+    const { panel } = await openServer({
+      serve,
+      setOperator: () => {
+        operators = ["u1"];
+        return Promise.reject(new AccountsFailure("invalid", "last", { serverCode: "last_operator" }));
+      },
+    });
+    const own = await within(panel).findByRole("listitem", { name: "op@example.org" });
+    await userEvent.click(within(own).getByRole("button", { name: en["server.operator.stop"] }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(en["server.operator.last"]);
+    // The list is asked again: the other account is no operator now and can be made one again.
+    const sam = await within(panel).findByRole("button", { name: "Make sam@example.org an operator" });
+    expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).not.toHaveTextContent(en["server.operator.badge"]);
+    expect(within(within(panel).getByRole("listitem", { name: "op@example.org" })).getByRole("button", { name: en["server.operator.stop"] })).toBeDisabled();
+    expect(sam).toBeEnabled();
+    expect(within(panel).getByRole("alert")).toHaveTextContent(en["server.operator.last"]);
+  });
+
+  it("R-3.8.23: Make operator asks first, naming the account, and Cancel changes nothing (assumed 2026-12-25, not confirmed)", async () => {
+    const changes: string[] = [];
+    const { panel } = await openServer({
+      page: { ...OPERATOR, userId: "u1", accounts: OPERATOR.accounts.map((a) => ({ ...a, operator: a.id === "u1" })) },
+      setOperator: (userId, operator) => {
+        changes.push(`${userId} ${String(operator)}`);
+        return Promise.resolve();
+      },
+    });
+    await userEvent.click(await within(panel).findByRole("button", { name: "Make sam@example.org an operator" }));
+    const ask = await screen.findByRole("dialog", { name: "Make sam@example.org an operator?" });
+    expect(ask).toHaveTextContent(en["server.operator.confirmBody"]);
+    await userEvent.click(within(ask).getByRole("button", { name: en["accounts.cancel"] }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(changes).toEqual([]);
+  });
+
+  it("R-3.8.23: offers no role change where the platform doesn't say who runs the server", async () => {
+    const { panel } = await openServer({ setOperator: () => Promise.resolve() });
+    const sam = await within(panel).findByRole("listitem", { name: "sam@example.org" });
+    expect(within(sam).queryByRole("button")).toBeNull();
+  });
+
+  it("R-3.8.23: offers no role change where the platform can't make one", async () => {
+    const { panel } = await openServer({ page: { ...OPERATOR, accounts: OPERATOR.accounts.map((a) => ({ ...a, operator: false })) } });
+    const sam = await within(panel).findByRole("listitem", { name: "sam@example.org" });
+    expect(within(sam).queryByRole("button")).toBeNull();
+  });
+
+  it("R-3.8.23: an operator chooses who may sign up, and the page says it as the server now does", async () => {
+    let mode: ServerInfo["signup"] = "invite";
+    const chosen: string[] = [];
+    const { panel } = await openServer({
+      page: { ...OPERATOR, userId: "u1" },
+      signup: () => mode,
+      manage: {
+        setSignup: (next) => {
+          chosen.push(next);
+          mode = next;
+          return Promise.resolve();
+        },
+        setDisabled: () => Promise.resolve(),
+        remove: () => Promise.resolve(),
+      },
+    });
+    const select = await within(panel).findByRole("combobox", { name: en["server.signup.choose"] });
+    expect(select).toHaveValue("invite");
+    await userEvent.selectOptions(select, en["server.signup.chooseOpen"]);
+    await waitFor(() => {
+      expect(chosen).toEqual(["open"]);
+    });
+    await waitFor(() => {
+      expect(within(panel).getByRole("combobox", { name: en["server.signup.choose"] })).toHaveValue("open");
+    });
+  });
+
+  it("R-3.8.23: anyone but an operator, or where the platform can't set it, is told who may sign up and chooses nothing", async () => {
+    const manage = { setSignup: () => Promise.resolve(), setDisabled: () => Promise.resolve(), remove: () => Promise.resolve() };
+    const member = await openServer({ page: { operator: false, userId: "u2", accounts: [], ownVaults: [] }, manage });
+    await within(member.panel).findByText(en["server.signup.invite"]);
+    expect(within(member.panel).queryByRole("combobox")).toBeNull();
+  });
+
+  it("R-3.8.23: an operator disables and enables another account, never their own", async () => {
+    const changes: string[] = [];
+    const off = new Set<string>();
+    const serve = (): ServerPage => ({ ...OPERATOR, userId: "u1", accounts: OPERATOR.accounts.map((a) => ({ ...a, operator: a.id === "u1", disabled: off.has(a.id) })) });
+    const { panel } = await openServer({
+      serve,
+      manage: {
+        setSignup: () => Promise.resolve(),
+        setDisabled: (userId, disabled) => {
+          changes.push(`${userId} ${String(disabled)}`);
+          if (disabled) off.add(userId);
+          else off.delete(userId);
+          return Promise.resolve();
+        },
+        remove: () => Promise.resolve(),
+      },
+    });
+    const own = await within(panel).findByRole("listitem", { name: "op@example.org" });
+    expect(within(own).queryByRole("button", { name: "Disable op@example.org" })).toBeNull();
+    expect(within(own).queryByRole("button", { name: "Remove op@example.org" })).toBeNull();
+    const sam = within(panel).getByRole("listitem", { name: "sam@example.org" });
+    expect(sam).not.toHaveTextContent(en["server.account.disabledBadge"]);
+    await userEvent.click(within(sam).getByRole("button", { name: "Disable sam@example.org" }));
+    const enable = await within(panel).findByRole("button", { name: "Enable sam@example.org" });
+    expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).toHaveTextContent(en["server.account.disabledBadge"]);
+    await userEvent.click(enable);
+    await within(panel).findByRole("button", { name: "Disable sam@example.org" });
+    expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).not.toHaveTextContent(en["server.account.disabledBadge"]);
+    expect(changes).toEqual(["u2 true", "u2 false"]);
+  });
+
+  it("R-3.8.23: Remove asks first, naming the account and what goes, and Cancel changes nothing", async () => {
+    const removed: string[] = [];
+    let accounts: readonly ServerAccount[] = OPERATOR.accounts;
+    const { panel } = await openServer({
+      serve: () => ({ ...OPERATOR, userId: "u1", accounts }),
+      manage: {
+        setSignup: () => Promise.resolve(),
+        setDisabled: () => Promise.resolve(),
+        remove: (userId) => {
+          removed.push(userId);
+          accounts = accounts.filter((a) => a.id !== userId);
+          return Promise.resolve();
+        },
+      },
+    });
+    await userEvent.click(await within(panel).findByRole("button", { name: "Remove sam@example.org" }));
+    const ask = await screen.findByRole("dialog", { name: "Remove sam@example.org?" });
+    expect(ask).toHaveTextContent(en["server.account.removeBody"]);
+    await userEvent.click(within(ask).getByRole("button", { name: en["accounts.cancel"] }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(removed).toEqual([]);
+    await userEvent.click(within(panel).getByRole("button", { name: "Remove sam@example.org" }));
+    const again = await screen.findByRole("dialog", { name: "Remove sam@example.org?" });
+    await userEvent.click(within(again).getByRole("button", { name: en["server.account.removeConfirm"] }));
+    await waitFor(() => {
+      expect(within(panel).queryByRole("listitem", { name: "sam@example.org" })).toBeNull();
+    });
+    expect(removed).toEqual(["u2"]);
+  });
+
+  it("R-3.8.23: a removal refused while the account owns vaults says so, and the account stays", async () => {
+    const { panel } = await openServer({
+      page: { ...OPERATOR, userId: "u1" },
+      manage: {
+        setSignup: () => Promise.resolve(),
+        setDisabled: () => Promise.resolve(),
+        remove: () => Promise.reject(new AccountsFailure("invalid", "owns", { serverCode: "account_owner" })),
+      },
+    });
+    await userEvent.click(await within(panel).findByRole("button", { name: "Remove sam@example.org" }));
+    const ask = await screen.findByRole("dialog", { name: "Remove sam@example.org?" });
+    await userEvent.click(within(ask).getByRole("button", { name: en["server.account.removeConfirm"] }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(en["server.account.ownsVaults"]);
+    expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).toBeInTheDocument();
   });
 
   it("shows no accounts to anyone but the operator", async () => {

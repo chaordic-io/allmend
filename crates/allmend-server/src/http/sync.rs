@@ -52,7 +52,12 @@ pub(super) async fn put_blob(
     // Uniquely owned after extraction, so this takes the buffer without copying it.
     state
         .sync()
-        .put_blob(&grant, &hash, Vec::from(body))
+        .put_blob(
+            &grant,
+            &hash,
+            Vec::from(body),
+            state.quotas().storage_per_account,
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

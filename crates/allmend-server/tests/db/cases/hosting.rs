@@ -16,7 +16,7 @@ use crate::support::{App, Ctx};
 
 const HOSTED: &str = "name = \"Example Cloud\"\n\
     [signup]\nmode = \"open\"\n\
-    [hosted]\nvaults_per_account = 2\nmembers_per_vault = 3";
+    [hosted]\nvaults_per_account = 2\nmembers_per_vault = 3\nstorage_per_account = 100";
 
 async fn get_public(app: &App, path: &str) -> crate::support::Resp {
     app.send("GET", path, None, None).await
@@ -37,6 +37,7 @@ pub async fn info_says_what_the_server_offers(ctx: Ctx) {
             "limits": {
                 "vaults_per_account": null,
                 "members_per_vault": null,
+                "storage_per_account": null,
                 "file_bytes": 32 * 1024 * 1024,
             },
         })
@@ -51,7 +52,12 @@ pub async fn info_says_what_the_server_offers(ctx: Ctx) {
     assert_eq!(info.body["signup"], "open");
     assert_eq!(
         info.body["limits"],
-        json!({ "vaults_per_account": 2, "members_per_vault": 3, "file_bytes": 32 * 1024 * 1024 })
+        json!({
+            "vaults_per_account": 2,
+            "members_per_vault": 3,
+            "storage_per_account": 100,
+            "file_bytes": 32 * 1024 * 1024
+        })
     );
     hosted.user("first@example.com").await;
     let info = get_public(&hosted, "/info").await.expect(200);

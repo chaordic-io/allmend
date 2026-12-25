@@ -62,7 +62,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Building the owner's 2026-12-25 changes (tasks app-sync/26, 29, 31–38). Task 26 (upload progress) built by the loop, which stopped on a gate failure: syncclient r_3_3_72's allmend-server found no SeaweedFS, because the harness's readiness took a local process's HTTP answer on 127.0.0.1:<published port> for the container. Fixed in crates/test-support (answers_http_from / is_seaweed, speaks_postgres, regression tests in engine.rs). Next: make check (scratchpad gate31.log), `discipline tasks built app-sync/26`, commit, re-run the build loop for 29, 31–38.
+Building the owner's 2026-12-25 changes. Committed: 26 (2232035) and the harness fix. Built by loop wf_45389e0f-746, uncommitted: 29, 31, 32, 33, 34. Task 35 (sign-out revokes agent tokens) is built, but verification refused it: discipline's default test globs miss this project's `tests.rs` and `*_tests.rs`. Added `testGlobs` to .claude/review/project.json. Next: `discipline tasks built app-sync/35`, make check, commit, then the loop for 36–38. Follow-ups from the builders: the desktop Server page's operator, account and storage controls (app/src-tauri, vault-core hosting); a quota 403 during sync is reported as read-only (vault-core http.rs/client.rs).
 
 ## State
 

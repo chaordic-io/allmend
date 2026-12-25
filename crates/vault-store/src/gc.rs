@@ -381,6 +381,23 @@ impl VaultStore {
         Ok(report)
     }
 
+    /// Computes what is reachable and sweeps under `lease`, which the caller took
+    /// ([`VaultStore::acquire_gc_lease`]) and releases: for a caller that does more work under
+    /// the same lease, before or after the sweep. [`VaultStore::run_gc`] is this with the lease
+    /// taken and released around it.
+    ///
+    /// # Errors
+    /// Anything [`VaultStore::gc_reachable`] or [`VaultStore::gc_sweep`] returns.
+    pub async fn gc_under_lease(
+        &self,
+        lease: &GcLease,
+        policy: GcPolicy,
+        now: Timestamp,
+    ) -> Result<GcReport, StoreError> {
+        let reachable = self.gc_reachable(shift(now, -policy.retention)?).await?;
+        self.gc_sweep(lease, &reachable, policy.grace, now).await
+    }
+
     /// One whole GC run: takes the lease, computes what is reachable, sweeps, releases the
     /// lease (also when the sweep fails).
     ///
@@ -394,11 +411,7 @@ impl VaultStore {
         now: Timestamp,
     ) -> Result<GcReport, StoreError> {
         let lease = self.acquire_gc_lease(holder, policy.lease_ttl, now).await?;
-        let result = async {
-            let reachable = self.gc_reachable(shift(now, -policy.retention)?).await?;
-            self.gc_sweep(&lease, &reachable, policy.grace, now).await
-        }
-        .await;
+        let result = self.gc_under_lease(&lease, policy, now).await;
         let released = self.release_gc_lease(lease, now).await;
         let report = result?;
         released?;

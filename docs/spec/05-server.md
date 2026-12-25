@@ -61,7 +61,10 @@ path = "/var/lib/allmend-server/accounts.db"
   server-side encryption is recommended in the setup guide.
 - **The account database** holds users, vaults (id, name, owner), memberships, roles, tokens and
   invites; what replicas share so that none keeps state of its own: rate-limit buckets (R-3.8.10),
-  remote MCP sessions and the history of the server's copy of each vault (R-3.13.9); and (once built) the server index, a cache derived from the store and rebuilt from
+  remote MCP sessions and the history of the server's copy of each vault (R-3.13.9); the size of
+  each blob the store keeps for each vault, for the storage quota (R-3.8.21), derived from the
+  store and counted from it again, under GC's lease, for a vault that has none or whose last GC
+  pass stopped between deleting blobs and taking out their sizes; and (once built) the server index, a cache derived from the store and rebuilt from
   snapshots and the log when missing or stale. It holds no copy of a vault's head: each `allmend-server`
   process keeps each vault's head revision and manifest in memory, rebuilt from the latest snapshot
   and the log whenever it is missing, and never trusted for a refusal (decision
@@ -71,7 +74,8 @@ path = "/var/lib/allmend-server/accounts.db"
   2026-11-26-vaultd-snapshots-carry-the-client-change-ids-of-the-retry-wi).
 - **GC:** blobs not reachable from any snapshot or log entry inside the retention window are deleted
   by a periodic mark-and-sweep under a lease. The lease is itself an object created with a
-  conditional write.
+  conditional write. A blob it deletes for good stops counting towards the storage quota
+  (R-3.8.21).
 - **Backups:** the vault store is self-describing. Back up the account database for accounts and
   access. `allmend-server export <vault> <dir>` writes the vault's files as they are now
   (`<dir>/vault/`) plus its history archive (`<dir>/history.jsonl`, R-3.8.24).
@@ -80,7 +84,8 @@ path = "/var/lib/allmend-server/accounts.db"
 
 - **Self-host:** the minimal setup is a compose file with `allmend-server` (SQLite) and SeaweedFS. All vault
   data is in the store, and only the SQLite account file is local to `allmend-server`. The image
-  carries the web app, and the compose file serves it at `/` (R-3.8.19); a browser reaches it
+  carries the web app, and the compose file serves it at `/` (R-3.8.19), and in
+  `/usr/share/doc/allmend-server/` the licence and the third-party notices; a browser reaches it
   through the TLS proxy, as the session cookie is `Secure` (R-3.8.17). With Postgres it can
   run several replicas, and the notifier fans out through Postgres `LISTEN/NOTIFY`.
 - **Replicas** (docs/proposals/app-sync.md §3.18): with Postgres, any request may reach any

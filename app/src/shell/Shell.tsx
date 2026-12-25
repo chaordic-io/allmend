@@ -514,7 +514,7 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
               </>
             )}
           </main>
-          {narrow && <PhoneBar route={route} drawer={drawer} tab={tab} onDrawer={toggleDrawer} onNavigate={closeDrawer} />}
+          {narrow && <PhoneBar route={route} drawer={drawer} tab={tab} attention={waiting + conflictCount} onDrawer={toggleDrawer} onNavigate={closeDrawer} />}
           <button type="button" className="fab" aria-label={t("nav.capture")} onClick={openCapture}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />

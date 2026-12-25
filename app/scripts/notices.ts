@@ -19,7 +19,12 @@
 // runs this before bundling (`src-tauri/tauri.bundle.json`), and the bundle takes the file in as
 // a resource (`bundle.resources`); `make notices-check` runs it in the gate without writing.
 //
-// Run (from app/): node scripts/notices.ts [--check] [--out <file>]
+// The server image carries its own (R-3.8.19; product owner 2026-12-25): `--for image` lists
+// what the image ships instead, the server (crates/allmend-server) for the image's Linux platforms
+// and the web app it serves (the same WebAssembly modules and npm packages), checked the same way;
+// deploy/allmend-server/Dockerfile runs it in its `notices` stage.
+//
+// Run (from app/): node scripts/notices.ts [--for bundle|image] [--check] [--out <file>]
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -56,6 +61,39 @@ export const PROGRAMS: readonly Program[] = [
   { manifest: "crates/vault-wasm/Cargo.toml", name: "vault-wasm", build: "wasm" },
   { manifest: "crates/pdf-wasm/Cargo.toml", name: "pdf-wasm", build: "wasm" },
 ];
+
+/**
+ * The programs the server image holds: the server as a native binary, and the WebAssembly modules
+ * the web app it serves takes in (the Dockerfile's `wasm` stage builds them).
+ */
+export const IMAGE_PROGRAMS: readonly Program[] = [
+  { manifest: "crates/allmend-server/Cargo.toml", name: "allmend-server", build: "native" },
+  { manifest: "crates/vault-wasm/Cargo.toml", name: "vault-wasm", build: "wasm" },
+  { manifest: "crates/pdf-wasm/Cargo.toml", name: "pdf-wasm", build: "wasm" },
+];
+
+/**
+ * The platforms the server image is built for: Linux on x86-64 and ARM64, the platforms of its
+ * distroless base. One notices file covers an image built on either.
+ */
+export const IMAGE_TARGETS: readonly string[] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+
+/** What a notices file is for: the desktop bundles, or the server image. */
+export type Shipment = "bundle" | "image";
+
+/** A shipment's programs and native targets (the bundles' are about.toml's `targets`). */
+export function shipment(kind: Shipment, aboutToml: string): { readonly programs: readonly Program[]; readonly native: readonly string[] } {
+  return kind === "image" ? { programs: IMAGE_PROGRAMS, native: IMAGE_TARGETS } : { programs: PROGRAMS, native: aboutTargets(aboutToml) };
+}
+
+/** The `--for` argument: `bundle` (the default) or `image`. */
+export function shipmentArg(args: readonly string[]): Shipment {
+  const at = args.indexOf("--for");
+  if (at < 0) return "bundle";
+  const value = args[at + 1];
+  if (value === "bundle" || value === "image") return value;
+  throw new Error(`--for takes bundle or image, not ${value ?? "nothing"}`);
+}
 
 /** The targets a program's crates are resolved for: the bundles' platforms, or wasm32. */
 export function programTargets(build: Program["build"], native: readonly string[]): string[] {
@@ -249,18 +287,20 @@ export function aboutTargets(aboutToml: string): string[] {
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const check = args.includes("--check");
+  const kind = shipmentArg(args);
   const at = args.indexOf("--out");
   const app = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const repo = resolve(app, "..");
+  if (kind === "image" && !check && (at < 0 || args[at + 1] === undefined)) throw new Error("--for image writes only where --out says");
   const out = at >= 0 && args[at + 1] !== undefined ? resolve(args[at + 1] ?? "") : join(app, NOTICES_OUT);
   const run = (command: string, argv: readonly string[]) => execFileSync(command, argv, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 30 });
-  const targets = aboutTargets(readFileSync(join(repo, "about.toml"), "utf8"));
+  const { programs, native: targets } = shipment(kind, readFileSync(join(repo, "about.toml"), "utf8"));
   // Every platform's crates, as Cargo.lock pins them (a build fetches only its own platform's),
   // so the runs below can be offline: cargo-about then reads licences from the crates alone and
   // never fetches one from a crate's repository (E6).
   run("cargo", ["fetch", "--locked"]);
   const rust = rustNotices(
-    PROGRAMS.map((p) =>
+    programs.map((p) =>
       run("cargo", ["about", "generate", "--format", "json", "--frozen", "--fail", "-c", "about.toml", "-m", p.manifest, ...programTargets(p.build, targets).flatMap((t) => ["--target", t])]),
     ),
   );
@@ -268,11 +308,11 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   const tree = [
     ...new Set(
       (["native", "wasm"] as const).flatMap((build) => {
-        const programs = PROGRAMS.filter((p) => p.build === build);
-        if (programs.length === 0) return [];
+        const built = programs.filter((p) => p.build === build);
+        if (built.length === 0) return [];
         const triples = programTargets(build, targets);
         return treeCrates(
-          run("cargo", ["tree", "--locked", "--offline", "-e", "normal,build", ...programs.flatMap((p) => ["-p", p.name]), ...triples.flatMap((t) => ["--target", t]), "--prefix", "none", "--format", "{p}"]),
+          run("cargo", ["tree", "--locked", "--offline", "-e", "normal,build", ...built.flatMap((p) => ["-p", p.name]), ...triples.flatMap((t) => ["--target", t]), "--prefix", "none", "--format", "{p}"]),
         );
       }),
     ),
@@ -288,7 +328,7 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     process.stderr.write(`THIRD-PARTY-NOTICES.txt leaves out ${String(missing.length)} shipped crates or packages:\n${missing.map((m) => `  ${m}\n`).join("")}`);
     process.exit(1);
   }
-  const summary = `${String(rust.crates.length)} crates, ${String(new Set(shipped.map(key)).size)} npm packages`;
+  const summary = `${kind}: ${String(rust.crates.length)} crates, ${String(new Set(shipped.map(key)).size)} npm packages`;
   if (check) {
     process.stdout.write(`THIRD-PARTY-NOTICES.txt: complete (${summary})\n`);
   } else {

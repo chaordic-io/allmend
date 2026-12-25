@@ -6,14 +6,13 @@ use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt as _;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tracing::Instrument as _;
 
 use super::extract::{DeviceAuth, Query, VaultCaller, display_name};
 use super::vaults::VaultBody;
 use super::{ApiError, AppState};
 use crate::authz::{Action, Role};
-use crate::clock::rfc3339;
 use crate::handle::Handle;
 use crate::moving::{ARCHIVE_MEDIA_TYPE, ArchiveError, ImportError, Importer, Limits};
 
@@ -103,7 +102,7 @@ pub(super) async fn import(
         max_blob_bytes: state.inner.max_blob_bytes,
         snapshot_every: state.sync().snapshot_every(),
         max_history_bytes: state.inner.max_import_history_bytes,
-        max_vaults: state.quotas().vaults_per_account,
+        quotas: state.quotas(),
     };
     // A few at a time: each holds its changes in memory while it reads the archive.
     let turn = std::sync::Arc::clone(&state.inner.imports)
@@ -161,49 +160,6 @@ impl From<ImportError> for ApiError {
             ImportError::Db(e) => e.into(),
         }
     }
-}
-
-/// An account as the operator's Server page shows it.
-#[derive(Debug, Serialize)]
-struct AccountBody {
-    id: String,
-    email: String,
-    created_at: String,
-    vaults_owned: i64,
-    devices: i64,
-    last_used_at: Option<String>,
-}
-
-/// `GET /server/accounts` → `{accounts: [{id, email, created_at, vaults_owned, devices,
-/// last_used_at}]}`, oldest first, for the operator only (R-3.8.23); anyone else gets 404
-/// `not_found`, as for a route that isn't there: an agent token too, rather than the
-/// `user_token_required` that would say the route exists.
-pub(super) async fn accounts(
-    State(state): State<AppState>,
-    auth: Result<DeviceAuth, ApiError>,
-) -> Result<impl IntoResponse, ApiError> {
-    let auth = auth.map_err(|e| match e {
-        ApiError::UserTokenRequired => ApiError::NotFound,
-        e => e,
-    })?;
-    if state.db().operator_id().await? != Some(auth.0.user.id.clone()) {
-        return Err(ApiError::NotFound);
-    }
-    let accounts: Vec<AccountBody> = state
-        .db()
-        .list_accounts()
-        .await?
-        .into_iter()
-        .map(|a| AccountBody {
-            id: a.user.id.to_string(),
-            email: a.user.email.as_str().to_owned(),
-            created_at: rfc3339(a.user.created_at),
-            vaults_owned: a.vaults_owned,
-            devices: a.devices,
-            last_used_at: a.last_used_at.map(rfc3339),
-        })
-        .collect();
-    Ok(axum::Json(serde_json::json!({ "accounts": accounts })))
 }
 
 #[cfg(test)]

@@ -126,6 +126,26 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
         own(named);
         return server.serverPage();
       }),
+    setOperator: (named, userId, operator) =>
+      failing(async () => {
+        own(named);
+        await server.setOperator(userId, operator);
+      }),
+    setSignup: (named, mode) =>
+      failing(async () => {
+        own(named);
+        await server.setSignup(mode);
+      }),
+    setAccountDisabled: (named, userId, disabled) =>
+      failing(async () => {
+        own(named);
+        await server.setAccountDisabled(userId, disabled);
+      }),
+    removeAccount: (named, userId) =>
+      failing(async () => {
+        own(named);
+        await server.removeAccount(userId);
+      }),
     exportVault: (named, vaultId) =>
       failing(async () => {
         own(named);

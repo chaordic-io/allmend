@@ -3,6 +3,7 @@
 //! across vaults (R-3.8.13, R-2.7).
 
 use allmend_server::authz::{self, Action, Role, Subject};
+use allmend_server::config::HostedConfig;
 use allmend_server::db::{DbError, NewAgentToken, StoreError};
 use allmend_server::email::Email;
 use serde_json::json;
@@ -244,6 +245,7 @@ pub async fn repository_calls_are_scoped_by_the_grant(ctx: Ctx) {
     let (app, w) = setup(&ctx).await;
     let now = app.clock.now();
     let grant = |action| bob_grant(&w, action);
+    let quotas = HostedConfig::default();
     let invite_a = allmend_server::ids::InviteId::parse(&w.invite_a).unwrap();
     let agent_a = allmend_server::ids::AgentTokenId::parse(&w.agent_a).unwrap();
     assert!(matches!(
@@ -266,7 +268,7 @@ pub async fn repository_calls_are_scoped_by_the_grant(ctx: Ctx) {
     ));
     assert!(matches!(
         app.db
-            .transfer_vault(&grant(Action::ChangeRole), &w.alice.0, None, now)
+            .transfer_vault(&grant(Action::ChangeRole), &w.alice.0, quotas, now)
             .await,
         Err(StoreError::NotFound)
     ));
@@ -555,7 +557,7 @@ pub async fn restoring_a_deleted_vault_stays_in_its_account(ctx: Ctx) {
     let grant = authz::authorize_restore(&facts_b, &w.bob.0, app.clock.now(), keep).unwrap();
     let restored = app
         .db
-        .restore_vault(&grant, keep, None, app.clock.now())
+        .restore_vault(&grant, keep, HostedConfig::default(), app.clock.now())
         .await
         .unwrap();
     assert_eq!(restored.id, w.b);
@@ -563,7 +565,12 @@ pub async fn restoring_a_deleted_vault_stays_in_its_account(ctx: Ctx) {
     // A grant for another action never restores.
     assert!(matches!(
         app.db
-            .restore_vault(&bob_grant(&w, Action::Delete), keep, None, app.clock.now())
+            .restore_vault(
+                &bob_grant(&w, Action::Delete),
+                keep,
+                HostedConfig::default(),
+                app.clock.now()
+            )
             .await,
         Err(StoreError::Db(DbError::WrongGrant { .. }))
     ));

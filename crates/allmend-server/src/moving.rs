@@ -677,8 +677,8 @@ pub struct Limits {
     pub snapshot_every: u64,
     /// `[sync] max_import_history_bytes`: the most bytes of change lines one import holds.
     pub max_history_bytes: usize,
-    /// `[hosted] vaults_per_account` (R-3.8.21).
-    pub max_vaults: Option<u32>,
+    /// `[hosted]`: the vaults and the storage the owner may have (R-3.8.21).
+    pub quotas: crate::config::HostedConfig,
 }
 
 /// Imports an archive as a new vault of `who` (R-3.8.24), named `name` or as the archive says.
@@ -703,8 +703,16 @@ where
     S: Stream<Item = Result<Bytes, E>> + Send,
     E: std::fmt::Display,
 {
-    crate::db::Quota::VaultsPerAccount
-        .check(limits.max_vaults, db.owned_vault_count(&who.user).await?)?;
+    crate::db::Quota::VaultsPerAccount.check(
+        limits.quotas.vaults_per_account,
+        db.owned_vault_count(&who.user).await?,
+    )?;
+    // What the owner stores already, so an archive past the storage quota is refused as it is
+    // read, before the rest of it is stored; the record checks again under the account's lock.
+    let storage_used = match limits.quotas.storage_per_account {
+        Some(_) => db.storage_used(&who.user).await?,
+        None => 0,
+    };
     let id = VaultId::random();
     let vault = store.vault(id.as_str().parse().map_err(|_| StoreError::VaultNotFound)?);
     let now = clock.now();
@@ -717,6 +725,7 @@ where
         limits,
         clock,
         touched: std::sync::atomic::AtomicI64::new(now),
+        storage_used,
     };
     let created = Timestamp::from_second(now).unwrap_or(Timestamp::UNIX_EPOCH);
     let outcome = match vault.create(created).await {
@@ -779,6 +788,8 @@ struct Target<'a> {
     clock: &'a Clock,
     /// When the import's row was last touched.
     touched: std::sync::atomic::AtomicI64,
+    /// The bytes the owner stored before the import.
+    storage_used: i64,
 }
 
 impl Target<'_> {
@@ -811,7 +822,8 @@ where
         limits,
         ..
     } = into;
-    let (header, changes, present) = read(into, body).await?;
+    let (header, changes, stored) = read(into, body).await?;
+    let present: HashSet<BlobHash> = stored.iter().map(|(hash, _)| *hash).collect();
     let name = match name {
         Some(n) => n.to_owned(),
         None => header.name.trim().to_owned(),
@@ -840,7 +852,15 @@ where
     // failure leaves the row for GC (review finding open#1).
     let now = into.clock.now();
     let Some(record) = db
-        .finish_import(id, &who.user, &name, &who.handle, limits.max_vaults, now)
+        .finish_import(
+            id,
+            &who.user,
+            &name,
+            &who.handle,
+            &stored,
+            limits.quotas,
+            now,
+        )
         .await?
     else {
         return Err(ImportError::Abandoned);
@@ -853,18 +873,22 @@ where
     })
 }
 
-/// Reads the archive: its header, its changes, and the contents it holds, stored as they come.
+/// Reads the archive: its header, its changes, and the contents it holds (each once, with its
+/// size), stored as they come.
 async fn read<S, E>(
     into: &Target<'_>,
     body: S,
-) -> Result<(Header, Vec<Change>, HashSet<BlobHash>), ImportError>
+) -> Result<(Header, Vec<Change>, Vec<(BlobHash, u64)>), ImportError>
 where
     S: Stream<Item = Result<Bytes, E>> + Send,
     E: std::fmt::Display,
 {
     let (vault, limits) = (into.vault, &into.limits);
     let mut splitter = LineSplitter::new(max_line_bytes(limits.max_blob_bytes));
-    let mut reader = Reader::default();
+    let mut reader = Reader {
+        storage_used: into.storage_used,
+        ..Reader::default()
+    };
     let mut body = std::pin::pin!(body);
     while let Some(chunk) = body.next().await {
         let chunk = chunk.map_err(|e| ImportError::Body(e.to_string()))?;
@@ -887,7 +911,7 @@ where
         ))
         .into());
     }
-    Ok((header, reader.changes, reader.present))
+    Ok((header, reader.changes, reader.stored))
 }
 
 #[derive(Default)]
@@ -895,6 +919,10 @@ struct Reader {
     header: Option<Header>,
     changes: Vec<Change>,
     present: HashSet<BlobHash>,
+    /// The contents stored, each once, with its size (R-3.8.21).
+    stored: Vec<(BlobHash, u64)>,
+    /// The bytes the owner stored before the import plus the contents stored so far.
+    storage_used: i64,
     /// The bytes of the change lines read so far: what the changes held take, near enough.
     history_bytes: usize,
 }
@@ -934,6 +962,18 @@ impl Reader {
                         ArchiveError::at(number, "a file larger than this server takes").into(),
                     );
                 }
+                let size = u64::try_from(content.len()).unwrap_or(u64::MAX);
+                let new = !self.present.contains(&hash);
+                let adding = if new {
+                    i64::try_from(size).unwrap_or(i64::MAX)
+                } else {
+                    0
+                };
+                crate::db::Quota::check_storage(
+                    limits.quotas.storage_per_account,
+                    self.storage_used,
+                    adding,
+                )?;
                 match vault.put_blob(&hash, content).await {
                     Ok(()) => {}
                     Err(StoreError::BlobHashMismatch { .. }) => {
@@ -941,7 +981,11 @@ impl Reader {
                     }
                     Err(e) => return Err(e.into()),
                 }
-                self.present.insert(hash);
+                if new {
+                    self.present.insert(hash);
+                    self.stored.push((hash, size));
+                    self.storage_used = self.storage_used.saturating_add(adding);
+                }
             }
             (LineIn::Change(c), Some(header)) => {
                 let head = header.head;

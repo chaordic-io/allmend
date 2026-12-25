@@ -538,3 +538,36 @@ async fn purge_removes_every_object_of_the_vault_and_only_of_it() {
     );
     assert_no_error_logs();
 }
+
+/// R-3.5.10: a caller that keeps the lease around a sweep of its own (the server counts
+/// storage under it) sweeps as `run_gc` does, and nobody else can take the lease meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sweep_under_a_lease_the_caller_holds() {
+    let sw = seaweed(true).await;
+    let store = sw.store("").await;
+    let vault = new_vault(&store, "v").await;
+    let orphan = blob(&vault, "orphan").await;
+    let lease = vault
+        .acquire_gc_lease("gc", NO_GRACE.lease_ttl, soon())
+        .await
+        .unwrap();
+    let report = vault
+        .gc_under_lease(&lease, NO_GRACE, soon())
+        .await
+        .unwrap();
+    assert_eq!(report.trashed, vec![orphan]);
+    assert!(matches!(
+        vault
+            .acquire_gc_lease("other", NO_GRACE.lease_ttl, soon())
+            .await,
+        Err(StoreError::LeaseHeld { .. })
+    ));
+    let report = vault
+        .gc_under_lease(&lease, NO_GRACE, soon())
+        .await
+        .unwrap();
+    assert_eq!(report.purged, vec![orphan]);
+    vault.release_gc_lease(lease, soon()).await.unwrap();
+    assert!(vault.run_gc("other", NO_GRACE, soon()).await.is_ok());
+    assert_no_error_logs();
+}

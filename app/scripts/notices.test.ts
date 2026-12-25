@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.145: THIRD-PARTY-NOTICES.txt, written at bundle time (scripts/notices.ts) and carried by
-// every bundle. The whole run, cargo-about and `cargo tree` included, is `make notices-check` in
+// every bundle; the server image carries its own (R-3.8.19). The whole run, cargo-about and `cargo tree` included, is `make notices-check` in
 // the gate; these test its parts and the configuration around it.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest";
 import { allowList, EXCEPTIONS } from "./licences";
 import {
   aboutTargets,
+  IMAGE_PROGRAMS,
+  IMAGE_TARGETS,
   licenceFiles,
   NOTICES_FILE,
   NOTICES_OUT,
@@ -21,6 +23,8 @@ import {
   render,
   repositoryUrl,
   rustNotices,
+  shipment,
+  shipmentArg,
   shippedPackages,
   treeCrates,
   unlisted,
@@ -100,6 +104,45 @@ describe("the configuration", () => {
     const makefile = read("../Makefile");
     expect(makefile).toMatch(/^check:\n\t\$\(MAKE\) [^\n]* check-parallel$/m);
     expect(makefile).toMatch(/^check-parallel:.* notices-check /m);
+  });
+
+  it("the server image ships its own, for the server and the web app it serves (R-3.8.19)", () => {
+    const dockerfile = read("../deploy/allmend-server/Dockerfile");
+    // The server, built as the image's build stage builds it.
+    expect(dockerfile).toContain("cargo build --locked --release -p allmend-server");
+    expect(IMAGE_PROGRAMS).toContainEqual({ manifest: "crates/allmend-server/Cargo.toml", name: "allmend-server", build: "native" });
+    // Every WebAssembly module the image's wasm stage builds into the web app, and nothing else.
+    const wasm = /cargo build --locked ((?:-p \S+ )+)--profile wasm-release --target (\S+)/.exec(dockerfile);
+    expect(wasm?.[2]).toBe(WASM_TARGET);
+    const modules = [...(wasm?.[1] ?? "").matchAll(/-p (\S+)/g)].map((m) => m[1] ?? "");
+    expect(modules.length).toBeGreaterThan(0);
+    expect(IMAGE_PROGRAMS.filter((p) => p.build === "wasm").map((p) => p.name).sort()).toEqual([...modules].sort());
+    expect(IMAGE_PROGRAMS.filter((p) => p.build === "native").map((p) => p.name)).toEqual(["allmend-server"]);
+    for (const p of IMAGE_PROGRAMS) expect(read(`../${p.manifest}`)).toMatch(new RegExp(`^name = "${p.name}"$`, "m"));
+    // Written in its notices stage with the cargo-about mise.toml pins, and copied beside LICENSE and NOTICE.
+    const pinned = /^"github:EmbarkStudios\/cargo-about" = "([^"]+)"/m.exec(read("../mise.toml"))?.[1];
+    expect(pinned).toBeDefined();
+    // Its binary needs the `cli` feature: without it `cargo install` builds none and still succeeds.
+    expect(dockerfile).toContain(`cargo install --locked cargo-about --features cli --version ${pinned ?? ""} --root /usr/local`);
+    expect(dockerfile).toContain(`cargo about --version | grep -q '^cargo-about ${(pinned ?? "").replaceAll(".", "\\.")}$'`);
+    expect(dockerfile).toContain(`node scripts/notices.ts --for image --out /out/${NOTICES_FILE}`);
+    expect(dockerfile).toContain(`COPY --from=notices /out/${NOTICES_FILE} /usr/share/doc/allmend-server/${NOTICES_FILE}`);
+    expect(dockerfile).toContain("COPY LICENSE NOTICE /usr/share/doc/allmend-server/");
+    // The gate checks the image's as well as the bundles', and the smoke looks for it in the image.
+    expect(read("../Makefile")).toMatch(/^notices-check:[^\n]*\n\t[^\n]*node scripts\/notices\.ts --check && node scripts\/notices\.ts --check --for image$/m);
+    expect(read("../deploy/smoke.sh")).toContain(`docker cp "$cid:/usr/share/doc/allmend-server/${NOTICES_FILE}"`);
+  });
+
+  it("resolves the image's server for its Linux platforms, and the bundles' programs for theirs", () => {
+    const toml = read("../about.toml");
+    expect([...IMAGE_TARGETS].sort()).toEqual(["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]);
+    expect(shipment("image", toml)).toEqual({ programs: IMAGE_PROGRAMS, native: IMAGE_TARGETS });
+    expect(shipment("bundle", toml)).toEqual({ programs: PROGRAMS, native: aboutTargets(toml) });
+    expect(shipmentArg(["--check"])).toBe("bundle");
+    expect(shipmentArg(["--for", "image", "--out", "x"])).toBe("image");
+    expect(shipmentArg(["--for", "bundle"])).toBe("bundle");
+    expect(() => shipmentArg(["--for", "server"])).toThrow(/bundle or image, not server/);
+    expect(() => shipmentArg(["--for"])).toThrow(/not nothing/);
   });
 
   it("the macOS dmg and the Windows installer ask no licence agreement; the app carries the LICENSE instead", () => {

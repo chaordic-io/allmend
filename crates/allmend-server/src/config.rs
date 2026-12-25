@@ -59,6 +59,7 @@
 //! [hosted]               # optional: quotas per account, as a hosted service sets them (R-3.8.21)
 //! vaults_per_account = 3        # vaults an account owns (R-3.8.15); no limit when left out
 //! members_per_vault = 10        # members and open invites of a vault; no limit when left out
+//! storage_per_account = 10737418240  # bytes stored for the vaults an account owns; no limit when left out
 //!
 //! [telemetry]            # OpenTelemetry export over OTLP/HTTP (protobuf); off without an endpoint
 //! otlp_endpoint = "http://otel-collector:4318"   # /v1/traces and /v1/metrics are appended
@@ -139,6 +140,25 @@ pub struct HostedConfig {
     /// The most members of a vault, its open invites counted as members.
     #[serde(default)]
     pub members_per_vault: Option<u32>,
+    /// The most bytes stored for the vaults an account owns: each blob the vault store keeps
+    /// for one of them, once per vault, old versions included until GC removes them.
+    #[serde(default)]
+    pub storage_per_account: Option<u64>,
+}
+
+impl HostedConfig {
+    /// A quota of 0 would refuse everything: leave the key out for no limit.
+    fn check(&self) -> Result<(), ConfigError> {
+        if self.vaults_per_account == Some(0)
+            || self.members_per_vault == Some(0)
+            || self.storage_per_account == Some(0)
+        {
+            return Err(ConfigError::Invalid(
+                "hosted quotas must be at least 1; leave a quota out for no limit",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Config {
@@ -633,12 +653,7 @@ impl Config {
                 "name must be 1 to 64 characters without control characters",
             ));
         }
-        // A quota of 0 would refuse everything: leave the key out for no limit.
-        if self.hosted.vaults_per_account == Some(0) || self.hosted.members_per_vault == Some(0) {
-            return Err(ConfigError::Invalid(
-                "hosted quotas must be at least 1; leave a quota out for no limit",
-            ));
-        }
+        self.hosted.check()?;
         if self
             .telemetry
             .otlp_endpoint
@@ -773,7 +788,8 @@ mod tests {
         assert_eq!(plain.hosted.vaults_per_account, None);
         assert_eq!(plain.display_name(), "vault.example.com");
         let hosted = Config::parse(&format!(
-            "name = \"Example Cloud\"\n{MINIMAL}\n[hosted]\nvaults_per_account = 3\nmembers_per_vault = 10"
+            "name = \"Example Cloud\"\n{MINIMAL}\n[hosted]\nvaults_per_account = 3\nmembers_per_vault = 10\n\
+             storage_per_account = 10737418240"
         ))
         .unwrap();
         assert_eq!(hosted.display_name(), "Example Cloud");
@@ -781,7 +797,8 @@ mod tests {
             hosted.hosted,
             HostedConfig {
                 vaults_per_account: Some(3),
-                members_per_vault: Some(10)
+                members_per_vault: Some(10),
+                storage_per_account: Some(10 * 1024 * 1024 * 1024)
             }
         );
         let port = MINIMAL.replace("https://vault.example.com", "http://localhost:8080/sync/");
@@ -792,6 +809,8 @@ mod tests {
         for bad in [
             format!("{MINIMAL}\n[hosted]\nvaults_per_account = 0"),
             format!("{MINIMAL}\n[hosted]\nmembers_per_vault = 0"),
+            format!("{MINIMAL}\n[hosted]\nstorage_per_account = 0"),
+            format!("{MINIMAL}\n[hosted]\nstorage_per_account = -1"),
             format!("{MINIMAL}\n[hosted]\nstorage = 1"),
             format!("{MINIMAL}\n[hosted]\nvaults_per_account = -1"),
             format!("name = \"  \"\n{MINIMAL}"),

@@ -5,7 +5,9 @@
 # finishes when the container has exited even if an attach would never return (Podman 5.7 behind
 # the Docker API, 2026-12-09), fails naming the exit code, and fails rather than hangs when the
 # container never stops, and names a failed `docker start` or `docker wait` as such, removing the
-# container either way. The fake fails `compose up`, so each run stops right after that step.
+# container either way; and that the image must carry its THIRD-PARTY-NOTICES.txt listing the
+# server's crates and the web app's packages. The fake fails `compose up`, so each run stops right
+# after that step.
 # Needs no GNU `timeout`, which macOS does not ship (deploy/bounded.sh).
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +23,12 @@ cat >"$dir/bin/docker" <<'FAKE'
 echo "$*" >>"$FAKE_CALLS"
 case "$1" in
   create) echo fakecid ;;
-  cp|rm) ;;
+  # Copying out of the container: the image's notices, unless this run's image has none.
+  cp)
+    case "$2" in
+      *:/usr/share/doc/*) [ "$FAKE_NOTICES" = missing ] && exit 1; printf '%s\n' "$FAKE_NOTICES" >"$3" ;;
+    esac ;;
+  rm) ;;
   start) if [ "$2" = -a ]; then sleep 600; fi; if [ "$FAKE_EXIT" = start-fails ]; then exit 125; fi ;;
   wait)
     case "$FAKE_EXIT" in
@@ -36,12 +43,15 @@ esac
 FAKE
 chmod +x "$dir/bin/docker"
 
-# run <container exit> <wait seconds>: the smoke's exit status and output, bounded at 30 s; the
-# fake's calls are in $dir/calls.
+# The notices the fake image carries, by default: a server crate and a web app package listed.
+NOTICES='- tokio 1.0.0 (MIT)
+- react 19.3.1 (MIT)'
+# run <container exit> <wait seconds> [notices]: the smoke's exit status and output, bounded at
+# 30 s; the fake's calls are in $dir/calls.
 run() {
   status=0
   : >"$dir/calls"
-  out=$(bounded 30 env FAKE_EXIT="$1" FAKE_CALLS="$dir/calls" SMOKE_WAIT_SECONDS="$2" PATH="$dir/bin:$PATH" \
+  out=$(bounded 30 env FAKE_EXIT="$1" FAKE_NOTICES="${3:-$NOTICES}" FAKE_CALLS="$dir/calls" SMOKE_WAIT_SECONDS="$2" PATH="$dir/bin:$PATH" \
     bash "$here/smoke.sh" fake:image 2>&1) || status=$?
   [ "$status" -ne 124 ] || fail "smoke hung with exit '$1': $out"
 }
@@ -50,6 +60,16 @@ removed() { grep -qx "rm -f fakecid" "$dir/calls"; }
 
 run 0 300
 echo "$out" | grep -q "compose up" || fail "a container that exited 0 did not pass the config step: $out"
+
+# The image's THIRD-PARTY-NOTICES.txt (R-3.8.19): missing, or without the server's crates or the
+# web app's packages, fails the smoke before anything starts.
+run 0 300 missing
+echo "$out" | grep -q "the image has no /usr/share/doc/allmend-server/THIRD-PARTY-NOTICES.txt" || fail "missing notices not reported: $out"
+echo "$out" | grep -q "compose up" && fail "went on without notices: $out"
+run 0 300 '- react 19.3.1 (MIT)'
+echo "$out" | grep -q "does not list the server's crates" || fail "notices without the server's crates not reported: $out"
+run 0 300 '- tokio 1.0.0 (MIT)'
+echo "$out" | grep -q "does not list the web app's npm packages" || fail "notices without the web app's packages not reported: $out"
 
 run 2 300
 echo "$out" | grep -q "migrate exited 2: fake migrate log" || fail "exit 2 not reported: $out"

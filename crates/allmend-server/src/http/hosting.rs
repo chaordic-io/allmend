@@ -21,10 +21,11 @@ fn signup(mode: SignupMode, first_user_claimed: bool) -> &'static str {
 
 /// `GET /info` → `{name, url, signup, sign_in, limits}` (R-3.8.20): the server's name, its public
 /// URL, who may sign up (`open`, `first-user` or `invite`), the ways to sign in, and the limits
-/// an account meets here (`vaults_per_account` and `members_per_vault`, null for none, and
-/// `file_bytes`, the largest file a vault takes).
+/// an account meets here (`vaults_per_account`, `members_per_vault` and `storage_per_account`,
+/// in bytes, null for none, and `file_bytes`, the largest file a vault takes).
 pub(super) async fn info(State(state): State<AppState>) -> Result<impl IntoResponse, ApiError> {
-    let claimed = match state.inner.signup {
+    let mode = state.signup_mode().await?;
+    let claimed = match mode {
         SignupMode::Open => true,
         SignupMode::FirstUser => state.db().first_user_claimed().await?,
     };
@@ -32,12 +33,13 @@ pub(super) async fn info(State(state): State<AppState>) -> Result<impl IntoRespo
     Ok(axum::Json(serde_json::json!({
         "name": state.inner.name,
         "url": state.public_url().trim_end_matches('/'),
-        "signup": signup(state.inner.signup, claimed),
+        "signup": signup(mode, claimed),
         // Local passwords only so far (SPEC 3.8); OIDC providers join this list.
         "sign_in": ["password"],
         "limits": {
             "vaults_per_account": quotas.vaults_per_account,
             "members_per_vault": quotas.members_per_vault,
+            "storage_per_account": quotas.storage_per_account,
             "file_bytes": state.inner.max_blob_bytes,
         },
     })))

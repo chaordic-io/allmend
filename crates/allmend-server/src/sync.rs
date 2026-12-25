@@ -28,8 +28,8 @@ use jiff::Timestamp;
 use serde::Serialize;
 use tokio::sync::{broadcast, watch};
 use vault_store::{
-    Actor, BlobHash, Change, ChangeIds, DeviceId, GcPolicy, GcReport, Manifest, Op, OpConflict,
-    Rev, Store, StoreError, VaultStore,
+    Actor, BlobHash, Change, ChangeIds, DeviceId, GcLease, GcPolicy, GcReport, Manifest, Op,
+    OpConflict, Rev, Store, StoreError, VaultStore,
 };
 
 use crate::authz::{Action, Grant};
@@ -274,6 +274,8 @@ pub struct Sync {
     /// The account database, when it is Postgres: new revisions are announced to the other
     /// replicas through it (R-3.9.7).
     relay: Option<crate::db::Db>,
+    /// The account database, which keeps the size of every blob stored (R-3.8.21).
+    db: crate::db::Db,
     /// Whether the relay listens (for callers that must not miss an announcement, e.g. tests).
     listening: watch::Sender<bool>,
     /// Who has which note open, per vault (R-3.9.15).
@@ -338,6 +340,10 @@ pub enum SyncError {
     /// The grant is for another action (a bug).
     #[error(transparent)]
     WrongGrant(#[from] WrongGrant),
+    /// The account database refused or failed: a blob past the storage quota (R-3.8.21), a
+    /// vault deleted meanwhile, a database failure.
+    #[error(transparent)]
+    Account(#[from] crate::db::StoreError),
 }
 
 impl From<WrongGrant> for PushError {
@@ -368,6 +374,7 @@ impl Sync {
             closing,
             instance: format!("allmend-server-{}", crate::ids::VaultId::random()),
             relay,
+            db: db.clone(),
             listening: watch::channel(false).0,
             rooms: Mutex::new(crate::live::Rooms::default()),
             parts: Mutex::new(crate::live::Parts::default()),
@@ -838,18 +845,44 @@ impl Sync {
             .map(|_| ())
     }
 
-    /// Stores a blob of the grant's vault after checking its hash (editor+).
+    /// Stores a blob of the grant's vault after checking its hash (editor+), and records its
+    /// size first, refused when it would take the vault's account owner past
+    /// `storage_per_account` (R-3.8.21). A blob the vault has already is never refused.
     ///
     /// # Errors
-    /// [`StoreError::BlobHashMismatch`]; store failures.
+    /// [`StoreError::BlobHashMismatch`]; [`SyncError::Account`] with
+    /// [`crate::db::StoreError::QuotaExceeded`]; store and database failures.
     pub async fn put_blob(
         &self,
         grant: &Grant,
         hash: &BlobHash,
         content: Vec<u8>,
+        storage_per_account: Option<u64>,
     ) -> Result<(), SyncError> {
         require(grant, &Action::Write)?;
-        Ok(self.vault(grant)?.put_blob(hash, content).await?)
+        let vault = self.vault(grant)?;
+        // The content is checked before its size is recorded: a wrong one counts nothing.
+        let actual = BlobHash::of(&content);
+        if actual != *hash {
+            return Err(StoreError::BlobHashMismatch {
+                expected: *hash,
+                actual,
+            }
+            .into());
+        }
+        let bytes = u64::try_from(content.len()).unwrap_or(u64::MAX);
+        self.db
+            .record_blob(grant, hash, bytes, storage_per_account)
+            .await?;
+        vault.put_blob(hash, content).await?;
+        // GC may have taken the row out meanwhile: as it deleted a trashed copy of the blob for
+        // good, or as it counted the vault from the store before the blob was there. The blob
+        // is stored now, so its row is written again.
+        self.db
+            .keep_blob(grant, hash, bytes)
+            .await
+            .map_err(crate::db::StoreError::from)?;
+        Ok(())
     }
 
     /// The hashes of `hashes` not yet in the grant's vault.
@@ -1114,25 +1147,114 @@ impl Sync {
     }
 
     /// Runs GC on one vault (R-3.9.9). `Ok(None)` when another process holds its lease.
+    /// The blobs it deleted for good no longer count towards the storage quota (R-3.8.21).
+    /// A vault whose count waits to be made from the store (made before the storage accounting,
+    /// or left by a pass that stopped part-way) is counted first, under the same lease, so no
+    /// other replica's GC deletes a blob while it is counted.
     ///
     /// # Errors
-    /// Store failures.
+    /// [`GcError`]: store and database failures.
+    #[tracing::instrument(level = "info", name = "sync.gc_vault", skip_all, fields(vault_id = %id))]
     pub async fn gc_vault(
         &self,
         id: &VaultId,
         policy: GcPolicy,
         now: Timestamp,
-    ) -> Result<Option<GcReport>, StoreError> {
-        match self
-            .store
-            .vault(store_id(id)?)
-            .run_gc(&self.instance, policy, now)
+    ) -> Result<Option<GcReport>, GcError> {
+        let vault = self.store.vault(store_id(id)?);
+        let lease = match vault
+            .acquire_gc_lease(&self.instance, policy.lease_ttl, now)
             .await
         {
-            Ok(report) => Ok(Some(report)),
-            Err(StoreError::LeaseHeld { .. }) => Ok(None),
-            Err(e) => Err(e),
+            Ok(lease) => lease,
+            Err(StoreError::LeaseHeld { .. }) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let result = self.gc_leased(id, &vault, &lease, policy, now).await;
+        // Released also when the pass failed, so the next one need not wait for it to expire.
+        let released = vault.release_gc_lease(lease, now).await;
+        let report = result?;
+        released?;
+        Ok(Some(report))
+    }
+
+    async fn gc_leased(
+        &self,
+        id: &VaultId,
+        vault: &VaultStore,
+        lease: &GcLease,
+        policy: GcPolicy,
+        now: Timestamp,
+    ) -> Result<GcReport, GcError> {
+        if self.db.storage_uncounted(id).await? {
+            self.count_from_store(id, vault, lease, now).await?;
+        } else {
+            // Marked before anything is deleted and unmarked once the rows match the store: a
+            // pass that stops in between (the database or the store failed) leaves the vault to
+            // be counted from the store again by the next one, so a blob deleted for good never
+            // goes on counting.
+            self.db.mark_uncounted(id).await?;
         }
+        let report = vault.gc_under_lease(lease, policy, now).await?;
+        // A blob uploaded again after it was trashed is in the store twice, and only its
+        // trashed copy went: its row is written again.
+        self.forget_unless_stored(id, vault, &report.purged).await?;
+        self.db.counted(id).await?;
+        Ok(report)
+    }
+
+    /// Takes out the rows of `hashes` and writes again those the store still keeps. The store is
+    /// looked at after the rows went, so an upload in between keeps its row either way (it
+    /// writes the row again after storing the blob, or this finds the blob).
+    async fn forget_unless_stored(
+        &self,
+        id: &VaultId,
+        vault: &VaultStore,
+        hashes: &[BlobHash],
+    ) -> Result<(), GcError> {
+        self.db.forget_blobs(id, hashes).await?;
+        let mut kept = Vec::new();
+        for hash in hashes {
+            match vault.get_blob_stream(hash).await {
+                Ok((size, _)) => kept.push((*hash, size)),
+                Err(StoreError::BlobNotFound { .. }) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        self.db.keep_blobs(id, &kept).await?;
+        Ok(())
+    }
+
+    /// Makes a vault's rows match what the store keeps for it (R-3.8.21), under GC's lease:
+    /// every blob its log wrote that the store still keeps (also in its trash) gets its row, and
+    /// a row whose blob the store no longer has goes (a blob deleted for good by a pass that
+    /// stopped before its row went, or an upload whose store write failed). A row of a blob
+    /// stored but not yet in the log is found in the store and stays. The row of an upload
+    /// under way, recorded but not yet stored, may go meanwhile; the upload writes it again once
+    /// its blob is stored ([`Sync::put_blob`]).
+    async fn count_from_store(
+        &self,
+        id: &VaultId,
+        vault: &VaultStore,
+        lease: &GcLease,
+        now: Timestamp,
+    ) -> Result<(), GcError> {
+        let stored = stored_blobs(vault).await?;
+        let known = self.db.recorded_blobs(id).await?;
+        // Reading the log may take long: the rows are written only while the lease still holds.
+        vault.check_gc_lease(lease, now).await?;
+        self.db.keep_blobs(id, &stored).await?;
+        let stored: std::collections::HashSet<BlobHash> =
+            stored.into_iter().map(|(hash, _)| hash).collect();
+        let mut gone = Vec::new();
+        for hash in known.into_iter().filter(|h| !stored.contains(h)) {
+            match vault.get_blob_stream(&hash).await {
+                Ok(_) => {}
+                Err(StoreError::BlobNotFound { .. }) => gone.push(hash),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        self.forget_unless_stored(id, vault, &gone).await
     }
 
     /// Removes a deleted vault's data from the store and its head from the cache (R-3.8.12).
@@ -1161,6 +1283,40 @@ impl Sync {
     ) -> Result<VerifyReport, StoreError> {
         verify(&self.store.vault(store_id(id)?), now, retention).await
     }
+}
+
+/// Why GC of one vault failed.
+#[derive(Debug, thiserror::Error)]
+pub enum GcError {
+    /// The store failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The account database failed.
+    #[error(transparent)]
+    Db(#[from] crate::db::DbError),
+}
+
+/// The blobs a vault's log ever wrote that the store still keeps (also in its trash), each once
+/// with its size: how a vault made before the storage accounting is counted (R-3.8.21). A blob
+/// GC deleted already is not there to count.
+async fn stored_blobs(vault: &VaultStore) -> Result<Vec<(BlobHash, u64)>, StoreError> {
+    let mut seen = std::collections::HashSet::new();
+    let mut blobs = Vec::new();
+    let mut log = std::pin::pin!(vault.log_after(Rev::ZERO, None));
+    while let Some(change) = log.try_next().await? {
+        for hash in change.put_hashes() {
+            if !seen.insert(hash) {
+                continue;
+            }
+            match vault.get_blob_stream(&hash).await {
+                // Only its size is read; the content is never downloaded.
+                Ok((size, _)) => blobs.push((hash, size)),
+                Err(StoreError::BlobNotFound { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(blobs)
 }
 
 fn timestamp(seconds: i64) -> Timestamp {

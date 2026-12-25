@@ -1,14 +1,20 @@
 ---
 title: 'Change: Should the bar''s More show a badge when something in the drawer needs attention (waiting decisions, conflicts) →'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src/shell/layout, app/src/i18n/locales, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
-spec: []                     # the docs/SPEC.md section(s)
-acceptance: []               # the tests or spec rules that show it works
+spec: [R-3.6.171]            # the docs/SPEC.md section(s)
+acceptance: ['app/src/shell/layout/PhoneBar.test.tsx: badges More with what in the drawer needs attention', 'app/src/shell/layout/PhoneBar.test.tsx: shows no badge on More while nothing needs attention'] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
 from: 'docs/assumptions/app-sync.md#a70' # the answered assumption it builds (docs/assumptions/…#aN): the answer approves it
+started: '2026-12-25T12:42:18.741Z'
+base: 500a4a45708e8efaaab40bda75a859e8e219f87e
+built: '2026-12-25T12:58:25.895Z'
+built-tree: c233a90ccf5930afda180db7967a679edc0a9765
+units: [app-ui, app-ui-core]
+blocked-by:
 ---
 
 ## Brief
@@ -30,3 +36,12 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+- More (app/src/shell/layout/PhoneBar.tsx) reads the shared agents and conflicts (the providers the
+  Shell already gives the drawer) and shows their sum in a `badge` beside its name, labelled
+  `nav.moreBadge` ("# items need your attention", written per market in all 12 catalogues); none at 0.
+  Notes carries none. Unreviewed changes and unavailable vaults are not counted (the answer names
+  waiting decisions and conflicts).
+- Assumption: a count rather than a dot (docs/assumptions/app-sync.md#a161).
+- Convention: the existing `.badge` style is reused inline after the label; no new CSS (styles.css is
+  outside this task's paths).

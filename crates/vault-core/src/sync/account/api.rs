@@ -470,18 +470,31 @@ fn keep(
     Ok(stored)
 }
 
-/// Signs out of `api`'s server (R-3.4.32): the server revokes the token (`POST /auth/logout`),
-/// then this computer forgets it. Returns whether the server was told; a server that cannot be
-/// reached leaves the token listed among the account's devices, to revoke from another one, and
-/// the sign-in is forgotten here all the same. A token the server no longer accepts counts as
-/// told. As [`AccountStore::sign_out`].
+/// Signs out of `api`'s server (R-3.4.32): the server revokes the agent tokens this computer
+/// keeps for it (`DELETE /agent-tokens/{id}`, R-3.4.36), then the token (`POST /auth/logout`),
+/// then this computer forgets them all. Returns whether the server was told; a server that cannot
+/// be reached leaves the token listed among the account's devices, and the agent tokens in
+/// Settings → Agents, to revoke from another device, and they are forgotten here all the same. A
+/// token the server no longer accepts counts as told, and so does an agent token already gone;
+/// an agent token it could not revoke does not.
 ///
 /// # Errors
 /// As [`AccountStore::sign_out`].
 pub fn sign_out(store: &AccountStore, api: &AccountApi) -> Result<bool, AccountError> {
-    store.sign_out(api.server(), |token| match api.log_out(token) {
-        Ok(()) => true,
-        Err(e) => e.is_unauthorized(),
+    let agents = store.agents(api.server())?;
+    store.sign_out(api.server(), |token| {
+        let mut told = true;
+        for kept in agents.values() {
+            told &= match api.delete_agent_token(token, &kept.token_id) {
+                Ok(()) => true,
+                Err(e) => matches!(e, ApiFailure::Refused { status: 404, .. }),
+            };
+        }
+        let logged_out = match api.log_out(token) {
+            Ok(()) => true,
+            Err(e) => e.is_unauthorized(),
+        };
+        told && logged_out
     })
 }
 

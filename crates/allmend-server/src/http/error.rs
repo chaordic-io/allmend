@@ -81,6 +81,9 @@ pub enum ApiError {
     /// The change would leave the vault without an owner.
     #[error("last owner")]
     LastOwner,
+    /// The change would leave the server without an operator (R-3.8.23).
+    #[error("last operator")]
+    LastOperator,
     /// The member is the vault's account owner: transfer the vault first (R-3.8.15).
     #[error("account owner")]
     AccountOwner,
@@ -101,7 +104,7 @@ pub enum ApiError {
     InviteWrongAccount,
     /// A quota of `[hosted]` would be passed (R-3.8.21): which, and its limit.
     #[error("quota exceeded")]
-    QuotaExceeded(crate::db::Quota, u32),
+    QuotaExceeded(crate::db::Quota, u64),
     /// Too many requests; retry after the duration.
     #[error("rate limited")]
     RateLimited(Duration),
@@ -158,6 +161,7 @@ impl ApiError {
             | Self::HandleTaken
             | Self::TokenNameTaken
             | Self::LastOwner
+            | Self::LastOperator
             | Self::AccountOwner
             | Self::AlreadyMember
             | Self::InvitePending
@@ -199,6 +203,7 @@ impl ApiError {
             Self::HandleTaken => "handle_taken",
             Self::TokenNameTaken => "token_name_taken",
             Self::LastOwner => "last_owner",
+            Self::LastOperator => "last_operator",
             Self::AccountOwner => "account_owner",
             Self::AlreadyMember => "already_member",
             Self::InvitePending => "invite_pending",
@@ -241,6 +246,7 @@ impl ApiError {
             Self::HandleTaken => "This handle is taken in this vault.",
             Self::TokenNameTaken => "You already have an active agent token with this name.",
             Self::LastOwner => "A vault needs at least one owner.",
+            Self::LastOperator => "The server needs at least one operator.",
             Self::AccountOwner => {
                 "This owner holds the vault's account; transfer the vault to another owner first."
             }
@@ -399,6 +405,7 @@ impl From<crate::sync::SyncError> for ApiError {
         match e {
             crate::sync::SyncError::Store(e) => e.into(),
             crate::sync::SyncError::WrongGrant(e) => Self::Internal(e.to_string()),
+            crate::sync::SyncError::Account(e) => e.into(),
         }
     }
 }
@@ -462,7 +469,9 @@ impl From<StoreError> for ApiError {
             StoreError::TokenNameTaken => Self::TokenNameTaken,
             StoreError::NotFound | StoreError::CodeReplayed => Self::NotFound,
             StoreError::LastOwner => Self::LastOwner,
+            StoreError::LastOperator => Self::LastOperator,
             StoreError::AccountOwner => Self::AccountOwner,
+            StoreError::OwnAccount => Self::Forbidden,
             StoreError::NotAnOwner => Self::Validation {
                 field: "user_id",
                 detail: "an owner of the vault",
@@ -502,6 +511,7 @@ mod tests {
             ApiError::HandleTaken,
             ApiError::TokenNameTaken,
             ApiError::LastOwner,
+            ApiError::LastOperator,
             ApiError::AccountOwner,
             ApiError::AlreadyMember,
             ApiError::InvitePending,
@@ -567,7 +577,9 @@ mod tests {
             (StoreError::TokenNameTaken, "token_name_taken"),
             (StoreError::NotFound, "not_found"),
             (StoreError::LastOwner, "last_owner"),
+            (StoreError::LastOperator, "last_operator"),
             (StoreError::AccountOwner, "account_owner"),
+            (StoreError::OwnAccount, "forbidden"),
             (StoreError::NotAnOwner, "validation_failed"),
             (StoreError::AlreadyMember, "already_member"),
             (StoreError::InvitePending, "invite_pending"),

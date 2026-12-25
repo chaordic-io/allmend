@@ -482,11 +482,13 @@ impl AccountStore {
     }
 
     /// Signs this computer out of `server` (R-3.4.32): `tell` is given the token held for it, to
-    /// have the server revoke it, and answers whether the server was told; then the sign-in is
-    /// forgotten here, whether or not it was. Returns whether the server was told: with no token
-    /// held, there was nothing to tell, unless `accounts.json` lists a sign-in whose token is
-    /// gone. A keychain that does not answer while `accounts.json` lists a sign-in keeps it
-    /// ([`AccountError::KeychainUnavailable`]): it may hold the token, which would come back.
+    /// have the server revoke it and the agent tokens kept for it (R-3.4.36), and answers whether
+    /// the server was told; then the sign-in and those agent tokens are forgotten here, whether
+    /// or not it was. Returns whether the server was told: with no token held, there was nothing
+    /// to tell, unless `accounts.json` lists a sign-in whose token is gone or agent tokens no
+    /// device token is left to revoke. A keychain that does not answer while `accounts.json`
+    /// lists a sign-in keeps it ([`AccountError::KeychainUnavailable`]): it may hold the token,
+    /// which would come back.
     ///
     /// # Errors
     /// [`AccountError::KeychainUnavailable`]; a file that cannot be read or rewritten.
@@ -495,21 +497,26 @@ impl AccountStore {
         server: &str,
         tell: impl FnOnce(&str) -> bool,
     ) -> Result<bool, AccountError> {
-        if let Some((creds, _)) = self.load(server) {
+        let told = if let Some((creds, _)) = self.load(server) {
             let told = tell(&creds.token);
             self.forget_sign_in(server)?;
-            return Ok(told);
-        }
-        if self.server(server)?.account.is_none() {
-            return Ok(true);
-        }
-        if let Some(keychain) = &self.keychain
-            && !keychain.delete(server)
-        {
-            return Err(AccountError::KeychainUnavailable(server.to_owned()));
-        }
-        self.forget_sign_in(server)?;
-        Ok(false)
+            told
+        } else {
+            let entry = self.server(server)?;
+            if entry.account.is_some() {
+                if let Some(keychain) = &self.keychain
+                    && !keychain.delete(server)
+                {
+                    return Err(AccountError::KeychainUnavailable(server.to_owned()));
+                }
+                self.forget_sign_in(server)?;
+                false
+            } else {
+                entry.agents.is_empty()
+            }
+        };
+        self.forget_agents(server)?;
+        Ok(told)
     }
 }
 

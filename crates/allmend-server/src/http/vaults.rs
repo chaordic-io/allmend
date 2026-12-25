@@ -201,10 +201,9 @@ pub(super) async fn restore(
         purge_started: deleted.purge_started,
     };
     let grant = crate::authz::authorize_restore(&facts, &auth.0.user.id, state.now(), keep)?;
-    let max_vaults = state.quotas().vaults_per_account;
     let vault = state
         .db()
-        .restore_vault(&grant, keep, max_vaults, state.now())
+        .restore_vault(&grant, keep, state.quotas(), state.now())
         .await?;
     tracing::info!(vault_id = %vault.id, "vault restored");
     // The account owner is always an owner of the vault (R-3.8.15).
@@ -285,10 +284,9 @@ pub(super) async fn transfer(
 ) -> Result<impl IntoResponse, ApiError> {
     let grant = caller.authorize(Action::ChangeRole)?;
     let to = UserId::parse(&body.user_id).ok_or(ApiError::NotFound)?;
-    let max_vaults = state.quotas().vaults_per_account;
     let vault = state
         .db()
-        .transfer_vault(&grant, &to, max_vaults, state.now())
+        .transfer_vault(&grant, &to, state.quotas(), state.now())
         .await?;
     tracing::info!(vault_id = %vault.id, "vault transferred");
     Ok(axum::Json(

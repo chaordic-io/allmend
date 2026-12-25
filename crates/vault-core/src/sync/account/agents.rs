@@ -190,6 +190,23 @@ impl AccountStore {
         })?;
         Ok(())
     }
+
+    /// Forgets every agent token kept for `server` (at sign-out, R-3.4.36), each as
+    /// [`AccountStore::forget_agent`] does. One that cannot be forgotten (a keychain that does
+    /// not answer) does not keep the others: they are all tried, then the first error is
+    /// reported, and the one left is forgotten at the next sign-out.
+    ///
+    /// # Errors
+    /// The first of [`AccountStore::forget_agent`]'s; [`AccountStore::agents`]'.
+    pub fn forget_agents(&self, server: &str) -> Result<(), AccountError> {
+        let mut first = None;
+        for kept in self.agents(server)?.into_values() {
+            if let Err(e) = self.forget_agent(server, &kept.name) {
+                first.get_or_insert(e);
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
 }
 
 /// Makes the transport of an agent's own token: the same server and vault as the device's, with

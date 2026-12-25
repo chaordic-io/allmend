@@ -13,6 +13,9 @@
 //! | POST | `/auth/logout` | device |
 //! | GET | `/me` | device |
 //! | GET | `/server/accounts` | device (the operator only, R-3.8.23) |
+//! | DELETE | `/server/accounts/{user_id}` | device (the operator only, R-3.8.23) |
+//! | PUT, DELETE | `/server/accounts/{user_id}/operator`, `/disabled` | device (the operator only, R-3.8.23) |
+//! | PUT | `/server/signup` | device (the operator only, R-3.8.23) |
 //! | GET | `/me/devices` | device |
 //! | DELETE | `/me/devices/{device_id}` | device |
 //! | POST | `/client-errors` | device |
@@ -56,6 +59,7 @@ mod invites;
 mod live;
 mod moving;
 mod oauth;
+mod operators;
 mod sync;
 mod vaults;
 
@@ -69,7 +73,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use opentelemetry::trace::TraceContextExt as _;
 use tower_http::catch_panic::CatchPanicLayer;
 use tracing::Instrument as _;
@@ -216,8 +220,18 @@ impl AppState {
     }
 
     /// The quotas per account (R-3.8.21): none without `[hosted]`.
-    fn quotas(&self) -> crate::config::HostedConfig {
+    pub(crate) fn quotas(&self) -> crate::config::HostedConfig {
         self.inner.quotas
+    }
+
+    /// Who may sign up now (R-3.8.2, R-3.8.23): the mode an operator set on the Server page,
+    /// else the config file's `[signup] mode`.
+    async fn signup_mode(&self) -> Result<SignupMode, crate::db::DbError> {
+        Ok(self
+            .db()
+            .stored_signup_mode()
+            .await?
+            .unwrap_or(self.inner.signup))
     }
 
     /// The URL clients reach this server at.
@@ -381,6 +395,25 @@ pub fn cors_layer(origins: &[String]) -> tower_http::cors::CorsLayer {
         .max_age(std::time::Duration::from_secs(600))
 }
 
+/// The operator's routes (R-3.8.23): the accounts, the operators and who may sign up.
+fn operator_routes() -> Router<AppState> {
+    Router::new()
+        .route("/server/accounts", get(operators::accounts))
+        .route(
+            "/server/accounts/{user_id}",
+            delete(operators::remove_account),
+        )
+        .route(
+            "/server/accounts/{user_id}/operator",
+            put(operators::make_operator).delete(operators::stop_being_operator),
+        )
+        .route(
+            "/server/accounts/{user_id}/disabled",
+            put(operators::disable).delete(operators::enable),
+        )
+        .route("/server/signup", put(operators::set_signup))
+}
+
 /// The router with every route and the middleware (trace ids, panics, body limit, CORS).
 pub fn router(state: AppState) -> Router {
     Router::new()
@@ -393,7 +426,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(accounts::logout))
         .route("/me", get(accounts::me))
         .route("/me/devices", get(accounts::list_devices))
-        .route("/server/accounts", get(moving::accounts))
+        .merge(operator_routes())
         .route("/me/devices/{device_id}", delete(accounts::revoke_device))
         .route("/client-errors", post(client_errors::report))
         .route("/vaults", get(vaults::list).post(vaults::create))

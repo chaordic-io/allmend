@@ -51,3 +51,9 @@
 {"agents": 8, "finished": 1798059825765, "flakes": [], "loop": "build", "repairs": 0, "run": "build-2026-12-23T19:57:57.791Z", "started": 1798055877791, "tasks": ["app-sync/23"]}
 {"agents": 11, "finished": 1798065694681, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-23T22:29:53.879Z", "started": 1798064993879, "units": ["app-ui-tasks", "app-ui-core", "app-ui"]}
 {"agents": 10, "finished": 1798199343870, "flakes": [], "loop": "build", "repairs": 1, "run": "build-2026-12-25T10:59:23.951Z", "started": 1798196363951, "tasks": ["app-sync/26"]}
+{"agents": 5, "finished": 1798202506852, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T12:40:40.214Z", "started": 1798202440214, "units": ["dependencies", "infra"]}
+{"agents": 8, "finished": 1798203759682, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T12:58:35.862Z", "started": 1798203515862, "units": ["app-ui-core", "app-ui"]}
+{"agents": 11, "finished": 1798207020720, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T13:36:42.349Z", "started": 1798205802349, "units": ["vaultd-http", "vaultd-db", "vaultd-mcp", "vaultd"]}
+{"agents": 15, "finished": 1798209610079, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-25T14:26:10.353Z", "started": 1798208770353, "units": ["app-ui-core", "app-ui", "vaultd-http", "vaultd-db", "vaultd"]}
+{"agents": 14, "finished": 1798212799877, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T15:18:38.780Z", "started": 1798211918780, "units": ["app-ui-core", "app-ui", "vaultd-http", "vaultd-db", "vaultd"]}
+{"agents": 40, "finished": 1798213485417, "flakes": [], "loop": "build", "repairs": 1, "run": "build-2026-12-25T12:18:36.466Z", "started": 1798201116466, "tasks": ["app-sync/29", "app-sync/31", "app-sync/32", "app-sync/33", "app-sync/34", "app-sync/35"]}

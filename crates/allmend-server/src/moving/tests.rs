@@ -273,7 +273,7 @@ fn an_archive_change_s_coauthors_are_kept_as_a_push_records_them() {
         max_blob_bytes: 1 << 20,
         snapshot_every: 100,
         max_history_bytes: 1 << 20,
-        max_vaults: None,
+        quotas: crate::config::HostedConfig::default(),
     };
     let mut reader = Reader::default();
     // More raw entries than a push may name, but only two other people.

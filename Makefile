@@ -248,9 +248,10 @@ app-licences:
 
 # THIRD-PARTY-NOTICES.txt (R-3.6.145): generated as for a bundle (cargo-about over the app's and
 # the CLI's crates, the npm lockfiles' shipped packages) and checked to list every crate `cargo tree`
-# resolves for them and every shipped package, without writing it (app/scripts/notices.ts).
+# resolves for them and every shipped package, without writing it (app/scripts/notices.ts); then
+# the same for the server image's (R-3.8.19: the server's crates and the web app's).
 notices-check: $(APP_DEPS) $(WASM_JS_DEPS)
-	cd app && node scripts/notices.ts --check
+	cd app && node scripts/notices.ts --check && node scripts/notices.ts --check --for image
 
 # The production web build and the desktop binary (unbundled; packaging comes with releases).
 app-build: $(APP_DEPS) wasm

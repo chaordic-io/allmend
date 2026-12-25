@@ -89,6 +89,101 @@ fn r_3_4_36_a_kept_agent_keeps_fields_a_newer_version_wrote() {
     assert_eq!(back.other.get("later"), Some(&serde_json::json!(1)));
 }
 
+/// This computer's sign-in to `SERVER` with `token`, listed in `accounts.json`.
+fn signed_in(store: &AccountStore, token: &str) {
+    let creds = Credentials {
+        token: token.to_owned(),
+        device_id: "dev1".to_owned(),
+        device_name: "laptop".to_owned(),
+    };
+    store.store(SERVER, &creds).unwrap();
+    store
+        .update_server(SERVER, |e| {
+            e.account = Some(super::super::Account {
+                email: "me@example.org".to_owned(),
+                device_id: "dev1".to_owned(),
+                device_name: "laptop".to_owned(),
+            });
+        })
+        .unwrap();
+}
+
+/// R-3.4.36, R-3.4.32 (owner 2026-12-25, A130): signing out of a server also forgets the agent
+/// tokens this computer keeps for it, their secrets and their entries, after the server was
+/// given the device token to revoke them with; another server's agents stay.
+#[test]
+fn r_3_4_36_sign_out_forgets_the_agent_tokens_kept_for_the_server() {
+    const OTHER: &str = "https://other.example.org";
+    for keychain in [None, Some(Arc::new(MemoryKeychain::default()))] {
+        let (_dir, store) = store(keychain);
+        signed_in(&store, "vlt_dev");
+        for name in ["claude", "codex"] {
+            store
+                .keep_agent(SERVER, &kept(name, &[VAULT]), &format!("vlt_agt_{name}"))
+                .unwrap();
+        }
+        store
+            .keep_agent(OTHER, &kept("claude", &[VAULT]), "vlt_agt_other")
+            .unwrap();
+        let mut sent = None;
+        let told = store
+            .sign_out(SERVER, |token| {
+                // The agents are still kept while the server is told, to revoke them by id.
+                assert_eq!(store.agents(SERVER).unwrap().len(), 2);
+                sent = Some(token.to_owned());
+                true
+            })
+            .unwrap();
+        assert!(told);
+        assert_eq!(sent.as_deref(), Some("vlt_dev"));
+        assert!(store.agents(SERVER).unwrap().is_empty());
+        for name in ["claude", "codex"] {
+            assert_eq!(store.agent_secret(SERVER, name), None);
+        }
+        assert_eq!(store.load(SERVER), None);
+        assert!(!store.servers().unwrap().servers.contains_key(SERVER));
+        assert_eq!(
+            store.agent_secret(OTHER, "claude").as_deref(),
+            Some("vlt_agt_other")
+        );
+    }
+}
+
+/// R-3.4.36: agent tokens kept for a server this computer is no longer signed in to are
+/// forgotten at sign-out without telling it (no device token is left to revoke them with), so
+/// the sign-out says the server was not told; a sign-out with nothing kept has nothing to tell.
+#[test]
+fn r_3_4_36_agent_tokens_left_without_a_sign_in_are_forgotten_untold() {
+    let (_dir, store) = store(None);
+    store
+        .keep_agent(SERVER, &kept("claude", &[VAULT]), "vlt_agt_claude")
+        .unwrap();
+    assert!(!store.sign_out(SERVER, |_| unreachable!()).unwrap());
+    assert_eq!(store.agent(SERVER, "claude").unwrap(), None);
+    assert_eq!(store.agent_secret(SERVER, "claude"), None);
+    assert!(store.sign_out(SERVER, |_| unreachable!()).unwrap());
+}
+
+/// R-3.4.36, R-3.4.32: an agent token the keychain cannot forget at sign-out is reported
+/// (`KeychainUnavailable`) and stays kept rather than listed as gone while its secret remains;
+/// the others are forgotten all the same, and it is forgotten once the keychain answers.
+#[test]
+fn r_3_4_36_a_locked_keychain_keeps_an_agent_token_at_sign_out() {
+    let keychain = Arc::new(MemoryKeychain::default());
+    let (_dir, store) = store(Some(keychain.clone()));
+    store
+        .keep_agent(SERVER, &kept("claude", &[VAULT]), "vlt_agt_claude")
+        .unwrap();
+    keychain.broken.store(true, Ordering::SeqCst);
+    let err = store.sign_out(SERVER, |_| unreachable!()).unwrap_err();
+    assert!(matches!(err, AccountError::KeychainUnavailable(_)), "{err}");
+    assert!(store.agent(SERVER, "claude").unwrap().is_some());
+    keychain.broken.store(false, Ordering::SeqCst);
+    assert!(!store.sign_out(SERVER, |_| unreachable!()).unwrap());
+    assert_eq!(store.agent(SERVER, "claude").unwrap(), None);
+    assert!(keychain.secrets.lock().unwrap().is_empty());
+}
+
 /// The device's side of a memory server, and the connections the transport made for agents.
 struct Rig {
     server: MemoryServer,

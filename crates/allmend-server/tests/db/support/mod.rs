@@ -652,6 +652,15 @@ fn dechunk(mut data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A GC policy with no retention window and no grace: everything unreachable goes.
+pub fn keep_nothing() -> vault_store::GcPolicy {
+    vault_store::GcPolicy {
+        retention: jiff::SignedDuration::ZERO,
+        grace: jiff::SignedDuration::ZERO,
+        lease_ttl: jiff::SignedDuration::from_mins(5),
+    }
+}
+
 /// The SHA-256 of `content` in hex: its blob hash.
 pub fn sha(content: &str) -> String {
     use sha2::Digest as _;

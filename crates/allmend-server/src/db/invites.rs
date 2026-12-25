@@ -208,7 +208,9 @@ impl Db {
     }
 
     /// The invite behind a presented invite token (the input to `authz::authorize_accept`);
-    /// `None` when the token is unknown or its vault was deleted.
+    /// `None` when the token is unknown, its vault was deleted, or the account that sent it is
+    /// disabled (R-3.8.23, assumed 2026-12-25, not confirmed: kept, it works again once the
+    /// account is enabled).
     ///
     /// # Errors
     /// Database failures.
@@ -216,7 +218,8 @@ impl Db {
         let row: Option<(String, InviteRow)> = sqlx::query_as::<_, (String, String, String, String, String, String, i64, i64, i64)>(
             "SELECT i.token_hash, i.id, i.vault_id, i.email, i.role, i.created_by, i.created_at, i.expires_at, \
              CASE WHEN i.accepted_at IS NULL AND i.revoked_at IS NULL THEN 0 ELSE 1 END \
-             FROM invites i JOIN vaults v ON v.id = i.vault_id WHERE i.token_hash = $1 AND v.deleted_at IS NULL",
+             FROM invites i JOIN vaults v ON v.id = i.vault_id WHERE i.token_hash = $1 AND v.deleted_at IS NULL \
+             AND EXISTS (SELECT 1 FROM users u WHERE u.id = i.created_by AND u.disabled_at IS NULL)",
         )
         .bind(hash.to_hex())
         .fetch_optional(&self.pool)
@@ -231,7 +234,8 @@ impl Db {
     /// Accepts an invite: closes it and adds the user to the grant's vault with the invite's role.
     ///
     /// # Errors
-    /// [`StoreError::NotFound`] when the invite was closed or expired meanwhile, or does not belong
+    /// [`StoreError::NotFound`] when the invite was closed or expired meanwhile, the account that
+    /// sent it was disabled meanwhile, or it does not belong
     /// to the grant's vault; [`StoreError::AlreadyMember`]; [`StoreError::HandleTaken`] for a
     /// wanted handle in use; [`StoreError::QuotaExceeded`] when the vault has `max_members`
     /// members already (R-3.8.21: the quota was lowered after the invite); database failures.
@@ -253,7 +257,8 @@ impl Db {
         quotas::members_left(&mut tx, vault, max_members, false, now).await?;
         let closed = sqlx::query(
             "UPDATE invites SET accepted_at = $1, accepted_by = $2 WHERE id = $3 AND vault_id = $4 \
-             AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > $1",
+             AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > $1 \
+             AND EXISTS (SELECT 1 FROM users u WHERE u.id = invites.created_by AND u.disabled_at IS NULL)",
         )
         .bind(now)
         .bind(user_id.as_str())

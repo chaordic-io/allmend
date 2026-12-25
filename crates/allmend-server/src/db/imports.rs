@@ -58,20 +58,23 @@ impl Db {
         Ok(done.rows_affected() == 1)
     }
 
-    /// Ends a finished import: deletes its row and creates the vault's account record
-    /// ([`Db::create_vault`]) in one transaction. `None`, with nothing changed, when GC has
-    /// claimed the row first (its store vault is being purged); a failure leaves the row, so GC
-    /// purges the store vault once it is stale.
+    /// Ends a finished import: deletes its row, creates the vault's account record
+    /// ([`Db::create_vault`]) and records the `blobs` it stored (hash and size, R-3.8.21) in one
+    /// transaction, refused when the vault or its bytes would pass the owner's `quotas`. `None`,
+    /// with nothing changed, when GC has claimed the row first (its store vault is being
+    /// purged); a failure leaves the row, so GC purges the store vault once it is stale.
     ///
     /// # Errors
     /// [`StoreError::QuotaExceeded`]; database failures.
+    #[allow(clippy::too_many_arguments)] // one transaction's inputs; a struct would only rename them
     pub async fn finish_import(
         &self,
         id: &VaultId,
         owner: &UserId,
         name: &str,
         handle: &Handle,
-        max_vaults: Option<u32>,
+        blobs: &[(vault_store::BlobHash, u64)],
+        quotas: crate::config::HostedConfig,
         now: i64,
     ) -> Result<Option<Vault>, StoreError> {
         let mut tx = self.pool.begin().await?;
@@ -83,7 +86,19 @@ impl Db {
         if done.rows_affected() != 1 {
             return Ok(None);
         }
-        let vault = insert_vault(&mut tx, id, owner, name, handle, max_vaults, now).await?;
+        let vault = insert_vault(
+            &mut tx,
+            id,
+            owner,
+            name,
+            handle,
+            quotas.vaults_per_account,
+            now,
+        )
+        .await?;
+        let bytes = super::quotas::total_bytes(blobs);
+        super::quotas::storage_left(&mut tx, owner, quotas.storage_per_account, bytes).await?;
+        super::quotas::insert_blobs(&mut tx, id.as_str(), blobs).await?;
         tx.commit().await?;
         Ok(Some(vault))
     }

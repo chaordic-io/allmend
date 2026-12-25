@@ -4,6 +4,8 @@
 // and More as the drawer on its Notes or Tasks tab (the notes tree; projects, views, Agents,
 // Changes, Settings). Capture is the round button above the bar's right end, search the top
 // bar's magnifying glass. Tablets (768 px and wider) keep the desktop layout and have no bar.
+// More carries a count of what in the drawer needs attention: the decisions waiting on you and the
+// open conflicts (A70, A161).
 import { useT } from "../../i18n/useT";
 import { formatHash, type Route } from "../../routing/routes";
 import { PlaceIcon } from "../Sidebar";
@@ -26,6 +28,7 @@ export function PhoneBar({
   route,
   drawer,
   tab,
+  attention,
   onDrawer,
   onNavigate,
 }: {
@@ -34,6 +37,9 @@ export function PhoneBar({
   readonly drawer: boolean;
   /** The sidebar's tab shown. */
   readonly tab: SidebarTab;
+  /** What in the drawer needs attention: the Agents item's waiting decisions plus the open
+   * conflicts, the very counts the drawer shows (the Shell computes them once for both). */
+  readonly attention: number;
   /** Notes or More pressed: the drawer on that tab, or closed when it shows that tab already. */
   readonly onDrawer: (tab: SidebarTab) => void;
   /** A place chosen: the drawer closes. */
@@ -71,7 +77,17 @@ export function PhoneBar({
               }}
             >
               <DrawerIcon tab={drawerTab} />
-              <span className="phone-bar__label">{t(drawerTab === "notes" ? "nav.notes" : "nav.more")}</span>
+              <span className="phone-bar__label">
+                {t(drawerTab === "notes" ? "nav.notes" : "nav.more")}
+                {drawerTab === "tasks" && attention > 0 && (
+                  <>
+                    {" "}
+                    <span className="badge" aria-label={t("nav.moreBadge", { count: attention })}>
+                      {attention}
+                    </span>
+                  </>
+                )}
+              </span>
             </button>
           </li>
         ))}

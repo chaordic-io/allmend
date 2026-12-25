@@ -66,6 +66,30 @@ RUN --mount=type=cache,target=/root/.npm \
  && npm run --prefix app build \
  && test -f app/dist/index.html
 
+# THIRD-PARTY-NOTICES.txt for what the image ships (R-3.8.19, as the desktop bundles' R-3.6.145):
+# app/scripts/notices.ts `--for image` over the server's crates for the image's Linux platforms, the
+# WebAssembly modules' crates and the web app's shipped npm packages, with their licence texts,
+# checked against `cargo tree` and the lockfiles before it is written. cargo-about at the version
+# mise.toml pins, from crates.io with its lockfile and its `cli` feature (without it `cargo install`
+# builds no binary and still succeeds, so the version is checked); Node and the installed packages (`npm ci`
+# above) come from the web stage. Node needs only glibc and libstdc++, which this image has.
+FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS notices
+ENV RUSTUP_TOOLCHAIN=1.100.1
+RUN rustup toolchain install 1.100.1 --profile minimal
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo install --locked cargo-about --features cli --version 0.9.3 --root /usr/local \
+ && cargo about --version | grep -q '^cargo-about 0\.9\.3$'
+COPY --from=web /usr/local/bin/node /usr/local/bin/node
+WORKDIR /src
+COPY . .
+COPY --from=web /src/app/node_modules app/node_modules
+COPY --from=web /src/crates/vault-wasm/js/node_modules crates/vault-wasm/js/node_modules
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    rm -f rust-toolchain.toml \
+ && cd app \
+ && node scripts/notices.ts --for image --out /out/THIRD-PARTY-NOTICES.txt \
+ && test -s /out/THIRD-PARTY-NOTICES.txt
+
 # Distroless: glibc, CA certificates, tzdata, no shell; runs as uid 65532 ("nonroot").
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 LABEL org.opencontainers.image.title="allmend-server" \
@@ -75,8 +99,10 @@ LABEL org.opencontainers.image.title="allmend-server" \
 COPY --from=build /out/allmend-server /usr/local/bin/allmend-server
 # The web app, served at / when the config's `[web] dir` names this folder (R-3.8.19).
 COPY --from=web /src/app/dist /usr/share/allmend-server/web
-# The licence travels with the program (AGPL-3.0 section 4).
+# The licence travels with the program (AGPL-3.0 section 4), and the licences of the third-party
+# code it includes with it (R-3.8.19).
 COPY LICENSE NOTICE /usr/share/doc/allmend-server/
+COPY --from=notices /out/THIRD-PARTY-NOTICES.txt /usr/share/doc/allmend-server/THIRD-PARTY-NOTICES.txt
 # The SQLite account database lives here; mount a volume. The config is read from
 # /etc/allmend-server/allmend-server.toml (or ALLMEND_SERVER_CONFIG).
 COPY --from=build --chown=65532:65532 /out/data /var/lib/allmend-server

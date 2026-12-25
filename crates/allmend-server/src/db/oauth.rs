@@ -340,7 +340,7 @@ impl Db {
     ///
     /// # Errors
     /// [`StoreError::NotFound`] when the refresh token is unknown, expired, revoked, reused or
-    /// another client's; database failures.
+    /// another client's, or its creator's account is disabled (R-3.8.23); database failures.
     pub async fn rotate_refresh(
         &self,
         presented: &TokenHash,
@@ -349,7 +349,8 @@ impl Db {
     ) -> Result<TokenPair, StoreError> {
         let row: Option<(String, String)> = sqlx::query_as(
             "SELECT id, role FROM agent_tokens WHERE refresh_hash = $1 AND oauth_client_id = $2 AND revoked_at IS NULL \
-             AND refresh_expires_at > $3",
+             AND refresh_expires_at > $3 \
+             AND EXISTS (SELECT 1 FROM users u WHERE u.id = agent_tokens.created_by AND u.disabled_at IS NULL)",
         )
         .bind(presented.to_hex())
         .bind(client_id)

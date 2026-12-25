@@ -879,6 +879,42 @@ pub async fn oauth_any_replaced_refresh_token_revokes_the_grant(ctx: Ctx) {
     assert_eq!(current.body["error"], "invalid_grant");
 }
 
+// R-3.8.23: a disabled account's OAuth grant is refused, its refresh token too, and kept: enabled
+// again, both work as before.
+pub async fn oauth_a_disabled_account_s_grant_waits_until_it_is_enabled(ctx: Ctx) {
+    let (app, vault, client) = one_vault_and_client(&ctx).await;
+    let tokens = flow(&app, &client, "owner@example.com", &[&vault], "viewer").await;
+    let access = tokens["access_token"].as_str().unwrap().to_owned();
+    let refresh = tokens["refresh_token"].as_str().unwrap().to_owned();
+    // The owner, the first account, shares the role with an operator who disables it.
+    let (owner_id, owner) = app.user_token_for("owner@example.com").await;
+    // Later, so the owner is the first account (the oldest, R-3.8.2).
+    app.clock.advance(5);
+    let (op_id, op) = app.user("op@example.com").await;
+    app.send(
+        "PUT",
+        &format!("/server/accounts/{op_id}/operator"),
+        Some(&owner),
+        None,
+    )
+    .await
+    .expect(204);
+    let disabled = format!("/server/accounts/{owner_id}/disabled");
+    app.send("PUT", &disabled, Some(&op), None)
+        .await
+        .expect(204);
+    let head = format!("/vaults/{vault}/head");
+    app.get(&head, &access)
+        .await
+        .expect_err(401, "unauthenticated");
+    let refused = refresh_grant(&app, &client, &refresh).await;
+    assert_eq!(refused.body["error"], "invalid_grant", "{}", refused.text);
+    app.delete(&disabled, &op).await.expect(204);
+    app.get(&head, &access).await.expect(200);
+    let renewed = refresh_grant(&app, &client, &refresh).await;
+    assert_eq!(renewed.status, 200, "{}", renewed.text);
+}
+
 const GENEROUS_LIMITS: &str = "[limits]\nlogin = { burst = 1000, per_minute = 1000 }\n\
      token_create = { burst = 1000, per_minute = 1000 }\n\
      oauth_token = { burst = 1000, per_minute = 1000 }";

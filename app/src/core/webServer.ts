@@ -5,7 +5,7 @@
 // every request goes to the page's own origin with the page's cookie, and every one carries
 // `X-Allmend-Client: web`, without which the server refuses a change the cookie signs in. The
 // answers are checked here, at the boundary; a refusal is an AccountsFailure the UI words.
-import { AccountsFailure, type AccountDevice, type AccountsErrorCode, type ImportedVault, type InviteOutcome, type InviteRefusal, type ServerAccount, type ServerPage, type ServerVault } from "../platform/accounts";
+import { AccountsFailure, type AccountDevice, type AccountsErrorCode, type ImportedVault, type InviteOutcome, type InviteRefusal, type ServerAccount, type ServerPage, type ServerVault, type SignupChoice } from "../platform/accounts";
 import { decodeServerInfo, type ServerInfo } from "./hosting";
 
 /** Who this browser is signed in as: the account and this browser's device (R-3.8.4). */
@@ -55,6 +55,14 @@ export interface WebServer {
   acceptInvite(token: string): Promise<InviteOutcome>;
   /** The Server page (R-3.6.175): every account for the operator (R-3.8.23), and the vaults this account owns. */
   serverPage(): Promise<ServerPage>;
+  /** For an operator (R-3.8.23): makes `userId` an operator too, or (`operator` false) steps this account down. */
+  setOperator(userId: string, operator: boolean): Promise<void>;
+  /** For an operator (R-3.8.23): who may sign up from now on. */
+  setSignup(mode: SignupChoice): Promise<void>;
+  /** For an operator (R-3.8.23): disables another account, or (`disabled` false) enables it again. */
+  setAccountDisabled(userId: string, disabled: boolean): Promise<void>;
+  /** For an operator (R-3.8.23): removes another account (`account_owner` while it owns a vault). */
+  removeAccount(userId: string): Promise<void>;
   /**
    * Where a server vault's history archive (R-3.8.24) is downloaded from, once the server says the
    * vault is there for this account. The archive is never read into the page: the browser's own
@@ -187,6 +195,8 @@ function accountOf(raw: unknown): ServerAccount {
     vaultsOwned: count(raw, "vaults_owned"),
     devices: count(raw, "devices"),
     lastUsedAt: typeof last === "string" ? last : null,
+    operator: isRecord(raw) && raw["operator"] === true,
+    disabled: isRecord(raw) && raw["disabled"] === true,
   };
 }
 
@@ -349,7 +359,19 @@ export function createWebServer(origin: string = globalThis.location.origin, fet
       const listed = listOf(await call("GET", "/vaults"), "vaults");
       const ownVaults = listed.filter((v) => text(v, "account_owner_id") === userId).map(serverVaultOf);
       const accounts = operator ? listOf(await call("GET", "/server/accounts"), "accounts").map(accountOf) : [];
-      return { operator, accounts, ownVaults };
+      return { operator, userId, accounts, ownVaults };
+    },
+    setOperator: async (userId, operator) => {
+      await call(operator ? "PUT" : "DELETE", `/server/accounts/${encodeURIComponent(userId)}/operator`);
+    },
+    setSignup: async (mode) => {
+      await call("PUT", "/server/signup", { mode });
+    },
+    setAccountDisabled: async (userId, disabled) => {
+      await call(disabled ? "PUT" : "DELETE", `/server/accounts/${encodeURIComponent(userId)}/disabled`);
+    },
+    removeAccount: async (userId) => {
+      await call("DELETE", `/server/accounts/${encodeURIComponent(userId)}`);
     },
     exportVault: async (vaultId) => {
       const vault = `/vaults/${encodeURIComponent(vaultId)}`;

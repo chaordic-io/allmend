@@ -103,12 +103,36 @@ impl Db {
     /// # Errors
     /// Database failures.
     pub async fn user_by_email(&self, email: &Email) -> Result<Option<(User, String)>, DbError> {
-        let row: Option<(String, String, String, i64)> = sqlx::query_as(
+        self.user_with_hash(
+            email,
             "SELECT id, email, password_hash, created_at FROM users WHERE email = $1",
         )
-        .bind(email.as_str())
-        .fetch_optional(&self.pool)
-        .await?;
+        .await
+    }
+
+    /// The account with this email and its password hash, for signing in: `None` for one an
+    /// operator disabled (R-3.8.23), as for no account.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn sign_in_account(&self, email: &Email) -> Result<Option<(User, String)>, DbError> {
+        self.user_with_hash(
+            email,
+            "SELECT id, email, password_hash, created_at FROM users \
+             WHERE email = $1 AND disabled_at IS NULL",
+        )
+        .await
+    }
+
+    async fn user_with_hash(
+        &self,
+        email: &Email,
+        query: &'static str,
+    ) -> Result<Option<(User, String)>, DbError> {
+        let row: Option<(String, String, String, i64)> = sqlx::query_as(query)
+            .bind(email.as_str())
+            .fetch_optional(&self.pool)
+            .await?;
         row.map(|(id, email, hash, created_at)| Ok((user_from_row(&id, &email, created_at)?, hash)))
             .transpose()
     }

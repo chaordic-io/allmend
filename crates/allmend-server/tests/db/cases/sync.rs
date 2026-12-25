@@ -677,7 +677,7 @@ pub async fn sync_never_crosses_vaults(ctx: Ctx) {
 }
 
 /// Opens `/vaults/{vault}/events` as `token` and checks it is accepted.
-async fn open_events(
+pub(super) async fn open_events(
     app: &App,
     vault: &VaultId,
     token: &str,
@@ -1009,11 +1009,7 @@ pub async fn gc_keeps_what_history_needs(ctx: Ctx) {
         .expect(200);
     assert_eq!(r.body["missing"], json!([]));
     // An hour later, with no grace and no retention window: the orphan goes, the head's blob stays.
-    let policy = vault_store::GcPolicy {
-        retention: jiff::SignedDuration::ZERO,
-        grace: jiff::SignedDuration::ZERO,
-        lease_ttl: jiff::SignedDuration::from_mins(5),
-    };
+    let policy = crate::support::keep_nothing();
     let later = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(1);
     let report = app
         .state

@@ -95,7 +95,7 @@ pub(super) async fn signup(
         },
     })?;
     let hash = password::hash(password).await?;
-    let policy = match state.inner.signup {
+    let policy = match state.signup_mode().await? {
         SignupMode::Open => SignupPolicy::Open,
         SignupMode::FirstUser if invited(&state, body.invite.as_deref(), &email).await? => {
             SignupPolicy::Open
@@ -202,7 +202,7 @@ fn set_cookie(value: Option<String>) -> HeaderMap {
 
 /// Password sign-in, for `POST /auth/login` and the OAuth sign-in page alike: the per-IP and
 /// then the per-email limit (R-3.8.10), then the password checked with the same work whether or
-/// not the account exists (R-3.8.4). The user when both match, `None` otherwise (a malformed
+/// not the account exists (R-3.8.4); a disabled account (R-3.8.23) is answered as none is. The user when both match, `None` otherwise (a malformed
 /// email or an oversized password included, refused before any lookup).
 ///
 /// # Errors
@@ -225,7 +225,7 @@ pub(super) async fn authenticate_password(
     let Some(password) = Password::presented(password) else {
         return Ok(None);
     };
-    let found = state.db().user_by_email(&email).await?;
+    let found = state.db().sign_in_account(&email).await?;
     let (user, stored) = match found {
         Some((user, hash)) => (Some(user), Some(hash)),
         None => (None, None),
@@ -250,13 +250,13 @@ pub(super) async fn logout(
     ))
 }
 
-/// `GET /me` → `{user, operator}`: `operator` is whether the user is this server's operator,
-/// its first account (R-3.8.23).
+/// `GET /me` → `{user, operator}`: `operator` is whether the user is one of this server's
+/// operators (R-3.8.23).
 pub(super) async fn me(
     State(state): State<AppState>,
     auth: DeviceAuth,
 ) -> Result<impl IntoResponse, ApiError> {
-    let operator = state.db().operator_id().await? == Some(auth.0.user.id.clone());
+    let operator = state.db().is_operator(&auth.0.user.id).await?;
     Ok(axum::Json(serde_json::json!({
         "user": UserBody::from(&auth.0.user),
         "operator": operator,
