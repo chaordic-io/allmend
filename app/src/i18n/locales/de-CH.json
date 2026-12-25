@@ -1736,6 +1736,7 @@
   "sync.errorCertificate": "Dem Zertifikat des Servers wird nicht vertraut. Prüfe es unter Einstellungen → Konten.",
   "sync.errorRemote": "Die Serverangaben dieses Vaults lassen sich nicht lesen.",
   "sync.errorAgentSignIn": "Der Server hat die eigene Anmeldung eines Agenten abgelehnt, deshalb warten dessen Änderungen. Verbinde den Agenten unter Einstellungen → Agenten erneut mit eigener Anmeldung oder verwende sein Token nicht mehr.",
+  "sync.errorQuota": "Das Konto, dem dieser Vault gehört, hat das Speicherlimit erreicht, das dieser Server festlegt. Deine Änderungen wurden deshalb nicht hochgeladen und bleiben auf diesem Gerät, bis wieder Platz frei ist.",
   "sync.errorOther": "Die Synchronisierung ist fehlgeschlagen. Allmend versucht es später noch einmal, deine Änderungen bleiben erhalten.",
   "sync.server": "Server: {server}",
   "sync.lastSync": "Zuletzt synchronisiert: {time}",

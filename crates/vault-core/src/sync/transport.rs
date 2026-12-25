@@ -132,7 +132,29 @@ pub enum TransportError {
 /// could not be read here. A round holds back only that agent's changes on it.
 pub const AGENT_TOKEN_REFUSED: &str = "agent_token_refused";
 
+/// The code of the server's refusal of a write past a quota of the account (403, R-3.8.21): a
+/// blob upload that would take the account past its `storage_per_account`. A
+/// [`TransportError::Server`] with status 403, not [`TransportError::Forbidden`]: the caller
+/// keeps its access and its role, and is told the account's limit (R-3.6.169).
+pub const QUOTA_EXCEEDED: &str = "quota_exceeded";
+
 impl TransportError {
+    /// The answer to a `status` that is not a success, as the sync client tells them apart, with
+    /// `code` from its problem body: 401 is the token, 404 and a 403 are access lost, but a 403
+    /// `quota_exceeded` (R-3.8.21) is a quota of the vault owner's account, which keeps the
+    /// caller's access and role (R-3.6.169), so it stays the server's refusal with its code; any
+    /// other status is the server's with its code (R-3.8.11). The one rule for the native and the
+    /// web transports.
+    #[must_use]
+    pub fn of_status(status: u16, code: String) -> Self {
+        match status {
+            401 => Self::Unauthorized,
+            404 => Self::Forbidden,
+            403 if code != QUOTA_EXCEEDED => Self::Forbidden,
+            _ => Self::Server { status, code },
+        }
+    }
+
     /// Whether waiting and trying again may help (offline, or the server is busy or down).
     #[must_use]
     pub fn is_transient(&self) -> bool {
@@ -148,6 +170,13 @@ impl TransportError {
     #[must_use]
     pub fn is_agent_token_refused(&self) -> bool {
         matches!(self, Self::Server { code, .. } if code == AGENT_TOKEN_REFUSED)
+    }
+
+    /// Whether this is the server's refusal of a write past a quota of the account
+    /// ([`QUOTA_EXCEEDED`], R-3.8.21).
+    #[must_use]
+    pub fn is_quota_exceeded(&self) -> bool {
+        matches!(self, Self::Server { status: 403, code } if code == QUOTA_EXCEEDED)
     }
 }
 
@@ -807,5 +836,29 @@ impl SyncTransport for MemoryTransport {
 
     fn member_people(&self) -> Result<Option<Vec<Actor>>, TransportError> {
         Ok(self.check()?.member_people.clone())
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{QUOTA_EXCEEDED, TransportError};
+    use proptest::prelude::*;
+
+    proptest! {
+        /// R-3.4.26, R-3.4.28, R-3.6.169: 401 is always the token, 404 always access lost, a 403
+        /// access lost unless it is the storage quota, and every other status keeps its code.
+        #[test]
+        fn of_status_tells_the_refusals_apart(status in 400u16..600, code in "[a-z_]{0,20}") {
+            let quota = TransportError::of_status(403, QUOTA_EXCEEDED.into());
+            prop_assert!(quota.is_quota_exceeded());
+            let got = TransportError::of_status(status, code.clone());
+            let want = match status {
+                401 => TransportError::Unauthorized,
+                404 => TransportError::Forbidden,
+                403 if code != QUOTA_EXCEEDED => TransportError::Forbidden,
+                _ => TransportError::Server { status, code },
+            };
+            prop_assert_eq!(got, want);
+        }
     }
 }

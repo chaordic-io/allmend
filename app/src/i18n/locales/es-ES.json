@@ -1736,6 +1736,7 @@
   "sync.errorCertificate": "El certificado del servidor no es de confianza. Revísalo en Ajustes → Cuentas.",
   "sync.errorRemote": "No se pueden leer los datos del servidor de este vault.",
   "sync.errorAgentSignIn": "El servidor ha rechazado el inicio de sesión propio de un agente, así que sus cambios están en espera. En Ajustes → Agentes, vuelve a conectar el agente con su propio inicio de sesión o deja de usar su token.",
+  "sync.errorQuota": "La cuenta a la que pertenece este vault ha llegado al límite de almacenamiento que fija este servidor, así que tus cambios no se han subido. Se quedan en este dispositivo hasta que vuelva a haber espacio.",
   "sync.errorOther": "La sincronización ha fallado. Allmend lo volverá a intentar más tarde y tus cambios se conservan.",
   "sync.server": "Servidor: {server}",
   "sync.lastSync": "Última sincronización: {time}",

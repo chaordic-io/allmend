@@ -48,7 +48,8 @@ pub enum State {
         message: String,
         /// `certificate` when the server's certificate is refused (R-3.4.33), `remote` when the
         /// vault's `remote.json` cannot be read, `agentSignIn` when the server refused a local
-        /// agent's own token (R-3.4.36).
+        /// agent's own token (R-3.4.36), `quota` when it refused an upload past a quota of the
+        /// account (R-3.8.21, R-3.6.169).
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'static str>,
     },
@@ -64,6 +65,16 @@ fn agent_sign_in(message: &str) -> Option<&'static str> {
             vault_core::sync::account::AGENT_TOKEN_REFUSED
         ))
         .then_some("agentSignIn")
+}
+
+/// `quota` for a round the server refused as past a quota of the account (403
+/// `quota_exceeded`, R-3.8.21): said as that limit of the account, never as read-only or access
+/// lost (R-3.6.169). As for [`agent_sign_in`], the client's status keeps only the error's words,
+/// which name the code.
+fn quota(message: &str) -> Option<&'static str> {
+    message
+        .contains(&format!("`{}`", vault_core::sync::QUOTA_EXCEEDED))
+        .then_some("quota")
 }
 
 /// How far a first upload's push has got (R-3.4.34, R-3.6.170: "Uploading N of M files").
@@ -156,7 +167,7 @@ impl SyncView {
             },
             SyncStatus::Error { message } => State::Error {
                 message: message.clone(),
-                code: agent_sign_in(message),
+                code: agent_sign_in(message).or_else(|| quota(message)),
             },
         };
         let mut view = Self::of(state, Some(server.to_owned()));
@@ -349,7 +360,8 @@ mod tests {
     }
 
     /// R-3.4.36: a round the server refused for a local agent's own token is an error the UI
-    /// words as that agent's sign-in to renew; any other error has no code.
+    /// words as that agent's sign-in to renew, one past a quota as the quota (R-3.6.169); any
+    /// other error has no code.
     #[test]
     fn r_3_4_36_a_refused_agent_token_is_the_agent_s_sign_in() {
         let refused = vault_core::sync::SyncError::Transport(TransportError::Server {
@@ -376,6 +388,15 @@ mod tests {
         assert!(matches!(
             view("the server answered 422 `invalid_path`".to_owned()),
             State::Error { code: None, .. }
+        ));
+        // R-3.8.21, R-3.6.169 (task app-sync/42): a round past the account's storage quota is
+        // the quota, never read-only or access lost.
+        assert!(matches!(
+            view(vault_core::sync::SyncError::Quota.to_string()),
+            State::Error {
+                code: Some("quota"),
+                ..
+            }
         ));
     }
 

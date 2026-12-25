@@ -251,18 +251,14 @@ fn send_authed(request: RequestBuilder) -> Result<Response, TransportError> {
     Err(error_of(status, response))
 }
 
+/// A refusal as the client tells them apart ([`TransportError::of_status`]); the body is read
+/// only where its code can matter.
 fn error_of(status: StatusCode, response: Response) -> TransportError {
-    match status {
-        StatusCode::UNAUTHORIZED => TransportError::Unauthorized,
-        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => TransportError::Forbidden,
-        _ => {
-            let body: ErrorBody = response.json().unwrap_or_default();
-            TransportError::Server {
-                status: status.as_u16(),
-                code: body.code,
-            }
-        }
-    }
+    let code = match status {
+        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => String::new(),
+        _ => response.json::<ErrorBody>().unwrap_or_default().code,
+    };
+    TransportError::of_status(status.as_u16(), code)
 }
 
 impl SyncTransport for HttpTransport {
@@ -451,6 +447,7 @@ fn parse_event(name: &str, data: &str) -> Result<ServerEvent, TransportError> {
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
     use super::*;
+    use crate::sync::transport::QUOTA_EXCEEDED;
 
     #[test]
     fn r_3_4_28_parses_server_sent_events() {
@@ -657,6 +654,32 @@ mod tests {
         assert_eq!(
             t.push(&ops, "id-2").unwrap(),
             PushOutcome::BlobsMissing(vec![hash])
+        );
+    }
+
+    #[test]
+    fn r_3_8_21_a_blob_upload_past_the_storage_quota_is_the_quota_not_access_lost() {
+        // R-3.8.21, R-3.6.169 (regression, task app-sync/42: every 403 was access lost, so a
+        // round past the storage quota said the vault was read-only): 403 `quota_exceeded` keeps
+        // its code; any other 403 is still access lost.
+        let quota = r#"{"code":"quota_exceeded","title":"This would pass a quota of this server.","quota":"storage_per_account","limit":100}"#;
+        let url = stub(vec![
+            ("403 Forbidden", quota.into()),
+            ("403 Forbidden", r#"{"code":"forbidden"}"#.into()),
+        ]);
+        let t = HttpTransport::new(&url, &"v1".parse().unwrap(), "token").unwrap();
+        let refused = t.put_blob(&BlobHash::of(b"x"), b"x").unwrap_err();
+        assert_eq!(
+            refused,
+            TransportError::Server {
+                status: 403,
+                code: QUOTA_EXCEEDED.into()
+            }
+        );
+        assert!(refused.is_quota_exceeded() && !refused.is_transient());
+        assert_eq!(
+            t.put_blob(&BlobHash::of(b"y"), b"y"),
+            Err(TransportError::Forbidden)
         );
     }
 

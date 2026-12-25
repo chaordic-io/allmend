@@ -2051,7 +2051,10 @@ export type SyncStatus = SyncDetails &
     | { readonly state: "syncing" }
     /** Not reaching the server; `reason` when signed out or no longer let in, with the edits waiting. */
     | { readonly state: "offline"; readonly pending: number; readonly reason?: SyncPause }
-    /** `message` says what went wrong; `code` is the shell's error code (`certificate`, `remote`, ...). */
+    /**
+     * `message` says what went wrong; `code` is the shell's error code (`certificate`, `remote`, `agentSignIn`,
+     * `quota` for an upload past the vault owner's storage quota, R-3.8.21, R-3.6.169, ...).
+     */
     | { readonly state: "error"; readonly message?: string; readonly code?: string }
   );
 

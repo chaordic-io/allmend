@@ -1736,6 +1736,7 @@
   "sync.errorCertificate": "Het certificaat van de server wordt niet vertrouwd. Controleer het via Instellingen → Accounts.",
   "sync.errorRemote": "De servergegevens van deze vault zijn niet te lezen.",
   "sync.errorAgentSignIn": "De server heeft de eigen aanmelding van een agent geweigerd, dus de wijzigingen van die agent wachten. Verbind de agent via Instellingen → Agents opnieuw met een eigen aanmelding of gebruik zijn token niet meer.",
+  "sync.errorQuota": "Het account waarvan deze vault is, zit aan de opslaglimiet die deze server instelt, dus je wijzigingen zijn niet geüpload. Ze blijven op dit apparaat tot er weer ruimte is.",
   "sync.errorOther": "Synchroniseren is mislukt. Allmend probeert het later opnieuw, en je wijzigingen blijven bewaard.",
   "sync.server": "Server: {server}",
   "sync.lastSync": "Laatst gesynchroniseerd: {time}",

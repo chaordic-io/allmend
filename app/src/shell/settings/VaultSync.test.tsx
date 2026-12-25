@@ -81,6 +81,22 @@ describe("R-3.6.170: a vault's sync in Settings → Vaults", () => {
     expect(within(group).getByRole("button", { name: en["vaultSync.disconnect"] })).toBeInTheDocument();
   });
 
+  it("R-3.6.169: a round past the account's storage quota is said as that limit, never as read-only, access lost or a retry later", async () => {
+    // As the shell sends it (app/src-tauri/src/sync/status.rs): an error with the code `quota` (task app-sync/42).
+    const at = Date.UTC(2026, 11, 25, 9, 30);
+    const quota = { state: "error", code: "quota", message: "`quota_exceeded`", server: SERVER, lastSync: at } as const;
+    const { group } = await openVaults(setUp({ ...quota, vault: VAULT.id, vaults: [{ ...quota, vault: VAULT.id }] }));
+    expect(group).toHaveTextContent(en["sync.errorQuota"]);
+    // The quota is the vault owner's (R-3.8.21): a member of a shared vault is not told their own account is full.
+    expect(group).toHaveTextContent("The account that owns this vault is at the storage limit");
+    expect(group).toHaveTextContent(`Server: ${SERVER}`);
+    expect(group).toHaveTextContent(/Last synced .*2026/);
+    expect(group).not.toHaveTextContent(en["sync.errorOther"]);
+    expect(group).not.toHaveTextContent(en["sync.accessLostHelp"]);
+    // The vault stays on its server, its role kept: Disconnect, not Upload.
+    expect(within(group).getByRole("button", { name: en["vaultSync.disconnect"] })).toBeInTheDocument();
+  });
+
   it("Disconnect asks first, then stops the vault's sync through the shell", async () => {
     const { group, accounts } = await openVaults(setUp({ state: "synced", vault: VAULT.id, vaults: [{ vault: VAULT.id, state: "synced", server: SERVER }] }));
     await userEvent.click(within(group).getByRole("button", { name: en["vaultSync.disconnect"] }));

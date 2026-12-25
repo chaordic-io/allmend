@@ -183,6 +183,27 @@ fn r_3_4_34_upload_open_link_and_disconnect_against_a_real_server() {
         ),
         (Some(a_id.as_str()), Some("synced"), Some(url.as_str()))
     );
+    // R-3.4.34, R-3.6.170 (review app-shell#1): the Upload told the page "Uploading N of M
+    // files" under the open vault's id (not the server vault's), with its server, from none
+    // to all of them.
+    let uploading = |done_is_total: bool| {
+        desk.heard(&a_id, |s| {
+            let (done, total) = (&s["progress"]["done"], &s["progress"]["total"]);
+            s["state"] == "syncing"
+                && s["server"] == url.as_str()
+                && total.as_u64().is_some_and(|t| t >= 1)
+                && if done_is_total {
+                    done == total
+                } else {
+                    done == 0
+                }
+        })
+    };
+    let (first, last) = (uploading(false), uploading(true));
+    assert_eq!(
+        first["status"]["progress"]["total"],
+        last["status"]["progress"]["total"]
+    );
     let (remote_server, vault_id) = remote_of(&a);
     assert_eq!(remote_server, url);
     let listed = desk.ok("sync_server_vaults", json!({"server": url}));

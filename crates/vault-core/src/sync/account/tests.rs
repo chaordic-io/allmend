@@ -14,6 +14,9 @@ use super::*;
 pub(super) struct MemoryKeychain {
     pub(super) secrets: Mutex<BTreeMap<String, String>>,
     pub(super) broken: std::sync::atomic::AtomicBool,
+    /// Refuses to delete an agent token's secret only, as a keychain that stops answering
+    /// after the device's sign-in was forgotten.
+    pub(super) agent_deletes_broken: std::sync::atomic::AtomicBool,
 }
 
 impl MemoryKeychain {
@@ -38,7 +41,11 @@ impl Keychain for MemoryKeychain {
         }
     }
     fn delete(&self, server: &str) -> bool {
-        self.works() && {
+        let agent_refused = server.contains(" agent:")
+            && self
+                .agent_deletes_broken
+                .load(std::sync::atomic::Ordering::SeqCst);
+        self.works() && !agent_refused && {
             self.secrets.lock().unwrap().remove(server);
             true
         }

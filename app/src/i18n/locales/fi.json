@@ -1736,6 +1736,7 @@
   "sync.errorCertificate": "Palvelimen varmenteeseen ei luoteta. Tarkista se kohdassa Asetukset → Tilit.",
   "sync.errorRemote": "Tämän vaultin palvelintietoja ei voi lukea.",
   "sync.errorAgentSignIn": "Palvelin hylkäsi agentin oman kirjautumisen, joten agentin muutokset odottavat. Yhdistä agentti uudelleen omalla kirjautumisella kohdassa Asetukset → Agentit tai lopeta sen avaimen käyttö.",
+  "sync.errorQuota": "Tämän vaultin omistava tili on saavuttanut tämän palvelimen asettaman tallennustilan rajan, joten muutoksiasi ei ladattu palvelimelle. Ne säilyvät tällä laitteella, kunnes tilaa vapautuu.",
   "sync.errorOther": "Synkronointi epäonnistui. Allmend yrittää myöhemmin uudelleen, ja muutoksesi säilyvät.",
   "sync.server": "Palvelin: {server}",
   "sync.lastSync": "Synkronoitu viimeksi {time}",

@@ -9,6 +9,12 @@ spec: []                     # the docs/SPEC.md section(s)
 acceptance: []               # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
 from: 'docs/assumptions/app-sync.md#a145' # the answered assumption it builds (docs/assumptions/…#aN): the answer approves it
+started: '2026-12-25T16:34:08.628Z'
+base: 89c60f38b6c4d1e6112b38bfede41cb275382f5b
+built:
+built-tree:
+units: []
+blocked-by:
 ---
 
 ## Brief

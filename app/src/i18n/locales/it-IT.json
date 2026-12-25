@@ -1736,6 +1736,7 @@
   "sync.errorCertificate": "Il certificato del server non è attendibile. Controllalo in Impostazioni → Account.",
   "sync.errorRemote": "Non è possibile leggere i dati del server di questo vault.",
   "sync.errorAgentSignIn": "Il server ha rifiutato l’accesso tutto suo di un agente, quindi le modifiche di quell’agente restano in attesa. In Impostazioni → Agenti collega di nuovo l’agente con un accesso tutto suo oppure smetti di usare il suo token.",
+  "sync.errorQuota": "L’account a cui appartiene questo vault ha raggiunto il limite di spazio fissato da questo server, quindi le tue modifiche non sono state caricate. Restano su questo dispositivo finché non si libera spazio.",
   "sync.errorOther": "La sincronizzazione non è riuscita. Allmend riproverà più tardi e le tue modifiche restano.",
   "sync.server": "Server: {server}",
   "sync.lastSync": "Ultima sincronizzazione: {time}",

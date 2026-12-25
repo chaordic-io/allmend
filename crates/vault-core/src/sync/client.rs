@@ -25,7 +25,9 @@ use crate::vault::{
 use crate::vault::members::{MEMBERS_CACHE_PATH, MembersFile, read_members};
 
 use super::state::{MemberRole, PendingPush, StateError, SyncState, base_blob_path};
-use super::transport::{AsyncTransport, Blocking, PushOutcome, SyncTransport, TransportError};
+use super::transport::{
+    AsyncTransport, Blocking, PushOutcome, QUOTA_EXCEEDED, SyncTransport, TransportError,
+};
 use super::wire::{self, BlobHash, DeviceId, Manifest, Op, Rev};
 
 /// How long a round leaves the device's member cache as it is before it asks the server for
@@ -173,6 +175,15 @@ pub enum SyncError {
         "this vault is read-only for this account or token; its local changes cannot be pushed"
     )]
     ReadOnly,
+    /// The server refused a blob upload as past a quota of the account (403 `quota_exceeded`,
+    /// R-3.8.21; the storage the vaults it owns take): the round stopped with nothing of it
+    /// stored, the local changes wait, and the vault keeps its access and role. Said as the
+    /// account's limit, never as read-only or access lost (R-3.6.169); the next round after
+    /// space is freed goes on. Not retried with backoff: only freeing space helps.
+    #[error(
+        "the server refused the upload: it would pass a quota of the account that owns the vault (`{QUOTA_EXCEEDED}`); the local changes wait"
+    )]
+    Quota,
     /// A link's round (R-3.4.34) found files on both sides with different content and no base:
     /// merging them would keep both texts twice (R-3.4.10), so the pull wrote nothing. The
     /// files, in path order.
@@ -214,10 +225,12 @@ fn refused_as_stated(outcome: &Result<PushOutcome, TransportError>) -> bool {
 }
 
 /// The error of a refused write request (a push, a blob upload or the question which blobs it
-/// needs): a refusal is [`SyncError::ReadOnly`], as the round's reads before it succeeded.
+/// needs): a refusal is [`SyncError::ReadOnly`], as the round's reads before it succeeded, and
+/// one past a quota of the account [`SyncError::Quota`] (R-3.8.21, R-3.6.169).
 pub(super) fn refused_write(e: TransportError) -> SyncError {
     match e {
         TransportError::Forbidden => SyncError::ReadOnly,
+        e if e.is_quota_exceeded() => SyncError::Quota,
         e => SyncError::Transport(e),
     }
 }
@@ -240,6 +253,7 @@ impl SyncError {
             | Self::State(_)
             | Self::Unconfirmed(_)
             | Self::ReadOnly
+            | Self::Quota
             | Self::Differ(_) => false,
         }
     }

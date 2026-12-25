@@ -1,13 +1,19 @@
 ---
 title: 'A storage-quota refusal during a sync round is said as the account''s limit, not as read-only'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/vault-core/src/sync, app/src-tauri/src/sync, app/src/shell/settings/VaultSync.tsx, app/src/shell/settings/VaultSync.test.tsx, app/src/core/types.ts, app/src/i18n/locales, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.169, R-3.8.21]  # the docs/SPEC.md section(s)
 acceptance: []               # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-25T16:38:24.886Z'
+base: d3b3f993a01c97765c7ba601a89b3e8e660d99e4
+built: '2026-12-25T17:07:52.213Z'
+built-tree: a6c0211c1b8eb9c18bb9b9e2bf0e09ea5a66e113
+units: [app-shell, app-ui, app-ui-core, vault-core-sync]
+blocked-by:
 ---
 
 ## Brief
@@ -42,3 +48,16 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+- 403 `quota_exceeded` stays `TransportError::Server { 403, "quota_exceeded" }` in the HTTP
+  transport and becomes `SyncError::Quota` on a refused write; the shell answers `refused`/`quota`
+  and sends the status code `quota`; Settings → Vaults says `sync.errorQuota` (R-3.4.26; decision
+  docs/decisions/2026-12-25-a-storage-quota-refusal-in-a-sync-round-is-the-server-s-refu.md).
+- The body's `quota` and `limit` are not carried: a new `TransportError` variant needs
+  `vault-cli`, `vault-mcp` and `vault-wasm`, outside this task. The review loop then moved the
+  status mapping into one `TransportError::of_status` the web client (`crates/vault-wasm`) uses
+  too, worded the code `quota` in `SyncDetails` (the sidebar popover and Settings → Vaults), gave
+  the web status the code, made the CLI exit 1 for it, and worded `sync.errorQuota` after the
+  account that owns the vault (R-3.8.21), not the reader's.
+- Tests: `crates/vault-core/src/sync/tests/quota.rs` (real allmend-server, `storage_per_account`,
+  E5), `http.rs` `r_3_8_21_…`, the shell's `sync_error` and status tests, `VaultSync.test.tsx`.

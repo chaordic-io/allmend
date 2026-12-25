@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Settings → Vaults on sync servers (R-3.6.170; app-sync §3.2, §3.4, §Q8): each vault's sync as
-// the sidebar's popover shows it, and the ways to connect one (R-3.4.34): Upload to a server,
+// the sidebar's popover shows it (a round past the vault owner's storage quota said as that limit,
+// R-3.6.169), and the ways to connect one (R-3.4.34): Upload to a server,
 // Link to a server vault (refused, with the files, when any differs), Open from server into an
 // empty folder, and Disconnect, which keeps every file. Desktop only.
 import { useId, useState } from "react";

@@ -31,6 +31,15 @@ describe("SyncDetails", () => {
     expect(shown).not.toHaveTextContent("agent_token_refused");
   });
 
+  it("R-3.6.169: words a round past the storage quota as the vault owner's limit, not as a failure retried later", async () => {
+    const shown = details({ state: "error", code: "quota", message: "the server answered 403 `quota_exceeded`" });
+    expect(await screen.findByText(en["sync.errorQuota"])).toBeInTheDocument();
+    // R-3.8.21: the quota is the vault owner's, so a member is not told their own account is full.
+    expect(en["sync.errorQuota"]).toMatch(/^The account that owns this vault /);
+    expect(shown).not.toHaveTextContent(en["sync.errorOther"]);
+    expect(shown).not.toHaveTextContent("quota_exceeded");
+  });
+
   it("words any other error as the general one", async () => {
     const shown = details({ state: "error", code: "io", message: "disk full" });
     expect(await screen.findByText(en["sync.errorOther"])).toBeInTheDocument();

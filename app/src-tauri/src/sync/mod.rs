@@ -320,17 +320,27 @@ fn sync_error(e: &SyncError) -> AccountsError {
             TransportError::Server { .. } if account::is_agent_token_refused(t) => {
                 error("agentSignIn", message)
             }
+            TransportError::Server { .. } if t.is_quota_exceeded() => quota_error(message),
             TransportError::Server { .. } if t.is_transient() => error("unavailable", message),
             TransportError::Server { .. } => error("refused", message),
             TransportError::Protocol(_) => error("internal", message),
         },
         SyncError::ReadOnly => error("accessLost", message),
+        SyncError::Quota => quota_error(message),
         SyncError::Busy(_) | SyncError::Locked | SyncError::Unconfirmed(_) => {
             error("unavailable", message)
         }
         SyncError::Differ(paths) => files_differ(paths),
         SyncError::Vault(_) | SyncError::State(_) => error("vaultIo", message),
     }
+}
+
+/// A refusal past a quota of the account (403 `quota_exceeded`, R-3.8.21), as every other quota
+/// refusal is worded: that limit of the account, never access lost (R-3.6.169).
+fn quota_error(message: String) -> AccountsError {
+    let mut refused = error("refused", message).on("quota");
+    refused.server_code = Some(vault_core::sync::QUOTA_EXCEEDED.to_owned());
+    refused
 }
 
 /// Logs a round that failed, with its trace id (docs/proposals/app-sync.md §3.12): what the
@@ -342,6 +352,7 @@ fn log_round(vault: &str, trace: &str, e: &SyncError) {
             e,
             SyncError::Transport(TransportError::Unauthorized | TransportError::Forbidden)
                 | SyncError::ReadOnly
+                | SyncError::Quota
         )
         // A local agent's own token refused (R-3.4.36): revoked or read-only, as the user chose.
         || matches!(e, SyncError::Transport(t) if account::is_agent_token_refused(t));
@@ -1140,6 +1151,20 @@ mod tests {
         assert_eq!(code(TransportError::Unauthorized.into()), "signedOut");
         assert_eq!(code(TransportError::Forbidden.into()), "accessLost");
         assert_eq!(code(SyncError::ReadOnly), "accessLost");
+        // R-3.6.169 (regression, task app-sync/42): a round past the storage quota is the quota.
+        for quota in [
+            SyncError::Quota,
+            SyncError::Transport(TransportError::Server {
+                status: 403,
+                code: "quota_exceeded".to_owned(),
+            }),
+        ] {
+            let e = sync_error(&quota);
+            assert_eq!(
+                (e.code, e.field.as_deref(), e.server_code.as_deref()),
+                ("refused", Some("quota"), Some("quota_exceeded"))
+            );
+        }
         assert_eq!(
             code(TransportError::Offline("down".to_owned()).into()),
             "unavailable"

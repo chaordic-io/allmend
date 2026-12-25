@@ -1736,6 +1736,7 @@
   "sync.errorCertificate": "The server’s certificate isn’t trusted. Check it under Settings → Accounts.",
   "sync.errorRemote": "This vault’s server settings can’t be read.",
   "sync.errorAgentSignIn": "The server refused an agent’s own sign-in, so that agent’s changes are waiting. In Settings → Agents, connect the agent again with its own sign-in, or stop using its token.",
+  "sync.errorQuota": "The account that owns this vault is at the storage limit this server sets, so your edits weren’t uploaded. They’re kept on this device until there’s space again.",
   "sync.errorOther": "Syncing failed. Allmend tries again later, and your edits are kept.",
   "sync.server": "Server: {server}",
   "sync.lastSync": "Last synced {time}",

@@ -5,9 +5,15 @@ status: ready                # draft | ready | building | built | blocked | drop
 owns: [app/src-tauri/src/accounts, crates/vault-core/src/sync/account, app/src/core/hosting.ts, app/src/core/hosting.test.ts, app/src/platform, app/src/shell/settings, app/src/i18n/locales, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
-spec: [R-3.6.175, R-3.8.23, R-3.8.20]     # the docs/SPEC.md section(s)
+spec: [R-3.6.175, R-3.8.23, R-3.8.20] # the docs/SPEC.md section(s)
 acceptance: []               # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-25T16:35:57.474Z'
+base: 410b890aa0c8d97db52302399615d357a871a9d1
+built:
+built-tree:
+units: []
+blocked-by:
 ---
 
 ## Brief

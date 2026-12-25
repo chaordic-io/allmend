@@ -516,6 +516,41 @@ fn r_3_4_34_a_viewer_s_link_ends_with_its_pull_so_later_pulls_still_come_through
 }
 
 #[test]
+fn r_3_8_21_a_link_past_the_storage_quota_keeps_its_check_on() {
+    // Decision 2026-12-25 (a storage quota refusal in a sync round is the server's refusal),
+    // R-3.6.169: unlike a read-only refusal, which ends the link with its pull (above), a
+    // refusal past the vault owner's storage quota leaves the link's check on, the role kept:
+    // the round can finish once there is space, and until then a file that comes to differ is
+    // refused, never merged against an empty base.
+    let (server, b) = linkable();
+    b.transport.set_role(Some(MemberRole::Editor));
+    let (t, client) = hooked(&b);
+    *t.refuse_blobs.lock().unwrap() = Some(TransportError::Server {
+        status: 403,
+        code: QUOTA_EXCEEDED.into(),
+    });
+    assert_eq!(
+        client.link().unwrap_err(),
+        LinkError::Round {
+            error: SyncError::Quota,
+            reached: true,
+        }
+    );
+    let state = client.state().unwrap();
+    assert!(state.linking);
+    assert_eq!(state.role, Some(MemberRole::Editor));
+    assert_eq!(server_text(&server, &b, "Mine.md"), None);
+    // Space again: the next round pushes the folder's file and ends the link's check.
+    *t.refuse_blobs.lock().unwrap() = None;
+    client.sync().unwrap();
+    assert!(!client.state().unwrap().linking);
+    assert_eq!(
+        server_text(&server, &b, "Mine.md").as_deref(),
+        Some("mine\n")
+    );
+}
+
+#[test]
 fn r_3_4_22_a_kept_waiting_count_reads_only_what_changed() {
     // The count follows every local change while signed out: an unchanged file is not read and
     // hashed again (R-3.4.22), only the state is.

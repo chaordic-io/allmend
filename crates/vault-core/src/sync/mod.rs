@@ -44,8 +44,8 @@ pub use state::{
 };
 pub use transport::{
     AsyncTransport, Blocking, ChangesPage, EventStream, ListedMember, MaybeSendSync, MembersAnswer,
-    MemoryServer, MemoryTransport, PushOutcome, ServerEvent, SyncTransport, TransportError,
-    TransportFuture,
+    MemoryServer, MemoryTransport, PushOutcome, QUOTA_EXCEEDED, ServerEvent, SyncTransport,
+    TransportError, TransportFuture,
 };
 
 #[cfg(test)]

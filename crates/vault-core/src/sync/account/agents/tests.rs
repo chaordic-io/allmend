@@ -184,6 +184,33 @@ fn r_3_4_36_a_locked_keychain_keeps_an_agent_token_at_sign_out() {
     assert!(keychain.secrets.lock().unwrap().is_empty());
 }
 
+/// R-3.4.32, R-3.4.36 (regression, review vault-core-sync#4: a sign-out that told the server
+/// failed when an agent token's secret could not be forgotten afterwards, and the retry, with no
+/// sign-in left, said the server was not told): once the server was told and the sign-in is
+/// forgotten, the sign-out says so; the agent left is forgotten at the next sign-out.
+#[test]
+fn r_3_4_36_a_told_sign_out_stays_told_when_an_agent_token_cannot_be_forgotten() {
+    let keychain = Arc::new(MemoryKeychain::default());
+    let (_dir, store) = store(Some(keychain.clone()));
+    signed_in(&store, "vlt_dev");
+    store
+        .keep_agent(SERVER, &kept("claude", &[VAULT]), "vlt_agt_claude")
+        .unwrap();
+    let told = store
+        .sign_out(SERVER, |_| {
+            keychain.agent_deletes_broken.store(true, Ordering::SeqCst);
+            true
+        })
+        .unwrap();
+    assert!(told);
+    assert_eq!(store.load(SERVER), None);
+    assert!(store.agent(SERVER, "claude").unwrap().is_some());
+    keychain.agent_deletes_broken.store(false, Ordering::SeqCst);
+    store.sign_out(SERVER, |_| unreachable!()).unwrap();
+    assert_eq!(store.agent(SERVER, "claude").unwrap(), None);
+    assert!(keychain.secrets.lock().unwrap().is_empty());
+}
+
 /// The device's side of a memory server, and the connections the transport made for agents.
 struct Rig {
     server: MemoryServer,

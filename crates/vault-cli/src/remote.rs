@@ -545,6 +545,11 @@ fn sync_failure(e: &vault_core::sync::SyncError) -> Failure {
     match e {
         vault_core::sync::SyncError::Transport(t) => transport_failure(t),
         vault_core::sync::SyncError::Busy(_) => fail(4, e.to_string()),
+        // A server that refuses the request is 1 (R-3.3.53): a write refused for the role, or
+        // past the vault owner's storage quota (R-3.8.21), never a vault that cannot be opened.
+        vault_core::sync::SyncError::ReadOnly | vault_core::sync::SyncError::Quota => {
+            fail(1, e.to_string())
+        }
         _ => fail(3, e.to_string()),
     }
 }
@@ -1062,6 +1067,19 @@ mod tests {
             transport_failure(&T::Unauthorized)
                 .message
                 .contains("allmend login")
+        );
+    }
+
+    #[test]
+    fn a_server_refusal_in_a_round_exits_1_not_3() {
+        // R-3.3.53 (regression: a round past the storage quota, R-3.8.21, exited 3, "a vault that
+        // cannot be opened"): a write the server refused is 1; a vault that can't be read stays 3.
+        use vault_core::sync::SyncError as S;
+        assert_eq!(sync_failure(&S::Quota).exit, 1);
+        assert_eq!(sync_failure(&S::ReadOnly).exit, 1);
+        assert_eq!(
+            sync_failure(&S::Transport(vault_core::sync::TransportError::Forbidden)).exit,
+            1
         );
     }
 

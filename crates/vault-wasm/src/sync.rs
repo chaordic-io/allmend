@@ -109,7 +109,8 @@ fn hex(bits: u64) -> String {
 
 /// The answer to `status` that is not a success, as the sync client tells them apart: the token
 /// (here the cookie) not taken is signed out, a refusal or a vault not there for the caller is
-/// access lost, anything else the server's status with the `code` of its problem body (R-3.8.11).
+/// access lost but a refusal past the storage quota is not (R-3.6.169), anything else the server's
+/// status with the `code` of its problem body (R-3.8.11): [`TransportError::of_status`].
 #[must_use]
 pub fn error_of(status: u16, body: &[u8]) -> TransportError {
     #[derive(Deserialize, Default)]
@@ -117,16 +118,12 @@ pub fn error_of(status: u16, body: &[u8]) -> TransportError {
         #[serde(default)]
         code: String,
     }
-    match status {
-        401 => TransportError::Unauthorized,
-        403 | 404 => TransportError::Forbidden,
-        _ => TransportError::Server {
-            status,
-            code: serde_json::from_slice::<Problem>(body)
-                .unwrap_or_default()
-                .code,
-        },
-    }
+    TransportError::of_status(
+        status,
+        serde_json::from_slice::<Problem>(body)
+            .unwrap_or_default()
+            .code,
+    )
 }
 
 fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, TransportError> {
@@ -580,6 +577,11 @@ pub fn view(
         SyncStatus::AccessLost => {
             json!({ "state": "offline", "pending": waiting(), "reason": "accessLost" })
         }
+        // A round past the vault owner's storage quota is worded as that limit by its code, as
+        // the desktop's (R-3.6.169, R-3.8.21), never as a failure retried later.
+        SyncStatus::Error { message } if *message == SyncError::Quota.to_string() => {
+            json!({ "state": "error", "message": message, "code": "quota" })
+        }
         SyncStatus::Error { message } => json!({ "state": "error", "message": message }),
     };
     shown["server"] = json!(server);
@@ -882,6 +884,18 @@ mod tests {
         assert_eq!(error_of(401, b""), TransportError::Unauthorized);
         assert_eq!(error_of(403, b"{}"), TransportError::Forbidden);
         assert_eq!(error_of(404, b""), TransportError::Forbidden);
+        // R-3.6.169, R-3.8.21 (regression: the web app said access lost past the storage quota):
+        // a 403 `quota_exceeded` keeps its code, as natively.
+        assert_eq!(
+            error_of(
+                403,
+                br#"{"code":"quota_exceeded","quota":"storage_per_account"}"#
+            ),
+            TransportError::Server {
+                status: 403,
+                code: "quota_exceeded".into()
+            }
+        );
         assert_eq!(
             error_of(503, br#"{"code":"store_unavailable"}"#),
             TransportError::Server {
@@ -1126,6 +1140,14 @@ mod tests {
         assert_eq!(
             (failed["state"].clone(), failed["message"].clone()),
             (json!("error"), json!("broken"))
+        );
+        assert_eq!(failed.get("code"), None);
+        let quota = v(&SyncStatus::Error {
+            message: SyncError::Quota.to_string(),
+        });
+        assert_eq!(
+            (quota["state"].clone(), quota["code"].clone()),
+            (json!("error"), json!("quota"))
         );
         assert_eq!(
             signed_out_view(server, 2),

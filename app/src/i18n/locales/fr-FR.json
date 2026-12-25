@@ -1736,6 +1736,7 @@
   "sync.errorCertificate": "Le certificat du serveur n’est pas reconnu comme fiable. Vérifie-le dans Réglages → Comptes.",
   "sync.errorRemote": "Impossible de lire les informations de serveur de ce vault.",
   "sync.errorAgentSignIn": "Le serveur a refusé la connexion propre d’un agent : ses modifications attendent. Dans Réglages → Agents, reconnecte l’agent avec sa propre connexion ou cesse d’utiliser son jeton.",
+  "sync.errorQuota": "Le compte auquel appartient ce vault a atteint la limite de stockage fixée par ce serveur, donc tes modifications n’ont pas été envoyées. Elles restent sur cet appareil en attendant qu’il y ait de nouveau de la place.",
   "sync.errorOther": "La synchronisation a échoué. Allmend réessaiera plus tard, et tes modifications sont gardées.",
   "sync.server": "Serveur : {server}",
   "sync.lastSync": "Dernière synchronisation : {time}",

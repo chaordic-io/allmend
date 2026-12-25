@@ -281,6 +281,67 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] The web app too
   - [ ] Other:
 
+- [ ] **A202. Can the task's owned paths be widened to the crate manifests and the app's certificate verifier? Honouring the pin in the CLI cannot be built inside crates/vault-cli/src, crates/vault-cli/tests and crates/vault-core/src/sync/account alone.** — **blocking**: nothing built (task app-sync/37 · crates/vault-cli/src/remote.rs:200 (fn http, AccountApi::default_client); app/src-tauri/src/accounts/tls.rs; crates/vault-core/Cargo.toml; crates/vault-cli/Cargo.toml)
+  accounts.json keeps only the SHA-256 fingerprint. reqwest 0.13 cannot check a fingerprint before the request is sent without a custom rustls ServerCertVerifier, which needs the rustls, rustls-platform-verifier and rustls-webpki crates. Neither vault-core nor vault-cli depends on them; only app/src-tauri does. Both cheaper reqwest-only routes were turned down in decision 2026-12-21-the-desktop-app-checks-server-certificates-with-its-own-rust.md: adding the certificate as an extra root needs the whole certificate and fails on CA-flagged openssl certificates, and danger_accept_invalid_certs with a check afterwards sends the request first. Copying the app's 577-line verifier into the CLI would also fail the jscpd duplication gate and break the 'one implementation' pattern.
+  - [ ] Widen owns to crates/vault-core/Cargo.toml, app/src-tauri/src/accounts/tls.rs (and its callers in app/src-tauri/src/accounts), app/src-tauri/Cargo.toml and app/src-tauri/tests/fixtures/tls. Then move the verifier into vault-core as sync::account::tls under the `http` feature (rustls, rustls-platform-verifier and rustls-webpki are already in the lockfile at the same versions). The app and the CLI would both build their clients from it, the CLI passing the pin from AccountStore. The CLI tests would use shared TLS fixtures (vault-cli dev-deps in crates/vault-cli/Cargo.toml would also be needed for a TLS test server). _(recommended)_
+  - [ ] Widen owns to crates/vault-cli/Cargo.toml only and write a second, smaller verifier in the CLI (pin match, name and dates only, no self-signed classification). Two implementations of the trust rule, and a risk of the duplication gate.
+  - [ ] Drop or re-scope the task (keep the CLI on the OS trust store, as R-3.3.62 says today) and record why.
+  - [ ] Other:
+
+- [ ] **A203. Can task app-sync/38's owned paths be widened to the server's push handler and the history module? The held agent can't be recorded as a co-author of the device's merge inside crates/vault-core/src/sync and app/src-tauri/tests alone.** — **blocking**: nothing built (task app-sync/38 · crates/allmend-server/src/http/sync.rs:294-306 (push); crates/allmend-server/src/moving.rs:1032; crates/vault-core/src/history/mod.rs:254 (Coauthorship::new); crates/vault-core/src/sync/attribution.rs:146 (pushed_coauthors); crates/vault-core/src/sync/client.rs:304 (received_credit))
+  R-3.9.14 and R-3.4.36 already say a device's merge that carries a held agent's text names `agent:<name>` as a co-author, with no session (A169). Three places outside the task's paths block this. (1) crates/allmend-server/src/http/sync.rs push (about lines 294-306) runs every co-author that vault_core::sync::pushed_coauthors returns through crate::ids::UserId::parse and db().all_members, so an `agent:` co-author is refused as NotAMember (422 on `coauthors`). The client's existing fallback (R-3.9.14) would then push again without co-authors, and the credit would be lost silently. (2) crates/vault-core/src/history/mod.rs Coauthorship::new refuses any co-author that is not a person (NotAPerson). Neither the local merge record nor a pulled change naming the agent (sync/client.rs received_credit, which falls back to unwrap_or_default) can hold it. (3) crates/allmend-server/src/moving.rs import uses the same pushed_coauthors rule, so a moved archive has to accept the agent co-author the same way. I could change pushed_coauthors in sync/attribution.rs (owned) to let a device's change name an agent without a session. But that would break (1) at runtime, and (2) needs edits in history/. Nothing was changed.
+  - [ ] Widen owns to crates/allmend-server/src/http/sync.rs (check membership only for the `user:` co-authors and pass `agent:` ones through when the recorded actor is a person or device), crates/allmend-server/src/moving.rs plus its tests if needed, crates/allmend-server/tests, and crates/vault-core/src/history (let Coauthorship hold `agent:` co-authors without a session on a non-agent change; sessions stay people-only). Then build it in sync/attribution.rs (pushed_by/hold_back add the held agent as co-author of a merged file) and sync/client.rs, with tests against MemoryServer and the real server. (recommended) _(recommended)_
+  - [ ] Keep owns as they are and record the agent only in the local merge record's label or note (no change to the server or the wire). The server and the other devices would still show the merge as the device's alone, which falls short of the owner's answer.
+  - [ ] Re-scope the task to hold back held agent text in a merged file as well (the alternative the owner turned down for A145), and record why.
+  - [ ] Other:
+
+- [ ] **A204. Can task app-sync/41 own app/src-tauri/src/lib.rs and app/src-tauri/tests/core_bridge.rs? The new shell commands can't be reached without them.** — **blocking**: nothing built (task app-sync/41 · app/src-tauri/src/lib.rs:199-222 (generate_handler!), app/src-tauri/tests/core_bridge.rs:1700-1722)
+  Every Tauri command has to be listed in generate_handler! in app/src-tauri/src/lib.rs. The test every_account_command_the_ui_calls_is_registered_and_its_codes_known in app/src-tauri/tests/core_bridge.rs requires ACCOUNT_COMMANDS in accounts.ts to have exactly 27 entries, each one registered in lib.rs. The brief asks for new commands for the role change, disable/enable, remove and the sign-up mode, and the task's owns covers neither file. Task 36 did the same kind of work with owns set to app/src-tauri/src plus core_bridge.rs.
+  - [ ] Add app/src-tauri/src/lib.rs and app/src-tauri/tests/core_bridge.rs to the task's owns and build it as briefed: four commands (accounts_set_operator, accounts_set_signup, accounts_set_account_disabled, accounts_remove_account), registered and counted 27 -> 31. Optionally also add app/src-tauri/tests/hosting.rs for the end-to-end shell tests; otherwise they go in the unit tests under src/accounts, as agents.rs does. _(recommended)_
+  - [ ] Stay inside the current owns by passing an optional change argument to the existing accounts_server_page command, which applies the change and then reads the page again. This needs no new registration, but it bends the command's interface to fit the ownership list, and the brief asks for separate commands.
+  - [ ] Split the task. Build the parts that fit the current owns now: the storage limit in vault-core Limits, hosting.ts decodeServerInfo and the page; each account's operator/disabled fields and this account's user id through the shell. Do the operator controls in a follow-up task that owns lib.rs and core_bridge.rs.
+  - [ ] Other:
+
+- [ ] **A205. Should the quota error carry the body's `quota` and `limit` through the transport and the sync error, as the brief asks?** — built (task app-sync/42 · crates/vault-core/src/sync/http.rs (error_of), crates/vault-core/src/sync/client.rs (SyncError::Quota))
+  A new variant breaks code outside this task's paths. The R-3.6.169 wording only needs to know it is a quota refusal.
+  - [x] Carry only the code (`Server { 403, "quota_exceeded" }` becomes `SyncError::Quota`); the wording names no number _(recommended, built)_
+  - [ ] Add `TransportError::QuotaExceeded { quota, limit }` and `SyncError::Quota { quota, limit }`, which means editing vault-cli (its exhaustive `transport_failure` match) and the places in vault-mcp and vault-wasm that build `Server { status, code }` directly
+  - [ ] Other:
+
+- [ ] **A206. After a quota refusal, should the 5-minute runner round keep trying?** — built (task app-sync/42 · crates/vault-core/src/sync/client.rs (SyncError::is_retried), docs/SPEC.md R-3.4.26)
+  The spec says any other refusal is not retried on the interval. The copy was written so it does not promise an automatic sync.
+  - [x] No: wait for the next edit, server event or Sync now, as other refusals do (R-3.4.26) _(recommended, built)_
+  - [ ] Yes: keep the interval round, so space freed elsewhere is picked up within 5 minutes, at the cost of uploading the refused file again each time
+  - [ ] Other:
+
+- [ ] **A207. What does the vault's sync line say for a round past the storage quota?** — built (task app-sync/42 · app/src/i18n/locales/*.json `sync.errorQuota`, app/src/shell/settings/VaultSync.tsx)
+  R-3.6.169 says it is said as that limit of the account, never as access lost or as a refusal to try again later.
+  - [x] en-US: "Your account is at the storage limit this server sets, so your edits weren't uploaded. They're kept on this device until there's space again." (written per market in all 12 catalogues) _(recommended, built)_
+  - [ ] Also name the limit in bytes, which needs the body's `limit` carried through (see the first assumption)
+  - [ ] Other:
+
+- [ ] **A208. Does a link's first-sync check stay on after a quota refusal?** — built (task app-sync/42 · crates/vault-core/src/sync/client.rs (locked_round))
+  Read-only ends the link because that refusal never goes away. A quota does go away, so ending the check is not needed.
+  - [x] Yes: the quota passes once space is freed, so the link's check carries on in the next round _(recommended, built)_
+  - [ ] End it, as a read-only refusal does
+  - [ ] Other:
+
+- [ ] **A209. sync.errorQuota tells a member of a shared vault that *their* account is full, but the storage quota is the vault owner's** — built (app/src/i18n/locales/en-US.json:1739)
+  Review (behaviour): How Settings → Vaults and the popover should word a sync round past the storage quota when the reader may be a member of someone else's vault, not its owner. The status does not carry the vault's role.
+  - [x] One neutral wording that names the account that owns the vault ("The account that owns this vault is at the storage limit this server sets…"), in all 12 locales _(recommended, built)_
+  - [ ] Separate owner and member wordings, picked by the vault's role
+  - [ ] Keep "Your account is at the storage limit"
+  - [ ] Other:
+  <!-- review: {"file": "app/src/i18n/locales/en-US.json", "lens": "behaviour", "title": "sync.errorQuota tells a member of a shared vault that *their* account is full, but the storage quota is the vault owner's", "unit": "app-ui-core"} -->
+
+- [ ] **A210. A sign-out that told the server and forgot the sign-in still fails when one agent token can't be forgotten, and the retry then says 'server not told'** — built (crates/vault-core/src/sync/account/mod.rs:314)
+  Review (behaviour): What a sign-out should report when the server was told and the sign-in was forgotten, but an agent token's secret or entry can't then be forgotten on this computer.
+  - [x] Report the sign-out as told (Ok(true)), log a warning, and forget the leftover agent token at the next sign-out _(recommended, built)_
+  - [ ] Report the sign-out as failed (the old behaviour; a retry then wrongly says the server wasn't told)
+  - [ ] Add a separate outcome for the leftover agent tokens
+  - [ ] Other:
+  <!-- review: {"file": "crates/vault-core/src/sync/account/mod.rs", "lens": "behaviour", "title": "A sign-out that told the server and forgot the sign-in still fails when one agent token can't be forgotten, and the retry then says 'server not told'", "unit": "vault-core-sync"} -->
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

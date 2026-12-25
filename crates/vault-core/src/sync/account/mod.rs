@@ -488,7 +488,8 @@ impl AccountStore {
     /// to tell, unless `accounts.json` lists a sign-in whose token is gone or agent tokens no
     /// device token is left to revoke. A keychain that does not answer while `accounts.json`
     /// lists a sign-in keeps it ([`AccountError::KeychainUnavailable`]): it may hold the token,
-    /// which would come back.
+    /// which would come back. Once the server was told, an agent token that cannot be forgotten
+    /// here is left for the next sign-out and the sign-out still says the server was told.
     ///
     /// # Errors
     /// [`AccountError::KeychainUnavailable`]; a file that cannot be read or rewritten.
@@ -500,6 +501,17 @@ impl AccountStore {
         let told = if let Some((creds, _)) = self.load(server) {
             let told = tell(&creds.token);
             self.forget_sign_in(server)?;
+            if told {
+                // The server revoked the device token and every agent token, and the sign-in
+                // is forgotten here: an agent token's secret or entry that cannot be forgotten
+                // now (a keychain that stops answering) is one the server no longer takes, and
+                // does not hide that the server was told, which a retry, with no sign-in left to
+                // tell it with, could not say (R-3.4.32, R-3.4.36). It goes at the next sign-out.
+                if let Err(e) = self.forget_agents(server) {
+                    tracing::warn!(error = %e, "a revoked agent token could not be forgotten here");
+                }
+                return Ok(true);
+            }
             told
         } else {
             let entry = self.server(server)?;

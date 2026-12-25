@@ -447,6 +447,10 @@ mod tests {
             port in proptest::option::of(1u16..),
             path in "(/[a-z0-9]{1,8}){0,2}/?",
         ) {
+            // A label that starts `xn--` is an IDNA A-label (RFC 5890), not a plain host: the URL
+            // host parser decodes it as punycode and refuses one that is not (`xn--`), so it is
+            // no address at all; `an_invalid_punycode_host_is_no_server` pins that.
+            proptest::prop_assume!(!host.split('.').any(|label| label.starts_with("xn--")));
             let port = port.map_or_else(String::new, |p| format!(":{p}"));
             let http = server_address(&format!("http://{host}{port}{path}"));
             if host == "localhost" {
@@ -456,6 +460,19 @@ mod tests {
             }
             let https = server_address(&format!("https://{host}{port}{path}")).unwrap();
             proptest::prop_assert_eq!(server_address(&https), Ok(https.clone()));
+        }
+    }
+
+    #[test]
+    fn an_invalid_punycode_host_is_no_server() {
+        // Found by the property above (host `xn--`): an A-label that is not valid punycode is not
+        // a host, so neither scheme makes it a server address.
+        for bad in ["http://xn--", "https://xn--", "https://xn--.example.org"] {
+            assert_eq!(
+                server_address(bad),
+                Err(AddressProblem::NotAServer),
+                "{bad}"
+            );
         }
     }
 

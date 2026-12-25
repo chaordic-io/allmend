@@ -18,6 +18,8 @@ function helpKey(status: SyncStatus): MessageKey | null {
   if (status.code === "certificate") return "sync.errorCertificate";
   if (status.code === "remote") return "sync.errorRemote";
   if (status.code === "agentSignIn") return "sync.errorAgentSignIn";
+  // A round past the vault owner's storage quota is said as that limit, not retried later (R-3.6.169, R-3.8.21).
+  if (status.code === "quota") return "sync.errorQuota";
   return "sync.errorOther";
 }
 

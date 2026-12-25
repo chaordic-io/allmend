@@ -23,6 +23,8 @@ mod confirm;
 mod link;
 mod lock;
 mod members;
+#[cfg(not(target_arch = "wasm32"))]
+mod quota;
 
 fn p(s: &str) -> VaultPath {
     VaultPath::new(s).unwrap()
@@ -972,6 +974,8 @@ struct Hooked {
     rounds: std::sync::atomic::AtomicUsize,
     /// Runs once, just after the next manifest request was answered.
     after_manifest: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Every blob upload is refused with this, nothing stored (a quota, R-3.8.21).
+    refuse_blobs: std::sync::Mutex<Option<TransportError>>,
 }
 
 impl Hooked {
@@ -995,6 +999,7 @@ impl Hooked {
             lose_answer_once: false.into(),
             rounds: 0.into(),
             after_manifest: std::sync::Mutex::new(None),
+            refuse_blobs: std::sync::Mutex::new(None),
         })
     }
     fn pushes(&self) -> usize {
@@ -1039,10 +1044,14 @@ impl SyncTransport for Hooked {
         }
         self.inner.missing_blobs(hashes)
     }
+    fn role(&self) -> Result<Option<MemberRole>, TransportError> {
+        self.inner.role()
+    }
     fn put_blob(&self, hash: &wire::BlobHash, content: &[u8]) -> Result<(), TransportError> {
         self.blob_puts
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let answer = self.inner.put_blob(hash, content);
+        let refused = self.refuse_blobs.lock().unwrap().clone();
+        let answer = refused.map_or_else(|| self.inner.put_blob(hash, content), Err);
         if let Some(hook) = self.after_put_blob.lock().unwrap().as_ref() {
             hook();
         }

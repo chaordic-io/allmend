@@ -3121,7 +3121,13 @@ tests, and a runner thread for native clients.
   syncing, synced at a revision, offline with the pending count (the server cannot be reached, or
   answers 5xx or 429), signed out (401: the token is no longer accepted; sign in again), access
   lost (403 or 404: the vault was removed or is no longer shared to the token), or error; signed
-  out and access lost keep the files and their edits, and are not errors. A
+  out and access lost keep the files and their edits, and are not errors. A 403
+  `quota_exceeded` on a blob upload (the account's storage quota, R-3.8.21) is neither access
+  lost nor read-only: the round stops with nothing of the refused blob stored, the vault keeps
+  its role and its waiting edits, the status is an error the desktop shell and the web app send
+  with the code `quota`, worded as that limit of the account that owns the vault (R-3.6.169,
+  R-3.8.21) in Settings → Vaults and the sidebar's popover alike, and the next round after space
+  is freed goes on (task app-sync/42). The CLI exits 1 for it, the server's refusal (R-3.3.53). A
   failed round changes no file and no state beyond what it
   completed. The native runner syncs at start, on every `head`, `rev` or `resync` event, after a
   local edit with a 1 s debounce, when the shell asks (`sync_now`: on window focus and when the
