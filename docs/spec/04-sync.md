@@ -43,7 +43,9 @@ that understands tasks. Live co-editing sessions can be added later as an overla
      with its own agent token instead, recorded with no device; that token refused, the agent's
      push is refused, never sent with the device's token; only that agent's changes wait, the rest
      of the round is pushed, and the round then fails with the refusal; what it did for the rest
-     (its files left out among it) stays readable from `SyncClient::held_report` (SPEC R-3.4.36).
+     (its files left out among it) stays readable from `SyncClient::held_report`. A file that
+     another device also changed meanwhile is merged and goes out as this device's, with the held
+     agent named as a co-author (SPEC R-3.4.36, R-3.9.14).
    - The server checks each op against the head manifest: an op is accepted only if its
      `base_hash` matches the head content for that path (**per-file CAS**).
    - If every op is accepted, the server commits a new rev by creating its log object in the
@@ -113,7 +115,7 @@ the server has committed it (SPEC R-3.4.30): the client pulls, claims locally, p
 file at once; a push the server refuses as out of date puts the claim back, pulls and decides
 again on the server's version; offline, a claim is refused ("can't claim while offline").
 The server settles claims by the file, so with a server a claim that would change nothing in it (a vault without statuses, and the claimant already assigned or a person without a handle) is refused before it writes (`unconfirmable`), and a claim or other write with nothing to push never counts as committed; a release with nothing to push ends the claim locally (its release note kept), as the claim it ends never reached the server either (SPEC R-3.4.30; confirmed 2026-12-08; review question Q12, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
-A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. With a server it is refused, so the limit is such a claim made without one (before a server was set): the server and other devices never see it, and another device's claim that changes the file wins there too (SPEC R-3.4.30; the refusal kept over the limit is assumed 2026-12-22, not confirmed).
+A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. With a server it is refused, so the limit is such a claim made without one (before a server was set): the server and other devices never see it, and another device's claim that changes the file wins there too (SPEC R-3.4.30; the refusal kept over the limit, confirmed 2026-12-25).
 Without
 a server there is nothing to merge: claims are reliable in the one folder. A folder that
 another tool syncs between devices (a file-sync service) is outside this, as every write is
@@ -203,7 +205,6 @@ resulting markdown through the normal sync path. The CRDT state is temporary and
   (SPEC R-3.6.177, R-3.9.14).
 - **Ending:** one participant left, a lost live stream or relay, sharing turned off or the note
   closed; offline nobody is ever in a session, and a session never blocks editing. A `resync` on
-  the live stream (relays may have been lost) ends the session and starts it again *(assumed
-  2026-12-22, not confirmed; R-3.9.16)*. The writer that closes the note tells the others what its
+  the live stream (relays may have been lost) ends the session and starts it again (R-3.9.16). The writer that closes the note tells the others what its
   last write holds before its presence ends, and text a closing editor can't write is kept for
   when the note opens again.

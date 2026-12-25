@@ -8,6 +8,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-25 | [The owner confirms 164 assumptions as built and closes the superseded ones (2026-12-25)](decisions/2026-12-25-the-owner-confirms-164-assumptions-as-built-and-closes-the-s.md) | product | people (product owner) | sync, ux |  |
+| 2026-12-25 | [The owner changes eleven assumptions (2026-12-25): an operator role that can be handed over, account management, a storage quota, upload progress, agent tokens on sign-out and for cloud agents, the CLI trusts pinned certificates, notices in the server image, a badge on More, a held agent credited as co-author, the Tailscale guide linked](decisions/2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-.md) | product | people (product owner) | sync, ux |  |
 | 2026-12-23 | [The web app reports nothing while its page is going away](decisions/2026-12-23-the-web-app-reports-nothing-while-its-page-is-going-away.md) | technical | agent | ux/platform |  |
 | 2026-12-23 | [The desktop app joins live co-editing, as the proposal says (A115 closed by task app-sync/23)](decisions/2026-12-23-the-desktop-app-joins-live-co-editing-as-the-proposal-says-a.md) | technical | agent | sync |  |
 | 2026-12-23 | [Task app-sync/22 also owns the vault and session history writers, the live editor and the catalogues](decisions/2026-12-23-task-app-sync-22-also-owns-the-vault-and-session-history-wri.md) | technical | agent | sync |  |

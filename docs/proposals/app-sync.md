@@ -1,6 +1,6 @@
 ---
 title: App sync — the desktop and web apps sign in to a sync server and keep their vaults in sync
-status: built                # proposal | accepted | building | built | dropped
+status: building             # proposal | accepted | building | built | dropped
 date: 2026-11-29
 area: [sync, ux]
 decisions: [2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md, 2026-12-19-app-sync-sign-in-shared-with-the-cli-folders-linked-when-no-.md, 2026-12-23-app-sync-live-co-editing-as-its-own-step-after-the-rest-pres.md, 2026-12-23-app-sync-s-last-conventions-a-device-token-reaches-the-whole.md]

@@ -62,7 +62,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-nothing
+Building the owner's 2026-12-25 changes: tasks app-sync/26, 29, 31–38 (build loop, then review loop, make check, slow suites). Answers recorded and committed (decisions 2026-12-25-the-owner-confirms-164-… and -changes-eleven-…). A161–A169 are new open conventions for the owner; A111–A113 wait for real devices.
 
 ## State
 

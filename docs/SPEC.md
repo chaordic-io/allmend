@@ -697,7 +697,7 @@ them)
   Nothing walks a chain of blockers, so a cycle (A blocked by B and B by A, or a task by itself) can never loop.
   In a cycle each open task with an open blocker is blocked, lint warns `blocker-cycle` on each, and the ops still write one (confirmed 2026-12-08).
   Lint warns only on open tasks: a done or cancelled task's blockers affect nothing (R-3.2.34), so its missing blocker warns no `unknown-blocker`, and `blocker-cycle` warns only on the open tasks of a cycle, a cycle of closed tasks warning nothing (review question Q6, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
-  A closed task's `@blocked-by` makes no cycle either, so a cycle that only a closed task's blocker closes (A open and blocked by B, B done and blocked by A) warns nothing until that task is reopened (assumed 2026-12-22, not confirmed).
+  A closed task's `@blocked-by` makes no cycle either, so a cycle that only a closed task's blocker closes (A open and blocked by B, B done and blocked by A) warns nothing until that task is reopened.
 - **R-3.1.71** A task's Outcome (docs/proposals/agent-collaboration.md "Summary" 5, step 4; 01 "Structure"):
   the answer written when a task others wait on is completed. It is a description line
   (R-3.1.20) whose text, after the task's content indentation and at most three more spaces,
@@ -1709,7 +1709,8 @@ docs/decisions/2026-11-25-vault-io-cas-writes-with-a-lock-file-and-atomic-exchan
   `task`, `action` `claim` or `release`, `by`, `instance`, `assigned`, R-3.3.79), `agent` (an
   agent's client, client version and stated model, R-3.3.111), and `coauthors` and `session` (a
   live co-editing session's write: everyone else whose typing went into it, `user:` actors sorted
-  and each once, and the session's id, R-3.6.177); fields a reader does not know are kept
+  and each once, and the session's id, R-3.6.177; a sync merge that carries a held agent's text
+  names that `agent:` actor with no session, R-3.4.36); fields a reader does not know are kept
   with the record; `blobs/<hash>` holds each content once. A write's blobs are stored before its record is
   appended, in one write, under the write lock, so the log order is the write order. Readers read
   only what was appended, leave an unterminated last line for later, skip and count lines they
@@ -2142,14 +2143,13 @@ routes write the same way. Text output is English.
   domain whose server is looked up as the desktop sign-in does (R-3.8.22,
   `vault_core::sync::account::find_server`): a domain that names none, or text that is none of
   these, is exit 1, a domain out of reach exit 6; a server found over plain `http` on another
-  computer gets no password (exit 1, as in the desktop app, R-3.4.33), and the server found is
+  computer gets no password (exit 1, as in the desktop app, R-3.4.33; one typed with `http://` is
+  taken), and the server found is
   named on stderr (`note: <given> names the server <url> (<its name>)`). Without `--email` or
   `ALLMEND_EMAIL`, an email address given there is the account's. Before the password is asked
   for, `GET /info` (R-3.8.20) is read: a server that says it signs in otherwise than with a
   password is refused (exit 1), and one that doesn't say (an older server, or none reached) goes
-  on to the sign-in *(assumed 2026-12-23, not confirmed: the email address given doubles as the
-  account's, the server found is named on stderr, and plain `http` found on another computer is
-  refused although a typed one is taken)*. The login keeps the device token, device id and device name for that server (the URL without a
+  on to the sign-in. The login keeps the device token, device id and device name for that server (the URL without a
   trailing `/`) in the OS keychain (service `allmend`, account the server URL). Without a
   keychain (or with `ALLMEND_KEYRING=off`) they go to a credentials file only its owner can read
   (mode 0600 on Unix; on Windows an access list with only the current user, set with `icacls
@@ -2186,7 +2186,13 @@ routes write the same way. Text output is English.
   2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-.
 - **R-3.3.62** A vault's remote is `.allmend/local/remote.json` (`server`, `vault_id`), per device and
   never synced. `allmend remote add <server>/<vault-id>` sets it (the URL must be `http(s)://`, the id
-  1 to 64 of `A-Z a-z 0-9 _ -`); a vault that already has one is exit code 1.
+  1 to 64 of `A-Z a-z 0-9 _ -`); a vault that already has one is exit code 1. The CLI checks a
+  server's certificate by the OS trust store and, for a server whose self-signed certificate the
+  desktop app accepted (its fingerprint in `accounts.json`, R-3.4.33), trusts that certificate as
+  the app does: it is then the only one that server is trusted with, still checked for its name
+  and dates, and any other is refused as changed, naming both fingerprints (product owner
+  2026-12-25, decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-). The CLI accepts
+  no certificate itself: one the OS does not trust and the app has not accepted is refused.
 - **R-3.3.63** `allmend clone <server>/<vault-id> [path]` needs an empty or missing folder (default
   the vault id) and the server's credentials; it writes the server's `.allmend/config.toml` byte for
   byte (a default config named after the id when the server has none) and the remote, then runs one
@@ -2451,7 +2457,7 @@ never drift (docs/decisions/2026-11-27-agents-md-keeps-a-managed-block-and-the-f
   merging the replaced changes' edit back (R-3.10.32) onto the write's after-version would change
   it, so a write that kept their change in another form (a task they added, edited in place) is
   none.
-  That edit is the replaced changes' own edits only: a run of them with nothing in between is its first before- to its last after-version, a later run is merged onto it without the changes in between (the writer's own above all), so a writer removing its own text never confirms a flag; where that merge would have to choose (a callout or a winner rule), the whole range (the earliest one's before-version to the write's before-version) is used instead, with the writer's own changes in between taken out of it, each undone with the 3-way merge, newest first (confirmed 2026-12-08; review question Q15, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md). A change of the writer's that a replaced change built on (undoing it would have to choose) stays in, so nothing of theirs is lost (assumed 2026-12-22, not confirmed). Detection reads only versions history keeps (R-3.3.9) and makes a few linear passes over
+  That edit is the replaced changes' own edits only: a run of them with nothing in between is its first before- to its last after-version, a later run is merged onto it without the changes in between (the writer's own above all), so a writer removing its own text never confirms a flag; where that merge would have to choose (a callout or a winner rule), the whole range (the earliest one's before-version to the write's before-version) is used instead, with the writer's own changes in between taken out of it, each undone with the 3-way merge, newest first (confirmed 2026-12-08; review question Q15, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md). A change of the writer's that a replaced change built on (undoing it would have to choose) stays in, so nothing of theirs is lost. Detection reads only versions history keeps (R-3.3.9) and makes a few linear passes over
   each version's lines; the merge runs only for a write the line count flagged. A version no
   longer kept (compacted, R-3.3.12) flags nothing.
   The window is `overwrite_minutes` in config.toml, 10 by default, 0 flagging nothing (confirmed 2026-12-08).
@@ -3141,7 +3147,7 @@ tests, and a runner thread for native clients.
   write's spelling; a file a person, the app, the CLI, an outside program or a second agent also
   changed since its base, and a file history cannot account for (a record compaction merged,
   R-3.3.12, carries only its last writer, so it accounts for none), goes as the device's own, never
-  as an agent's (assumed 2026-12-22, not confirmed). Each push carries one actor: a round groups its ops by actor (renames, then
+  as an agent's. Each push carries one actor: a round groups its ops by actor (renames, then
   deletes, then puts, each by actor in the order they first appear) and pushes each group on its
   own; a confirmed write (R-3.4.30) pushes its one file as its agent the same way.
 - **R-3.4.28** The transport is one interface (head, changes, manifest, blobs, missing blobs, push,
@@ -3178,7 +3184,7 @@ tests, and a runner thread for native clients.
   claims too (`sync_error`), never claiming locally; a local agent's own sign-in the server
   refused, or that cannot be read, refuses them as `agent_sign_in` (R-3.4.36). A release with a server is confirmed the same way, and refused offline (confirmed 2026-12-08).
   With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (confirmed 2026-12-08; release: review question Q12, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
-  A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. The refusal above keeps such claims from being made with a server (assumed 2026-12-22, not confirmed: the owner's 2026-12-21 answer documents the limit rather than refusing, and the refusal confirmed on 2026-12-08 is kept), so the limit is a claim made without one: it stands on the device that made it, the server and other devices never see it, and another device's claim that changes the file (a person assigning themselves) wins there too. The confirmed write's push says it had nothing to push rather than counting it as committed.
+  A known limit (review question Q11, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md): a claim that changes nothing in the file is confirmed only in its own folder. The refusal above keeps such claims from being made with a server (the refusal confirmed on 2026-12-08 is kept beside the limit the owner's 2026-12-21 answer documents; confirmed 2026-12-25), so the limit is a claim made without one: it stands on the device that made it, the server and other devices never see it, and another device's claim that changes the file (a person assigning themselves) wins there too. The confirmed write's push says it had nothing to push rather than counting it as committed.
   Without a server, claims are reliable in the one folder (R-3.3.79). The desktop app's "Take this"
   and "Release claim" (R-3.6.70) in a vault on a server are confirmed the same way
   (docs/proposals/app-sync.md §3.6), through the client of the vault's sync runner, whose round
@@ -3202,12 +3208,11 @@ tests, and a runner thread for native clients.
   /me/devices`, this one marked) and revokes one (`DELETE /me/devices/{id}`; this computer's own is
   signed out instead). Signing in again to a server replaces the sign-in and revokes the earlier
   token, whether the app or `allmend login` signs in, and a sign-in that cannot be kept here
-  revokes the token it was given (one account per server per device, §Q9) *(assumed 2026-12-21,
-  not confirmed)*. Sign-out
+  revokes the token it was given (one account per server per device, §Q9). Sign-out
   revokes the token (`POST /auth/logout`) and forgets it here, keeping the accepted certificate;
   a server that cannot be reached is not told, the sign-in is forgotten all the same, and the
-  device stays in the account's list until revoked from another device *(assumed 2026-12-21, not
-  confirmed)*; a sign-in `allmend login` made to a server the app may not reach (plain `http://`
+  device stays in the account's list until revoked from another device. Sign-out also revokes and
+  forgets the agent tokens this computer keeps for that server (R-3.4.36). A sign-in `allmend login` made to a server the app may not reach (plain `http://`
   to another computer, R-3.4.33) is signed out the same way, without telling it. A keychain that
   does not answer (locked) keeps the sign-in, which the sign-out reports (`io`), rather than
   forgetting it here while the token comes back once the keychain answers. A request the server answers 401 (the token signed out or revoked on the server)
@@ -3223,7 +3228,8 @@ tests, and a runner thread for native clients.
   2026-12-21-the-desktop-app-checks-server-certificates-with-its-own-rust). Over `https://` only;
   plain `http://` only to this device (`localhost`, `127.0.0.1`, `::1`), as for a compose setup on
   the same computer; no user name, query or fragment in the address; no redirects. This is
-  stricter than the CLI (R-3.3.62). Certificates are checked by the OS trust store. One the OS
+  stricter than the CLI, which takes plain `http://` it is given (R-3.3.62); a certificate
+  accepted here the CLI trusts too. Certificates are checked by the OS trust store. One the OS
   does not trust is refused with what is wrong: expired or not valid yet, for another name, or
   from an unknown issuer (install the organisation's CA in the OS, or use a publicly trusted
   certificate). A self-signed certificate (the server sends one certificate whose issuer is its
@@ -3231,8 +3237,7 @@ tests, and a runner thread for native clients.
   fingerprint (64 lowercase hex digits) to compare with the server's, and nothing is sent until the
   user accepts it; accepted, its fingerprint is kept for that server in `accounts.json` (never in a
   vault) and is the only certificate that server is trusted with, still checked for its name and
-  dates. Any other certificate later, an OS-trusted one included *(assumed 2026-12-21, not
-  confirmed)*, is refused as changed with both fingerprints until the new one is accepted; the
+  dates. Any other certificate later, an OS-trusted one included, is refused as changed with both fingerprints until the new one is accepted; the
   sign-in stays meanwhile. Accepting asks the server again and keeps the fingerprint only when the
   certificate it shows now is the one the user saw. Settings → Accounts shows the accepted
   fingerprint and can forget it, after which the next connection warns again. An expired
@@ -3248,8 +3253,9 @@ tests, and a runner thread for native clients.
     given), and every file is pushed. The vault keeps its own id; `remote.json` carries the
     server's, and is written right after `POST /vaults`, before the first round, so a first round
     that fails (even before it reached the server) leaves the vault linked and its runner
-    finishes the upload, with no server vault left behind unlinked *(assumed 2026-12-22, not
-    confirmed; review app-shell#12)*.
+    finishes the upload, with no server vault left behind unlinked (review app-shell#12). The
+    round reports its progress as its batches are pushed (files pushed of the files to push),
+    which the shell sends to the page (product owner 2026-12-25).
   - **Open from server** (§3.2a rows 2 and 6): lists the account's vaults (`GET /vaults`, with
     name and role) and downloads one into a folder the user picked that is empty (`notEmpty`
     otherwise, field `folder`) and neither inside a vault nor holding one (R-3.6.28; `invalid`,
@@ -3270,10 +3276,9 @@ tests, and a runner thread for native clients.
   the link has finished, every pull repeats the check for the files that have no base yet and
   refuses, writing nothing, rather than merge one against an empty base: a file that came to
   differ after the check (another device's push, an edit while the first round failed) stops the
-  link's rounds with the files that differ, shown as the round's error *(assumed 2026-12-22, not
-  confirmed)*. A round whose push the server refuses as read-only (a viewer, R-2.2) can never
+  link's rounds with the files that differ, shown as the round's error. A round whose push the server refuses as read-only (a viewer, R-2.2) can never
   finish, so it ends the link with the pull that came before the refusal, and later pulls merge
-  as any other does *(assumed 2026-12-22, not confirmed; review open#1)*. **Disconnect** stops the vault's sync, removes
+  as any other does (review open#1). **Disconnect** stops the vault's sync, removes
   `remote.json`, the sync state and its saved bases, and keeps every file; the server vault is
   untouched, and the vault is on this device only (`notConnected` for one with no server).
   The vault's own files failing to be read or written (its config, `remote.json`, the sync state)
@@ -3310,7 +3315,7 @@ tests, and a runner thread for native clients.
   the vault. A name that cannot be a token's name (R-3.8.7) gets none; the agent stays vouched for.
   One token per agent and server: connecting the agent for another vault of that server, or with
   other access, replaces the token by one whose scope is both vaults and whose role is the one
-  chosen last (assumed 2026-12-23, not confirmed); the same agent, vault and access again keeps the
+  chosen last; the same agent, vault and access again keeps the
   token it has. The earlier vaults stay in the scope only where the account may still give an
   agent a token (an owner or editor there, R-2.4), up to the server's 50; a vault where it may not
   is refused before the old token is revoked. Every sync on this computer (the app's runners, `allmend sync`, `allmend watch`
@@ -3321,12 +3326,13 @@ tests, and a runner thread for native clients.
   ended; 403: its role may not write), or its secret cannot be read, that agent's push is refused
   and never sent with the device's token instead (hiding who wrote is not acceptable); only that
   agent's changes wait (a file another device also changed meanwhile is merged on the next pull
-  and goes out as that device's, held agent text included, assumed 2026-12-23, not confirmed;
-  docs/assumptions/app-sync.md#a145): the round leaves them out of its later listings and pushes everyone
+  and goes out as this device's change with the held agent named as its co-author, R-3.9.14, so
+  the agent's text in it is never the device's alone; product owner 2026-12-25, decision
+  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-): the round leaves them out of its later listings and pushes everyone
   else's (the person's, the device's, other agents' with their own token or vouched for), pulls
   as ever, and then fails with the agent's refusal, so the waiting changes are marked as the
   agent's sign-in needing renewal (task app-sync/24; the failed round rather than a synced one
-  that reports the held agent, assumed 2026-12-23, not confirmed). The kept token is marked refused, and every
+  that reports the held agent). The kept token is marked refused, and every
   later round holds the agent back at once, without asking the server, until it is renewed or no
   longer used. The app reports the round as the error `agentSignIn` (R-3.4.35), logged as an
   expected outcome, `allmend sync` exits 1 naming the agent, saying the rest was pushed and that
@@ -3335,19 +3341,22 @@ tests, and a runner thread for native clients.
   refusal; a round that held back several agents names every one, each with its own remedy), and
   the round's files left out (R-3.4.22) are still reported: the app shows them as for a synced
   round, and `allmend sync` and `allmend watch` print what the round did for the rest, headed
-  "Synced all but the waiting agents' changes", before the error (assumed 2026-12-23, not
-  confirmed), and a claim through the MCP is refused and put back with the code `agent_sign_in`
-  (assumed 2026-12-23, not confirmed), whose message says to have the agent's sign-in renewed in
+  "Synced all but the waiting agents' changes", before the error, and a claim through the MCP is
+  refused and put back with the code `agent_sign_in`, whose message says to have the agent's sign-in renewed in
   the app's Connect (or the keychain unlocked), never as a generic `sync_error` (CLI exit 1). An agent's own requests are part of
   the round's trace (R-3.4.28). In
   Settings → Agents (R-3.6.78) the app lists, for every server this computer is signed in to, the
   account's agent tokens there (`GET /agent-tokens`: name, access, vault count, last used), marks
   the ones kept here and adds kept ones the server no longer lists, as refused; Revoke ends a token
   on the server (`DELETE /agent-tokens/{id}`; a token kept here stays kept and refused, so the
-  agent's changes wait rather than go as the device's, assumed 2026-12-23, not confirmed), and
+  agent's changes wait rather than go as the device's), and
   "Stop using" revokes the agent's token and forgets it here, after which the device vouches for
   the agent again. Renewing is connecting the agent again with its own sign-in. Signing out of the
-  server leaves the kept agent tokens (assumed 2026-12-23, not confirmed).
+  server also revokes the agent tokens this computer keeps for it and forgets them here, as "Stop
+  using" does (R-3.4.32; product owner 2026-12-25, decision
+  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-); a server that
+  cannot be reached is not told, and those tokens stay valid there, listed under "Server tokens"
+  to revoke once it answers.
 
 ### 3.5 Server, storage, hosting and sharing
 [docs/spec/05-server.md](spec/05-server.md): `allmend-server`, storage, deployment, identity, sharing.
@@ -3428,7 +3437,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   device last showed, R-3.6.108), and an unknown address shows Today in the shown tab (R-3.6.110).
   Below 768 px wide (a phone, R-3.6.171) it opens on Today whenever the address names no place: in
   the kept layout's shown tab, its other tabs kept for a wider window (app-sync §3.19, 06 "Mobile
-  specifics"; in the shown tab: assumed 2026-12-22, not confirmed).
+  specifics").
 - **R-3.6.3** Shortcuts: `Mod-K` opens the one field, "Search or type a command" (R-3.6.54; in a note's text it makes a link, R-3.6.50; confirmed by the product owner, 2026-11-27, docs/decisions/2026-11-27-review-answers-remote-images-load-on-request-link-text-after.md), whose commands (the command palette) are every place and action
   (the places and Settings, the sidebar's two tabs with their shortcuts, Search with its shortcut (R-3.6.55); quick capture, Print and Save as PDF while a note or task list is shown (R-3.6.52), "Go to heading…" while a note is shown (R-3.6.101), the table's commands while a table cell is edited or focused (R-3.6.65), open folder, the tab and pane commands (R-3.6.107), the three themes), filtered by words, ignoring case and accents;
   `q` opens quick capture; `Mod-Shift-D` opens today's note (R-3.6.103); `Mod-W`, `Ctrl-Tab`,
@@ -3484,8 +3493,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   syncing, offline with the number of changes waiting, signed out (with the number waiting), access
   lost, or error; with several vaults, the most urgent of them (R-3.4.35). Only error is styled as a
   problem; signed out and access lost are drawn as offline is. A click on it opens a popover with
-  each open vault's state (every open vault, those on this device only too, *assumed 2026-12-22,
-  not confirmed; docs/assumptions/app-sync.md#a37*), what to do when it is signed out ("Sign in again under Settings →
+  each open vault's state (every open vault, those on this device only too), what to do when it is signed out ("Sign in again under Settings →
   Accounts"), has lost access (its files stay; Disconnect) or failed (worded by the error's `code`,
   never the shell's message), its server, when it last synced (the date format setting, R-3.6.25),
   and the files the last round skipped, each with the CLI's advice: too large ("make it smaller to
@@ -3673,11 +3681,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
     caller, one compare-and-swap write of only the callout's lines (and, for Keep theirs, the local
     text it replaces), undoable as any change; an id no longer in the note is `notFound`. Keep mine
     removes the callout; Keep mine and Keep theirs also remove the blank line right after it when
-    the merge record says the merge put it there to end the quote (`separated`; assumed 2026-12-22,
-    not confirmed). Keep both turns the quote back into plain text below the local text; of a
+    the merge record says the merge put it there to end the quote (`separated`). Keep both turns the quote back into plain text below the local text; of a
     title callout, the remote title becomes a line of the task's description (unquoted as a task
     line it would be a subtask with the same `@id`; its tokens were merged into the task line
-    already; assumed 2026-12-22, not confirmed). Keep theirs replaces the local text with the quote: for a text callout, the record's
+    already). Keep theirs replaces the local text with the quote: for a text callout, the record's
     local text, only while it is still right before the callout; for a title callout, the task line
     right above it (kept at its indent) while it is the quoted task (the same `@id`; without ids, the
     record's task line), never a line typed under the task since; for a frontmatter callout, the
@@ -3688,12 +3695,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
     a conflict copy, Keep mine deletes the copy, Keep theirs writes the copy's content to the file
     and then deletes the copy, Keep both is `invalid`; when the copy changed between the write and
     the delete, the write stands (undoable) and the copy stays, listed again (as R-3.6.142). A callout an edit merged in the app wrote
-    (R-3.10.6) has no merge record yet, so its Keep theirs is off for text callouts (assumed
-    2026-12-22, not confirmed).
+    (R-3.10.6) has no merge record yet, so its Keep theirs is off for text callouts.
   - The cards (06 "Conflicts"): Keep theirs is off, with "Edit the note to choose", when
     `keep_theirs` is false; a conflict copy's card names the copy and
     the file, and offers **Keep this version** (`theirs`) and **Delete the copy** (`mine`), no Keep
-    both *(assumed 2026-12-22, not confirmed; docs/assumptions/app-sync.md#a34)*.
+    both.
 - **R-3.6.25** Settings lists, in the desktop app, the accounts on sync servers first (R-3.6.169),
   then the mounted vaults (close one; open a folder where the platform can; each vault's sync and
   Open from server in the desktop app, R-3.6.170),
@@ -3736,8 +3742,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   last day with tasks and a week after it; each time the list's end comes into view (or within a
   screen of it) a week more is added. Each such day takes a drop (R-3.6.46) and has its "+"
   (R-3.6.44). Other lists, and Upcoming with Done or All, head only days with tasks; an empty
-  Upcoming shows its empty state. Days without tasks reach at most 366 days ahead (assumed
-  2026-12-18, not confirmed; docs/assumptions/general.md#a9); under a "No due date" group no more days come (product owner,
+  Upcoming shows its empty state. Days without tasks reach at most 366 days ahead (product owner,
+  2026-12-25); under a "No due date" group no more days come (product owner,
   2026-12-18; docs/decisions/2026-12-18-upcoming-shows-every-day-from-today-days-without-tasks-too.md).
   A list over several vaults ("All vaults") is one list merged in its sort order (due date, then
   priority, for the built-in views), not one vault's tasks after another's. The vaults' views can
@@ -4584,7 +4590,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   when the vaults it shows that know a handle all know the same one, and asks the core for that
   handle's tasks (`assign:<handle>`), as the core's `assign:me` knows no handle of the app's; over
   vaults with different handles it offers no "Me". `assign:me` written in a view's or a `query`
-  block's own text still matches nobody in the app (assumed 2026-12-22, not confirmed). The select shows only
+  block's own text still matches nobody in the app. The select shows only
   once anyone in the vault is assigned, or while a choice narrows the list (confirmed 2026-12-08). A
   list a choice narrows says so: its print names the choice next to the status (R-3.6.52), and
   while it shows no task its empty state is one of its own ("No tasks for this choice", naming the
@@ -4634,7 +4640,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   first is refused naming who holds the task ("Sam has already taken this task."); offline or
   signed out, "You can't take or release this task while offline: the sync server has to confirm
   it first. Nothing was changed."; not confirmed otherwise, "The sync server didn't confirm this,
-  so nothing was changed." (the wording assumed 2026-12-22, not confirmed); a claim that would
+  so nothing was changed."; a claim that would
   change nothing in the file (`unconfirmable`) says why. A vault on this device only keeps the
   local claim.
 - **R-3.6.71** The decision handoff in the app (docs/proposals/agent-collaboration.md "Summary" 5,
@@ -4745,7 +4751,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   product owner, 2026-12-13). A build that is not the release its version names (not built by
   release.yml from the tag `v<version>`, which it passes in as `ALLMEND_RELEASE_TAG`; so a local or
   untagged build) says "You have version 0.1.3, a development build, not a release." instead
-  (`app_info`'s `released`; assumed 2026-12-13, not confirmed; docs/assumptions/general.md#a6). Under "Check now" it says when a check last got an answer
+  (`app_info`'s `released`; product owner, 2026-12-25). Under "Check now" it says when a check last got an answer
   from GitHub ("Last checked 13 Dec 2026, 15:02.", remembered on this device); a check that fails
   is said only there, and is not tried again before the next one (product owner, 2026-12-13: "once a
   day, if kept open is fine. A failed check should only show on settings"). With
@@ -4787,8 +4793,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   because no keychain could be used, and the accepted certificate's fingerprint with **Forget
   certificate**. A signed-in server offers **Devices** (the account's devices with when each signed
   in and was last used, this one marked; **Revoke** for another, **Sign out** for this one) and
-  **Sign out** (at once, as the files and waiting edits stay, *assumed 2026-12-22, not confirmed;
-  docs/assumptions/app-sync.md#a35*; it says so when the server could not be told, the device staying in the
+  **Sign out** (at once, as the files and waiting edits stay; the agents' own sign-ins kept for
+  that server go with it, R-3.4.36; it says so when the server could not be told, the device staying in the
   account's list until revoked elsewhere); a signed-out one offers **Sign in** with its address
   filled in. **Sign in to a server** asks for the address, email, password and this device's name
   (the computer's name when left empty), and offers **Sign in** and **Create account**; a server
@@ -4807,12 +4813,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.170** In the desktop app each vault in Settings → Vaults shows its sync as the indicator's
   popover does (R-3.6.9), and the ways to connect it (R-3.4.34; app-sync §3.2): a vault on this
   device only offers **Upload to server…** (the server among those signed in to, when there are
-  several, and the name on the server, the vault's by default) and **Link to a server vault…** (the
+  several, and the name on the server, the vault's by default; while it runs, "Uploading N of M
+  files" from the round's batch progress the shell sends, R-3.4.34; product owner 2026-12-25,
+  decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-) and **Link to a server vault…** (the
   account's vaults on that server with their roles); a link refused because files differ lists
   those files and offers **Upload as a new vault…** instead, and says the server vault can be opened
   in a new folder. A vault on a server offers **Disconnect**, which asks first ("Every file stays on
-  this device, and the vault on the server isn't touched"; *assumed 2026-12-22, not confirmed;
-  docs/assumptions/app-sync.md#a36*). **Open from server…** beside **Open
+  this device, and the vault on the server isn't touched"). **Open from server…** beside **Open
   folder…** lists the account's vaults on a server, asks for an empty folder and opens the vault
   there, listed with the open vaults; closing the folder picker leaves the dialog as it was. With no
   server signed in to, the dialogs say to sign in under Accounts first. The members of a vault on a
@@ -4823,9 +4830,12 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   bottom bar, "Main places", holds Today, Upcoming, Inbox, Notes and More, each an icon over its
   name, the whole width at the screen's foot. Today, Upcoming and Inbox go to their place in one tap
   and are marked current while it is shown; Notes opens the drawer (R-3.6.11) on its Notes tab (the
-  notes tree, Recent, bookmarks; assumed 2026-12-22, not confirmed) and is marked current while a note or the Notes place is shown;
+  notes tree, Recent, bookmarks) and is marked current while a note or the Notes place is shown;
   More opens it on its Tasks tab (projects, views, Agents, with Changes, Insights, the sync status
-  and Settings below both tabs); Notes or More pressed again while the drawer shows its tab closes
+  and Settings below both tabs). More shows a badge when something in the drawer needs attention
+  (waiting decisions, conflicts; product owner 2026-12-25, decision
+  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-): their count, summed from
+  their items in the drawer *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a161: a count rather than a dot)*; Notes or More pressed again while the drawer shows its tab closes
   the drawer, and choosing a place in the drawer closes it. Capture is the round button above the
   bar's right end; search is the top bar's magnifying glass (R-3.6.11). The bar, the top bar and the
   drawer keep clear of the notch and the home indicator (the safe areas), and the bar's items are
@@ -4835,10 +4845,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
 - **R-3.6.172** On a phone (below 768 px) a finger swiping a task row across moves the row with it,
   over what letting go does: "Complete" behind it on a swipe right, "Reschedule" on a swipe left (06
   "Mobile specifics"). Let go 72 px or more from where it started, a swipe right completes the task as
-  its checkbox does (an open task only: a done one doesn't move right; assumed 2026-12-22, not
-  confirmed), and a swipe left opens
+  its checkbox does (an open task only: a done one doesn't move right), and a swipe left opens
   "Reschedule": Today, Tomorrow and Next week (the first day of the next week by the vault's
-  `week_start`, as quick capture reads "next week"; assumed 2026-12-22, not confirmed), each with its day, and "Choose date", the
+  `week_start`, as quick capture reads "next week"), each with its day, and "Choose date", the
   due-date picker of `d` (R-3.6.14); a day picked moves the task there, said with Undo as a drop on
   another day is (R-3.6.46). Let go short of that, the row slides back and nothing changes. A touch
   that moves down before it moves across is the list scrolling; a mouse or a pen drags as before
@@ -4848,27 +4857,25 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   **Sign in to a server** first offers it by its name and **Your own server**; the hosted one goes
   on with its name shown and no address to type, the other asks for the address as before. The
   configuration names none while the hosted service doesn't run, so the sign-in asks for an
-  address at once *(assumed 2026-12-22, not confirmed)*; a server's row signing in again and the
+  address at once; a server's row signing in again and the
   web app (its own server) have no doors. Both lead to the same sign-in and the same account and
   vault lists. The address field also takes an invite link (R-3.8.22), and signs in to the
   link's server; a hint under it says so. Signed in that way, **Join a shared vault** opens for
   the link's invite as R-3.6.174 says (Create account from such a link sends the invite with it,
   R-3.8.2); a platform that can't accept an invite says instead that the vault is joined by
-  opening the invite link in a browser *(assumed 2026-12-22, not confirmed)*. In the desktop app
+  opening the invite link in a browser. In the desktop app
   the address field also takes an email address or a domain: on **Sign in** or **Create
   account** the shell finds the server that domain publishes (R-3.8.22), the field then shows
   the server's address, and the sign-in goes on there; a domain that names none is refused as
-  an address that won't do, and one out of reach as a server out of reach *(assumed 2026-12-22,
-  not confirmed: looked up when the sign-in is sent, not while typing)*; the hint under the field
+  an address that won't do, and one out of reach as a server out of reach; the hint under the field
   names both: an email address or a domain finds its server, and an invite link may be pasted. Where the app can ask the
   server what it offers (the web app, R-3.8.20; the desktop app for a server it has a row for), a
   server that takes no new accounts gets no **Create account**.
 - **R-3.6.174** On the web, an invite link (R-3.8.22) opens Settings with **Join a shared vault**:
   signed out, it asks to sign in with the address the invite is for and offers **Sign in**, then
   comes back; that sign-in offers **Create account** even where the server takes no new accounts,
-  for the invited address (R-3.8.2) *(assumed 2026-12-22, not confirmed)*. Signed in, **Join vault** accepts the invite and says which vault was joined, to be
-  opened from **Open from server…** under Vaults *(assumed 2026-12-22, not confirmed: not opened
-  at once)*, or why not, each in its own words: expired, used or withdrawn, for another email
+  for the invited address (R-3.8.2). Signed in, **Join vault** accepts the invite and says which vault was joined, to be
+  opened from **Open from server…** under Vaults (not opened at once), or why not, each in its own words: expired, used or withdrawn, for another email
   address, a member already, or the vault at its member quota (R-3.8.21). For another address it
   also offers **Sign out**, after which the same invite asks to sign in again. Closing it takes the
   token out of the address, so going back never offers it again. A link with a malformed token
@@ -4881,8 +4888,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   **Server** button on a signed-in server's row in Settings → Accounts opens it under the row,
   in the web app and in the desktop app, whose requests run in its shell.
   It says what the server offers (R-3.8.20: its name and address, who may create an account, the
-  vault and member limits it sets); for the operator, every account (R-3.8.23) with the vaults it
-  owns, its devices signed in and when one was last used; and the vaults this account owns there,
+  vault, member and storage limits it sets); for an operator, every account (R-3.8.23) with the
+  vaults it owns, its devices signed in, when one was last used and whether it is an operator or
+  disabled, with **Make operator** or **Stop being operator** (off, with the reason, for the last
+  one), **Disable** or **Enable**, and **Remove**, which asks first and says why it was refused
+  (an account owner of a vault), and who may create an account, which the operator can change
+  and set back to the config file's *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a162: the buttons and their
+  words)* (product owner 2026-12-25, decision
+  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-); and the vaults this account owns there,
   each with **Export with history**, which has the browser download the vault's history archive
   (R-3.8.24) from the server straight to disk as `<vault>.allmend-history.jsonl` (the page never
   holds it); in the desktop app the system's save dialog asks where, that name suggested, and the
@@ -4891,9 +4904,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   with history…** takes such a file (the web app's file picker; the desktop app's open dialog,
   the shell streaming the file to the server and waiting up to an hour for the import's answer)
   as a new vault of this account and says to open it from **Open from server…** under Vaults
-  *(assumed 2026-12-22, not confirmed: not opened at once)*, telling when its oldest history was
+  (not opened at once), telling when its oldest history was
   folded. A refused import names the files the archive lacks, as a list in the language's own
-  form, the first five named and the rest counted *(assumed 2026-12-22, not confirmed: five)*,
+  form, the first five named and the rest counted,
   says when the file isn't an archive, and words a quota as R-3.6.169 does. While an export or
   import is under way, the row's **Server** button and **Sign out** wait for it, so its outcome
   is always shown and an import is never asked twice by not knowing.
@@ -4912,12 +4925,11 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   session. The participant who opened the note first (the earliest by the server's clock, then
   by id) seeds the document with the text its editor holds, saved first, and is the **writer**;
   the others join it, their own unsaved text saved first, and show the writer's text from then
-  on. The same note in two panes of one page *(assumed 2026-12-22, not confirmed: no session
-  then, each edit merges as before)*, a viewer (R-2.6, who sees the presence but never joins)
+  on. The same note in two panes of one page (no session then, each edit merges as before), a viewer (R-2.6, who sees the presence but never joins)
   and an agent never take part.
 - **R-3.6.177** The file stays the truth in a session (§3.15): the writer writes the session's
   text through the normal save (R-3.6.109, so sync pushes it with compare-and-swap) at most
-  2 s after a change in the session *(assumed 2026-12-22, not confirmed: 2 s)*, and when the
+  2 s after a change in the session, and when the
   session ends; the others write nothing while it runs. A change that reaches the writer's copy
   of the note from outside the session (sync bringing another device's or an agent's change)
   is mapped through what the session changed since its last write and applied into the Yjs
@@ -4935,10 +4947,8 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   id in the session's document as it starts it, so a writer who takes over writes under the same
   id, and each page counts as co-authors the other people (`user:<id>`, never its own person)
   whose typing reached it while it was in the session; each write names all of them since the
-  session started *(assumed 2026-12-23, not confirmed: from the session's start, not since the
-  last write)*, at most 64 of them (R-3.9.14), the first whose typing reached it *(assumed
-  2026-12-23, not confirmed: the first 64 who typed, so a larger session's writes are not
-  refused)*. A follower's own last write at the session's end names them too. The record
+  session started (not only since the last write), at most 64 of them (R-3.9.14), the first whose
+  typing reached it, so a larger session's writes are not refused. A follower's own last write at the session's end names them too. The record
   (R-3.3.9) and the push (R-3.9.14) carry both, so every device's history and Changes feed name
   them. The Changes feed shows a session's changes as one group, wherever they fall among other
   changes, headed by everyone who wrote in it or is named a co-author, in the language's own
@@ -4946,18 +4956,16 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   own writes are named as its other edits are, "This app"), with an "Edited live together" badge
   and **Undo session**, which takes back exactly the session's changes in the feed, newest first,
   through the undo of a list of changes (R-3.10.42), having saved any open editor of their notes
-  first; what was changed again since stays and the toast says how many *(assumed 2026-12-23, not
-  confirmed: at once, without the bulk undo's dry run, as a change's own Undo is)*.
+  first; it runs at once, without the bulk undo's dry run, as a change's own Undo does, and what
+  was changed again since stays and the toast says how many.
 - **R-3.6.178** Presence (§Q15 (a)): under a note's title, after "Last edited by", a line names
   the others with it open ("ana also has this note open"; "Starting to edit live with ana…"
   while joining; "Editing live with ana" in a session, and then also who has it open without
-  editing: "Editing live with ana; bo also has it open" *(assumed 2026-12-22, not confirmed:
-  viewers still named during a session)*), each person once, in the language's own list form, by
+  editing: "Editing live with ana; bo also has it open"), each person once, in the language's own list form, by
   their member handle (R-3.6.23), and those the member list doesn't name yet counted and worded
   for their place in the sentence ("ana and someone else", "2 other people"); the notes tree marks a note others have open with
   a dot whose description names them ("Open now: ana"). Settings → Accounts in the web app and the
-  desktop app has **Show others which note I have open**, on by default *(assumed 2026-12-22, not
-  confirmed: on by default)* and kept per browser (on the desktop, per computer): off, the page tells the server it has no note open, so
+  desktop app has **Show others which note I have open**, on by default and kept per browser (on the desktop, per computer): off, the page tells the server it has no note open, so
   nobody sees it, and it never joins a session (its edits sync and merge as before); it still
   sees the others.
 - **R-3.6.139** When the app can't start, it says why (proposal §3.5): the shell creates its main
@@ -5155,7 +5163,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   for another OS or CPU, native Node add-ons that never reach the page, and those
   `app/scripts/licences.ts` says never ship). It is checked before it is written: a crate `cargo
   tree` resolves for those programs, or a shipped package, that it leaves out fails the bundle;
-  `make notices-check` runs the same in the gate.
+  `make notices-check` runs the same in the gate. The server image carries its own (R-3.8.19).
 - **R-3.6.146** Starter templates in the app (docs/proposals/starter-templates.md, step 4): a vault
   the app creates gets them in the app's language (R-3.3.3), unless "Add starter templates" was
   unticked when it was made (R-3.6.149): then it has no templates folder, and "Add starter
@@ -5356,18 +5364,16 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   it as the setup trims it. A token the dialog issued is forgotten (as "Stop using") when the
   option is unticked and the step submitted again, and when the dialog closes before the setup was
   given (connected, or its copy or sandbox setup shown); a token the agent had before the dialog
-  is never forgotten there (assumed 2026-12-23, not confirmed), and when the server's list cannot be
+  is never forgotten there, and when the server's list cannot be
   read before issuing, it is asked once more; still unread, nothing is issued over a token the
   dialog could not see, and the failure is shown at the option to try again. When the dialog replaced such a token
   with one of another role or vaults, unticking the option or closing before the setup was given
   gives the agent a token with the role and vaults it had before, so a cancelled Connect never
-  leaves it with more access; a refused token that was renewed keeps the renewal *(assumed
-  2026-12-23, not confirmed)*. When closing cannot forget or give back that token (the server
+  leaves it with more access; a refused token that was renewed keeps the renewal. When closing cannot forget or give back that token (the server
   does not answer), the dialog stays open on the name and access step and says that agent:<name>
   still has the sign-in chosen there on <server>, to revoke under Server tokens once the server
   answers; the next Cancel closes and leaves it, unless the option, the name or the access was
-  changed or the step submitted again first, which makes the next Cancel try again *(assumed
-  2026-12-23, not confirmed)*. Below the connected agents,
+  changed or the step submitted again first, which makes the next Cancel try again. Below the connected agents,
   "Server tokens" lists and revokes the account's agent tokens on each server (R-3.4.36), read
   again when Connect closes and after every sign-in or sign-out in Settings → Accounts; "Stop
   using" that could not reach the server says the token stays valid there, to revoke once the
@@ -5379,10 +5385,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   server; a custom connector in Claude.ai and ChatGPT), that the agent then opens the server's
   sign-in page, where the user picks its vaults and whether it can edit (R-3.11.4), that it gets a
   sign-in of its own under its own name, listed and revoked under "Server tokens" (R-3.11.6), and
-  that the agent's provider has to reach the address over the internet. Nothing is planned,
-  issued or recorded in the vault there; Back returns to the agents and Done closes the dialog.
-  The app gives no token to paste for a hosted agent that cannot sign in through OAuth (assumed
-  2026-12-23, not confirmed).
+  that the agent's provider has to reach the address over the internet. For a hosted agent that
+  cannot sign in through OAuth, it also issues a token: for the vault and access chosen there
+  (viewer or editor) and the agent's name, the app asks the server for an agent token as R-3.4.36
+  does (`POST /agent-tokens`) and shows its secret once to copy, beside the address; it is listed
+  and revoked under "Server tokens" as any agent token is (product owner 2026-12-25, decision
+  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-). The secret is never
+  kept on this computer, and closing the dialog doesn't revoke the token *(assumed 2026-12-25, not
+  confirmed; docs/assumptions/app-sync.md#a163)*. Nothing is planned or recorded in the vault there; Back returns to the agents and
+  Done closes the dialog.
   The web build shows "Connect
   agents from the desktop app; connecting from here comes with sync." instead. Product names,
   commands and file contents are never translated. Connecting records the agent in the vault
@@ -6141,8 +6152,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   then attaches the picked files; nothing changed writes nothing. Escape or Cancel discards; focus
   leaving the box changes nothing (it stays until saved or cancelled); a write that fails keeps the
   box and its contents; an emptied title is marked as when adding. Asking to edit another task
-  while the box holds changes puts the focus back in the box (assumed 2026-12-13, not confirmed;
-  docs/assumptions/general.md#a5). In a long list the row stays rendered while its box is open. **The opened task** (R-3.6.17) shows the prose (R-3.1.61) as text with its links, which
+  while the box holds changes puts the focus back in the box (product owner, 2026-12-25). In a long list the row stays rendered while its box is open. **The opened task** (R-3.6.17) shows the prose (R-3.1.61) as text with its links, which
   open (from the core's parse of it, as a comment's), under "Description", with what is attached
   under it as cards and "Attach" beside "Edit" (R-3.6.39); without prose, "Add details". A click on the text (not on a
   link), "Edit", or "Add details" opens the box with the prose, Save and Cancel, and
@@ -6518,11 +6528,11 @@ OIDC (05 "Identity and auth") comes later.
   most 64 bytes, a domain of non-empty dot-separated labels, no whitespace or control characters,
   and at most 254 bytes. Addresses are not verified.
 - **R-3.8.2** The first account on a fresh server can always sign up. After it, sign-up is closed
-  unless the operator sets `[signup] mode = "open"`. Of several
+  unless the config file sets `[signup] mode = "open"`; a mode an operator sets on the Server
+  page wins over the config file's (R-3.8.23). Of several
   simultaneous first sign-ups exactly one succeeds. Where sign-up is closed, an open, unexpired
   invite lets the address it was sent to sign up: the sign-up names its token (`invite`), and any
-  other token, address or a closed invite gets the same `signup_closed` *(assumed 2026-12-22, not
-  confirmed)*.
+  other token, address or a closed invite gets the same `signup_closed`.
 - **R-3.8.3** A new local password has at least 12 characters and at most 1024 bytes. It is stored only as an Argon2id hash and never logged.
 - **R-3.8.4** Login with email and password issues a device token for a named device. A wrong
   password, an unknown address and a malformed one get the same answer (`invalid_credentials`),
@@ -6632,11 +6642,11 @@ OIDC (05 "Identity and auth") comes later.
   counted in `allmend_server.client_errors` by `platform` and `code` only (R-3.8.14). The error line
   carries code, operation, platform, app version, device and trace id; `detail`, which can name the
   user's notes, goes to a debug line only, and `code` is counted as itself for the codes the app
-  sends (`internal`) and as `other` for any other (assumed 2026-12-22, not confirmed). Answers 204.
+  sends (`internal`) and as `other` for any other. Answers 204.
   The desktop app's `reportError` (R-3.6.35) sends its `internal` errors here, to the server of
   the first open vault on a server this computer is signed in to, on a thread of its own; with no
-  such vault, or when the server cannot take it, the error goes to the shell's log as before
-  *(assumed 2026-12-21, not confirmed: the first such vault, as an error is not tied to one)*.
+  such vault, or when the server cannot take it, the error goes to the shell's log as before (the
+  first such vault, as an error is not tied to one).
 - **R-3.8.19** With `[web] dir` set to a folder holding the web app's build (its `index.html`;
   the server refuses to start otherwise), any GET or HEAD no API route matches is a file of that
   folder, `/` its `index.html`, never anything outside it. These answers also carry
@@ -6648,34 +6658,44 @@ OIDC (05 "Identity and auth") comes later.
   dir` to it, so a self-hosted server serves the web app at `/`; `make smoke` checks it with a
   cookie sign-in and a sync round
   (docs/decisions/2026-12-22-the-server-image-builds-the-web-app-from-the-same-sources-an.md).
+  In `/usr/share/doc/allmend-server/`, beside `LICENSE` and `NOTICE`, the image ships a `THIRD-PARTY-NOTICES.txt` generated in its
+  build for the web app's production npm packages and the crates of the server and of the
+  WebAssembly modules the web build embeds, made the same way as the desktop bundles' (R-3.6.145:
+  cargo-about and `app/scripts/notices.ts`, checked before it is written; product owner
+  2026-12-25, decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-).
 - **R-3.8.20** `GET /info` → `{name, url, signup, sign_in, limits}`, with no sign-in, says what
   the server offers (docs/proposals/app-sync.md §3.16), so an app reads it from the server rather
   than from which door it came through: `name`, the config's `name` (1 to 64 characters) or else
   the public URL's host; `url`, the public URL; `signup`, who may create an account now (`open`
-  with `[signup] mode = "open"`, `first-user` until a first-user server's first account,
+  with `[signup] mode = "open"` or the mode an operator set, R-3.8.23, `first-user` until a first-user server's first account,
   `invite` after it, R-3.8.2); `sign_in`, the ways to sign in (`["password"]` until OIDC); and
-  `limits`: `vaults_per_account` and `members_per_vault` (R-3.8.21; null for none) and
+  `limits`: `vaults_per_account`, `members_per_vault` and `storage_per_account` (R-3.8.21; null
+  for none) and
   `file_bytes`, the largest file a vault takes (`[sync] max_blob_bytes`). It names no account and
   no version. The web app reads it to leave **Create account** out where the server takes no new
   accounts (R-3.6.173).
 - **R-3.8.21** Quotas per account are configuration, one code path for a self-hosted server and
   a hosted one (docs/proposals/app-sync.md §3.16, §Q18 (a); CLAUDE.md, E4): `[hosted]
   vaults_per_account` bounds the vaults an account owns (as account owner, R-3.8.15; a deleted
-  vault doesn't count until it is restored), and `[hosted] members_per_vault` bounds a vault's
-  members with its open, unexpired invites counted as members *(assumed 2026-12-22, not
-  confirmed)*. A quota left out is no limit, and a server without `[hosted]` has none; 0 is
+  vault doesn't count until it is restored), `[hosted] members_per_vault` bounds a vault's
+  members with its open, unexpired invites counted as members, and `[hosted]
+  storage_per_account` bounds the bytes stored for the vaults an account owns (product owner
+  2026-12-25, decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-; in bytes, counting
+  each blob the vault store keeps for those vaults once per vault, history versions included until
+  GC removes them, R-3.9.9: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a164). A quota left out is no limit, and a server without `[hosted]` has none; 0 is
   refused at start. Creating a vault, restoring one and a transfer to an account at its quota,
-  and an invite or an accept past a vault's, are refused with 403 `quota_exceeded`, whose body
-  names the `quota` and its `limit` *(assumed 2026-12-22, not confirmed)*; nothing is changed.
-  The count is taken in the transaction that would pass it, under the account's row lock (vaults)
-  or the vault's (members), so requests racing each other never pass a quota together; a vault
-  creation checks before it touches the vault store too. Storage per account is not limited yet
-  *(assumed 2026-12-22, not confirmed: `[sync] max_blob_bytes` bounds a file)*.
+  and an invite or an accept past a vault's, and a push, a blob upload or an import that would
+  take an account past its storage, are refused with 403 `quota_exceeded`, whose body names the
+  `quota` and its `limit`; nothing is changed.
+  The count is taken in the transaction that would pass it, under the account's row lock (vaults,
+  storage) or the vault's (members), so requests racing each other never pass a quota together; a vault
+  creation checks before it touches the vault store too. `[sync] max_blob_bytes` still bounds each
+  file.
 - **R-3.8.22** An app finds a server without an address typed (docs/proposals/app-sync.md §3.16,
   §Q19 (a)): an invite's answer carries `link`, the server's public URL followed by
   `/#/settings?invite=<token>`, which opens the server's web app on Settings with the invite to
   accept (R-3.6.174) and keeps the token in the fragment, which browsers never send to a server
-  or in a `Referer` *(assumed 2026-12-22, not confirmed)*; and `GET /.well-known/allmend` →
+  or in a `Referer`; and `GET /.well-known/allmend` →
   `{server}` names the server's public URL, with no sign-in. An organisation publishes the same
   document on its own domain (a copy, a redirect or a proxy), so an app given an email address or
   a domain there can find its server. The desktop app asks for it (R-3.6.173): for an email
@@ -6689,22 +6709,36 @@ OIDC (05 "Identity and auth") comes later.
   no document, or one naming no `http(s)` server, names no server; one that can't be reached, or
   answers 5xx, is out of reach. The lookup is `vault_core::sync::account::find_server`, which
   `allmend login` asks as well (R-3.3.61).
-- **R-3.8.23** The server's operator is its first account (R-3.8.2): the oldest by creation, then
-  by id *(assumed 2026-12-22, not confirmed: no operator role is stored or configured)*. `GET /me`
-  → `{user, operator}` says whether the caller is it. `GET /server/accounts` → `{accounts: [{id,
-  email, created_at, vaults_owned, devices, last_used_at}]}` lists every account, oldest first,
-  with the vaults it owns as account owner (R-3.8.15, not deleted), its active devices and when
-  one was last used, never a password hash; for the operator's device token or session only,
-  anyone else getting 404 `not_found` as for a route that isn't there. The operator manages
-  nothing else through it yet: sign-up stays `[signup] mode` in the config file, and accounts are
-  neither removed nor disabled from the app *(assumed 2026-12-22, not confirmed)*
-  (docs/proposals/app-sync.md §3.16, §Q20 (a); decision
+- **R-3.8.23** The server's operators (product owner 2026-12-25, decision
+  2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-): the operator role is
+  stored only in the server's account database, never in a vault file or the config file. Until
+  a role is stored, the first account (R-3.8.2: the oldest by creation, then by id) is the
+  operator. An operator can make another account an operator and stop being one, so the role can
+  be shared or handed over and a server never depends on one person; the last operator can't give
+  the role up, so a server always has one (409 `last_operator`) *(assumed 2026-12-25, not
+  confirmed; docs/assumptions/app-sync.md#a165)*. `GET /me` → `{user, operator}` says whether the caller is one. `GET
+  /server/accounts` → `{accounts: [{id, email, created_at, operator, disabled, vaults_owned,
+  devices, last_used_at}]}` lists every account, oldest first, with the vaults it owns as account
+  owner (R-3.8.15, not deleted), its active devices and when one was last used, never a password
+  hash; for an operator's device token or session only, anyone else getting 404 `not_found` as
+  for a route that isn't there, as for every operator route here. An operator also:
+  - sets who may sign up (`open`, or by invite after the first account), stored in the account
+    database, which wins over the config file's `[signup] mode` until it is set back to the
+    config file's *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a166)*;
+  - disables an account: it can't sign in, and its device tokens, sessions and agent tokens are
+    refused (401) until it is enabled again; nothing of it is removed *(assumed 2026-12-25, not
+    confirmed; docs/assumptions/app-sync.md#a167: what disabling stops)*;
+  - removes an account: its device tokens, sessions, agent tokens and vault memberships go, and
+    history keeps naming it as it wrote; an account that is the account owner of a vault
+    (R-3.8.15) is refused until that vault is transferred or deleted, so no vault is left without
+    one *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a168: what removal takes and what it refuses)*.
+  Neither applies to the last operator, who stays able to sign in (docs/proposals/app-sync.md
+  §3.16, §Q20 (a); decision
   2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv).
 - **R-3.8.24** A vault moves between servers with its history (docs/proposals/app-sync.md §3.16,
   §Q21 (a); decision 2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv).
   `GET /vaults/{id}/export` streams its history archive (`application/x-ndjson`, `no-store`, an
-  attachment named after the vault) to any member who can read it (R-3.9.8) *(assumed 2026-12-22,
-  not confirmed: not owners only)*, through a person's device token or session; an agent token
+  attachment named after the vault) to any member who can read it (R-3.9.8), not owners only, through a person's device token or session; an agent token
   gets 403 `user_token_required`, as for the import (decision
   2026-12-22-a-vault-moves-between-servers-as-a-json-lines-history-archiv): JSON Lines, a `header` (`format` 1, `name`, `head`,
   `exported_at`, `source`, the public URL), a `blob` line per content the store still holds
@@ -6723,10 +6757,8 @@ OIDC (05 "Identity and auth") comes later.
   has been read, so an import holds no change past the header's `head` and none with more than
   1,000 ops (422 `invalid_archive`), and at most `[sync] max_import_history_bytes` of change lines
   (128 MiB by default; 413 `payload_too_large` beyond), and a process runs two imports at once,
-  the others waiting their turn *(assumed 2026-12-22, not confirmed: the limit, its default and
-  two at once)*. An import that stops part-way (a restart, a dropped request) leaves its store
-  vault only until GC finds the import untouched for an hour and purges it *(assumed 2026-12-22,
-  not confirmed: the hour)*; a purge the store fails is tried again on the next pass. When the
+  the others waiting their turn. An import that stops part-way (a restart, a dropped request) leaves its store
+  vault only until GC finds the import untouched for an hour and purges it; a purge the store fails is tried again on the next pass. When the
   archive lacks versions GC removed at
   the source (R-3.9.9), the history up to the first revision after them whose files are all there
   becomes opening revisions, the importer's at that revision's time, putting those files (at most
@@ -6737,8 +6769,8 @@ OIDC (05 "Identity and auth") comes later.
   format other than 1, fewer changes than `head`) with 422 `invalid_archive`, naming the `line`
   when it is about one. Changes keep their actor, device, time and client change id, except that
   a `user:` or `device:` id that is an account or device token of this server, other than the
-  importer's own, becomes `moved-<id>`, so an archive never names this server's other people
-  *(assumed 2026-12-22, not confirmed)*; the importer's own ids stay theirs (a vault moved away
+  importer's own, becomes `moved-<id>`, so an archive never names this server's other people;
+  the importer's own ids stay theirs (a vault moved away
   and back), ids this server doesn't know stay as they were, and agents keep their names. Each
   device then links the moved vault by R-3.4.34's link when no file differs (docs/proposals/app-sync.md
   §3.2a row 7, §3.20).
@@ -6837,7 +6869,12 @@ use a device token or an agent token.
   422 `validation_failed` on `coauthors` a co-author who is not a person or not a member of the
   vault (in any role; a member of another vault is not one), more than 64, co-authors without a
   session, or any on an agent's change (agents never take part in a session), and on `session` an
-  id of another form, committing nothing. A vault moved to another server (R-3.8.24) keeps them,
+  id of another form, committing nothing. One exception (product owner 2026-12-25): a
+  device's change that carries a held agent's text merged under it (R-3.4.36) names that agent as
+  a co-author, `agent:<name>` (a name as R-3.3.8 allows), with no session, so the change names the
+  agent beside the device; only a device token or the web app's session may state one, and it is
+  accepted as a vouched-for actor is, without checking that the agent has a token *(assumed
+  2026-12-25, not confirmed; docs/assumptions/app-sync.md#a169)*. A vault moved to another server (R-3.8.24) keeps them,
   each co-author named as its actors are, and an archive naming co-authors or a session no push
   could state is refused. A client whose push stating co-authors is refused with 422
   `validation_failed` (a co-author left the vault before the device synced the session's write)
@@ -6845,8 +6882,7 @@ use a device token or an agent token.
   /vaults/{id}/members`, asked then and kept nowhere, as the member cache never holds an account
   id, R-3.1.82) and pushes it once more with the others; if none is left, the list can't be had
   or that push is refused too, it pushes it once more without the co-authors, in its session, so
-  the device's changes are never blocked, and the round reports the files pushed without them
-  *(assumed 2026-12-23, not confirmed)*.
+  the device's changes are never blocked, and the round reports the files pushed without them.
 - **R-3.9.15** Presence (docs/proposals/app-sync.md §3.15, §Q15 (a); R-3.6.176):
   `GET /vaults/{id}/events?live=<participant>` (16 to 64 of `A-Z a-z 0-9 _ -`, else 422
   `validation_failed` on `live`) is the event stream of R-3.9.7 that also hears the vault's live
@@ -6875,8 +6911,7 @@ use a device token or an agent token.
   Presence and relays travel on a channel of their own per vault, so typing never makes the
   revisions' streams fall behind; a live stream that falls behind on either hears `resync`, then a
   fresh `presence`, and a `resync` on a live stream means relays may have been lost: the app ends
-  its session and starts it again from the presence *(assumed 2026-12-22, not confirmed: resync
-  then presence, and the session restarted)*.
+  its session and starts it again from the presence.
 - **R-3.9.17** A participant's presence goes when its last live stream closes or its access goes
   (R-3.9.7's re-check ends the stream); the others' streams hear the new `presence`. With
   replicas, its stream closing late on one replica does not end it while it has a live stream
@@ -7800,13 +7835,12 @@ through `AsyncTransport` over `fetch` (`crates/vault-wasm/src/sync.rs`; the port
 
 - **R-3.12.8** The web app syncs only with the server that serves it, on the page's own origin
   (app-sync §Q2). It takes itself for served by one when `GET /healthz` answers `{"status":"ok"}`;
-  when nothing answers, it goes by whether one did on an earlier visit in this browser (assumed
-  2026-12-22, not confirmed); a gateway's 5xx, 408 or 429, or no answer within 3 s, counts as
-  nothing answering, and the start never waits on it longer (assumed 2026-12-22, not confirmed).
+  when nothing answers, it goes by whether one did on an earlier visit in this browser; a gateway's 5xx, 408 or 429, or no answer within 3 s, counts as
+  nothing answering, and the start never waits on it longer.
   Served by one, Settings → Accounts lists that server, signed in or
   not, and signing in asks for no address: `POST /auth/login` with `"session": "cookie"`
   (R-3.8.17), the device named as the user gives it, else after the browser and the system
-  ("Firefox on Linux"; assumed 2026-12-22, not confirmed). No token is in the page: every request
+  ("Firefox on Linux"). No token is in the page: every request
   is same-origin with the cookie, and every request, not only the ones that change something,
   carries `X-Allmend-Client: web` and a `traceparent`; one round is one trace. The answers mean what
   they mean to the desktop's transport (401 signed out, 403 and 404 access lost, a push's 409 and
@@ -7814,9 +7848,9 @@ through `AsyncTransport` over `fetch` (`crates/vault-wasm/src/sync.rs`; the port
   offline. A 401 anywhere signs the browser out for every vault (R-3.4.32). A sign-out that can't
   reach the server signs the browser out at once all the same; as the cookie, which the page can't
   clear, still signs it in there, the browser uses it for nothing and tells the server first on
-  the next start or sign-in (assumed 2026-12-22, not confirmed). A folder linked to another
+  the next start or sign-in. A folder linked to another
   server is never synced with this one: it shows its own state, signed out of that server, and
-  sends nothing (assumed 2026-12-22, not confirmed).
+  sends nothing.
   An internal error is reported to `POST /client-errors` with platform `web` while signed in
   (R-3.6.35, R-3.8.18); else nowhere. Nothing is reported while the page is going away (from its
   `pagehide` until a `pageshow`: navigated away from, closed, or in the back-forward cache): the
@@ -7845,11 +7879,10 @@ through `AsyncTransport` over `fetch` (`crates/vault-wasm/src/sync.rs`; the port
   one server. Open from server downloads the server vault into a new folder of the browser's own
   storage (`server-<id>` in OPFS), no folder picked, then opens it; one downloaded before opens
   from there and catches up. Each server vault open in the browser opens again on the next visit
-  until it is closed (assumed 2026-12-22, not confirmed); its files stay in the browser's storage
+  until it is closed; its files stay in the browser's storage
   when it is closed. Only a download that started and did not finish (a full storage, a closed
   tab) is cleared and fetched again; a folder disconnected in the browser (a config, no remote)
-  opens as it is from Open from server, its notes kept and not syncing until linked (assumed
-  2026-12-22, not confirmed).
+  opens as it is from Open from server, its notes kept and not syncing until linked.
 
 Installable and offline (docs/proposals/app-sync.md §3.19, §3.2a row 3; step 18;
 docs/decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-of-its.md).
@@ -7879,8 +7912,7 @@ docs/decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-
   the page's `theme-color` follows the system's light or dark mode.
 - **R-3.12.15** Once the page has loaded, the web app asks the browser to keep its storage
   (`navigator.storage.persist()`) unless it does already, on each start in a browser that keeps
-  files (R-3.12.7) *(assumed 2026-12-22, not confirmed: asked at every start, not first when a
-  vault is put in the browser)*. The browser decides, and some ask the user; the answer changes
+  files (R-3.12.7), not first when a vault is put in the browser. The browser decides, and some ask the user; the answer changes
   nothing in the app. A browser whose storage was cleared all the same (cleared site data,
   Safari's 7-day rule, a new browser) has no vault and is signed out once its cookie went too:
   signing in again and Open from server download the vaults again (R-3.12.12), and edits that
