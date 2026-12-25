@@ -22,6 +22,8 @@ mod api;
 #[cfg(feature = "http")]
 mod hosting;
 mod owner_only;
+#[cfg(feature = "http")]
+pub mod tls;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

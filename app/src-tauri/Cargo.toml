@@ -64,13 +64,8 @@ thiserror.workspace = true
 # are one device (decision 2026-12-19-app-sync-sign-in-shared-with-the-cli-…); already in the
 # build through vault-cli, same features.
 keyring.workspace = true
-# The server's certificate (R-3.4.32, `accounts/tls.rs`): rustls with the OS trust store
-# (rustls-platform-verifier), and webpki to tell a self-signed certificate for the server's name
-# and in date from one that is not, so the user can accept it after a warning with its SHA-256
-# fingerprint; all three already in the build through reqwest, same versions.
-rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
-rustls-platform-verifier = "0.7.1"
-rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"] }
+# The server's certificate (R-3.4.33, `accounts/tls.rs`) is checked by vault-core's
+# `sync::account::tls` (its `http` feature), the check the CLI uses too.
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -79,9 +74,10 @@ proptest.workspace = true
 toml = { workspace = true, features = ["parse", "serde", "std"] }
 test-support.workspace = true
 # tests/accounts.rs puts a TLS server with a self-signed certificate in front of a real
-# allmend-server (R-3.4.32); both already in the build through reqwest.
+# allmend-server (R-3.4.33, `tests/support/tls_proxy.rs`); all three already in the build through reqwest.
 tokio = { workspace = true, features = ["net", "io-util"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 # The mock runtime drives commands through the real IPC layer without a window system.
 tauri = { version = "2.12.7", features = ["test"] }
 

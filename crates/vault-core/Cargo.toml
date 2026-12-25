@@ -18,7 +18,8 @@ default = ["watch"]
 watch = ["dep:notify"]
 # The HTTP sync transport (`sync::HttpTransport`, blocking `reqwest` with rustls). Not default:
 # its TLS stack does not cross-compile for every portability target; native clients turn it on.
-http = ["dep:reqwest"]
+# With it the certificate check the app and the CLI share (`sync::account::tls`, R-3.4.33).
+http = ["dep:reqwest", "dep:rustls", "dep:rustls-platform-verifier", "dep:rustls-webpki"]
 
 [dependencies]
 pulldown-cmark.workspace = true
@@ -55,6 +56,15 @@ notify = { workspace = true, optional = true }
 tantivy = { workspace = true, features = ["mmap"] }
 getrandom = "0.4.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"], optional = true }
+# A sync server's certificate (R-3.4.33, R-3.3.62; `sync::account::tls`), checked the same way by
+# the app and the CLI: rustls with the OS trust store (rustls-platform-verifier), and webpki to
+# tell a self-signed certificate for the server's name and in date from one that is not, so the
+# app can accept it after a warning with its SHA-256 fingerprint and both then trust only it; all
+# three already in the build through reqwest, same versions (moved here from the app, decision
+# 2026-12-25-tasks-app-sync-37-38-and-41-own-the-files-their-builds-need-).
+rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"], optional = true }
+rustls-platform-verifier = { version = "0.7.1", optional = true }
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"], optional = true }
 # The PDF helper's own memory (R-3.2.48): its watchdog ends it over the limit (Linux, macOS, Windows).
 memory-stats = "1.2.0"
 

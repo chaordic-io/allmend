@@ -46,3 +46,11 @@ The recommended option of each:
   to A145. Holding the agent's text back in a merged file was turned down by the owner for A145.
 - A204: bending accounts_server_page to take a change argument, or splitting the task. The first
   distorts that command's interface, and the second only postpones the same widening.
+
+## Conventions taken during the build
+
+- Task 37 also owns Cargo.lock: moving rustls, rustls-platform-verifier and rustls-webpki from the
+  app to vault-core rewrites the crates' dependency lists there (no new package, no version change),
+  and the gate builds `--locked`. It also owns app/src-tauri/src/lib.rs, whose log subscriber now
+  drops the OS trust store's error for a refused certificate, as the CLI's does (E9; test
+  `a_refused_certificate_is_no_error_line`).

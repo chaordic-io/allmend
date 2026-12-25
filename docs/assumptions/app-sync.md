@@ -321,6 +321,31 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Other:
   <!-- review: {"file": "crates/vault-core/src/sync/account/mod.rs", "lens": "behaviour", "title": "A sign-out that told the server and forgot the sign-in still fails when one agent token can't be forgotten, and the retry then says 'server not told'", "unit": "vault-core-sync"} -->
 
+- [ ] **A211. How does the CLI report a certificate that the check refuses?** — built (task app-sync/37 · crates/vault-cli/src/remote.rs (certificate_failure, certificate_message, watch_failure_line); docs/SPEC.md R-3.3.62)
+  R-3.3.62 says such a certificate is refused, naming both fingerprints, but not the exit code or the wording. An untrusted certificate already exited 6 before this change.
+  - [x] Exit 6 with CertificateProblem::describe(); for a self-signed or changed certificate it adds that the CLI accepts no certificate itself and that you compare the fingerprint and accept it when signing in to the server in the desktop app _(recommended, built)_
+  - [ ] Exit 1, as for a server that refused the request
+  - [ ] The bare transport error, as before
+  - [ ] Other:
+
+- [ ] **A212. Should the CLI keep following redirects from a sync server now that it uses the app's check?** — built (task app-sync/37 · crates/vault-cli/src/remote.rs server_client; docs/SPEC.md R-3.3.62)
+  The app follows no redirects (R-3.4.33), and the spec says the app is stricter than the CLI. Dropping redirects would be a CLI change nobody asked for. A redirect to another host still meets the pin check.
+  - [x] Yes: reqwest's default redirects as before, but https-only for an https:// server (never from https to http) _(recommended, built)_
+  - [ ] No redirects, exactly like the app's client
+  - [ ] Other:
+
+- [ ] **A213. Does the login's domain or email lookup also honour pins?** — built (task app-sync/37 · crates/vault-cli/src/find.rs (unchanged))
+  R-3.8.22 has the app's discovery trust the OS only. Once found, the server's own requests do honour its pin.
+  - [x] No: OS trust only, as in the app (no pin is ever kept for a domain) _(recommended, built)_
+  - [ ] Yes: use the pin of the server the lookup finds
+  - [ ] Other:
+
+- [ ] **A214. Should the OS verifier's error-level log of each refused certificate be suppressed?** — built (task app-sync/37 · crates/vault-cli/src/main.rs subscriber; crates/vault-core/src/sync/account/tls.rs is_refusal_log)
+  E9 says expected outcomes are never logged as errors. The new end-to-end test failed on this log.
+  - [x] Yes: the CLI's subscriber drops rustls_platform_verifier error-level events and keeps its warnings _(recommended, built)_
+  - [ ] No: leave it, and accept an error log for an expected outcome
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

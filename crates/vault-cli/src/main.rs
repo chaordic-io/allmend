@@ -31,7 +31,9 @@ use clap::Parser;
 
 /// The CLI's log subscriber: `filter`'s events, in tracing-subscriber's default layout, to
 /// `writer` (stderr). The tests' error-log guard (`test_support::error_log_lines`) reads this
-/// layout; a test below pins the two together (E9).
+/// layout; a test below pins the two together (E9). The OS trust store's own error for a
+/// certificate it refused is dropped: the command says what is wrong with it (R-3.3.62), an
+/// expected outcome, not an error (E9, `tls::is_refusal_log`).
 fn subscriber<W>(
     filter: tracing_subscriber::EnvFilter,
     writer: W,
@@ -39,10 +41,14 @@ fn subscriber<W>(
 where
     W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
 {
+    use tracing_subscriber::layer::SubscriberExt as _;
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(writer)
         .finish()
+        .with(tracing_subscriber::filter::filter_fn(|meta| {
+            !vault_core::sync::account::tls::is_refusal_log(meta)
+        }))
 }
 
 /// The stack the CLI runs on, the same on every OS: Linux's default for a program's main thread.
@@ -117,6 +123,11 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             tracing::warn!("ERROR in a warning's text");
             tracing::error!(path = "a.md", "reading failed");
+            // The OS trust store's report of a refused certificate is no error (R-3.3.62).
+            tracing::error!(
+                target: "rustls_platform_verifier::verification::others",
+                "failed to verify TLS certificate"
+            );
         });
         let log = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
         let errors = test_support::error_log_lines(&log);

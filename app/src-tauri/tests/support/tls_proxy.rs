@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A TLS server in front of an `allmend-server` whose certificate a test changes (R-3.4.33),
-//! shared by `tests/accounts.rs`, `tests/vaults_sync.rs` and the unit tests of
-//! `src/accounts` (a domain's certificate, R-3.8.22).
+//! shared by `tests/accounts.rs`, `tests/vaults_sync.rs`, the unit tests of `src/accounts` (a
+//! domain's certificate, R-3.8.22) and the CLI's `crates/vault-cli/tests/sync_e2e.rs` (the
+//! certificate the app accepted, R-3.3.62).
 //!
 //! The certificates in `fixtures/tls` (EC P-256) were made with `openssl req -x509` for
 //! `localhost` and `127.0.0.1` (valid for 100 years; `self-signed`, `renewed`), for
@@ -24,9 +25,11 @@ pub struct TlsProxy {
     _runtime: tokio::runtime::Runtime,
 }
 
+/// A fixture by its file name, found from the including crate's folder, which is two levels
+/// below the workspace (`app/src-tauri`, `crates/vault-cli`).
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tls")
+        .join("../../app/src-tauri/tests/fixtures/tls")
         .join(name)
 }
 

@@ -31,17 +31,23 @@ use tauri::{Builder, Manager, Runtime, WindowEvent};
 pub const ZONE_CHECK_EVERY: Duration = Duration::from_secs(60);
 
 /// The shell's log subscriber: warnings and errors (`ALLMEND_LOG` overrides), in
-/// tracing-subscriber's default layout, to `writer` (stderr), as the CLI logs (E9).
+/// tracing-subscriber's default layout, to `writer` (stderr), as the CLI logs (E9). The OS trust
+/// store's own error for a certificate it refused is dropped: the app says what is wrong with the
+/// certificate (R-3.4.33), an expected outcome, not an error (E9, `tls::is_refusal_log`).
 pub fn log_subscriber<W>(writer: W) -> impl tracing::Subscriber + Send + Sync
 where
     W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
 {
+    use tracing_subscriber::layer::SubscriberExt as _;
     let filter = tracing_subscriber::EnvFilter::try_from_env("ALLMEND_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(writer)
         .finish()
+        .with(tracing_subscriber::filter::filter_fn(|meta| {
+            !vault_core::sync::account::tls::is_refusal_log(meta)
+        }))
 }
 
 /// What `f` logs through the shell's log subscriber, without terminal colours.
@@ -52,6 +58,23 @@ pub(crate) fn logged(f: impl FnOnce()) -> String {
     let subscriber = log_subscriber(move || writer.clone());
     tracing::subscriber::with_default(subscriber, f);
     buffer.text()
+}
+
+// E9, R-3.4.33: the OS trust store's report of a certificate it refused is no error line in the
+// shell's log (the app says what is wrong with the certificate); other errors still are.
+#[cfg(test)]
+#[test]
+fn a_refused_certificate_is_no_error_line() {
+    let log = logged(|| {
+        tracing::error!(
+            target: "rustls_platform_verifier::verification::others",
+            "failed to verify TLS certificate"
+        );
+        tracing::error!("reading failed");
+    });
+    let errors = test_support::error_log_lines(&log);
+    assert_eq!(errors.len(), 1, "{log}");
+    assert!(errors[0].contains("reading failed"), "{log}");
 }
 
 /// Adds the app's plugins and state to a builder.

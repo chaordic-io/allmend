@@ -2192,7 +2192,14 @@ routes write the same way. Text output is English.
   the app does: it is then the only one that server is trusted with, still checked for its name
   and dates, and any other is refused as changed, naming both fingerprints (product owner
   2026-12-25, decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-). The CLI accepts
-  no certificate itself: one the OS does not trust and the app has not accepted is refused.
+  no certificate itself: one the OS does not trust and the app has not accepted is refused. This
+  holds for every command that reaches a sync server (`login`, `clone`, `sync`, `watch`, `token
+  create`, the MCP's claims), through the app's check (`vault_core::sync::account::tls`); the
+  domain lookup of `login` trusts the OS only, as the app's does (R-3.8.22). A refused certificate
+  is exit 6 with what is wrong (a self-signed or changed one adding that the CLI accepts no
+  certificate and it is accepted when signing in in the desktop app), and redirects are followed as
+  before, never from `https` to `http` (assumed 2026-12-25, not confirmed; decision
+  2026-12-25-the-cli-builds-its-server-clients-from-vault-core-s-shared-c).
 - **R-3.3.63** `allmend clone <server>/<vault-id> [path]` needs an empty or missing folder (default
   the vault id) and the server's credentials; it writes the server's `.allmend/config.toml` byte for
   byte (a default config named after the id when the server has none) and the remote, then runs one

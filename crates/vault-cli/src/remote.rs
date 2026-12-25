@@ -8,7 +8,9 @@
 //! `$XDG_CONFIG_HOME/allmend/credentials`, else `%APPDATA%\allmend\credentials` on Windows, else
 //! `~/.config/allmend/credentials`; the account (email, device) is listed in `accounts.json` beside
 //! it, which the desktop app reads (R-3.4.32). The store is `vault_core::sync::account`, shared
-//! with the app. Never into a vault folder, where agents work (decision
+//! with the app. A server's certificate is checked as the app checks it (R-3.3.62,
+//! `vault_core::sync::account::tls`): the OS trust store, or the self-signed certificate the app
+//! accepted for that server, which is then the only one trusted. Never into a vault folder, where agents work (decision
 //! 2026-11-29-wayland-gets-allmend-add-gui-and-the-cli-token-leaves-the-va): a
 //! `.allmend/local/credentials` an earlier version wrote there is deleted unread on first use, as
 //! agents can plant one (decision 2026-12-02-the-cli-s-device-token-never-lives-in-a-vault-folder-an-old-). A
@@ -16,22 +18,24 @@
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use reqwest::blocking::Client;
 use serde::Serialize;
 use serde_json::{Value, json};
 use vault_core::history::Actor;
 use vault_core::paths::VaultPath;
+use vault_core::sync::account::tls::{self, CertificateProblem, Seen};
 use vault_core::sync::account::{
     self, AccountApi, AccountError, AccountStore, AgentRefusal, AgentTokens, ApiFailure,
     ConnectAgent, Credentials, KEYCHAIN_SERVICE, Keychain, SignInError, Stored,
 };
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
-    HttpTransport, Remote, RemoteError, RoundFailure, RunnerOptions, SyncClient, SyncOptions,
-    SyncReport, SyncRunner, SyncTransport,
+    EVENT_SILENCE, HttpTransport, Remote, RemoteError, RoundFailure, RunnerOptions, SyncClient,
+    SyncOptions, SyncReport, SyncRunner, SyncTransport,
 };
 use vault_core::vault::{
     CONFIG_PATH, Fs, LOCAL_DIR, Vault, VaultConfig, VaultEnv, WatchEvent, WatchOptions, Watcher,
@@ -42,6 +46,10 @@ use crate::commands::{Failure, fail, find_root};
 
 /// Exit code: the server cannot be reached or refused the request (R-3.3.53).
 pub const EXIT_SERVER: u8 = 6;
+
+/// How long a sync request waits for its answer, then for each read of its body: the transport's
+/// own default (60 s), as the desktop app's rounds wait.
+const ROUND_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The server URL in canonical form: `http(s)://…` without a trailing `/`.
 fn server_url(s: &str) -> Result<String, Failure> {
@@ -193,18 +201,67 @@ fn load_credentials(
     })
 }
 
-fn http() -> Result<reqwest::blocking::Client, Failure> {
-    AccountApi::default_client().map_err(|e| server_failure(&e))
+/// A client for `server` whose certificate is checked as the desktop app checks it (R-3.3.62,
+/// R-3.4.33): by the OS trust store, or, where the app accepted the server's self-signed
+/// certificate (its fingerprint in `accounts.json`), against that certificate only, still for its
+/// name and dates. Plain `http://` is taken as given, `https://` is never left for it, and
+/// redirects are followed as before; each wait takes at most `timeout`. The check's refusal lands
+/// in the returned [`Seen`], for [`certificate_failure`].
+///
+/// # Errors
+/// Exit 1 when `accounts.json` cannot be read; exit 6 when the client cannot be built.
+fn server_client(
+    store: &AccountStore,
+    server: &str,
+    timeout: Duration,
+) -> Result<(Client, Seen), Failure> {
+    let pinned = store
+        .server(server)
+        .map_err(|e| account_failure(&e))?
+        .certificate;
+    tls::client_with(
+        pinned,
+        server.starts_with("https://"),
+        reqwest::redirect::Policy::default(),
+        timeout,
+        None,
+    )
+    .map_err(|e| fail(EXIT_SERVER, e))
 }
 
-/// A JSON request to the server; a non-success answer is a failure with the server's message.
+/// `f`, or, when the certificate check refused the server (`seen`), what is wrong with its
+/// certificate, as exit 6 (R-3.3.62): the CLI accepts no certificate itself.
+fn certificate_failure(seen: &Seen, f: Failure) -> Failure {
+    let problem = seen.lock().unwrap_or_else(PoisonError::into_inner).take();
+    problem.map_or(f, |p| fail(EXIT_SERVER, certificate_message(&p)))
+}
+
+/// What is wrong with a server's certificate, as the CLI says it (R-3.3.62): a self-signed or
+/// changed one can only be accepted in the desktop app, after comparing its fingerprint.
+fn certificate_message(problem: &CertificateProblem) -> String {
+    let said = problem.describe();
+    if problem.acceptable().is_some() {
+        format!(
+            "{said}; the CLI accepts no certificate itself: compare the fingerprint with the \
+             server's and accept it when signing in to the server in the desktop app"
+        )
+    } else {
+        said
+    }
+}
+
+/// A JSON request to `server`; a non-success answer is a failure with the server's message.
 fn request(
+    store: &AccountStore,
+    server: &str,
     method: reqwest::Method,
-    url: &str,
+    path: &str,
     token: Option<&str>,
     body: Option<&Value>,
 ) -> Result<Value, Failure> {
-    account::send_json(&http()?, method, url, token, body).map_err(|e| server_failure(&e))
+    let (client, seen) = server_client(store, server, account::ACCOUNT_TIMEOUT)?;
+    account::send_json(&client, method, &format!("{server}{path}"), token, body)
+        .map_err(|e| certificate_failure(&seen, server_failure(&e)))
 }
 
 /// A failed server request as an exit code (R-3.3.53): a refusal (4xx) is 1, a server that
@@ -308,7 +365,9 @@ pub fn login(
         .ok_or_else(|| fail(2, "give --email (or ALLMEND_EMAIL)"))?;
     let found = crate::find::login_server(given)?;
     let server = found.url;
-    let api = AccountApi::new(&server, http()?);
+    let store = accounts();
+    let (client, seen) = server_client(&store, &server, account::ACCOUNT_TIMEOUT)?;
+    let api = AccountApi::new(&server, client);
     // A server that takes no password is refused before the password is asked for (R-3.8.20).
     let name = crate::find::password_server(&api)?;
     if let Some(from) = &found.looked_up_from {
@@ -330,12 +389,11 @@ pub fn login(
     if let Some(root) = vault_root {
         remove_old_vault_login(root);
     }
-    let signed = account::sign_in(&accounts(), &api, &email, &password, &device_name).map_err(
-        |e| match e {
-            SignInError::Api(e) => server_failure(&e),
+    let signed =
+        account::sign_in(&store, &api, &email, &password, &device_name).map_err(|e| match e {
+            SignInError::Api(e) => certificate_failure(&seen, server_failure(&e)),
             SignInError::Store(e) => account_failure(&e),
-        },
-    )?;
+        })?;
     if let Stored::File(path) = &signed.stored {
         let _ = writeln!(
             std::io::stderr(),
@@ -419,32 +477,41 @@ fn to_value<T: Serialize>(v: &T) -> Value {
 /// The sync API of `remote`'s vault as this computer reaches it: with the device's sign-in
 /// `creds`, and each local agent's own token where one is kept for the vault, for that agent's
 /// pushes (R-3.4.36): `allmend sync`, `allmend watch` and the local `allmend mcp`'s confirmed
-/// claims push an agent's work the same way the desktop app does.
+/// claims push an agent's work the same way the desktop app does. The server's certificate is
+/// checked as the app checks it ([`server_client`]); what the check refused lands in the
+/// returned [`Seen`].
 fn transport(
     store: &AccountStore,
     remote: &Remote,
     creds: &Credentials,
-) -> Result<Arc<AgentTokens>, Failure> {
+) -> Result<(Arc<AgentTokens>, Seen), Failure> {
     let id: VaultId = remote
         .vault_id
         .parse()
         .map_err(|_| fail(1, "the remote's vault id is not valid"))?;
-    let device = Arc::new(
-        HttpTransport::new(&remote.server, &id, &creds.token)
-            .map_err(|e| fail(EXIT_SERVER, e.to_string()))?,
-    );
+    let (requests, seen) = server_client(store, &remote.server, ROUND_TIMEOUT)?;
+    // The event stream's refusal is the same server's, told by the requests' check.
+    let (stream, _) = server_client(store, &remote.server, EVENT_SILENCE)?;
+    let device = Arc::new(HttpTransport::with_clients(
+        &remote.server,
+        &id,
+        &creds.token,
+        requests,
+        stream,
+    ));
     // The agent's requests share the device's clients and round trace (R-3.4.28).
     let shared = Arc::clone(&device);
     let connect: ConnectAgent = Arc::new(move |token: &str| {
         Ok(Arc::new(shared.with_token(token)) as Arc<dyn SyncTransport>)
     });
-    Ok(Arc::new(AgentTokens::new(
+    let agents = Arc::new(AgentTokens::new(
         device,
         store.clone(),
         &remote.server,
         &remote.vault_id,
         connect,
-    )))
+    ));
+    Ok((agents, seen))
 }
 
 fn client(
@@ -624,15 +691,24 @@ fn agent_failure(
 }
 
 /// The line `allmend watch` prints for a round that failed with `e`: the agent's refusal as
-/// [`agent_failure`] words it, else the error.
+/// [`agent_failure`] words it, else what is wrong with the server's certificate when the check
+/// in `seen` refused it ([`certificate_failure`]), else the error.
 fn watch_failure_line(
     store: &AccountStore,
     remote: Option<&Remote>,
+    seen: Option<&Seen>,
     refused: impl IntoIterator<Item = (String, AgentRefusal)>,
     e: &vault_core::sync::SyncError,
 ) -> String {
     let said = remote
         .and_then(|remote| agent_failure(store, remote, refused, e))
+        .or_else(|| {
+            let problem = seen?
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()?;
+            Some(fail(EXIT_SERVER, certificate_message(&problem)))
+        })
         .map_or_else(|| e.to_string(), |f| f.message);
     format!("sync: {said}")
 }
@@ -663,17 +739,17 @@ pub fn clone(
     }
     let store = accounts();
     let creds = load_credentials(&store, &remote.server, None)?;
-    let transport = transport(&store, &remote, &creds)?;
+    let (transport, seen) = transport(&store, &remote, &creds)?;
     let (_, manifest) = transport
         .manifest(None)
-        .map_err(|e| transport_failure(&e))?;
+        .map_err(|e| certificate_failure(&seen, transport_failure(&e)))?;
     let config_path = VaultPath::new(CONFIG_PATH).map_err(|e| fail(1, e.to_string()))?;
     let config = match manifest.get(&vault_core::sync::wire::VaultPath::from_portable(
         &config_path,
     )) {
         Some(hash) => transport
             .get_blob(&hash)
-            .map_err(|e| transport_failure(&e))?,
+            .map_err(|e| certificate_failure(&seen, transport_failure(&e)))?,
         None => VaultConfig::new(remote.vault_id.clone(), "UTC")
             .to_toml()
             .into_bytes(),
@@ -687,7 +763,10 @@ pub fn clone(
     let report = Vault::open(fs, env()?)
         .map_err(|e| fail(3, e.to_string()))
         .and_then(|vault| client(vault, transport, &creds))
-        .and_then(|c| c.sync().map_err(|e| sync_failure(&e)))
+        .and_then(|c| {
+            c.sync()
+                .map_err(|e| certificate_failure(&seen, sync_failure(&e)))
+        })
         .map_err(|f| unfinished_clone(f, &root))?;
     let mut v = report_json(&report);
     v["path"] = json!(root.display().to_string());
@@ -701,20 +780,34 @@ pub fn clone(
     Ok(0)
 }
 
-/// The sync client of the vault at `root`, the vault, its remote and the transport that pushes
-/// local agents' work with their own tokens (for naming one the server refused).
-fn open_client(
-    store: &AccountStore,
-    root: &Path,
-) -> Result<(SyncClient, Vault, Remote, Arc<AgentTokens>), Failure> {
+/// A vault at `root` opened for syncing ([`open_client`]).
+struct Opened {
+    client: SyncClient,
+    vault: Vault,
+    remote: Remote,
+    /// The transport that pushes local agents' work with their own tokens (for naming one the
+    /// server refused).
+    agents: Arc<AgentTokens>,
+    /// What the server's certificate check refused ([`certificate_failure`]).
+    seen: Seen,
+}
+
+/// The sync client of the vault at `root`, with what goes with it ([`Opened`]).
+fn open_client(store: &AccountStore, root: &Path) -> Result<Opened, Failure> {
     let remote = read_remote(root)?;
     let creds = load_credentials(store, &remote.server, Some(root))?;
     let vault = Vault::open(Arc::new(crate::commands::native_fs(root)), env()?)
         .map_err(|e| fail(3, e.to_string()))?;
     crate::commands::warn_compaction(&vault);
-    let agents = transport(store, &remote, &creds)?;
+    let (agents, seen) = transport(store, &remote, &creds)?;
     let client = client(vault.clone(), Arc::clone(&agents) as _, &creds)?;
-    Ok((client, vault, remote, agents))
+    Ok(Opened {
+        client,
+        vault,
+        remote,
+        agents,
+        seen,
+    })
 }
 
 /// How claims in `vault`, the open vault at `root`, are confirmed (R-3.4.30): no remote,
@@ -741,7 +834,7 @@ pub(crate) fn claim_confirm_in(
         return Ok(vault_mcp::Confirm::None);
     };
     let client = load_credentials(store, &remote.server, Some(root))
-        .and_then(|creds| client(vault.clone(), transport(store, &remote, &creds)?, &creds));
+        .and_then(|creds| client(vault.clone(), transport(store, &remote, &creds)?.0, &creds));
     Ok(match client {
         Ok(client) => vault_mcp::Confirm::Server(Arc::new(client)),
         Err(e) => vault_mcp::Confirm::Unavailable(e.message),
@@ -763,7 +856,13 @@ pub(crate) fn sync_in(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<u8, Failure> {
-    let (client, _, remote, agents) = open_client(store, root)?;
+    let Opened {
+        client,
+        remote,
+        agents,
+        seen,
+        ..
+    } = open_client(store, root)?;
     let report = match client.sync() {
         Ok(report) => report,
         Err(e) => {
@@ -772,7 +871,7 @@ pub(crate) fn sync_in(
                 crate::commands::print(out, json, &report_json(&held), held_text)?;
             }
             return Err(agent_failure(store, &remote, agents.refusals(), &e)
-                .unwrap_or_else(|| sync_failure(&e)));
+                .unwrap_or_else(|| certificate_failure(&seen, sync_failure(&e))));
         }
     };
     crate::commands::print(out, json, &report_json(&report), report_text)?;
@@ -816,11 +915,18 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
     // Only a vault without a remote is watched without syncing; a damaged remote file is an
     // error, as for `allmend sync`, not a silent end of syncing.
     let remote = find_remote(root)?;
-    let mut agents = None;
+    // The agents' transport and the certificate check, for wording a failed round.
+    let mut checks = None;
     let (runner, vault) = match remote {
         Some(_) => {
-            let (client, vault, _, tokens) = open_client(&accounts(), root)?;
-            agents = Some(tokens);
+            let Opened {
+                client,
+                vault,
+                agents,
+                seen,
+                ..
+            } = open_client(&accounts(), root)?;
+            checks = Some((agents, seen));
             (
                 Some(SyncRunner::start(
                     Arc::new(client),
@@ -883,8 +989,10 @@ pub fn watch(root: &Path, actor: Option<&str>, out: &mut dyn Write) -> Result<u8
                         if let Some(report) = held {
                             write!(out, "{}", held_text(&report_json(&report)))?;
                         }
-                        let refused = agents.as_ref().map_or_else(Vec::new, |a| a.refusals());
-                        let line = watch_failure_line(&accounts(), remote.as_ref(), refused, &e);
+                        let refused = checks.as_ref().map_or_else(Vec::new, |c| c.0.refusals());
+                        let seen = checks.as_ref().map(|c| &c.1);
+                        let line =
+                            watch_failure_line(&accounts(), remote.as_ref(), seen, refused, &e);
                         writeln!(out, "{line}")?;
                     }
                 }
@@ -918,7 +1026,8 @@ pub fn token_create(
         ));
     }
     let remote = read_remote(root)?;
-    let creds = load_credentials(&accounts(), &remote.server, Some(root))?;
+    let store = accounts();
+    let creds = load_credentials(&store, &remote.server, Some(root))?;
     let ids = if vault_ids.is_empty() {
         vec![remote.vault_id.clone()]
     } else {
@@ -926,8 +1035,10 @@ pub fn token_create(
     };
     let body = json!({ "name": name, "role": role, "vault_ids": ids });
     let v = request(
+        &store,
+        &remote.server,
         reqwest::Method::POST,
-        &format!("{}/agent-tokens", remote.server),
+        "/agent-tokens",
         Some(&creds.token),
         Some(&body),
     )?;
@@ -1294,18 +1405,54 @@ mod tests {
         let remote = remote();
         let (_dir, store) = agents_kept(&remote, &[]);
         let last = Some(("claude".to_owned(), AgentRefusal::Server));
-        let line = watch_failure_line(&store, Some(&remote), last.clone(), &agent_refused());
+        let line = watch_failure_line(&store, Some(&remote), None, last.clone(), &agent_refused());
         assert!(line.starts_with("sync: the server refused the own sign-in of agent:claude"));
         assert!(!line.contains(account::AGENT_TOKEN_REFUSED), "{line}");
         let e = vault_core::sync::SyncError::ReadOnly;
         assert_eq!(
-            watch_failure_line(&store, Some(&remote), last.clone(), &e),
+            watch_failure_line(&store, Some(&remote), None, last.clone(), &e),
             format!("sync: {e}")
         );
         assert_eq!(
-            watch_failure_line(&store, None, last, &agent_refused()),
+            watch_failure_line(&store, None, None, last, &agent_refused()),
             format!("sync: {}", agent_refused())
         );
+    }
+
+    /// R-3.3.62: a certificate the check refused is said as what is wrong with it, exit 6; a
+    /// self-signed or changed one points to the app, as the CLI accepts none itself.
+    #[test]
+    fn r_3_3_62_a_refused_certificate_is_said_with_what_is_wrong() {
+        let (old, new) = ("ab".repeat(32), "cd".repeat(32));
+        let seen = Seen::default();
+        let other = || fail(1, "other");
+        // Nothing refused: the failure as it was.
+        assert_eq!(certificate_failure(&seen, other()).message, "other");
+        *seen.lock().unwrap() = Some(CertificateProblem::Changed {
+            pinned: old.clone(),
+            presented: new.clone(),
+        });
+        let f = certificate_failure(&seen, other());
+        assert_eq!(f.exit, EXIT_SERVER);
+        for part in [&old, &new, "accepts no certificate itself", "desktop app"] {
+            assert!(f.message.contains(part), "{}", f.message);
+        }
+        // Taken once: the next failure is said as itself.
+        assert_eq!(certificate_failure(&seen, other()).message, "other");
+        let expired = CertificateProblem::Expired { fingerprint: old };
+        assert_eq!(certificate_message(&expired), expired.describe());
+
+        // `allmend watch` words a round's refusal the same way, once.
+        let remote = remote();
+        let (_dir, store) = agents_kept(&remote, &[]);
+        *seen.lock().unwrap() = Some(expired.clone());
+        let e = vault_core::sync::SyncError::Transport(vault_core::sync::TransportError::Offline(
+            "error sending request".to_owned(),
+        ));
+        let line = |seen| watch_failure_line(&store, Some(&remote), seen, None, &e);
+        assert_eq!(line(Some(&seen)), format!("sync: {}", expired.describe()));
+        assert_eq!(line(Some(&seen)), format!("sync: {e}"));
+        assert_eq!(line(None), format!("sync: {e}"));
     }
 }
 

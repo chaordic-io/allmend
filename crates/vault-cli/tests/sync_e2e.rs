@@ -14,6 +14,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use test_support::{Method, Seaweed, Server, api};
+use vault_core::sync::account::AccountStore;
+
+#[path = "../../../app/src-tauri/tests/support/tls_proxy.rs"]
+#[allow(dead_code)] // Shared with the app's tests.
+mod tls_proxy;
+use tls_proxy::{TlsProxy, fingerprint_of};
 
 const BIN: &str = env!("CARGO_BIN_EXE_allmend");
 const EMAIL: &str = "owner@example.com";
@@ -711,4 +717,128 @@ fn watched_until_an_outside_edit(
     assert!(watch.wait().unwrap().success());
     let printed = rest(&lines, &mut seen);
     (home, dir, printed)
+}
+
+// R-3.3.62, R-3.4.33 (owner 2026-12-25, docs/assumptions/app-sync.md#a10): the CLI reaches a
+// server whose self-signed certificate the desktop app accepted (its fingerprint in
+// `accounts.json`) as the app does: trusted only once accepted, then the only certificate that
+// server is trusted with, still checked for its dates; any other refused as changed with both
+// fingerprints. The real server behind the app's TLS server (`tls_proxy`).
+
+/// Runs a command that must fail with exit 6 (the server cannot be reached, R-3.3.53) saying
+/// `says`, without an error log (a refused certificate is an expected outcome, E9).
+fn refused(home: &Path, args: &[&str], says: &[&str]) -> String {
+    let o = vault(home, args);
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(6), "{args:?}: {stderr}");
+    for part in says {
+        assert!(
+            stderr.contains(part),
+            "{args:?} does not say {part:?}: {stderr}"
+        );
+    }
+    let errors = test_support::error_log_lines(&stderr);
+    assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
+    stderr
+}
+
+/// Accepts `fingerprint` for `server` as the desktop app does: in `accounts.json` in the user's
+/// config folder `home/allmend` (R-3.4.33).
+fn accept(home: &Path, server: &str, fingerprint: &str) {
+    AccountStore::new(None, Some(home.join("allmend")))
+        .update_server(server, |e| e.certificate = Some(fingerprint.to_owned()))
+        .unwrap();
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario against one server, step by step
+fn r_3_3_62_the_cli_trusts_the_certificate_the_app_accepted_and_only_it() {
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, &format!("cli-tls-{}", std::process::id()));
+    let (_, vault_id) = test_support::owner_with_vault(&server.url, EMAIL, PASSWORD, "Shared");
+    let proxy = TlsProxy::start(&server.url, "self-signed");
+    let url = format!("https://localhost:{}", proxy.port);
+    let self_signed = fingerprint_of("self-signed");
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let laptop = tempfile::tempdir().unwrap();
+    let a = laptop.path().to_str().unwrap().to_owned();
+    ok(home, &["init", &a, "--name", "Shared"]);
+
+    // Not accepted in the app: refused, with its fingerprint, and never accepted by the CLI.
+    let login = ["--vault", &a, "login", &url, "--email", EMAIL];
+    refused(
+        home,
+        &login,
+        &[
+            "self-signed",
+            &self_signed,
+            "the CLI accepts no certificate itself",
+        ],
+    );
+    let accounts = home.join("allmend/accounts.json");
+    assert!(
+        !accounts.exists()
+            || !std::fs::read_to_string(&accounts)
+                .unwrap()
+                .contains(&self_signed),
+        "the CLI kept a certificate"
+    );
+
+    // Accepted in the app: the CLI logs in, syncs and creates a token through it.
+    accept(home, &url, &self_signed);
+    ok(home, &login);
+    let remote = format!("{url}/{vault_id}");
+    ok(home, &["--vault", &a, "remote", "add", &remote]);
+    std::fs::write(laptop.path().join("hello.md"), "# Hello\n").unwrap();
+    ok(home, &["--vault", &a, "sync"]);
+    let token = ok(
+        home,
+        &[
+            "--vault", &a, "token", "create", "--name", "bot", "--role", "viewer",
+        ],
+    );
+    assert!(token.contains("It is shown only once"), "{token}");
+    let copy = tempfile::tempdir().unwrap();
+    let b = copy.path().join("b");
+    let b = b.to_str().unwrap();
+    ok(home, &["clone", &remote, b]);
+    assert_eq!(
+        std::fs::read_to_string(Path::new(b).join("hello.md")).unwrap(),
+        "# Hello\n"
+    );
+
+    // Another certificate, though for the name and in date: refused as changed, naming both,
+    // in every command that reaches the server; the sign-in stays.
+    proxy.present("renewed");
+    let renewed = fingerprint_of("renewed");
+    let changed = [
+        "certificate changed",
+        self_signed.as_str(),
+        renewed.as_str(),
+    ];
+    refused(home, &["--vault", &a, "sync"], &changed);
+    refused(
+        home,
+        &[
+            "--vault", &a, "token", "create", "--name", "bot2", "--role", "viewer",
+        ],
+        &changed,
+    );
+    let again = tempfile::tempdir().unwrap();
+    let c = again.path().join("c");
+    refused(home, &["clone", &remote, c.to_str().unwrap()], &changed);
+    refused(home, &login, &changed);
+
+    // The renewed one accepted in the app: trusted from then on.
+    accept(home, &url, &renewed);
+    ok(home, &["--vault", &a, "sync"]);
+
+    // An accepted certificate is still checked for its dates: an expired one is refused as
+    // expired even when it is the one accepted, and the CLI says it cannot be accepted.
+    proxy.present("expired");
+    accept(home, &url, &fingerprint_of("expired"));
+    let stderr = refused(home, &["--vault", &a, "sync"], &["expired"]);
+    assert!(!stderr.contains("accepts no certificate"), "{stderr}");
 }
