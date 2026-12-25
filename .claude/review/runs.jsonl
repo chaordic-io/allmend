@@ -65,3 +65,5 @@
 {"agents": 15, "finished": 1798230369612, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-25T20:12:24.499Z", "started": 1798229544499, "units": ["app-ui-core", "app-ui", "app-shell", "vault-core-sync"]}
 {"agents": 10, "finished": 1798232832855, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T20:48:24.449Z", "started": 1798231704449, "units": ["vault-mcp", "vault-cli"]}
 {"agents": 20, "finished": 1798232855676, "flakes": [], "loop": "build", "repairs": 0, "run": "build-2026-12-25T18:37:55.416Z", "started": 1798223875416, "tasks": ["app-sync/38", "app-sync/41", "app-sync/44"]}
+{"agents": 8, "finished": 1798234174040, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T21:25:50.214Z", "started": 1798233950214, "units": ["vault-wasm", "app-ui-core"]}
+{"agents": 15, "finished": 1798235055103, "flakes": [], "loop": "build", "repairs": 1, "run": "build-2026-12-25T21:08:27.250Z", "started": 1798232907250, "tasks": ["app-sync/43", "app-sync/45"]}

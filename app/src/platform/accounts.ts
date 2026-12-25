@@ -162,10 +162,10 @@ export interface ServerAccount {
   readonly devices: number;
   /** RFC 3339; null when no device of it was ever used. */
   readonly lastUsedAt: string | null;
-  /** Whether it is one of the server's operators (R-3.8.23); absent where the platform doesn't say. */
-  readonly operator?: boolean;
-  /** Whether an operator disabled it (R-3.8.23); absent where the platform doesn't say. */
-  readonly disabled?: boolean;
+  /** Whether it is one of the server's operators (R-3.8.23); every platform reports it (docs/decisions/2026-12-25-the-server-page-s-account-fields-are-required-every-platform.md). */
+  readonly operator: boolean;
+  /** Whether an operator disabled it (R-3.8.23); every platform reports it (same decision). */
+  readonly disabled: boolean;
 }
 
 /** Who may sign up, as an operator sets it on the Server page (R-3.8.23): anyone, or only with an invite. */

@@ -62,7 +62,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Building the owner's 2026-12-25 changes. Committed through 522f46a: 26, 29, 31–38, 41, 42 and 44, the merge fix and the import test race fix. A222 (the Server page's optional fields) was settled by the main session as technical: task 45 makes them required. Next: the build loop for 43 and 45, then make check, the slow suites and a commit. Then merge the duplicate assumptions (A175 = A161, A178–180 = A181–183) and give the 9 bare markers items. Follow-ups from 38: this device's own Changes feed doesn't name the agent (Vault::write_merge takes no credit), and the credit is lost if the merged file is renamed before the push.
+Building the owner's 2026-12-25 changes. Committed: everything through task 45, and the live.rs race fix. Next: the build loop for task 46 (the agent co-author in this device's own history), then the review loop if pending, make check, the slow suites and a commit. Then merge the duplicate assumptions (A175 = A161, A178–180 = A181–183) and give the 9 bare markers items.
 
 ## State
 

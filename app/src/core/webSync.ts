@@ -548,6 +548,10 @@ function failureOf(code: string, message: string): AccountsFailure {
       return new AccountsFailure("unavailable", message);
     case "readOnly":
       return new AccountsFailure("refused", message);
+    case "quota":
+      // Past a quota of the account that owns the vault (R-3.8.21): said as that limit, as the
+      // desktop shell's refusal (R-3.6.169), never as read-only or access lost.
+      return new AccountsFailure("refused", message, { field: "quota", serverCode: "quota_exceeded" });
     default:
       return new AccountsFailure("internal", message);
   }

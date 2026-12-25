@@ -155,7 +155,7 @@ function ManageButtons({
   readonly onRemove: ((account: ServerAccount) => void) | undefined;
 }) {
   const t = useT();
-  const disabled = account.disabled === true;
+  const { disabled } = account;
   return (
     <>
       {onDisable !== undefined && (
@@ -191,7 +191,7 @@ function ManageButtons({
 /**
  * An account's role button for an operator (R-3.8.23): **Make operator** on someone who isn't one,
  * **Stop being operator** on the operator's own row, off with the reason when they are the last
- * one. None where the platform doesn't say who is one.
+ * one.
  */
 function OperatorButton({
   account,
@@ -209,7 +209,6 @@ function OperatorButton({
   readonly onSet: (userId: string, operator: boolean) => void;
 }) {
   const t = useT();
-  if (account.operator === undefined) return null;
   if (!account.operator) {
     return (
       <button
@@ -367,7 +366,7 @@ export function ServerPanel({ api, server, onBusy }: { readonly api: AccountsApi
   const shown = page.status === "ready" ? page.value : null;
   const me = shown?.userId;
   /** Only operators who can sign in count: a disabled one can't take over (R-3.6.175). */
-  const operators = shown?.accounts.filter((a) => a.operator === true && a.disabled !== true).length ?? 0;
+  const operators = shown?.accounts.filter((a) => a.operator && !a.disabled).length ?? 0;
   /** Make operator asks first; Stop being operator acts at once. */
   const onSet = (userId: string, operator: boolean) => {
     const account = shown?.accounts.find((a) => a.id === userId);
@@ -414,13 +413,13 @@ export function ServerPanel({ api, server, onBusy }: { readonly api: AccountsApi
                       {t("server.accountDetail", { vaults: account.vaultsOwned, devices: account.devices })}
                       {GLYPHS.separator}
                       {account.lastUsedAt === null ? t("accounts.neverUsed") : t("accounts.lastUsed", { time: formatInstant(intl, account.lastUsedAt, dateFormat) })}
-                      {account.operator === true && (
+                      {account.operator && (
                         <>
                           {GLYPHS.separator}
                           {t("server.operator.badge")}
                         </>
                       )}
-                      {account.disabled === true && (
+                      {account.disabled && (
                         <>
                           {GLYPHS.separator}
                           {t("server.account.disabledBadge")}

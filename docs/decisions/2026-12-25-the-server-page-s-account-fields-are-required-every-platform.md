@@ -6,7 +6,7 @@ decided-by: agent            # agent | together | people
 people: []                   # who decided (names or roles); empty when an agent decided alone
 area: [sync]                 # one or two of the spec's areas, e.g. invoicing
 spec: [R-3.6.175]
-tests: []                    # the tests that pin it
+tests: [app/src/platform/accounts.test.ts, app/src/shell/settings/ServerPanel.test.tsx] # the tests that pin it
 superseded-by:               # set later: the file of the decision that replaced it
 from: docs/assumptions/app-sync.md#a222 # where it came from: docs/proposals/<name>.md, a task <proposal>/<NN>, an assumption <name>#aN; empty otherwise
 ---

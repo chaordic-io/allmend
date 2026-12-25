@@ -556,6 +556,23 @@ pub fn touched(report: &SyncReport) -> Vec<VaultPath> {
     paths.into_iter().collect()
 }
 
+/// Why a round failed, as the app's runner reads it (`SyncFailure.code`, `app/src/core/webSync.ts`):
+/// `signedOut`, `accessLost`, `offline`, `readOnly`, `quota` (past a quota of the account that
+/// owns the vault, R-3.8.21: neither read-only nor access lost, R-3.6.169), `filesDiffer`, or
+/// `failed` for anything else.
+#[must_use]
+pub fn failure_code(e: &SyncError) -> &'static str {
+    match e {
+        SyncError::Transport(TransportError::Unauthorized) => "signedOut",
+        SyncError::Transport(TransportError::Forbidden) => "accessLost",
+        SyncError::Transport(t) if t.is_transient() => "offline",
+        SyncError::ReadOnly => "readOnly",
+        SyncError::Quota => "quota",
+        SyncError::Differ(_) => "filesDiffer",
+        _ => "failed",
+    }
+}
+
 /// A vault's sync as the UI reads it (`app/src/core/types.ts` `SyncStatus`, R-3.4.35): the
 /// client's `status` on `server`, with what the last good round (`report`, ended at `last_sync`,
 /// milliseconds since the epoch) left out, and `waiting` changes for the states the status has
@@ -1101,6 +1118,42 @@ mod tests {
             "{got:?}"
         );
         assert_eq!(got[1], Ok(ServerEvent::Resync));
+    }
+
+    #[test]
+    fn r_3_6_169_a_round_past_the_quota_fails_with_the_quota_code() {
+        // R-3.6.169, R-3.8.21 (regression, task app-sync/43: the binding gave the quota the
+        // generic `failed`): a round past the account's storage quota is `quota`, never
+        // read-only or access lost, and is not retried; the other refusals keep their codes.
+        let forbidden = SyncError::Transport(TransportError::Forbidden);
+        let past = SyncError::Transport(TransportError::of_status(403, "quota_exceeded".into()));
+        let cases = [
+            (
+                SyncError::Transport(TransportError::Unauthorized),
+                "signedOut",
+            ),
+            (forbidden, "accessLost"),
+            (
+                SyncError::Transport(TransportError::Offline("down".into())),
+                "offline",
+            ),
+            (SyncError::ReadOnly, "readOnly"),
+            (SyncError::Quota, "quota"),
+            (SyncError::Differ(vec!["a.md".into()]), "filesDiffer"),
+            (SyncError::Locked, "failed"),
+        ];
+        for (e, code) in &cases {
+            assert_eq!(failure_code(e), *code, "{e:?}");
+        }
+        assert!(!SyncError::Quota.is_retried());
+        // A blob upload's 403 `quota_exceeded`, as the web transport reads it, is the quota: the
+        // client's write refusal turns it into [`SyncError::Quota`] (vault-core's tests), and it
+        // is not access lost on its way there.
+        assert_ne!(failure_code(&past), "accessLost");
+        assert!(
+            error_of(403, br#"{"code":"quota_exceeded"}"#).is_quota_exceeded(),
+            "the web transport keeps the quota's code"
+        );
     }
 
     #[test]

@@ -32,8 +32,8 @@ const OPERATOR: ServerPage = {
   operator: true,
   userId: "u1",
   accounts: [
-    { id: "u1", email: "op@example.org", createdAt: "2026-12-01T10:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: "2026-12-20T10:00:00Z" },
-    { id: "u2", email: "sam@example.org", createdAt: "2026-12-02T10:00:00Z", vaultsOwned: 0, devices: 1, lastUsedAt: null },
+    { id: "u1", email: "op@example.org", createdAt: "2026-12-01T10:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: "2026-12-20T10:00:00Z", operator: true, disabled: false },
+    { id: "u2", email: "sam@example.org", createdAt: "2026-12-02T10:00:00Z", vaultsOwned: 0, devices: 1, lastUsedAt: null, operator: false, disabled: false },
   ],
   ownVaults: [{ id: "sv1", name: "Work", role: "owner" }],
 };
@@ -242,12 +242,8 @@ describe("R-3.6.175: the Server page", () => {
     expect(changes).toEqual([]);
   });
 
-  it("R-3.8.23: offers no role change where the platform doesn't say who runs the server", async () => {
-    const { panel } = await openServer({ setOperator: () => Promise.resolve() });
-    const sam = await within(panel).findByRole("listitem", { name: "sam@example.org" });
-    expect(within(sam).queryByRole("button")).toBeNull();
-  });
-
+  // No test for a platform that doesn't say who runs the server: every platform reports each account's
+  // operator and disabled flags (docs/decisions/2026-12-25-the-server-page-s-account-fields-are-required-every-platform.md).
   it("R-3.8.23: offers no role change where the platform can't make one", async () => {
     const { panel } = await openServer({ page: { ...OPERATOR, accounts: OPERATOR.accounts.map((a) => ({ ...a, operator: false })) } });
     const sam = await within(panel).findByRole("listitem", { name: "sam@example.org" });

@@ -404,6 +404,13 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Only the CLI's wording, with no MCP framing
   - [ ] Other:
 
+- [ ] **A225. How should the web accounts UI word a Link or Open whose first round fails with the quota code?** — built (task app-sync/43 · app/src/core/webSync.ts failureOf)
+  A link's quota refusal comes after its reads reached the server, so the vault is usually linked and the quota shows in the status. This mapping is a safeguard, and it follows R-3.6.169: never read-only or access lost.
+  - [x] As the server's quota refusal (code `refused`, field `quota`, serverCode `quota_exceeded`, so `accounts.error.quota`), as the desktop shell's Upload refusal _(recommended, built)_
+  - [ ] As read-only (`refused` without a field)
+  - [ ] As a generic failure (`internal`)
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

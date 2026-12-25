@@ -478,6 +478,31 @@ describe("connecting a vault (R-3.4.34, R-3.12.12)", () => {
     t.sync.detach(V);
   });
 
+  it("R-3.6.169: words a link's round past the storage quota as that limit, never as read-only", async () => {
+    // As the binding fails it (crates/vault-wasm/src/sync.rs `failure_code`, task app-sync/43).
+    const t = setup({ remote: null });
+    t.sync.attach(V, t.mounted);
+    await settle();
+    t.state.rounds.push(failed("quota"));
+    const refused = await t.sync.link(V, "sv2").catch((e: unknown) => e);
+    expect(refused).toMatchObject({ code: "refused", field: "quota", serverCode: "quota_exceeded" });
+    t.sync.detach(V);
+  });
+
+  it("R-3.6.169: shows a linked vault's quota status as the binding gave it and honours the binding's retry: false", async () => {
+    // Only the runner's side: the binding marks a quota round as not retried (`retry: e.is_retried()`
+    // in crates/vault-wasm/src/bindings/web_sync.rs); that a quota round is never retried is proven by
+    // `r_3_6_169_a_round_past_the_quota_fails_with_the_quota_code` in crates/vault-wasm/src/sync.rs.
+    const linked = setup();
+    linked.state.rounds.push({ ...failed("quota", false, true), status: { state: "error", code: "quota", message: "quota_exceeded", server: "https://s" } });
+    linked.sync.attach(V, linked.mounted);
+    await settle();
+    expect(linked.sync.summary()).toMatchObject({ state: "error", code: "quota" });
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS[1]);
+    expect(linked.log.filter((l) => l === "round false")).toHaveLength(1);
+    linked.sync.detach(V);
+  });
+
   it("needs this browser signed in to connect or open", async () => {
     const t = setup({ remote: null, session: null });
     t.sync.attach(V, t.mounted);

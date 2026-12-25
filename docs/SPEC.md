@@ -3142,7 +3142,8 @@ tests, and a runner thread for native clients.
   its role and its waiting edits, the status is an error the desktop shell and the web app send
   with the code `quota`, worded as that limit of the account that owns the vault (R-3.6.169,
   R-3.8.21) in Settings → Vaults and the sidebar's popover alike, and the next round after space
-  is freed goes on (task app-sync/42). The CLI exits 1 for it, the server's refusal (R-3.3.53). A
+  is freed goes on (task app-sync/42; on the web, the round's failure code `quota` too, task
+  app-sync/43). The CLI exits 1 for it, the server's refusal (R-3.3.53). A
   failed round changes no file and no state beyond what it
   completed. The native runner syncs at start, on every `head`, `rev` or `resync` event, after a
   local edit with a 1 s debounce, when the shell asks (`sync_now`: on window focus and when the

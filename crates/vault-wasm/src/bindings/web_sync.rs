@@ -23,7 +23,7 @@ use vault_core::session::{ApiError, Session};
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
     AsyncTransport, LinkError, Remote, ServerEvent, SyncClient, SyncError, SyncOptions, SyncReport,
-    TransportError, waiting_changes,
+    waiting_changes,
 };
 use vault_core::vault::{OsIdGen, is_local};
 
@@ -31,7 +31,7 @@ use super::{APP, JsStorage, State, WebVault, err, from_js, to_js, web_env};
 use crate::mirror::MirrorFs;
 use crate::sync::{
     Body, Events, FetchTransport, Http, HttpFuture, Request, Response, Streamed, confirm_claim,
-    download, signed_out_view, touched, view,
+    download, failure_code, signed_out_view, touched, view,
 };
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -57,7 +57,7 @@ export interface SyncRound {
   /** The round's trace id on the server. */
   trace: string;
 }
-/** A failed round: `signedOut`, `accessLost`, `offline`, `readOnly`, `filesDiffer` (with `paths`), `failed`. */
+/** A failed round: `signedOut`, `accessLost`, `offline`, `readOnly`, `quota` (past a quota of the account that owns the vault), `filesDiffer` (with `paths`), `failed`. */
 export interface SyncFailure {
   code: string;
   message: string;
@@ -269,14 +269,7 @@ struct Failure {
 
 impl Failure {
     fn of(e: &SyncError, reached: bool) -> Self {
-        let code = match e {
-            SyncError::Transport(TransportError::Unauthorized) => "signedOut",
-            SyncError::Transport(TransportError::Forbidden) => "accessLost",
-            SyncError::Transport(t) if t.is_transient() => "offline",
-            SyncError::ReadOnly => "readOnly",
-            SyncError::Differ(_) => "filesDiffer",
-            _ => "failed",
-        };
+        let code = failure_code(e);
         let paths = match e {
             SyncError::Differ(p) => p.clone(),
             _ => Vec::new(),
