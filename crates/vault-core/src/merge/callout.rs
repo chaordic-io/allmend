@@ -297,7 +297,7 @@ fn title_quote(c: &Callout) -> Option<&str> {
 
 /// For a title callout: the task line above it, and the quoted remote task line; `None` unless
 /// the line above is the task the quote belongs to. That is the task with the quote's `@id`;
-/// without ids on either line, the task line the merge's record kept, as it was. A line that
+/// without an id on both lines, the task line the merge's record kept, as it was. A line that
 /// came between them since (a subtask typed under the task) is never taken for the task.
 fn title_lines<'a>(
     text: &str,
@@ -310,10 +310,11 @@ fn title_lines<'a>(
     if !is_task(line) {
         return None;
     }
+    // Without an id on both lines (none, or a raw edit that took one away on one side), the
+    // merge record says which line the task is: the one it kept, unchanged since.
     let same = match (task_id(line), task_id(remote)) {
         (Some(a), Some(r)) => a == r,
-        (None, None) => record.is_some_and(|r| r.local.trim_end_matches(['\n', '\r']) == line),
-        _ => false,
+        _ => record.is_some_and(|r| r.local.trim_end_matches(['\n', '\r']) == line),
     };
     same.then_some((above, remote))
 }

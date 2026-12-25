@@ -631,6 +631,40 @@ fn r_3_6_24_keep_theirs_in_broken_frontmatter_replaces_only_whole_lines() {
 }
 
 #[test]
+fn r_3_6_24_keep_theirs_on_a_title_whose_id_one_side_lost() {
+    // Regression (proptest r_3_6_24_every_callout_resolves_after_raw_line_edits, 2026-12-25):
+    // a raw edit put an id-less task line where `t-1003` was, the other side retitled `t-1003`,
+    // and the merge's title callout could not be resolved by Keep theirs, because the line above
+    // had no `@id` and the quote had one. The merge record names the line, so it decides.
+    use crate::merge::callout::{Keep, callouts, resolve};
+    let text = "- [ ] report @p(medium)\n  > [!conflict] Remote version — x\n  > - [ ] bug report w3 @id(t-1003)\n\nmore\n";
+    let record = |local: &str| crate::merge::ConflictInfo {
+        kind: crate::merge::ConflictKind::Title,
+        line: 2,
+        local: local.into(),
+        remote: "- [ ] bug report w3 @id(t-1003)".into(),
+        separated: true,
+    };
+    let note = crate::format::ParsedNote::parse(vp(N), text.to_owned());
+    let c = callouts(&note).remove(0);
+    let kind = crate::merge::ConflictKind::Title;
+    let out = resolve(
+        text,
+        &note,
+        &c,
+        kind,
+        Keep::Theirs,
+        Some(&record("- [ ] report @p(medium)")),
+    )
+    .unwrap();
+    assert_eq!(out, "- [ ] bug report w3 @id(t-1003)\nmore\n");
+    // A record of another line, or none, still leaves it to the ids: refused.
+    for other in [Some(record("- [ ] other")), None] {
+        assert!(resolve(text, &note, &c, kind, Keep::Theirs, other.as_ref()).is_err());
+    }
+}
+
+#[test]
 fn r_3_6_24_a_renamed_note_keeps_its_merge_record() {
     // Regression: the merge record stays under the path the note had then; a rename after the
     // merge turned Keep theirs off and named the renamer as mine (R-3.3.79: a note's records
