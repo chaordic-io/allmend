@@ -30,7 +30,10 @@ fn check_runnable(locale: &str, title: &str) {
     let at = format!("{locale} {title:?}");
     assert_eq!(note.apply(&[]).unwrap(), note.source(), "{at}: round trip");
     let p = Procedure::read(&note).unwrap_or_else(|| panic!("{at}: no procedure"));
-    assert_eq!(p.title, title.trim(), "{at}");
+    // The title as R-3.1.7 reads `# <title>` (inline markup removed: `&Gt;` reads as `≫`), the
+    // same as a note `create_note` titles so (R-3.10.15); the typed text for a title with none.
+    let heading = ParsedNote::parse(VaultPath::new("Title.md").unwrap(), format!("# {title}\n"));
+    assert_eq!(p.title, heading.title, "{at}");
     assert!(!p.inputs.is_empty() && !p.inputs_invalid, "{at}: inputs");
     assert!(
         p.inputs.iter().all(|i| !is_variable(i)),
@@ -85,6 +88,16 @@ fn r_3_1_90_every_locales_example_is_a_clean_runnable_procedure() {
     for e in &PROCEDURE_EXAMPLES {
         check_runnable(e.locale, "Client onboarding");
     }
+}
+
+#[test]
+fn r_3_1_90_a_title_with_an_entity_is_read_as_its_heading_reads() {
+    // R-3.1.90, R-3.1.7: the property's shrunk failure (`a&Gt;` reads as `a≫`), kept as a case.
+    for e in &PROCEDURE_EXAMPLES {
+        check_runnable(e.locale, "a&Gt;");
+        check_runnable(e.locale, "Tom &amp; Jerry");
+    }
+    assert_eq!(parsed("en-US", "a&Gt;").title, "a\u{226b}");
 }
 
 proptest! {

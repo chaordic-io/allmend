@@ -1206,6 +1206,52 @@ fn r_3_4_24_a_merge_this_side_won_records_its_losing_values() {
 }
 
 #[test]
+fn r_3_4_36_a_credited_merge_names_its_agent_co_author() {
+    // R-3.4.36, R-3.9.14 (task app-sync/46): a device's merge that took in a local agent's own
+    // work names the agent in this vault's history, both when it writes the file and when this
+    // side won everything (the record with the same before and after); an agent's own merge
+    // names no agent (R-3.9.14: agents never name agents).
+    let (_fs, vault) = new_vault();
+    let a = p("a.md");
+    vault.write(&a, None, &text("v1\n"), &claude()).unwrap();
+    let me = Actor::Device("laptop".into());
+    let credit = Coauthorship::with_agents(Some(&me), vec![claude()], None).unwrap();
+    let note = losing_due();
+    let decided = Merged {
+        merge: &note,
+        conflicts: &[],
+    };
+    let merge = |expected: &str, text: &str, actor: &Actor| {
+        vault
+            .write_merge_credited(&a, Some(&h(expected)), text, actor, &decided, &credit)
+            .unwrap()
+            .change()
+            .cloned()
+            .unwrap()
+    };
+    let same = merge("v1\n", "v1\n", &me);
+    assert_eq!(
+        (same.before, same.after),
+        (Some(h("v1\n")), Some(h("v1\n")))
+    );
+    assert_eq!(Coauthorship::of(&same), credit);
+    let written = merge("v1\n", "v2\n", &me);
+    assert_eq!(written.after, Some(h("v2\n")));
+    assert_eq!(
+        (written.coauthors.as_slice(), written.session.as_deref()),
+        (&[claude()][..], None)
+    );
+    // Only a person's or a device's merge carries it.
+    let by_agent = merge("v2\n", "v3\n", &claude());
+    assert!(Coauthorship::of(&by_agent).is_empty(), "{by_agent:?}");
+    // The uncredited form names nobody.
+    let plain = vault
+        .write_merge(&a, Some(&h("v3\n")), "v4\n", &me, &note, &[])
+        .unwrap();
+    assert_eq!(plain.change().unwrap().coauthors, Vec::<Actor>::new());
+}
+
+#[test]
 fn r_3_3_12_a_failed_compaction_at_open_is_kept_for_the_caller() {
     // R-3.3.12, E9: regression, a compaction that failed at open was dropped unseen, so a
     // device whose history can't be compacted grew it for good without anyone knowing.

@@ -465,12 +465,7 @@ fn r_3_4_36_a_confirmed_write_on_a_merged_file_names_the_agent() {
         "a.md",
         "from b\none\nby the agent\nconfirmed\n",
     );
-    assert_eq!(
-        server.blob(&newest_put(&server, "a.md")).as_deref(),
-        Some(&b"from b\none\nby the agent\nconfirmed\n"[..])
-    );
-    assert_eq!(recorded(&server, "a.md").0, "user:laptop");
-    assert_eq!(coauthors_of(&server, "a.md"), ["agent:claude"]);
+    pushed_naming_the_agent(&server, "a.md", "from b\none\nby the agent\nconfirmed\n");
     assert!(agents.client.state().unwrap().merged_agents.is_empty());
 }
 
@@ -479,10 +474,7 @@ fn r_3_4_36_a_confirmed_write_on_a_merged_file_names_the_agent() {
 #[test]
 fn r_3_4_36_a_merged_file_put_back_to_its_base_is_forgotten() {
     let (server, a, b) = synced_pair();
-    let agents = Agents::new(&server, &a, &["claude"], &["claude"]);
-    held_and_changed_elsewhere(&server, &a, &b, &agents);
-    // A confirmed write elsewhere pulls (the merge, noted) and pushes only its own file.
-    confirmed_write(&agents, &a, "other.md", "other\n");
+    let agents = merged_not_pushed(&server, &a, &b);
     let noted = agents.client.state().unwrap().merged_agents;
     assert_eq!(
         noted
@@ -496,34 +488,151 @@ fn r_3_4_36_a_merged_file_put_back_to_its_base_is_forgotten() {
     assert!(agents.client.state().unwrap().merged_agents.is_empty());
 }
 
-/// R-3.4.36, R-3.4.21: a pull that merged a held agent's file and then failed before it saved
-/// keeps the note for the next pull, which saves it, so the merge still names the agent.
-#[test]
-fn r_3_4_36_a_failed_pull_keeps_the_merged_agent_for_the_next() {
-    let (server, a, b) = synced_pair();
+/// A device whose refused agent's `a.md` another device changed too, and whose next pull
+/// merges a.md and then fails on z.md's content, before it saves its state (R-3.4.21); the
+/// failure is lifted again before this returns.
+fn merged_then_failed(server: &MemoryServer, a: &Device, b: &Device) -> Agents {
     let hooked = super::Hooked::new(a.transport.clone());
     let agents = Agents::over(
-        &server,
-        &a,
+        server,
+        a,
         &["claude"],
         &["claude"],
         Arc::clone(&hooked) as Arc<dyn SyncTransport>,
     );
     b.put("z.md", "z\n");
-    held_and_changed_elsewhere(&server, &a, &b, &agents);
-    // The pull merges a.md, then fails on z.md's content.
+    held_and_changed_elsewhere(server, a, b, &agents);
     *hooked.fail_blob.lock().unwrap() = Some(wire::BlobHash::of(b"z\n"));
     assert!(agents.client.sync().is_err());
-    assert!(agents.client.state().unwrap().merged_agents.is_empty());
     *hooked.fail_blob.lock().unwrap() = None;
-    agents.client.sync().unwrap();
+    agents
+}
+
+/// The merge of a.md went out as this device's, naming the agent, and the note is spent.
+fn merge_named_the_agent(server: &MemoryServer, a: &Device, agents: &Agents) {
     assert_eq!(
         a.text("a.md").as_deref(),
         Some("from b\none\nby the agent\n")
     );
-    assert_eq!(recorded(&server, "a.md").0, "user:laptop");
-    assert_eq!(coauthors_of(&server, "a.md"), ["agent:claude"]);
+    assert_eq!(recorded(server, "a.md").0, "user:laptop");
+    assert_eq!(coauthors_of(server, "a.md"), ["agent:claude"]);
     assert!(agents.client.state().unwrap().merged_agents.is_empty());
+}
+
+/// R-3.4.36, R-3.4.21: a pull that merged a held agent's file and then failed before it saved
+/// its state has saved the note with the merge (task app-sync/46: the note is written with the
+/// merge, R-3.4.21; it was kept in memory until the pull saved), so the next pull's push still
+/// names the agent.
+#[test]
+fn r_3_4_36_a_failed_pull_keeps_the_merged_agent_for_the_next() {
+    let (server, a, b) = synced_pair();
+    let agents = merged_then_failed(&server, &a, &b);
+    let noted = agents.client.state().unwrap().merged_agents;
+    assert_eq!(noted.get(&wire_path("a.md")), Some(&vec![claude_wire()]));
+    agents.client.sync().unwrap();
+    merge_named_the_agent(&server, &a, &agents);
+}
+
+/// R-3.4.36, R-3.4.21 (task app-sync/46), regression: a pull that merged a held agent's file
+/// and failed, in a process that then ended, left the note only in that process's memory, so
+/// the next process pushed the merge as the device's alone. Saved with the merge, it is kept.
+#[test]
+fn r_3_4_36_a_process_ending_after_a_failed_pull_keeps_the_merged_agent() {
+    let (server, a, b) = synced_pair();
+    drop(merged_then_failed(&server, &a, &b));
+    // A new process: a new client on the same folder.
+    let agents = Agents::new(&server, &a, &["claude"], &["claude"]);
+    agents.client.sync().unwrap();
+    merge_named_the_agent(&server, &a, &agents);
+}
+
+/// R-3.4.36, R-3.9.14 (task app-sync/46), regression: this device's own history records the
+/// merge of a held agent's file as the device's with the agent as its co-author, as the server
+/// and every other device do; it recorded the device alone.
+#[test]
+fn r_3_4_36_this_device_s_history_names_the_agent_of_its_merge() {
+    let (server, a, b) = synced_pair();
+    let agents = Agents::new(&server, &a, &["claude"], &["claude"]);
+    held_and_changed_elsewhere(&server, &a, &b, &agents);
+    agents.client.sync().unwrap();
+    let merge = a
+        .vault
+        .history()
+        .records()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find(|r| r.path.as_str() == "a.md" && r.actor == Actor::Device("laptop".into()))
+        .unwrap();
+    assert_eq!(merge.coauthors, [claude()]);
+    assert_eq!(merge.session, None);
+    // The person's next edit is the person's alone, here too.
+    a.put("a.md", "from b\none\nby the agent\nby the person\n");
+    assert_eq!(
+        super::attribution::newest_record(&a, "a.md").coauthors,
+        Vec::<Actor>::new()
+    );
+}
+
+/// R-3.4.36, R-3.3.79 (task app-sync/46), regression: a merged file renamed before its push
+/// keeps the credit: the note follows the rename, so the file goes out at its new path as this
+/// device's naming the agent; it went out as the device's alone.
+#[test]
+fn r_3_4_36_a_merged_file_renamed_before_its_push_names_the_agent() {
+    let (server, a, b) = synced_pair();
+    let agents = merged_not_pushed(&server, &a, &b);
+    rename_a_to_c(&a);
+    agents.client.sync().unwrap();
+    assert!(!on_server(&server, "a.md"));
+    pushed_naming_the_agent(&server, "c.md", "from b\none\nby the agent\n");
+    assert!(agents.client.state().unwrap().merged_agents.is_empty());
+}
+
+/// R-3.4.36, R-3.4.30 (task app-sync/46): a confirmed write on a merged file renamed before
+/// it was pushed names the agent too, at the file's new path.
+#[test]
+fn r_3_4_36_a_confirmed_write_on_a_renamed_merged_file_names_the_agent() {
+    let (server, a, b) = synced_pair();
+    let agents = merged_not_pushed(&server, &a, &b);
+    rename_a_to_c(&a);
+    let text = "from b\none\nby the agent\nconfirmed\n";
+    confirmed_write(&agents, &a, "c.md", text);
+    pushed_naming_the_agent(&server, "c.md", text);
+}
+
+/// A device whose refused agent's `a.md` was merged with another device's change by a pull
+/// (noted) that pushed only another file (a confirmed write elsewhere, R-3.4.30), so the merge
+/// waits to be pushed.
+fn merged_not_pushed(server: &MemoryServer, a: &Device, b: &Device) -> Agents {
+    let agents = Agents::new(server, a, &["claude"], &["claude"]);
+    held_and_changed_elsewhere(server, a, b, &agents);
+    confirmed_write(&agents, a, "other.md", "other\n");
+    agents
+}
+
+/// Renames `a.md` to `c.md` through the vault, which history records as a rename.
+fn rename_a_to_c(a: &Device) {
+    let current = a.vault.read(&p("a.md")).unwrap().unwrap().hash;
+    let out = a
+        .vault
+        .rename(&p("a.md"), &p("c.md"), &current, &Actor::App)
+        .unwrap();
+    assert!(matches!(out, WriteOutcome::Written(_)), "{out:?}");
+}
+
+/// The server's newest change of `path` put `text`, as this device's, naming the agent.
+fn pushed_naming_the_agent(server: &MemoryServer, path: &str, text: &str) {
+    assert_eq!(
+        server.blob(&newest_put(server, path)).as_deref(),
+        Some(text.as_bytes())
+    );
+    assert_eq!(recorded(server, path).0, "user:laptop");
+    assert_eq!(coauthors_of(server, path), ["agent:claude"]);
+}
+
+/// The agent `claude` as the sync state names it.
+fn claude_wire() -> wire::Actor {
+    wire::Actor::new(wire::ActorKind::Agent, "claude").unwrap()
 }
 
 /// The content hash the newest change of `path` on the server put.

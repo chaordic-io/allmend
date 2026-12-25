@@ -131,9 +131,15 @@ impl SyncClient {
         let state = self.state()?;
         let path = record.path.as_str();
         // Without the contents: only this file's are read, below.
-        let mut ops: Vec<Op> = self
-            .list_changes(&state.bases, false)?
-            .ops
+        let listed = self.list_changes(&state.bases, false)?.ops;
+        // A merged file renamed since keeps its note at its new path (R-3.4.36).
+        let moved = self.follow_renames(&state.merged_agents, &listed)?;
+        if moved != state.merged_agents {
+            let mut saved = state.clone();
+            saved.merged_agents = moved;
+            saved.save(self.vault().fs().as_ref())?;
+        }
+        let mut ops: Vec<Op> = listed
             .into_iter()
             .filter(|op| match op {
                 Op::Put { path: p, .. } | Op::Delete { path: p, .. } => p.as_str() == path,

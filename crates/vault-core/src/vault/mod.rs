@@ -1152,9 +1152,39 @@ impl Vault {
         merge: &MergeNote,
         conflicts: &[ConflictInfo],
     ) -> Result<WriteOutcome, VaultError> {
+        let decided = Merged { merge, conflicts };
+        self.write_merge_credited(
+            path,
+            expected,
+            text,
+            actor,
+            &decided,
+            &Coauthorship::default(),
+        )
+    }
+
+    /// [`Vault::write_merge`] whose record also names `credit`'s co-authors, as a pushed change
+    /// does (R-3.6.177, R-3.9.14): a sync pull's merge that took in a local agent's own unpushed
+    /// work names that agent, `agent:<name>`, so this device's own history credits it as the
+    /// server and every other device do (R-3.4.36). Only a person's or a device's merge names
+    /// them, as [`Vault::write_credited`] has it; the record with the same before and after
+    /// (this side won everything) names them too.
+    ///
+    /// # Errors
+    /// As [`Vault::write`].
+    pub fn write_merge_credited(
+        &self,
+        path: &VaultPath,
+        expected: Option<&ContentHash>,
+        text: &str,
+        actor: &Actor,
+        decided: &Merged<'_>,
+        credit: &Coauthorship,
+    ) -> Result<WriteOutcome, VaultError> {
         if is_local(path.as_str()) {
             return Err(VaultError::LocalPath(path.clone()));
         }
+        let Merged { merge, conflicts } = *decided;
         let merge = (!merge.is_empty()).then_some(merge);
         self.locked_write(path, || {
             let current = self.inner.fs.read(path)?;
@@ -1174,6 +1204,11 @@ impl Vault {
                     self.new_record(ChangeOp::Modify, path, None, hash, hash, actor, None);
                 record.merge = merge.cloned().map(Box::new);
                 record.conflicts = conflicts.to_vec();
+                Notes {
+                    credit: Some(credit),
+                    ..Notes::default()
+                }
+                .credit_to(&mut record);
                 self.inner.history.append(&record)?;
                 return Ok(WriteOutcome::Written(record));
             }
@@ -1185,6 +1220,7 @@ impl Vault {
                 Notes {
                     merge,
                     conflicts,
+                    credit: Some(credit),
                     ..Notes::default()
                 },
             )
@@ -1683,6 +1719,17 @@ pub struct Observed {
     pub hash: Option<ContentHash>,
     /// The record this call appended.
     pub change: Option<ChangeRecord>,
+}
+
+/// What a sync merge decided ([`Vault::write_merge_credited`]): `merge`, what the file no
+/// longer shows of the other side, and `conflicts`, the conflict callouts it wrote with their
+/// local text (R-3.4.24).
+#[derive(Debug, Clone, Copy)]
+pub struct Merged<'a> {
+    /// The merge's decisions.
+    pub merge: &'a MergeNote,
+    /// The conflict callouts it wrote.
+    pub conflicts: &'a [ConflictInfo],
 }
 
 /// What a change's history record carries besides the change itself.

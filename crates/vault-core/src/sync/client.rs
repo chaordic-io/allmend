@@ -19,7 +19,7 @@ use crate::merge::{
 };
 use crate::paths::VaultPath;
 use crate::vault::{
-    ContentHash, NewContent, Stamp, Vault, VaultError, WriteOutcome, is_watch_ignored,
+    ContentHash, Merged, NewContent, Stamp, Vault, VaultError, WriteOutcome, is_watch_ignored,
 };
 
 use crate::vault::members::{MEMBERS_CACHE_PATH, MembersFile, read_members};
@@ -869,7 +869,9 @@ impl SyncClient {
                 listed = (!left.is_empty()).then_some(left);
                 continue;
             }
-            let change_id = self.change_id_for(&state, &batch)?;
+            // The state as the listing left it (a merged file's note moved or forgotten,
+            // R-3.4.36), so saving the change id never puts back what it changed.
+            let change_id = self.change_id_for(&self.state()?, &batch)?;
             let pushed = self.push_credited(&batch, &change_id, &by, &mut report.uncredited);
             let outcome = match pushed.await {
                 // A path the server cannot hold, because of a change since our pull (R-3.9.5):
@@ -1017,7 +1019,9 @@ impl SyncClient {
                 .chain(&changes.too_large)
                 .cloned()
                 .collect();
-            let still = super::attribution::still_merged(&merged, &changes.ops, &left_out);
+            // A merged file renamed since keeps its note at its new path (R-3.4.36).
+            let moved = self.follow_renames(&merged, &changes.ops)?;
+            let still = super::attribution::still_merged(&moved, &changes.ops, &left_out);
             if still != merged {
                 let mut saved = state.clone();
                 saved.merged_agents = still.clone();
@@ -1864,32 +1868,12 @@ impl SyncClient {
             std::str::from_utf8(remote),
             base.map(std::str::from_utf8).transpose(),
         );
+        // A local agent's work it took in is named in this device's history and when the merge
+        // is pushed (R-3.4.36).
+        let agent = self.merged_agent(path, base, expected)?;
         if let (true, Ok(l), Ok(r), Ok(b)) = texts {
             let merged = merge3(b.unwrap_or_default(), l, r, &ctx);
-            // The losing values, dropped duplicates and conflict callouts with their local
-            // text go into the merge's history record (R-3.4.6, R-3.4.12, R-3.4.24, E13).
-            let note = MergeNote::of(&merged);
-            let outcome = self.vault.write_merge(
-                path,
-                Some(&expected),
-                &merged.text,
-                &me,
-                &note,
-                &merged.conflicts,
-            )?;
-            if !matches!(outcome, WriteOutcome::Conflict { .. }) {
-                // A local agent's work it took in is named when it is pushed (R-3.4.36).
-                self.note_merged(path, base, expected, path)?;
-                report.updated.insert(path.clone());
-                report.merged.push(MergedFile {
-                    path: path.clone(),
-                    conflicts: merged.conflicts.len(),
-                    conflict_copy: None,
-                    resolutions: merged.resolutions,
-                    dropped_duplicates: merged.dropped_duplicates,
-                });
-            }
-            return Ok(Some(outcome));
+            return self.write_text_merge(path, &expected, merged, agent, report);
         }
         let fs = self.vault.fs();
         // A path whose check fails counts as free: writing the copy there then fails with the
@@ -1898,9 +1882,7 @@ impl SyncClient {
         let decided = merge_binary(base, local, remote, &ctx, &exists)
             .map_err(|e| SyncError::Vault(VaultError::Path(e)))?;
         match decided {
-            BinaryMerge::Take { side: Side::Local } => {
-                self.note_merged(path, base, expected, path).map(|()| None)
-            }
+            BinaryMerge::Take { side: Side::Local } => self.note_merged(agent, path).map(|()| None),
             BinaryMerge::Take { side: Side::Remote } => {
                 let outcome = self.vault.write_received(
                     path,
@@ -1913,6 +1895,12 @@ impl SyncClient {
                 Ok(Some(outcome))
             }
             BinaryMerge::Conflict { winner, copy } => {
+                // The local version, the agent's, is named in history where it is kept: the
+                // path's write keeps it unchanged, the copy's carries it (R-3.4.36).
+                let copy_credit = match winner {
+                    Side::Local => Coauthorship::default(),
+                    Side::Remote => super::attribution::merge_credit(&me, agent.as_ref()),
+                };
                 let (keep, lose) = match winner {
                     Side::Local => (local, remote),
                     Side::Remote => (remote, local),
@@ -1930,10 +1918,13 @@ impl SyncClient {
                 // next free name is used, so the losing version is always kept (R-3.4.29).
                 let mut copy = copy;
                 let mut taken: Vec<VaultPath> = Vec::new();
-                while let WriteOutcome::Conflict { .. } =
-                    self.vault
-                        .write(&copy, None, &NewContent::Bytes(lose.to_vec()), &me)?
-                {
+                while let WriteOutcome::Conflict { .. } = self.vault.write_credited(
+                    &copy,
+                    None,
+                    &NewContent::Bytes(lose.to_vec()),
+                    &me,
+                    &copy_credit,
+                )? {
                     taken.push(copy.clone());
                     if taken.len() >= ATTEMPTS {
                         return Err(SyncError::Busy(copy.to_string()));
@@ -1946,7 +1937,7 @@ impl SyncClient {
                         BinaryMerge::Take { .. } => return Err(SyncError::Busy(copy.to_string())),
                     };
                 }
-                self.note_merged(path, base, expected, kept_at(winner, path, &copy))?;
+                self.note_merged(agent, kept_at(winner, path, &copy))?;
                 report.updated.insert(path.clone());
                 report.updated.insert(copy.clone());
                 report.merged.push(MergedFile {
@@ -1959,6 +1950,46 @@ impl SyncClient {
                 Ok(Some(outcome))
             }
         }
+    }
+
+    /// Writes a 3-way merge's result `merged` over the local version `expected` of `path`
+    /// ([`SyncClient::merge`]), its record naming `agent`, the local agent whose own work it
+    /// took in, as its co-author, and notes the agent for the push (R-3.4.36).
+    fn write_text_merge(
+        &self,
+        path: &VaultPath,
+        expected: &ContentHash,
+        merged: crate::merge::MergeResult,
+        agent: Option<wire::Actor>,
+        report: &mut SyncReport,
+    ) -> Result<Option<WriteOutcome>, SyncError> {
+        let me = Actor::Device(self.options.device.to_string());
+        // The losing values, dropped duplicates and conflict callouts with their local
+        // text go into the merge's history record (R-3.4.6, R-3.4.12, R-3.4.24, E13).
+        let note = MergeNote::of(&merged);
+        let outcome = self.vault.write_merge_credited(
+            path,
+            Some(expected),
+            &merged.text,
+            &me,
+            &Merged {
+                merge: &note,
+                conflicts: &merged.conflicts,
+            },
+            &super::attribution::merge_credit(&me, agent.as_ref()),
+        )?;
+        if !matches!(outcome, WriteOutcome::Conflict { .. }) {
+            self.note_merged(agent, path)?;
+            report.updated.insert(path.clone());
+            report.merged.push(MergedFile {
+                path: path.clone(),
+                conflicts: merged.conflicts.len(),
+                conflict_copy: None,
+                resolutions: merged.resolutions,
+                dropped_duplicates: merged.dropped_duplicates,
+            });
+        }
+        Ok(Some(outcome))
     }
 
     fn merge_context(&self, path: &VaultPath, info: &RemoteInfo) -> MergeContext {

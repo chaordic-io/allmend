@@ -288,15 +288,16 @@ impl SyncClient {
     /// The local agent whose own writes alone took `path` from its base `base` to its local
     /// content `local` (R-3.9.14: the agent it would be pushed as), for a pull about to merge
     /// another device's version into it: the merge is the device's, and names that agent as a
-    /// co-author when it is pushed (R-3.4.36). `None` when anyone else also wrote it, or
-    /// history cannot account for it.
+    /// co-author, in this device's history and when it is pushed (R-3.4.36). `None` when anyone
+    /// else also wrote it, or history cannot account for it. Asked before the merge is
+    /// written, whose record names it ([`crate::vault::Vault::write_merge_credited`]).
     ///
     /// # Errors
     /// History cannot be read.
-    fn merged_agent(
+    pub(super) fn merged_agent(
         &self,
         path: &crate::paths::VaultPath,
-        base: Option<ContentHash>,
+        base: Option<&[u8]>,
         local: ContentHash,
     ) -> Result<Option<Actor>, SyncError> {
         let records = self.locked_records()?;
@@ -305,39 +306,116 @@ impl SyncClient {
             &[Op::Put {
                 path: VaultPath::from_portable(path),
                 hash: local,
-                base_hash: base,
+                base_hash: base.map(ContentHash::of),
             }],
         );
         Ok(found.into_iter().next().flatten())
     }
 
-    /// A pull merged another device's version into `path`, whose local content `local` (from
-    /// its base content `base`) is kept at `kept_at` (the path, or a binary clash's conflict
-    /// copy): when that content was one local agent's own work alone
-    /// ([`SyncClient::merged_agent`]), the agent is noted for `kept_at`, for the pull to save
-    /// into the sync state's [`super::SyncState::merged_agents`] (R-3.4.36, R-3.9.14).
+    /// A pull merged another device's version into a file whose local content was one local
+    /// agent's own work alone (`agent`, from [`SyncClient::merged_agent`]), kept at `kept_at`
+    /// (the path, or a binary clash's conflict copy): the agent is noted for `kept_at` in the
+    /// sync state's [`super::SyncState::merged_agents`] at once, with the merge, so a pull that
+    /// fails later, or a process that ends before the pull saves its state, still names it when
+    /// the file is pushed (R-3.4.36, R-3.9.14, R-3.4.21). The pull keeps it too, for the state
+    /// it saves at its end.
+    ///
+    /// # Errors
+    /// The sync state cannot be read or written.
+    pub(super) fn note_merged(
+        &self,
+        agent: Option<Actor>,
+        kept_at: &crate::paths::VaultPath,
+    ) -> Result<(), SyncError> {
+        let Some(agent) = agent else {
+            return Ok(());
+        };
+        let kept_at = VaultPath::from_portable(kept_at);
+        let add = |merged: &mut BTreeMap<VaultPath, Vec<Actor>>| {
+            let named = merged.entry(kept_at.clone()).or_default();
+            if named.contains(&agent) {
+                false
+            } else {
+                named.push(agent.clone());
+                true
+            }
+        };
+        add(&mut self
+            .merged_agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner));
+        let mut state = self.state()?;
+        if add(&mut state.merged_agents) {
+            state.save(self.vault().fs().as_ref())?;
+        }
+        Ok(())
+    }
+
+    /// The merged agents (`merged`, the sync state's [`super::SyncState::merged_agents`]) with
+    /// each note of a file renamed since (R-3.4.36; as a note's records follow its renames,
+    /// R-3.3.79) moved to the path the file has now: a file the listing `ops` shows gone from a
+    /// noted path (a delete or a rename from it) whose content is now put at another path,
+    /// history's records chaining from the one to the other across the rename. A rename
+    /// history did not record (an outside `mv` of a changed file) is not followed: the old
+    /// path's note goes with its delete.
     ///
     /// # Errors
     /// History cannot be read.
-    pub(super) fn note_merged(
+    pub(super) fn follow_renames(
         &self,
-        path: &crate::paths::VaultPath,
-        base: Option<&[u8]>,
-        local: ContentHash,
-        kept_at: &crate::paths::VaultPath,
-    ) -> Result<(), SyncError> {
-        let Some(agent) = self.merged_agent(path, base.map(ContentHash::of), local)? else {
-            return Ok(());
-        };
-        let mut merged = self
-            .merged_agents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let named = merged.entry(VaultPath::from_portable(kept_at)).or_default();
-        if !named.contains(&agent) {
-            named.push(agent);
+        merged: &BTreeMap<VaultPath, Vec<Actor>>,
+        ops: &[Op],
+    ) -> Result<BTreeMap<VaultPath, Vec<Actor>>, SyncError> {
+        let gone: Vec<&VaultPath> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Delete { path, .. } => Some(path),
+                Op::Rename { from, .. } => Some(from),
+                Op::Put { .. } => None,
+            })
+            .filter(|path| merged.contains_key(*path))
+            .collect();
+        if gone.is_empty() {
+            return Ok(merged.clone());
         }
-        Ok(())
+        let mut moves: Vec<(VaultPath, VaultPath)> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Rename { from, to, .. } if gone.contains(&from) => {
+                    Some((from.clone(), to.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let records = self.locked_records()?;
+        let by_path = by_path(&records);
+        for op in ops {
+            let Op::Put { path, .. } = op else { continue };
+            let (start, origin) = points(op);
+            let (found, _) = chain(&records, &by_path, start, origin);
+            for from in found
+                .iter()
+                .filter_map(|&i| records.get(i)?.from.as_ref())
+                .map(VaultPath::from_portable)
+            {
+                if gone.contains(&&from) {
+                    moves.push((from, path.clone()));
+                }
+            }
+        }
+        let mut out = merged.clone();
+        for (from, to) in moves {
+            let Some(agents) = out.remove(&from) else {
+                continue;
+            };
+            let named = out.entry(to).or_default();
+            for agent in agents {
+                if !named.contains(&agent) {
+                    named.push(agent);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// After a push of `ops` committed: its saved change id is cleared (R-3.4.25), and the
@@ -377,6 +455,16 @@ impl SyncClient {
         }
         Ok(())
     }
+}
+
+/// The credit a pull's merge carries in this device's history (R-3.4.36, R-3.9.14): the
+/// merged agent ([`SyncClient::merged_agent`]) as the co-author of `me`'s merge, or none.
+pub(super) fn merge_credit(me: &LocalActor, agent: Option<&Actor>) -> Coauthorship {
+    agent
+        .and_then(|a| {
+            Coauthorship::with_agents(Some(me), vec![LocalActor::from_wire(a)], None).ok()
+        })
+        .unwrap_or_default()
 }
 
 /// The merged agents ([`super::SyncState::merged_agents`]) of the files that still have a local

@@ -3063,7 +3063,13 @@ tests, and a runner thread for native clients.
   last one), a local cache that never reaches a synced file, for R-3.3.72, and the files a pull
   merged a local agent's own unpushed work into, with that agent (`merged_agents`, R-3.9.14),
   until a push of the file commits or the file has no local change left; lost, the file goes
-  as the device's alone. It is written atomically after every pull. One client syncs a vault at a time, across processes: a
+  as the device's alone. That note is saved with the merge, so a pull that fails after writing
+  it, or a process that ends before the pull saves the rest, keeps it; and it follows the file's
+  renames as history recorded them (a rename through the app, CLI or MCP; as a note's records
+  follow its renames, R-3.3.79): a merged file renamed before it is pushed goes out at its new
+  path naming the agent (task app-sync/46). A rename history did not record (an outside `mv` of
+  the changed file, seen as a delete and a new file) is not followed *(assumed 2026-12-25, not
+  confirmed)*. It is written atomically after every pull. One client syncs a vault at a time, across processes: a
   round or a confirmed write (R-3.4.30) holds the folder's sync lock for its whole length, a
   kernel lock on `.allmend/local/sync/sync.lock` (as the write lock's `write.lock`, R-3.3.7, and
   apart from it), so the app, `allmend watch`, `allmend sync` and a stdio MCP agent in one folder
@@ -6780,9 +6786,11 @@ OIDC (05 "Identity and auth") comes later.
   `allmend login` asks as well (R-3.3.61).
 - **R-3.8.23** The server's operators (product owner 2026-12-25, decision
   2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-): the operator role is
-  stored only in the server's account database, never in a vault file or the config file. Until
-  a role is stored, the first account (R-3.8.2: the oldest by creation, then by id) is the
-  operator. An operator can make another account an operator and stop being one, so the role can
+  stored only in the server's account database, never in a vault file or the config file. The
+  first account (the one whose sign-up claimed the server) is stored as the operator with its
+  sign-up, so an account made in the same second never takes the role; a server upgraded with
+  accounts and none stored keeps, once, the one it had (the oldest by creation, then by id;
+  decision 2026-12-25-the-first-account-is-stored-as-operator-at-its-sign-up). An operator can make another account an operator and stop being one, so the role can
   be shared or handed over and a server never depends on one person; the last operator can't give
   the role up, so a server always has one (409 `last_operator`) *(assumed 2026-12-25, not
   confirmed; docs/assumptions/app-sync.md#a165)*. `PUT /server/accounts/{user_id}/operator` → 204
@@ -6972,7 +6980,8 @@ use a device token or an agent token.
   agent's own work alone, as R-3.4.27 decides it, whether its push would have waited or not
   *(assumed 2026-12-25, not confirmed)*; for a binary clash (R-3.4.29), on whichever file keeps
   that version, the path or the conflict copy. The device's own history records the merge as
-  the device's, without the agent; the server and every other device name it. A retry without
+  the device's with the agent as its co-author, as the server and every other device do (task
+  app-sync/46); a binary clash's conflict copy that keeps the agent's version names it there too. A retry without
   a co-author who left the vault keeps the agent (it is no member); the last retry without
   co-authors leaves it out too. A change from no device naming an agent is refused, in a push
   and in a moved vault's archive alike. A vault moved to another server (R-3.8.24) keeps them,

@@ -46,8 +46,10 @@ that understands tasks. Live co-editing sessions can be added later as an overla
      (its files left out among it) stays readable from `SyncClient::held_report`. A file that
      another device also changed meanwhile is merged and goes out as this device's, with the held
      agent named as a co-author (SPEC R-3.4.36, R-3.9.14): the pull notes the agent whose own
-     work alone the merge took in (`SyncState::merged_agents`), the push of that file names it in
-     `coauthors`, and the note is dropped once the push commits.
+     work alone the merge took in (`SyncState::merged_agents`, saved with the merge), the merge's
+     own history record on this device names it as its co-author, the push of that file names it
+     in `coauthors`, and the note is dropped once the push commits. The note follows the file's
+     renames that history recorded, so a merged file renamed before its push keeps the credit.
    - The server checks each op against the head manifest: an op is accepted only if its
      `base_hash` matches the head content for that path (**per-file CAS**).
    - If every op is accepted, the server commits a new rev by creating its log object in the

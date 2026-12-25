@@ -411,6 +411,18 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] As a generic failure (`internal`)
   - [ ] Other:
 
+- [ ] **A226. Should the merge's agent credit follow a rename that history did not record, such as an outside `mv` of the changed file (which the scan sees as a delete plus a new file)?** — built (task app-sync/46 · docs/SPEC.md R-3.4.21 (marked assumed 2026-12-25, not confirmed); crates/vault-core/src/sync/attribution.rs follow_renames)
+  R-3.3.79's lineage and R-3.4.27's attribution both go by history's records, so the credit does the same. A merged file's content differs from its base, so the scan never lists its rename as a rename op.
+  - [x] No. Only renames history recorded (made through the app, CLI or MCP) are followed. After an outside mv the old path's note goes with its delete, and the file at the new path goes out as the device's alone. _(recommended, built)_
+  - [ ] Yes. Infer the rename from the note id or the content and move the credit there too.
+  - [ ] Other:
+
+- [ ] **A227. When a binary clash keeps the agent's local version as the conflict copy, should the copy's record in this device's history name the agent too?** — built (task app-sync/46 · crates/vault-core/src/sync/client.rs merge (BinaryMerge::Conflict); docs/SPEC.md R-3.9.14)
+  R-3.9.14 already credits whichever file keeps the agent's version when it is pushed. The brief only named write_merge.
+  - [x] Yes. The copy's local record names the agent as co-author, matching what the push does. _(recommended, built)_
+  - [ ] No. Only the text merge's record names the agent.
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

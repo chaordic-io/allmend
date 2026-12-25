@@ -62,7 +62,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Building the owner's 2026-12-25 changes. Committed: everything through task 45, and the live.rs race fix. Next: the build loop for task 46 (the agent co-author in this device's own history), then the review loop if pending, make check, the slow suites and a commit. Then merge the duplicate assumptions (A175 = A161, A178–180 = A181–183) and give the 9 bare markers items.
+Building the owner's 2026-12-25 changes. Committed: everything through task 45. Task 46 (the agent co-author in this device's own history) is built, uncommitted. Its gate failed on the desktop hosting test r_3_6_175: a real server bug. The operator fallback (oldest by created_at in seconds, then by random id) let an account made in the first one's second take the role. Fixed: Db::sign_up stores the first account as operator; migration 0012 stores it once on upgraded servers. Regression case operators::an_account_made_in_the_first_one_s_second_never_takes_the_role; vault_move::the_accounts_list_counts_what_is_live corrected (it pinned the bug); decision 2026-12-25-the-first-account-is-stored-as-operator-at-its-sign-up; R-3.8.23 updated. Next: `discipline tasks built app-sync/46` (built46.log), commit, the review loop, then the slow suites.
 
 ## State
 
