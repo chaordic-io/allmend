@@ -602,11 +602,39 @@ fn fed_body() -> (
     tokio::sync::mpsc::UnboundedSender<axum::body::Bytes>,
     impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send + 'static,
 ) {
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<axum::body::Bytes>();
-    let body = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|chunk| (Ok(chunk), rx))
-    });
+    let (tx, body, _) = counted_body();
     (tx, body)
+}
+
+/// A [`fed_body`] that also counts how often the import asked it for a chunk. It asks for the
+/// next one only once it has taken the last one in (stored it and marked its progress), so a
+/// count of `n + 1` means the first `n` chunks are taken and the import waits for more.
+fn counted_body() -> (
+    tokio::sync::mpsc::UnboundedSender<axum::body::Bytes>,
+    impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send + 'static,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<axum::body::Bytes>();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = asked.clone();
+    let body = futures_util::stream::unfold(rx, move |mut rx| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async move { rx.recv().await.map(|chunk| (Ok(chunk), rx)) }
+    });
+    (tx, body, asked)
+}
+
+/// Waits until the import fed by a [`counted_body`] has taken `n` chunks and waits for more.
+/// A case that moves the clock must wait for this, or the import could mark its progress at
+/// the time moved to, after the move (seen in the gate on 2026-12-25: GC then found it fresh).
+async fn taken(asked: &std::sync::atomic::AtomicUsize, n: usize) {
+    for _ in 0..400 {
+        if asked.load(std::sync::atomic::Ordering::SeqCst) > n {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the import never took {n} chunks");
 }
 
 /// Starts an import of `who`'s straight through `moving::import`, in a task of its own.
@@ -689,10 +717,11 @@ pub async fn an_import_stopped_part_way_is_removed_by_gc(ctx: Ctx) {
     assert_eq!(a.store_vault_ids().await, stores);
 
     // Stalled past the deadline, then going on: GC took it, so it stops and leaves nothing.
-    let (tx, body) = fed_body();
+    let (tx, body, asked) = counted_body();
     let running = start_import(&a, &me, body);
     tx.send(axum::body::Bytes::from(opening)).unwrap();
     store_vaults_reach(&a, stores.len() + 1).await;
+    taken(&asked, 1).await;
     a.clock
         .advance(allmend_server::moving::IMPORT_STALE_SECS + 1);
     gc(&a).await;
@@ -1101,10 +1130,12 @@ async fn fed_import_via_proxy(ctx: &Ctx) -> FedImport {
     let app = ctx.app_via("", &fault.endpoint).await;
     let (me, mine) = app.user("me@example.com").await;
     let stores = app.store_vault_ids().await;
-    let (tx, body) = fed_body();
+    let (tx, body, asked) = counted_body();
     let running = start_import(&app, &me, body);
     tx.send(opening).unwrap();
     store_vaults_reach(&app, stores.len() + 1).await;
+    // Before the clock moves (stale_and_failing_gc): see `taken`.
+    taken(&asked, 1).await;
     FedImport {
         app,
         fault,
