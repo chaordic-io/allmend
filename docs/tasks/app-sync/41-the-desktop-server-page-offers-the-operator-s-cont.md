@@ -2,7 +2,7 @@
 title: 'The desktop Server page offers the operator''s controls: Make/Stop being operator, Disable/Enable, Remove, the sign-up choice, the storage limit'
 proposal: docs/proposals/app-sync.md
 status: ready                # draft | ready | building | built | blocked | dropped
-owns: [app/src-tauri/src/accounts, crates/vault-core/src/sync/account, app/src/core/hosting.ts, app/src/core/hosting.test.ts, app/src/platform, app/src/shell/settings, app/src/i18n/locales, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
+owns: [app/src-tauri/src, app/src-tauri/tests, app/src-tauri/src/accounts, crates/vault-core/src/sync/account, app/src/core/hosting.ts, app/src/core/hosting.test.ts, app/src/platform, app/src/shell/settings, app/src/i18n/locales, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.175, R-3.8.23, R-3.8.20] # the docs/SPEC.md section(s)
@@ -40,6 +40,8 @@ tests, and the page tests for the desktop platform.
 
 <!-- What to build, precisely enough for an agent that knows nothing else: the proposal's build step,
 the spec sections and decisions it rests on, and what done looks like (the acceptance tests). -->
+
+Can task app-sync/41 own app/src-tauri/src/lib.rs and app/src-tauri/tests/core_bridge.rs? The new shell commands can't be reached without them. Answer: Add app/src-tauri/src/lib.rs and app/src-tauri/tests/core_bridge.rs to the task's owns and build it as briefed: four commands (accounts_set_operator, accounts_set_signup, accounts_set_account_disabled, accounts_remove_account), registered and counted 27 -> 31. Optionally also add app/src-tauri/tests/hosting.rs for the end-to-end shell tests; otherwise they go in the unit tests under src/accounts, as agents.rs does. (agent (main session), 2026-12-25; docs/decisions/2026-12-25-tasks-app-sync-37-38-and-41-own-the-files-their-builds-need-.md; was docs/assumptions/app-sync.md#a204).
 
 ## Tests
 

@@ -2,7 +2,7 @@
 title: 'Change: While a refused agent''s changes are held, another device edits the same file and the next pull merges the two un'
 proposal: docs/proposals/app-sync.md
 status: ready                # draft | ready | building | built | blocked | dropped
-owns: [crates/vault-core/src/sync, crates/vault-core/proptest-regressions/sync, app/src-tauri/tests, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
+owns: [crates/allmend-server/src/http/sync.rs, crates/allmend-server/src/moving.rs, crates/allmend-server/src/moving, crates/allmend-server/tests, crates/vault-core/src/history, crates/vault-core/src/sync, crates/vault-core/proptest-regressions/sync, app/src-tauri/tests, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: []                     # the docs/SPEC.md section(s)
@@ -23,6 +23,8 @@ While a refused agent's changes are held, another device edits the same file and
 
 <!-- What to build, precisely enough for an agent that knows nothing else: the proposal's build step,
 the spec sections and decisions it rests on, and what done looks like (the acceptance tests). -->
+
+Can task app-sync/38's owned paths be widened to the server's push handler and the history module? The held agent can't be recorded as a co-author of the device's merge inside crates/vault-core/src/sync and app/src-tauri/tests alone. Answer: Widen owns to crates/allmend-server/src/http/sync.rs (check membership only for the `user:` co-authors and pass `agent:` ones through when the recorded actor is a person or device), crates/allmend-server/src/moving.rs plus its tests if needed, crates/allmend-server/tests, and crates/vault-core/src/history (let Coauthorship hold `agent:` co-authors without a session on a non-agent change; sessions stay people-only). Then build it in sync/attribution.rs (pushed_by/hold_back add the held agent as co-author of a merged file) and sync/client.rs, with tests against MemoryServer and the real server. (recommended) (agent (main session), 2026-12-25; docs/decisions/2026-12-25-tasks-app-sync-37-38-and-41-own-the-files-their-builds-need-.md; was docs/assumptions/app-sync.md#a203).
 
 ## Tests
 

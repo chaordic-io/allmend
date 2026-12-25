@@ -2,7 +2,7 @@
 title: 'Change: Should the CLI also honour the certificate pinned by the app → Yes: the CLI trusts the pinned fingerprint from a'
 proposal: docs/proposals/app-sync.md
 status: ready                # draft | ready | building | built | blocked | dropped
-owns: [crates/vault-cli/src, crates/vault-cli/tests, crates/vault-core/src/sync/account, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
+owns: [crates/vault-core/Cargo.toml, crates/vault-cli/Cargo.toml, app/src-tauri/Cargo.toml, app/src-tauri/src/accounts, app/src-tauri/tests, crates/vault-cli/src, crates/vault-cli/tests, crates/vault-core/src/sync/account, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: []                     # the docs/SPEC.md section(s)
@@ -23,6 +23,8 @@ Should the CLI also honour the certificate pinned by the app? Answer: Yes: the C
 
 <!-- What to build, precisely enough for an agent that knows nothing else: the proposal's build step,
 the spec sections and decisions it rests on, and what done looks like (the acceptance tests). -->
+
+Can the task's owned paths be widened to the crate manifests and the app's certificate verifier? Honouring the pin in the CLI cannot be built inside crates/vault-cli/src, crates/vault-cli/tests and crates/vault-core/src/sync/account alone. Answer: Widen owns to crates/vault-core/Cargo.toml, app/src-tauri/src/accounts/tls.rs (and its callers in app/src-tauri/src/accounts), app/src-tauri/Cargo.toml and app/src-tauri/tests/fixtures/tls. Then move the verifier into vault-core as sync::account::tls under the `http` feature (rustls, rustls-platform-verifier and rustls-webpki are already in the lockfile at the same versions). The app and the CLI would both build their clients from it, the CLI passing the pin from AccountStore. The CLI tests would use shared TLS fixtures (vault-cli dev-deps in crates/vault-cli/Cargo.toml would also be needed for a TLS test server). (agent (main session), 2026-12-25; docs/decisions/2026-12-25-tasks-app-sync-37-38-and-41-own-the-files-their-builds-need-.md; was docs/assumptions/app-sync.md#a202).
 
 ## Tests
 
