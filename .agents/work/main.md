@@ -62,7 +62,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Building the owner's 2026-12-25 changes. Committed: 26, 29, 31–36 and 42; A202–A204 settled and task 43 added (ea411a9). Uncommitted: task 37 (the CLI trusts the pin), the merge fix (title_lines; regression test r_3_6_24_keep_theirs_on_a_title_whose_id_one_side_lost) and a race fix in the test vault_move::an_import_stopped_part_way_is_removed_by_gc. That case moved the clock before the import had marked its first chunk's progress; counted_body/taken now make it wait, and fed_import_via_proxy too. Next: `discipline tasks built app-sync/37` (built37c.log), commit, then the loop for 38, 41 and 43.
+Building the owner's 2026-12-25 changes. Committed through 7905bed: 26, 29, 31–37 and 42, the merge fix (24ed1eb) and the import test race fix (858068a). Task 44 was added (the MCP's certificate wording). Next: the build loop for 38, 41, 43 and 44, then the review loop, make check, the slow suites and a commit. Then merge the duplicate assumptions (A175 = A161, A178–180 = A181–183) and give the 9 bare markers items.
 
 ## State
 
