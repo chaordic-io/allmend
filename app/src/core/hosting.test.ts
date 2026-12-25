@@ -56,12 +56,24 @@ describe("GET /info (R-3.8.20)", () => {
 
   it("reads what the server offers, and whether it takes new accounts", () => {
     const info = decodeServerInfo(INFO);
-    expect(info).toEqual({ name: "Example", url: "https://sync.example.com", signup: "invite", signIn: ["password"], vaultsPerAccount: 3, membersPerVault: null, fileBytes: 33554432 });
+    expect(info).toEqual({ name: "Example", url: "https://sync.example.com", signup: "invite", signIn: ["password"], vaultsPerAccount: 3, membersPerVault: null, storagePerAccount: null, fileBytes: 33554432 });
     expect(info !== null && takesAccounts(info)).toBe(false);
     for (const signup of ["open", "first-user"] as const) {
       const open = decodeServerInfo({ ...INFO, signup });
       expect(open !== null && takesAccounts(open)).toBe(true);
     }
+  });
+
+  it("R-3.8.21: reads the storage limit in bytes, none from a server that doesn't say", () => {
+    const limited = decodeServerInfo({ ...INFO, limits: { ...INFO.limits, storage_per_account: 10737418240 } });
+    expect(limited?.storagePerAccount).toBe(10737418240);
+    expect(decodeServerInfo({ ...INFO, limits: { ...INFO.limits, storage_per_account: null } })?.storagePerAccount).toBeNull();
+    expect(decodeServerInfo(INFO)?.storagePerAccount).toBeNull();
+    fc.assert(
+      fc.property(fc.option(fc.integer({ min: 1, max: Number.MAX_SAFE_INTEGER }), { nil: null }), (bytes) => {
+        expect(decodeServerInfo({ ...INFO, limits: { ...INFO.limits, storage_per_account: bytes } })?.storagePerAccount).toBe(bytes);
+      }),
+    );
   });
 
   it("is null for an answer that isn't one", () => {
@@ -76,6 +88,9 @@ describe("GET /info (R-3.8.20)", () => {
       { ...INFO, limits: null },
       { ...INFO, limits: { ...INFO.limits, vaults_per_account: 0 } },
       { ...INFO, limits: { ...INFO.limits, members_per_vault: 1.5 } },
+      { ...INFO, limits: { ...INFO.limits, storage_per_account: 0 } },
+      { ...INFO, limits: { ...INFO.limits, storage_per_account: "1 GB" } },
+      { ...INFO, limits: { ...INFO.limits, storage_per_account: 2 ** 60 } },
       { ...INFO, limits: { ...INFO.limits, file_bytes: null } },
     ]) {
       expect(decodeServerInfo(raw)).toBeNull();

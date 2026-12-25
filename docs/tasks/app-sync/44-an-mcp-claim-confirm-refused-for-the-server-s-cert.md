@@ -1,13 +1,19 @@
 ---
 title: 'An MCP claim_confirm refused for the server''s certificate says what is wrong with the certificate'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/vault-mcp, crates/vault-cli/src, crates/vault-cli/tests, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.3.62, R-3.4.33]   # the docs/SPEC.md section(s)
 acceptance: []               # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
+started: '2026-12-25T20:26:41.219Z'
+base: a0d01a905b6c7d92c0ed453aab871873d147caa8
+built: '2026-12-25T20:48:15.096Z'
+built-tree: 364ea60292c07d208e0e7f812f5ea87c7ff76467
+units: [vault-cli, vault-mcp]
+blocked-by:
 ---
 
 ## Brief

@@ -1868,6 +1868,7 @@
   "server.signup.invite": "På den här servern skapas nya konton bara via inbjudan.",
   "server.limit.vaults": "{count, plural, one {Varje konto kan äga # vault.} other {Varje konto kan äga upp till # vaults.}}",
   "server.limit.members": "{count, plural, one {Varje vault kan ha # medlem.} other {Varje vault kan ha upp till # medlemmar.}}",
+  "server.limit.storage": "Varje konto kan lagra upp till {size}.",
   "server.accounts": "Konton på den här servern",
   "server.accountDetail": "{vaults, plural, one {# vault} other {# vaults}}, {devices, plural, one {# enhet inloggad} other {# enheter inloggade}}",
   "server.operator.badge": "Administratör",

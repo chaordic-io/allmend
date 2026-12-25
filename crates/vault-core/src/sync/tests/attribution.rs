@@ -292,3 +292,59 @@ fn r_3_9_14_a_connection_without_a_device_vouches_for_nobody() {
     ));
     assert_eq!(person.push_as(&ops, "3", None).unwrap_err(), refused);
 }
+
+/// R-3.9.14, R-3.4.36 (assumed 2026-12-25, not confirmed): a local agent's own work not pushed
+/// yet when a pull merges another device's edit into it is named as the merge's co-author,
+/// whether its push would have waited or not; a file a person also changed stays the person's
+/// alone, as it would without the merge (R-3.4.27).
+#[test]
+fn r_3_9_14_a_merge_names_the_agent_whose_work_it_took_in() {
+    let (server, a, b) = synced_pair();
+    write_as(&a, "a.md", Some("one\nby the agent\n"), &claude());
+    write_as(&a, "b.md", Some("two\nby the agent\n"), &claude());
+    a.put("b.md", "two\nby the agent\nand the person\n");
+    b.put("a.md", "from b\none\n");
+    b.put("b.md", "from b\ntwo\n");
+    b.sync();
+    a.sync();
+    let laptop = Some("laptop".to_owned());
+    assert_eq!(
+        recorded(&server, "a.md"),
+        ("user:laptop".into(), laptop.clone())
+    );
+    let named = |path: &str| -> Vec<String> {
+        newest_change(&server, path)
+            .coauthors
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    assert_eq!(named("a.md"), ["agent:claude"]);
+    assert_eq!(recorded(&server, "b.md"), ("user:laptop".into(), laptop));
+    assert_eq!(named("b.md"), Vec::<String>::new());
+}
+
+/// R-3.9.14: only a caller on a device names an agent as a co-author (it vouches for it); a
+/// connection without a device is refused, committing nothing.
+#[test]
+fn r_3_9_14_a_caller_without_a_device_names_no_agent() {
+    let server = MemoryServer::new();
+    let t = server.connect("user:ana".parse().unwrap(), None);
+    let content = b"x";
+    t.put_blob(&wire::BlobHash::of(content), content).unwrap();
+    let put = wire::Op::Put {
+        path: "x.md".parse().unwrap(),
+        hash: wire::BlobHash::of(content),
+        base_hash: None,
+    };
+    let by = wire::PushedBy {
+        actor: None,
+        coauthors: vec!["agent:claude".parse().unwrap()],
+        session: None,
+    };
+    assert!(matches!(
+        t.push_by(&[put], "c-1", &by),
+        Err(TransportError::Server { status: 422, .. })
+    ));
+    assert_eq!(server.log(), Vec::new());
+}

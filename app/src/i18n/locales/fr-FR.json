@@ -1868,6 +1868,7 @@
   "server.signup.invite": "Sur ce serveur, on ne crée un compte que sur invitation.",
   "server.limit.vaults": "{count, plural, one {Chaque compte peut posséder # vault.} other {Chaque compte peut posséder jusqu’à # vaults.}}",
   "server.limit.members": "{count, plural, one {Chaque vault peut compter # membre.} other {Chaque vault peut compter jusqu’à # membres.}}",
+  "server.limit.storage": "Chaque compte peut stocker jusqu’à {size}.",
   "server.accounts": "Comptes sur ce serveur",
   "server.accountDetail": "{vaults, plural, one {# vault} other {# vaults}}, {devices, plural, one {# appareil connecté} other {# appareils connectés}}",
   "server.operator.badge": "Gère le serveur",

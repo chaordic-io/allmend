@@ -2199,7 +2199,12 @@ routes write the same way. Text output is English.
   is exit 6 with what is wrong (a self-signed or changed one adding that the CLI accepts no
   certificate and it is accepted when signing in in the desktop app), and redirects are followed as
   before, never from `https` to `http` (assumed 2026-12-25, not confirmed; decision
-  2026-12-25-the-cli-builds-its-server-clients-from-vault-core-s-shared-c).
+  2026-12-25-the-cli-builds-its-server-clients-from-vault-core-s-shared-c). A claim or release
+  the MCP (`allmend mcp`) or `allmend claim`/`release` could not have confirmed because the
+  certificate was refused (R-3.4.30) says the same words, as `sync_error` ("the vault's sync server
+  was not trusted: …; nothing was claimed or released"), not as `offline` (task app-sync/44;
+  assumed 2026-12-25, not confirmed; decision
+  2026-12-25-a-confirmed-claim-asks-its-caller-what-the-connection-refuse).
 - **R-3.3.63** `allmend clone <server>/<vault-id> [path]` needs an empty or missing folder (default
   the vault id) and the server's credentials; it writes the server's `.allmend/config.toml` byte for
   byte (a default config named after the id when the server has none) and the remote, then runs one
@@ -3055,7 +3060,10 @@ tests, and a runner thread for native clients.
   kept in `.allmend/local/sync/blobs/<hash>` for 3-way merges, and those no base refers to are
   removed. It also keeps the member's role as the server last reported it (`GET /vaults/{id}`,
   asked at the start of each round; a refusal of that request, as for an agent token, keeps the
-  last one), a local cache that never reaches a synced file, for R-3.3.72. It is written atomically after every pull. One client syncs a vault at a time, across processes: a
+  last one), a local cache that never reaches a synced file, for R-3.3.72, and the files a pull
+  merged a local agent's own unpushed work into, with that agent (`merged_agents`, R-3.9.14),
+  until a push of the file commits or the file has no local change left; lost, the file goes
+  as the device's alone. It is written atomically after every pull. One client syncs a vault at a time, across processes: a
   round or a confirmed write (R-3.4.30) holds the folder's sync lock for its whole length, a
   kernel lock on `.allmend/local/sync/sync.lock` (as the write lock's `write.lock`, R-3.3.7, and
   apart from it), so the app, `allmend watch`, `allmend sync` and a stdio MCP agent in one folder
@@ -3193,7 +3201,8 @@ tests, and a runner thread for native clients.
   when the pull after it fails. A push that cannot reach the server is tried once more with its
   saved change id (R-3.4.25), so a commit whose answer was lost counts. The
   server unreachable, before or after the write: the change is put back and the claim refused
-  (MCP `offline`, "can't claim while offline"; CLI exit 6); a remote without a usable login refuses
+  (MCP `offline`, "can't claim while offline"; CLI exit 6), one whose certificate was refused
+  `sync_error` saying what is wrong with it (R-3.3.62; CLI exit 6); a remote without a usable login refuses
   claims too (`sync_error`), never claiming locally; a local agent's own sign-in the server
   refused, or that cannot be read, refuses them as `agent_sign_in` (R-3.4.36). A release with a server is confirmed the same way, and refused offline (confirmed 2026-12-08).
   With a server, a claim that would change nothing in the file (`statuses = []`, and the claimant already assigned or a person without a handle, on a task that has its `@id`) is refused before anything is written, with no claim note: `claim_refused` with reason `unconfirmable` (CLI exit 7), "this vault has no statuses and the task is already assigned to you (or you have no handle), so claiming it changes nothing in the file and the sync server can't confirm the claim; set statuses in config.toml, or claim without a server", as the server settles claims between devices by the file and could not tell two such claims apart; a confirmed claim (or other write) whose file has nothing to push is never counted as committed, but put back and not confirmed (`sync_error`), while a release whose file has nothing to push ends the claim locally (its release note is written and kept), as the claim it ends changed nothing in the file and never reached the server either (one made before a server was set, or before such claims were refused); without a server such a claim works in its folder as before (confirmed 2026-12-08; release: review question Q12, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md).
@@ -4913,14 +4922,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   vaults it owns, its devices signed in, when one was last used and whether it is an operator or
   disabled, with **Make operator** on an account that isn't one, which asks first, naming the account and
   saying only they can give the role up *(assumed 2026-12-25, not confirmed)*, or **Stop being
-  operator** on the operator's own row, at once (off, with the reason, for the last one; in the web app, the desktop app's
-  shell not yet asking for the role), **Disable** or **Enable** and **Remove** on every other
+  operator** on the operator's own row, at once (off, with the reason, for the last one), **Disable** or **Enable** and **Remove** on every other
   account's row (never the operator's own), Remove asking first, naming the account and what
   goes with it, and saying why it was refused (an account owner of a vault), and who may create
   an account, a choice of **Anyone** or **Only people with an invitation** in place of the line
   that says it, which the operator can change and set back to the config file's; each change
-  reads the accounts and what the server offers again, after a refusal too (in the web app, the
-  desktop app's shell not yet asking for them) *(assumed 2026-12-25, not confirmed;
+  reads the accounts and what the server offers again, after a refusal too; in the desktop app
+  the shell asks each with the device's sign-in, the server's refusals kept with their codes
+  (`last_operator`, `account_owner`), and its page names the account's own id and whether each
+  account is an operator or disabled (app-sync task 41) *(assumed 2026-12-25, not confirmed;
   docs/assumptions/app-sync.md#a162: the buttons and their words)* (product owner 2026-12-25, decision
   2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-); and the vaults this account owns there,
   each with **Export with history**, which has the browser download the vault's history archive
@@ -6725,7 +6735,9 @@ OIDC (05 "Identity and auth") comes later.
   GC removes them, R-3.9.9: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a164;
   a deleted vault's bytes count again when it is restored, as its place in the vault quota does
   *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a178)*). A quota left out is no limit, and a server without `[hosted]` has none; 0 is
-  refused at start. Creating a vault, restoring one and a transfer to an account at its quota,
+  refused at start, and so is a `storage_per_account` above 2^53-1 (9007199254740991) bytes, the
+  largest the apps read exactly from `GET /info` *(the upper bound: assumed 2026-12-25, not
+  confirmed; docs/assumptions/app-sync.md#a221)*. Creating a vault, restoring one and a transfer to an account at its quota,
   and an invite or an accept past a vault's, and a blob upload (also an agent's write through
   MCP, R-3.13.2), an import, a restore or a transfer that would take an account past its storage
   *(the transfer: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a179)*, are
@@ -6954,7 +6966,15 @@ use a device token or an agent token.
   a co-author, `agent:<name>` (a name as R-3.3.8 allows), with no session, so the change names the
   agent beside the device; only a device token or the web app's session may state one, and it is
   accepted as a vouched-for actor is, without checking that the agent has a token *(assumed
-  2026-12-25, not confirmed; docs/assumptions/app-sync.md#a169)*. A vault moved to another server (R-3.8.24) keeps them,
+  2026-12-25, not confirmed; docs/assumptions/app-sync.md#a169)*. The client names the agent when
+  the local side of a pull's merge (from the file's base to its local content) was that one
+  agent's own work alone, as R-3.4.27 decides it, whether its push would have waited or not
+  *(assumed 2026-12-25, not confirmed)*; for a binary clash (R-3.4.29), on whichever file keeps
+  that version, the path or the conflict copy. The device's own history records the merge as
+  the device's, without the agent; the server and every other device name it. A retry without
+  a co-author who left the vault keeps the agent (it is no member); the last retry without
+  co-authors leaves it out too. A change from no device naming an agent is refused, in a push
+  and in a moved vault's archive alike. A vault moved to another server (R-3.8.24) keeps them,
   each co-author named as its actors are, and an archive naming co-authors or a session no push
   could state is refused. A client whose push stating co-authors is refused with 422
   `validation_failed` (a co-author left the vault before the device synced the session's write)

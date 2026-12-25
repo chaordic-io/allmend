@@ -4,10 +4,11 @@
 //! `vault_core`'s lookup as the desktop sign-in uses it (R-3.6.173); then `GET /info` (R-3.8.20)
 //! says whether that server signs in with a password before one is sent.
 
-use reqwest::blocking::Client;
+use std::sync::PoisonError;
+
 use vault_core::sync::account::{
-    self, ACCOUNT_TIMEOUT, AccountApi, FindError, PasswordRefusal, discovery_redirect_policy,
-    discovery_url, find_server, password_refusal,
+    self, ACCOUNT_TIMEOUT, AccountApi, FindError, PasswordRefusal, discovery_url, find_server,
+    password_refusal, tls,
 };
 
 use crate::commands::{Failure, fail};
@@ -41,8 +42,15 @@ pub fn login_server(text: &str) -> Result<LoginServer, Failure> {
             text.trim().to_owned(),
         )));
     };
-    let client = discovery_client(document.starts_with("https://"))?;
-    let url = find_server(&client, text).map_err(|e| find_failure(&e))?;
+    // The lookup's client is the desktop sign-in's (R-3.6.173): its redirects, its timeouts,
+    // certificates the OS trusts only.
+    let (client, seen) =
+        tls::discovery_client(document.starts_with("https://"), ACCOUNT_TIMEOUT, None)
+            .map_err(|e| fail(EXIT_SERVER, e))?;
+    let url = find_server(&client, text).map_err(|e| {
+        let refused = seen.lock().unwrap_or_else(PoisonError::into_inner).take();
+        lookup_failure(&e, refused.as_ref())
+    })?;
     if let Some(refusal) = password_refusal(&url) {
         let why = match refusal {
             PasswordRefusal::PlainHttp => {
@@ -120,17 +128,20 @@ pub fn password_server(api: &AccountApi) -> Result<Option<String>, Failure> {
     }
 }
 
-/// A client for the discovery document: redirects as the desktop sign-in follows them
-/// ([`discovery_redirect_policy`]), and only over `https` when the lookup starts there (never
-/// from `https` to `http`).
-fn discovery_client(https: bool) -> Result<Client, Failure> {
-    Client::builder()
-        .https_only(https)
-        .redirect(discovery_redirect_policy())
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(ACCOUNT_TIMEOUT)
-        .build()
-        .map_err(|e| fail(EXIT_SERVER, e.to_string()))
+/// A failed lookup as [`find_failure`] says it, or, for a domain out of reach whose certificate
+/// the check refused (`refused`), what is wrong with that certificate, as exit 6 (R-3.3.62). A
+/// domain's certificate is never accepted, only a server's (R-3.4.33).
+fn lookup_failure(e: &FindError, refused: Option<&tls::CertificateProblem>) -> Failure {
+    match (e, refused) {
+        (FindError::Unreachable { url, .. }, Some(problem)) => fail(
+            EXIT_SERVER,
+            format!(
+                "cannot reach {url}: {}; a domain's certificate is never accepted, only a server's",
+                problem.describe()
+            ),
+        ),
+        _ => find_failure(e),
+    }
 }
 
 /// A failed lookup as an exit code (R-3.3.53): out of reach is 6, the rest 1.
@@ -155,6 +166,41 @@ mod tests {
 
     use super::*;
     use vault_core::sync::account::password_may_go_to;
+
+    /// R-3.3.62 (review vault-cli#3): a domain out of reach because its certificate was refused
+    /// says what is wrong with the certificate, as exit 6, and that it cannot be accepted; any
+    /// other failed lookup is said as before.
+    #[test]
+    fn r_3_3_62_a_domain_whose_certificate_was_refused_says_why() {
+        let unreachable = FindError::Unreachable {
+            url: "https://example.org/.well-known/allmend".into(),
+            why: "error sending request".into(),
+        };
+        let problem = tls::CertificateProblem::SelfSigned {
+            fingerprint: "ab".repeat(32),
+        };
+        let e = lookup_failure(&unreachable, Some(&problem));
+        assert_eq!(e.exit, EXIT_SERVER);
+        assert!(e.message.contains(&problem.describe()), "{}", e.message);
+        assert!(
+            e.message
+                .contains("https://example.org/.well-known/allmend"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("never accepted"), "{}", e.message);
+        let plain = lookup_failure(&unreachable, None);
+        assert_eq!(
+            (plain.exit, plain.message),
+            (EXIT_SERVER, unreachable.to_string())
+        );
+        let none = FindError::NoServer {
+            url: "https://example.org/.well-known/allmend".into(),
+            why: "404".into(),
+        };
+        let e = lookup_failure(&none, Some(&problem));
+        assert_eq!((e.exit, e.message), (1, none.to_string()));
+    }
 
     #[test]
     fn r_3_3_61_an_address_is_used_as_given() {

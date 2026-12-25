@@ -184,6 +184,21 @@ fn r_3_6_177_coauthors_are_people_and_a_session_has_an_id_of_its_form() {
         let err = live(&mut s, read, "# N\nx\n", id, coauthors, &APP).unwrap_err();
         assert_eq!(err.code, "invalid", "{err:?}");
     }
+    // The refusal of an agent co-author says sessions take people only, never that an agent
+    // could be one (R-3.9.14: only a merge names an agent).
+    let err = live(
+        &mut s,
+        read,
+        "# N\nx\n",
+        "s-1",
+        vec![Actor::Agent("claude".into())],
+        &APP,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.message,
+        "a co-author in a live session is a person, user:<id>; agents never join a session"
+    );
     assert_eq!(s.vault.history().records().unwrap().len(), before);
     assert_eq!(text(&s), "# N\n");
     // An agent never takes part in a session: its write records none of it.

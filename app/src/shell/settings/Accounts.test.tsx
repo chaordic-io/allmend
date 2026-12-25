@@ -15,7 +15,7 @@ import { createFakePlatform, renderApp } from "../../test/render";
 const SERVER = "https://sync.example.com";
 const FINGERPRINT = "ab".repeat(32);
 const INVITE = `vlt_inv_${"0a".repeat(32)}`;
-const INFO: ServerInfo = { name: "Example", url: SERVER, signup: "invite", signIn: ["password"], vaultsPerAccount: null, membersPerVault: null, fileBytes: 1024 };
+const INFO: ServerInfo = { name: "Example", url: SERVER, signup: "invite", signIn: ["password"], vaultsPerAccount: null, membersPerVault: null, storagePerAccount: null, fileBytes: 1024 };
 
 /** The accounts of the web app served by SERVER (R-3.12.8). */
 function webAccounts(): FakeAccounts {

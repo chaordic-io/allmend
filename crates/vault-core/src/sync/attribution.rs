@@ -9,12 +9,13 @@
 //!   agent's (history's records chain from one to the other). Anything else, a person's edit
 //!   among them included, is pushed as the device's own (the caller's), never as an agent's.
 //!   For the caller's own changes it adds the co-authors and the live session of the writes
-//!   they hold (R-3.6.177).
+//!   they hold (R-3.6.177), and the local agent whose own unpushed work a pull merged into the
+//!   file ([`SyncClient::merged_agent`]; R-3.4.36, R-3.9.14).
 //! - [`pushed_coauthors`] is the one rule for which co-authors a push may state, which
 //!   `allmend-server` and [`super::MemoryServer`] both apply (the server also checks that each
 //!   is a member of the vault).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::history::{
     Actor as LocalActor, ChangeFilter, ChangeRecord, Coauthorship, CoauthorshipError, MAX_COAUTHORS,
@@ -22,7 +23,7 @@ use crate::history::{
 use crate::vault::ContentHash;
 
 use super::client::{SyncClient, SyncError};
-use super::wire::{Actor, ActorKind, DeviceId, Op, PushedBy};
+use super::wire::{Actor, ActorKind, DeviceId, Op, PushedBy, VaultPath};
 
 /// Why the actor a push states is refused (422 `validation_failed` on `actor`, R-3.9.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -97,8 +98,9 @@ pub fn pushed_actor(
 /// `coauthors` or `session`, R-3.9.14, R-3.6.177).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CoauthorRefusal {
-    /// A co-author that is not a person, more than [`MAX_COAUTHORS`], co-authors on an agent's
-    /// change (agents never take part in a session), or co-authors without a session.
+    /// A co-author that is neither a person nor an agent the caller's device vouches for, more
+    /// than [`MAX_COAUTHORS`], co-authors on an agent's change (agents never take part in a
+    /// session, and an agent's change names no agent), or people without a session.
     #[error("{}", self.detail())]
     NotCoauthors,
     /// A co-author who is not a member of the vault (the server's check).
@@ -115,7 +117,7 @@ impl CoauthorRefusal {
     pub fn detail(self) -> &'static str {
         match self {
             Self::NotCoauthors => {
-                "co-authors are at most 64 people (user:<id>) of a person's change, with its session"
+                "co-authors are at most 64 people (user:<id>) of a person's change, with its session, and agents (agent:<name>) its device vouches for"
             }
             Self::NotAMember => "every co-author is a member of the vault",
             Self::BadSession => "a session id is 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'",
@@ -134,20 +136,32 @@ impl CoauthorRefusal {
 
 /// The co-authors and session a push is recorded with (R-3.6.177, R-3.9.14), once the actor it
 /// is recorded under is known (`recorded`, from [`pushed_actor`]): the rules of
-/// [`Coauthorship::new`], the one place that decides a credit's shape and order (the stated
-/// co-authors sorted, each once, the recorded actor left out), and on top of them that an
+/// [`Coauthorship::new`], the one place that decides a credit's shape (the stated co-authors
+/// each once, the recorded actor left out), sorted by their text, and on top of them that an
 /// agent's change states neither co-authors nor a session (agents never take part in a
-/// session). The vault's membership of each is the server's check
+/// session). An agent co-author (`agent:<name>`, a name as R-3.3.8 allows: a held agent's text
+/// merged into the device's change, R-3.4.36) is stated only by a caller on a device
+/// (`vouching`: a device token or the web app's session), and accepted as a vouched-for actor
+/// is. The vault's membership of each person is the server's check
 /// ([`CoauthorRefusal::NotAMember`]).
 ///
 /// # Errors
-/// [`CoauthorRefusal`]: a co-author that is not a person, too many, any on an agent's change
-/// or without a session, or a session id of another form.
+/// [`CoauthorRefusal`]: a co-author that is neither a person nor an agent the caller vouches
+/// for, too many, any on an agent's change, people without a session, or a session id of
+/// another form.
 pub fn pushed_coauthors(
     recorded: &Actor,
     coauthors: &[Actor],
     session: Option<&str>,
+    vouching: bool,
 ) -> Result<(Vec<Actor>, Option<String>), CoauthorRefusal> {
+    if coauthors
+        .iter()
+        .filter(|c| c.kind() == ActorKind::Agent)
+        .any(|c| !vouching || LocalActor::agent(c.id()).is_err())
+    {
+        return Err(CoauthorRefusal::NotCoauthors);
+    }
     // The wire ids as they are (no sanitising: what is recorded is what was stated).
     let local = |a: &Actor| {
         let id = a.id().to_owned();
@@ -157,7 +171,7 @@ pub fn pushed_coauthors(
             ActorKind::Agent => LocalActor::Agent(id),
         }
     };
-    let credit = Coauthorship::new(
+    let credit = Coauthorship::with_agents(
         Some(&local(recorded)),
         coauthors.iter().map(local).collect(),
         session.map(str::to_owned),
@@ -165,21 +179,26 @@ pub fn pushed_coauthors(
     .map_err(|e| match e {
         CoauthorshipError::BadSession => CoauthorRefusal::BadSession,
         CoauthorshipError::NotAPerson
+        | CoauthorshipError::NotAPersonOrAgent
+        | CoauthorshipError::AgentOnAgent
         | CoauthorshipError::TooMany
         | CoauthorshipError::NoSession => CoauthorRefusal::NotCoauthors,
     })?;
     if recorded.kind() == ActorKind::Agent && !credit.is_empty() {
         return Err(CoauthorRefusal::NotCoauthors);
     }
-    // Every co-author is a person (Coauthorship::new), with a wire id, so each maps back.
-    let out = credit
+    // Every co-author is a person or an agent (Coauthorship::new), with a wire id, so each
+    // maps back.
+    let mut out: Vec<Actor> = credit
         .coauthors
         .iter()
         .filter_map(|c| match c {
             LocalActor::User(id) => Actor::new(ActorKind::User, id).ok(),
+            LocalActor::Agent(name) => Actor::new(ActorKind::Agent, name).ok(),
             _ => None,
         })
         .collect();
+    out.sort_by_key(ToString::to_string);
     Ok((out, credit.session))
 }
 
@@ -214,15 +233,25 @@ impl SyncClient {
     /// co-author of any of them; the newest one's session). A file history cannot account for
     /// all the way back states what it found.
     ///
+    /// The caller's own put of a file a pull merged a local agent's own unpushed work into
+    /// (`merged`, the sync state's [`super::SyncState::merged_agents`]) also names that agent
+    /// as a co-author, with or without a session (R-3.4.36, R-3.9.14), so a held agent's text
+    /// is never the device's alone.
+    ///
     /// # Errors
     /// History cannot be read.
-    pub(super) fn pushed_by(&self, ops: &[Op]) -> Result<Vec<PushedBy>, SyncError> {
+    pub(super) fn pushed_by(
+        &self,
+        ops: &[Op],
+        merged: &BTreeMap<VaultPath, Vec<Actor>>,
+    ) -> Result<Vec<PushedBy>, SyncError> {
         if ops.is_empty() {
             return Ok(Vec::new());
         }
         let records = self.locked_records()?;
         let actors = agents_of(&records, ops);
-        if !records.iter().any(|r| r.session.is_some()) {
+        let sessions = records.iter().any(|r| r.session.is_some());
+        if !sessions && merged.is_empty() {
             return Ok(actors.into_iter().map(PushedBy::actor).collect());
         }
         let by_path = by_path(&records);
@@ -233,18 +262,15 @@ impl SyncClient {
                 if actor.is_some() {
                     return PushedBy::actor(actor);
                 }
-                let (start, origin) = points(op);
-                let (chain, _) = chain(&records, &by_path, start, origin);
-                let mut coauthors: Vec<Actor> = Vec::new();
-                let mut session = None;
-                for record in chain.iter().filter_map(|&i| records.get(i)) {
-                    session = session.or_else(|| record.session.clone());
-                    for c in &record.coauthors {
-                        if let LocalActor::User(id) = c
-                            && let Ok(user) = Actor::new(ActorKind::User, id)
-                            && !coauthors.contains(&user)
-                        {
-                            coauthors.push(user);
+                let (mut coauthors, session) = if sessions {
+                    session_credit(&records, &by_path, op)
+                } else {
+                    (Vec::new(), None)
+                };
+                if let Op::Put { path, .. } = op {
+                    for agent in merged.get(path).into_iter().flatten() {
+                        if agent.kind() == ActorKind::Agent && !coauthors.contains(agent) {
+                            coauthors.push(agent.clone());
                         }
                     }
                 }
@@ -252,17 +278,156 @@ impl SyncClient {
                 coauthors.truncate(MAX_COAUTHORS);
                 PushedBy {
                     actor: None,
-                    // Co-authors only travel with the session they wrote in.
-                    coauthors: if session.is_some() {
-                        coauthors
-                    } else {
-                        Vec::new()
-                    },
+                    coauthors,
                     session,
                 }
             })
             .collect())
     }
+
+    /// The local agent whose own writes alone took `path` from its base `base` to its local
+    /// content `local` (R-3.9.14: the agent it would be pushed as), for a pull about to merge
+    /// another device's version into it: the merge is the device's, and names that agent as a
+    /// co-author when it is pushed (R-3.4.36). `None` when anyone else also wrote it, or
+    /// history cannot account for it.
+    ///
+    /// # Errors
+    /// History cannot be read.
+    fn merged_agent(
+        &self,
+        path: &crate::paths::VaultPath,
+        base: Option<ContentHash>,
+        local: ContentHash,
+    ) -> Result<Option<Actor>, SyncError> {
+        let records = self.locked_records()?;
+        let found = agents_of(
+            &records,
+            &[Op::Put {
+                path: VaultPath::from_portable(path),
+                hash: local,
+                base_hash: base,
+            }],
+        );
+        Ok(found.into_iter().next().flatten())
+    }
+
+    /// A pull merged another device's version into `path`, whose local content `local` (from
+    /// its base content `base`) is kept at `kept_at` (the path, or a binary clash's conflict
+    /// copy): when that content was one local agent's own work alone
+    /// ([`SyncClient::merged_agent`]), the agent is noted for `kept_at`, for the pull to save
+    /// into the sync state's [`super::SyncState::merged_agents`] (R-3.4.36, R-3.9.14).
+    ///
+    /// # Errors
+    /// History cannot be read.
+    pub(super) fn note_merged(
+        &self,
+        path: &crate::paths::VaultPath,
+        base: Option<&[u8]>,
+        local: ContentHash,
+        kept_at: &crate::paths::VaultPath,
+    ) -> Result<(), SyncError> {
+        let Some(agent) = self.merged_agent(path, base.map(ContentHash::of), local)? else {
+            return Ok(());
+        };
+        let mut merged = self
+            .merged_agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let named = merged.entry(VaultPath::from_portable(kept_at)).or_default();
+        if !named.contains(&agent) {
+            named.push(agent);
+        }
+        Ok(())
+    }
+
+    /// After a push of `ops` committed: its saved change id is cleared (R-3.4.25), and the
+    /// merged agents of the files it touched are forgotten ([`SyncClient::forget_merged`]).
+    ///
+    /// # Errors
+    /// The sync state cannot be read or written.
+    pub(super) fn committed(&self, ops: &[Op]) -> Result<(), SyncError> {
+        self.clear_change_id()?;
+        self.forget_merged(ops)
+    }
+
+    /// Forgets the merged agents ([`super::SyncState::merged_agents`]) of the files `ops`
+    /// touched, once a push of them committed: what the merge carried is on the server, named.
+    ///
+    /// # Errors
+    /// The sync state cannot be read or written.
+    fn forget_merged(&self, ops: &[Op]) -> Result<(), SyncError> {
+        let mut state = self.state()?;
+        if state.merged_agents.is_empty() {
+            return Ok(());
+        }
+        let before = state.merged_agents.len();
+        for op in ops {
+            match op {
+                Op::Put { path, .. } | Op::Delete { path, .. } => {
+                    state.merged_agents.remove(path);
+                }
+                Op::Rename { from, to, .. } => {
+                    state.merged_agents.remove(from);
+                    state.merged_agents.remove(to);
+                }
+            }
+        }
+        if state.merged_agents.len() != before {
+            state.save(self.vault().fs().as_ref())?;
+        }
+        Ok(())
+    }
+}
+
+/// The merged agents ([`super::SyncState::merged_agents`]) of the files that still have a local
+/// change to push: one in `ops`, or one left out for now (`left_out`, too large or skipped). A
+/// file that has none (put back to its base, or deleted on both sides) carries nothing of the
+/// agent's any more.
+pub(super) fn still_merged(
+    merged: &BTreeMap<VaultPath, Vec<Actor>>,
+    ops: &[Op],
+    left_out: &[String],
+) -> BTreeMap<VaultPath, Vec<Actor>> {
+    merged
+        .iter()
+        .filter(|(path, _)| {
+            left_out.iter().any(|p| p == path.as_str())
+                || ops.iter().any(|op| match op {
+                    Op::Put { path: p, .. } | Op::Delete { path: p, .. } => p == *path,
+                    Op::Rename { from, to, .. } => from == *path || to == *path,
+                })
+        })
+        .map(|(path, agents)| (path.clone(), agents.clone()))
+        .collect()
+}
+
+/// The co-authors and live session of the local writes that took `op`'s file from its base to
+/// what it pushes (every co-author of any of them who is a person; the newest one's session),
+/// as far as history accounts for them. People only travel with the session they wrote in.
+fn session_credit(
+    records: &[ChangeRecord],
+    by_path: &HashMap<&str, Vec<usize>>,
+    op: &Op,
+) -> (Vec<Actor>, Option<String>) {
+    let (start, origin) = points(op);
+    let (chain, _) = chain(records, by_path, start, origin);
+    let mut coauthors: Vec<Actor> = Vec::new();
+    let mut session = None;
+    for record in chain.iter().filter_map(|&i| records.get(i)) {
+        session = session.or_else(|| record.session.clone());
+        for c in &record.coauthors {
+            if let LocalActor::User(id) = c
+                && let Ok(user) = Actor::new(ActorKind::User, id)
+                && !coauthors.contains(&user)
+            {
+                coauthors.push(user);
+            }
+        }
+    }
+    if session.is_none() {
+        coauthors.clear();
+    }
+    (coauthors, session)
 }
 
 /// Where the look back through history for `op` starts (what it pushes) and where it must
@@ -636,26 +801,26 @@ mod tests {
             &ana,
             &[a("user:sam"), a("user:bo"), ana.clone(), a("user:sam")],
             s1,
+            true,
         );
         assert_eq!(
             ok,
             Ok((vec![a("user:bo"), a("user:sam")], Some("s-1".to_owned())))
         );
         // A device's own push, a session alone, nothing at all.
-        assert!(pushed_coauthors(&a("device:laptop"), &[a("user:sam")], s1).is_ok());
+        assert!(pushed_coauthors(&a("device:laptop"), &[a("user:sam")], s1, true).is_ok());
         assert_eq!(
-            pushed_coauthors(&ana, &[], s1),
+            pushed_coauthors(&ana, &[], s1, true),
             Ok((Vec::new(), Some("s-1".to_owned())))
         );
-        assert_eq!(pushed_coauthors(&ana, &[], None), Ok((Vec::new(), None)));
+        assert_eq!(
+            pushed_coauthors(&ana, &[], None, true),
+            Ok((Vec::new(), None))
+        );
         let refused = |recorded: &str, coauthors: &[&str], session: Option<&str>| {
             let coauthors: Vec<Actor> = coauthors.iter().map(|c| a(c)).collect();
-            pushed_coauthors(&a(recorded), &coauthors, session).unwrap_err()
+            pushed_coauthors(&a(recorded), &coauthors, session, true).unwrap_err()
         };
-        assert_eq!(
-            refused("user:ana", &["agent:claude"], s1),
-            CoauthorRefusal::NotCoauthors
-        );
         assert_eq!(
             refused("user:ana", &["device:phone"], s1),
             CoauthorRefusal::NotCoauthors
@@ -705,16 +870,91 @@ mod tests {
             let kinds = ["user", "device", "agent"];
             let stated: Vec<Actor> = ids.iter().map(|(k, id)| a(&format!("{}:{id}", kinds[usize::from(*k)]))).collect();
             let recorded = a(&format!("{}:a", kinds[usize::from(actor)]));
-            if let Ok((out, _)) = pushed_coauthors(&recorded, &stated, Some("s")) {
-                prop_assert!(out.iter().all(|c| c.kind() == ActorKind::User && *c != recorded));
+            if let Ok((out, _)) = pushed_coauthors(&recorded, &stated, Some("s"), true) {
+                prop_assert!(out.iter().all(|c| c.kind() != ActorKind::Device && *c != recorded));
+                // An agent only beside a person's or a device's change.
+                prop_assert!(recorded.kind() != ActorKind::Agent || out.is_empty());
                 let texts: Vec<String> = out.iter().map(ToString::to_string).collect();
                 let mut sorted = texts.clone();
                 sorted.sort();
                 sorted.dedup();
                 prop_assert_eq!(texts, sorted);
-                prop_assert!(stated.iter().filter(|c| c.kind() == ActorKind::User && **c != recorded).all(|c| out.contains(c)));
+                prop_assert!(stated.iter().filter(|c| c.kind() != ActorKind::Device && **c != recorded).all(|c| out.contains(c)));
             }
         }
+    }
+
+    // R-3.9.14, R-3.4.36 (product owner 2026-12-25): a device's change names the held agent
+    // whose text it merged, with or without a session, sorted with the people by their text;
+    // only a caller on a device may state one, never on an agent's change, and only an agent's
+    // name as R-3.3.8 allows.
+    #[test]
+    fn r_3_9_14_a_merge_names_its_held_agent() {
+        let ana = a("user:ana");
+        let claude = a("agent:claude");
+        assert_eq!(
+            pushed_coauthors(&ana, &[claude.clone(), claude.clone()], None, true),
+            Ok((vec![claude.clone()], None))
+        );
+        assert_eq!(
+            pushed_coauthors(&ana, &[a("user:sam"), claude.clone()], Some("s-1"), true),
+            Ok((vec![claude.clone(), a("user:sam")], Some("s-1".to_owned())))
+        );
+        let refused = |recorded: &Actor, coauthors: &[Actor], vouching: bool| {
+            pushed_coauthors(recorded, coauthors, None, vouching).unwrap_err()
+        };
+        // No device, nobody vouched for it.
+        assert_eq!(
+            refused(&ana, std::slice::from_ref(&claude), false),
+            CoauthorRefusal::NotCoauthors
+        );
+        // An agent's change names no agent, another or itself in another case.
+        for other in ["agent:codex", "agent:Claude"] {
+            assert_eq!(
+                refused(&claude, &[a(other)], true),
+                CoauthorRefusal::NotCoauthors
+            );
+        }
+        // A name no agent has.
+        let long = a(&format!("agent:{}", "x".repeat(129)));
+        assert_eq!(refused(&ana, &[long], true), CoauthorRefusal::NotCoauthors);
+        assert_eq!(
+            refused(&ana, &[a("agent:a b")], true),
+            CoauthorRefusal::NotCoauthors
+        );
+        // People still need their session.
+        assert_eq!(
+            refused(&ana, &[claude, a("user:sam")], true),
+            CoauthorRefusal::NotCoauthors
+        );
+    }
+
+    #[test]
+    fn a_merged_file_keeps_its_agent_while_it_has_a_change() {
+        let hash = crate::vault::ContentHash::of(b"x");
+        let path = |s: &str| -> VaultPath { s.parse().unwrap() };
+        let merged: BTreeMap<VaultPath, Vec<Actor>> = ["a.md", "b.md", "c.md", "d.md"]
+            .iter()
+            .map(|p| (path(p), vec![a("agent:claude")]))
+            .collect();
+        let ops = vec![
+            Op::Put {
+                path: path("a.md"),
+                hash,
+                base_hash: None,
+            },
+            Op::Rename {
+                from: path("b.md"),
+                to: path("e.md"),
+                base_hash: hash,
+            },
+        ];
+        let kept = still_merged(&merged, &ops, &["c.md".to_owned()]);
+        assert_eq!(
+            kept.keys().map(VaultPath::as_str).collect::<Vec<_>>(),
+            ["a.md", "b.md", "c.md"]
+        );
+        assert!(still_merged(&merged, &[], &[]).is_empty());
     }
 
     #[test]

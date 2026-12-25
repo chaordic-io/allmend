@@ -236,7 +236,13 @@ fn r_3_6_175_invites_the_server_page_and_a_vault_s_history_in_the_desktop_app() 
     assert_eq!(listed[0]["id"], vault_id.as_str());
 
     // A member's Server page: no accounts list, and a vault it doesn't own is not its own.
-    let page = sam.ok("accounts_server_page", json!({ "server": url }));
+    // (The page names the account's own id too, since task app-sync/41: R-3.6.175.)
+    let mut page = sam.ok("accounts_server_page", json!({ "server": url }));
+    assert!(
+        page["userId"].as_str().is_some_and(|id| !id.is_empty()),
+        "{page}"
+    );
+    page.as_object_mut().unwrap().remove("userId");
     assert_eq!(
         page,
         json!({"operator": false, "accounts": [], "ownVaults": []})
@@ -310,5 +316,153 @@ fn r_3_6_175_invites_the_server_page_and_a_vault_s_history_in_the_desktop_app() 
     let info = owner.ok("accounts_info", json!({ "server": url }));
     assert_eq!(info["signup"], "invite");
     assert_eq!(info["limits"]["vaults_per_account"], 2);
+    server.assert_no_error_lines();
+}
+
+/// The account with this address on a Server page. The server lists accounts oldest first, and
+/// two made in the same second in the order of their random ids, so a test finds them by address.
+fn account<'a>(page: &'a Value, email: &str) -> &'a Value {
+    page["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["email"] == email)
+        .unwrap_or_else(|| panic!("no {email} in {page}"))
+}
+
+/// The refusal's `(code, serverCode)`, as the page reads it.
+fn codes(refused: &Value) -> (Option<&str>, Option<&str>) {
+    (refused["code"].as_str(), refused["serverCode"].as_str())
+}
+
+/// R-3.6.175, R-3.8.23, R-3.8.20: the operator's controls in the desktop app, each through the
+/// shell with the device's sign-in: who may sign up, set and set back; the accounts with whether
+/// each is an operator or disabled; the last operator refused stepping down; an account disabled
+/// (signed out on its desktop) and enabled again; an account owner of a vault refused removal;
+/// the role shared and given up; and an account removed. The storage limit comes with `/info`.
+#[test]
+#[allow(clippy::too_many_lines)] // One journey on one server: each step stands on the one before.
+fn r_3_6_175_the_desktop_server_page_offers_the_operator_s_controls() {
+    let store = Seaweed::start(false);
+    let storage = store.server_storage("hosting-operator");
+    let server = Server::start_with(&|dir: &Path| {
+        format!(
+            "{storage}[storage.accounts]\nkind = \"sqlite\"\npath = \"{}\"\n[hosted]\nstorage_per_account = 1048576\n",
+            dir.join("accounts.db").display()
+        )
+    });
+    let url = server.url.clone();
+    let homes = tempfile::tempdir().unwrap();
+    let owner = Desk::new(&homes.path().join("owner"));
+    let sam = Desk::new(&homes.path().join("sam"));
+    let work = tempfile::tempdir().unwrap();
+    let at = |more: Value| {
+        let mut args = json!({ "server": url });
+        args.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        args
+    };
+    let sign = |desk: &Desk, cmd: &str, email: &str| {
+        desk.ok(
+            cmd,
+            json!({"server": url, "email": email, "password": PASSWORD, "deviceName": "desk"}),
+        )
+    };
+
+    sign(&owner, "accounts_sign_up", OWNER);
+    let info = owner.ok("accounts_info", at(json!({})));
+    assert_eq!(info["limits"]["storage_per_account"], 1_048_576, "{info}");
+    assert_eq!(info["signup"], "invite");
+
+    // Who may sign up: anyone, then only with an invite again, as `/info` says each time.
+    owner.ok("accounts_set_signup", at(json!({"mode": "open"})));
+    assert_eq!(owner.ok("accounts_info", at(json!({})))["signup"], "open");
+    sign(&sam, "accounts_sign_up", SAM);
+    owner.ok("accounts_set_signup", at(json!({"mode": "invite"})));
+    assert_eq!(owner.ok("accounts_info", at(json!({})))["signup"], "invite");
+    let bad = owner.refused("accounts_set_signup", at(json!({"mode": "first-user"})));
+    // Only the two choices cross the bridge (the page never sends another).
+    assert!(bad.as_str().is_some_and(|e| e.contains("mode")), "{bad}");
+
+    // The accounts, with this account's own id, and whether each is an operator or disabled.
+    let page = owner.ok("accounts_server_page", at(json!({})));
+    let me = page["userId"].as_str().unwrap().to_owned();
+    assert_eq!(page["accounts"].as_array().unwrap().len(), 2, "{page}");
+    let mine = account(&page, OWNER);
+    assert_eq!(mine["id"], me.as_str());
+    assert_eq!(
+        (&mine["operator"], &mine["disabled"]),
+        (&json!(true), &json!(false))
+    );
+    let sams = account(&page, SAM);
+    assert_eq!(
+        (&sams["operator"], &sams["disabled"]),
+        (&json!(false), &json!(false))
+    );
+    let sam_id = sams["id"].as_str().unwrap().to_owned();
+
+    // The last operator can't give the role up; a member can't change anything.
+    let last = owner.refused(
+        "accounts_set_operator",
+        at(json!({"userId": me, "operator": false})),
+    );
+    assert_eq!(codes(&last), (Some("refused"), Some("last_operator")));
+    let member = sam.refused(
+        "accounts_set_account_disabled",
+        at(json!({"userId": me, "disabled": true})),
+    );
+    assert_eq!(codes(&member), (Some("refused"), Some("not_found")));
+
+    // Disabled, Sam's desktop is signed out; enabled again, Sam signs in.
+    owner.ok(
+        "accounts_set_account_disabled",
+        at(json!({"userId": sam_id, "disabled": true})),
+    );
+    let page = owner.ok("accounts_server_page", at(json!({})));
+    assert_eq!(account(&page, SAM)["disabled"], true, "{page}");
+    let out = sam.refused("accounts_server_page", at(json!({})));
+    assert_eq!(out["code"], "signedOut", "{out}");
+    owner.ok(
+        "accounts_set_account_disabled",
+        at(json!({"userId": sam_id, "disabled": false})),
+    );
+    sign(&sam, "accounts_sign_in", SAM);
+
+    // An account owner of a vault is refused removal; the operator's own account too.
+    let vault = work.path().join("Sam's");
+    let vault_id = sam.open(&vault);
+    sam.ok("sync_upload", json!({"vault": vault_id, "server": url}));
+    let owns = owner.refused("accounts_remove_account", at(json!({"userId": sam_id})));
+    assert_eq!(codes(&owns), (Some("refused"), Some("account_owner")));
+    let own = owner.refused("accounts_remove_account", at(json!({"userId": me})));
+    assert_eq!(codes(&own), (Some("refused"), Some("forbidden")));
+    let nobody = owner.refused("accounts_remove_account", at(json!({"userId": "../me"})));
+    assert_eq!(codes(&nobody), (Some("refused"), Some("not_found")));
+
+    // The role shared, then given up: Sam runs the server, the owner no longer sees its accounts.
+    owner.ok(
+        "accounts_set_operator",
+        at(json!({"userId": sam_id, "operator": true})),
+    );
+    owner.ok(
+        "accounts_set_operator",
+        at(json!({"userId": me, "operator": false})),
+    );
+    let page = owner.ok("accounts_server_page", at(json!({})));
+    assert_eq!(
+        (&page["operator"], &page["accounts"]),
+        (&json!(false), &json!([]))
+    );
+    let page = sam.ok("accounts_server_page", at(json!({})));
+    assert_eq!(page["operator"], true, "{page}");
+    assert_eq!(account(&page, OWNER)["operator"], false, "{page}");
+
+    // Sam removes the owner's account, which owns no vault: its desktop is signed out.
+    sam.ok("accounts_remove_account", at(json!({"userId": me})));
+    let page = sam.ok("accounts_server_page", at(json!({})));
+    assert_eq!(page["accounts"].as_array().unwrap().len(), 1, "{page}");
+    let gone = owner.refused("accounts_server_page", at(json!({})));
+    assert_eq!(gone["code"], "signedOut", "{gone}");
     server.assert_no_error_lines();
 }

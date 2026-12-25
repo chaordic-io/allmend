@@ -23,9 +23,7 @@ use vault_core::sync::account::LOCK_FILE;
 mod desk;
 use desk::{Desk, EXPECTED_ERRORS, shell_log};
 
-#[path = "support/tls_proxy.rs"]
-mod tls_proxy;
-use tls_proxy::{TlsProxy, fingerprint_of};
+use test_support::{TlsProxy, fingerprint_of};
 
 const EMAIL: &str = "owner@example.org";
 const PASSWORD: &str = "correct horse battery";

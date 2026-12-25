@@ -75,6 +75,24 @@ fn operator_cases() -> Vec<(String, CaseFn)> {
     ]
 }
 
+/// docs/proposals/app-sync.md step 15: local agents' attribution (R-3.9.14), and a held
+/// agent named beside the device's merge (R-3.4.36, task app-sync/38).
+fn attribution_cases() -> Vec<(String, CaseFn)> {
+    cases![
+        agent_attribution::a_device_vouches_for_its_agents,
+        agent_attribution::vouching_grants_no_more_than_the_caller_has,
+        agent_attribution::a_retry_is_the_same_push_only_as_the_same_actor,
+        agent_attribution::vouching_never_crosses_vaults,
+        agent_attribution::a_round_pushes_a_local_agent_s_work_as_the_agent,
+        agent_attribution::a_session_s_push_names_members_as_its_coauthors,
+        agent_attribution::coauthors_never_cross_vaults,
+        agent_attribution::a_round_pushes_a_session_s_write_with_its_coauthors,
+        agent_attribution::a_round_leaves_out_a_coauthor_who_is_no_member,
+        agent_attribution::a_device_s_merge_names_the_agent_it_carries,
+        agent_attribution::a_round_names_a_held_agent_beside_the_device_s_merge,
+    ]
+}
+
 pub fn all() -> Vec<(String, CaseFn)> {
     let mut all = core();
     // R-3.8.12: deleting, restoring and purging vaults.
@@ -109,18 +127,7 @@ pub fn all() -> Vec<(String, CaseFn)> {
         web::client_errors_are_logged_once_counted_and_limited,
         web::the_web_app_is_served_beside_the_api,
     ]);
-    // docs/proposals/app-sync.md step 15: local agents' attribution (R-3.9.14).
-    all.extend(cases![
-        agent_attribution::a_device_vouches_for_its_agents,
-        agent_attribution::vouching_grants_no_more_than_the_caller_has,
-        agent_attribution::a_retry_is_the_same_push_only_as_the_same_actor,
-        agent_attribution::vouching_never_crosses_vaults,
-        agent_attribution::a_round_pushes_a_local_agent_s_work_as_the_agent,
-        agent_attribution::a_session_s_push_names_members_as_its_coauthors,
-        agent_attribution::coauthors_never_cross_vaults,
-        agent_attribution::a_round_pushes_a_session_s_write_with_its_coauthors,
-        agent_attribution::a_round_leaves_out_a_coauthor_who_is_no_member,
-    ]);
+    all.extend(attribution_cases());
     // docs/proposals/app-sync.md step 14: live co-editing (R-3.9.15 to R-3.9.18).
     all.extend(cases![
         live::presence_reaches_members_live_streams_only,

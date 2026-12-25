@@ -69,20 +69,27 @@ describe("the account replies", () => {
   });
 
   it("R-3.8.20: decodes a server's info in the server's own shape, null when it doesn't say", () => {
-    const info = { name: "Home", url: SERVER, signup: "invite", sign_in: ["password"], limits: { vaults_per_account: 2, members_per_vault: null, file_bytes: 1024 } };
-    expect(decodeInfo(info)).toEqual({ name: "Home", url: SERVER, signup: "invite", signIn: ["password"], vaultsPerAccount: 2, membersPerVault: null, fileBytes: 1024 });
+    const info = { name: "Home", url: SERVER, signup: "invite", sign_in: ["password"], limits: { vaults_per_account: 2, members_per_vault: null, storage_per_account: 1048576, file_bytes: 1024 } };
+    expect(decodeInfo(info)).toEqual({ name: "Home", url: SERVER, signup: "invite", signIn: ["password"], vaultsPerAccount: 2, membersPerVault: null, storagePerAccount: 1048576, fileBytes: 1024 });
     expect(decodeInfo(null)).toBeNull();
     expect(() => decodeInfo({ name: "Home" })).toThrow(TypeError);
   });
 
-  it("R-3.6.175: decodes the Server page, and refuses an account without its counts", () => {
-    const account = { id: "u1", email: "me@example.com", createdAt: "2026-12-22T08:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: null };
-    const page = { operator: true, accounts: [account], ownVaults: [{ id: "v", name: "Team", role: "owner" }] };
+  // Since task app-sync/41 the shell's page names this account's id and each account's role and
+  // whether it is disabled (R-3.6.175, R-3.8.23), so the desktop page offers the operator's controls.
+  it("R-3.6.175: decodes the Server page with this account's id and each account's role, and refuses one without them", () => {
+    const account = { id: "u1", email: "me@example.com", createdAt: "2026-12-22T08:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: null, operator: true, disabled: false };
+    const page = { userId: "u1", operator: true, accounts: [account], ownVaults: [{ id: "v", name: "Team", role: "owner" }] };
     expect(decodeServerPage(page)).toEqual(page);
-    expect(decodeServerPage({ operator: false, accounts: [], ownVaults: [] })).toEqual({ operator: false, accounts: [], ownVaults: [] });
+    expect(decodeServerPage({ userId: "u2", operator: false, accounts: [], ownVaults: [] })).toEqual({ userId: "u2", operator: false, accounts: [], ownVaults: [] });
     expect(() => decodeServerPage({ ...page, accounts: [{ ...account, devices: -1 }] })).toThrow(TypeError);
     expect(() => decodeServerPage({ ...page, ownVaults: [{ id: "v" }] })).toThrow(TypeError);
-    expect(() => decodeServerPage({ operator: "yes", accounts: [], ownVaults: [] })).toThrow(TypeError);
+    expect(() => decodeServerPage({ ...page, operator: "yes" })).toThrow(TypeError);
+    for (const userId of [undefined, "", 7]) expect(() => decodeServerPage({ ...page, userId })).toThrow(TypeError);
+    for (const field of ["operator", "disabled"]) {
+      expect(() => decodeServerPage({ ...page, accounts: [{ ...account, [field]: undefined }] })).toThrow(TypeError);
+      expect(() => decodeServerPage({ ...page, accounts: [{ ...account, [field]: "no" }] })).toThrow(TypeError);
+    }
   });
 
   it("R-3.8.24, R-3.8.8: decodes an import (null: cancelled) and an invite's outcome", () => {
@@ -185,7 +192,7 @@ describe("the Tauri accounts adapter", () => {
       if (cmd === ACCOUNT_COMMANDS.people) return { me: "bo", names: { "user:u1": "ana" } };
       if (cmd === ACCOUNT_COMMANDS.findServer) return SERVER;
       if (cmd === ACCOUNT_COMMANDS.acceptInvite) return { refused: "expired" };
-      if (cmd === ACCOUNT_COMMANDS.serverPage) return { operator: false, accounts: [], ownVaults: [] };
+      if (cmd === ACCOUNT_COMMANDS.serverPage) return { userId: "u1", operator: false, accounts: [], ownVaults: [] };
       if (cmd === ACCOUNT_COMMANDS.exportVaultFile) return true;
       if (cmd === ACCOUNT_COMMANDS.agentTokens) return [];
       if (cmd === ACCOUNT_COMMANDS.issueAgentToken || cmd === ACCOUNT_COMMANDS.restoreAgentToken) return { id: "t1", name: "claude", role: "viewer", vaultIds: ["v1"], createdAt: null, lastUsedAt: null, keptHere: true, refused: false };
@@ -213,7 +220,12 @@ describe("the Tauri accounts adapter", () => {
     expect(await api.findServer?.("me@example.com")).toBe(SERVER);
     expect(await api.info?.(SERVER)).toBeNull();
     expect(await api.acceptInvite?.(SERVER, "vlt_inv_1")).toEqual({ refused: "expired" });
-    expect(await api.serverPage?.(SERVER)).toEqual({ operator: false, accounts: [], ownVaults: [] });
+    expect(await api.serverPage?.(SERVER)).toEqual({ userId: "u1", operator: false, accounts: [], ownVaults: [] });
+    // The operator's controls (R-3.8.23).
+    await api.setOperator?.(SERVER, "u2", true);
+    await api.setSignup?.(SERVER, "open");
+    await api.setAccountDisabled?.(SERVER, "u2", false);
+    await api.removeAccount?.(SERVER, "u2");
     expect(await api.exportVaultFile?.(SERVER, "sv-1", "Team.allmend-history.jsonl")).toBe(true);
     expect(await api.importVaultFile?.(SERVER)).toBeNull();
     // A sign-up from an invite names it (R-3.8.2).
@@ -248,6 +260,10 @@ describe("the Tauri accounts adapter", () => {
       { cmd: ACCOUNT_COMMANDS.info, args: { server: SERVER } },
       { cmd: ACCOUNT_COMMANDS.acceptInvite, args: { server: SERVER, token: "vlt_inv_1" } },
       { cmd: ACCOUNT_COMMANDS.serverPage, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.setOperator, args: { server: SERVER, userId: "u2", operator: true } },
+      { cmd: ACCOUNT_COMMANDS.setSignup, args: { server: SERVER, mode: "open" } },
+      { cmd: ACCOUNT_COMMANDS.setAccountDisabled, args: { server: SERVER, userId: "u2", disabled: false } },
+      { cmd: ACCOUNT_COMMANDS.removeAccount, args: { server: SERVER, userId: "u2" } },
       { cmd: ACCOUNT_COMMANDS.exportVaultFile, args: { server: SERVER, vaultId: "sv-1", fileName: "Team.allmend-history.jsonl" } },
       { cmd: ACCOUNT_COMMANDS.importVaultFile, args: { server: SERVER } },
       { cmd: ACCOUNT_COMMANDS.signUp, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null, invite: "vlt_inv_1" } },

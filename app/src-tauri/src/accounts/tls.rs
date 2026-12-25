@@ -56,9 +56,9 @@ mod tests {
         let (redirect, _) = answering(format!(
             "HTTP/1.1 302 Found\r\nlocation: http://{plain}/.well-known/allmend\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
         ));
-        let proxy = super::super::tls_proxy::TlsProxy::start(&redirect.to_string(), "self-signed");
+        let proxy = test_support::TlsProxy::start(&redirect.to_string(), "self-signed");
         let domain = format!("https://localhost:{}/.well-known/allmend", proxy.port);
-        let pinned = || Some(super::super::tls_proxy::fingerprint_of("self-signed"));
+        let pinned = || Some(test_support::fingerprint_of("self-signed"));
         let (https_only, _) = client_with(
             pinned(),
             true,

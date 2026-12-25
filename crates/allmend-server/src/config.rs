@@ -59,7 +59,7 @@
 //! [hosted]               # optional: quotas per account, as a hosted service sets them (R-3.8.21)
 //! vaults_per_account = 3        # vaults an account owns (R-3.8.15); no limit when left out
 //! members_per_vault = 10        # members and open invites of a vault; no limit when left out
-//! storage_per_account = 10737418240  # bytes stored for the vaults an account owns; no limit when left out
+//! storage_per_account = 10737418240  # bytes stored for the vaults an account owns, at most 2^53-1; no limit when left out
 //!
 //! [telemetry]            # OpenTelemetry export over OTLP/HTTP (protobuf); off without an endpoint
 //! otlp_endpoint = "http://otel-collector:4318"   # /v1/traces and /v1/metrics are appended
@@ -146,8 +146,14 @@ pub struct HostedConfig {
     pub storage_per_account: Option<u64>,
 }
 
+/// The largest `storage_per_account` taken: 2^53 - 1 bytes (about 9 PB), the largest whole number
+/// the apps read exactly from `GET /info` (JavaScript's `Number.MAX_SAFE_INTEGER`); above it the
+/// app would find the server's answer unreadable.
+pub const STORAGE_PER_ACCOUNT_MAX: u64 = (1 << 53) - 1;
+
 impl HostedConfig {
-    /// A quota of 0 would refuse everything: leave the key out for no limit.
+    /// A quota of 0 would refuse everything: leave the key out for no limit. A storage quota above
+    /// [`STORAGE_PER_ACCOUNT_MAX`] could not be shown by the apps: leave it out for no limit too.
     fn check(&self) -> Result<(), ConfigError> {
         if self.vaults_per_account == Some(0)
             || self.members_per_vault == Some(0)
@@ -155,6 +161,14 @@ impl HostedConfig {
         {
             return Err(ConfigError::Invalid(
                 "hosted quotas must be at least 1; leave a quota out for no limit",
+            ));
+        }
+        if self
+            .storage_per_account
+            .is_some_and(|bytes| bytes > STORAGE_PER_ACCOUNT_MAX)
+        {
+            return Err(ConfigError::Invalid(
+                "hosted storage_per_account must be at most 9007199254740991 bytes; leave it out for no limit",
             ));
         }
         Ok(())
@@ -818,6 +832,23 @@ mod tests {
             format!("name = \"{}\"\n{MINIMAL}", "x".repeat(65)),
         ] {
             assert!(Config::parse(&bad).is_err(), "{bad}");
+        }
+    }
+
+    // R-3.8.21: a storage quota the apps could not read from `GET /info` is refused at start, so a
+    // server never answers with a limit that makes the app take the whole answer as unreadable.
+    #[test]
+    fn a_storage_quota_above_what_the_apps_read_is_refused() {
+        let with = |bytes: u64| format!("{MINIMAL}\n[hosted]\nstorage_per_account = {bytes}");
+        assert_eq!(
+            Config::parse(&with(STORAGE_PER_ACCOUNT_MAX))
+                .unwrap()
+                .hosted
+                .storage_per_account,
+            Some(STORAGE_PER_ACCOUNT_MAX)
+        );
+        for bytes in [STORAGE_PER_ACCOUNT_MAX + 1, 10_000_000_000_000_000, 1 << 60] {
+            assert!(Config::parse(&with(bytes)).is_err(), "{bytes}");
         }
     }
 

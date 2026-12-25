@@ -232,8 +232,7 @@ fn server_client(
 /// `f`, or, when the certificate check refused the server (`seen`), what is wrong with its
 /// certificate, as exit 6 (R-3.3.62): the CLI accepts no certificate itself.
 fn certificate_failure(seen: &Seen, f: Failure) -> Failure {
-    let problem = seen.lock().unwrap_or_else(PoisonError::into_inner).take();
-    problem.map_or(f, |p| fail(EXIT_SERVER, certificate_message(&p)))
+    explain(Arc::clone(seen))().map_or(f, |said| fail(EXIT_SERVER, said))
 }
 
 /// What is wrong with a server's certificate, as the CLI says it (R-3.3.62): a self-signed or
@@ -370,6 +369,11 @@ pub fn login(
     let api = AccountApi::new(&server, client);
     // A server that takes no password is refused before the password is asked for (R-3.8.20).
     let name = crate::find::password_server(&api)?;
+    // So is a server whose certificate the check refused just now (R-3.3.62): no password is
+    // asked for a connection that cannot get through.
+    if let Some(said) = explain(Arc::clone(&seen))() {
+        return Err(fail(EXIT_SERVER, said));
+    }
     if let Some(from) = &found.looked_up_from {
         let named = name.map_or_default(|n| format!(" ({n})"));
         let _ = writeln!(
@@ -833,11 +837,22 @@ pub(crate) fn claim_confirm_in(
     let Some(remote) = find_remote(root)? else {
         return Ok(vault_mcp::Confirm::None);
     };
-    let client = load_credentials(store, &remote.server, Some(root))
-        .and_then(|creds| client(vault.clone(), transport(store, &remote, &creds)?.0, &creds));
+    let client = load_credentials(store, &remote.server, Some(root)).and_then(|creds| {
+        let (agents, seen) = transport(store, &remote, &creds)?;
+        Ok((client(vault.clone(), agents, &creds)?, seen))
+    });
     Ok(match client {
-        Ok(client) => vault_mcp::Confirm::Server(Arc::new(client)),
+        Ok((client, seen)) => vault_mcp::Confirm::Server(Arc::new(client), Some(explain(seen))),
         Err(e) => vault_mcp::Confirm::Unavailable(e.message),
+    })
+}
+
+/// What the certificate check refused (`seen`), worded as the CLI's commands say it
+/// ([`certificate_message`], R-3.3.62), for a claim the server did not confirm; taken once.
+fn explain(seen: Seen) -> vault_mcp::Explain {
+    Arc::new(move || {
+        let problem = seen.lock().unwrap_or_else(PoisonError::into_inner).take();
+        problem.as_ref().map(certificate_message)
     })
 }
 

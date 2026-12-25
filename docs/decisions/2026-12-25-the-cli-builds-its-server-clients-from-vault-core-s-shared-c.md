@@ -57,8 +57,9 @@ three technical choices.
 
 - The CLI waits 60 s for a sync request (`ROUND_TIMEOUT` in remote.rs, the transport's own default,
   as the app's rounds), and `EVENT_SILENCE` for the event stream.
-- `app/src-tauri/tests/support/tls_proxy.rs` finds its fixtures from the including crate's folder
-  two levels down (`../../app/src-tauri/tests/fixtures/tls`), so the CLI's tests share it and its
-  certificates rather than copying them.
+- The TLS test server and its certificates are shared by the app's and the CLI's tests rather than
+  copied: first `app/src-tauri/tests/support/tls_proxy.rs`, included by `#[path]`; since review
+  vault-cli#4, `test_support::TlsProxy` (`crates/test-support`, feature `tls`) with its fixtures in
+  `crates/test-support/fixtures/tls`, found from that crate's own folder.
 - The desktop app's own subscriber (`app/src-tauri/src/lib.rs`, outside this task) does not drop
   that log yet: follow-up.

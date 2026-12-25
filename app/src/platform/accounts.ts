@@ -162,9 +162,9 @@ export interface ServerAccount {
   readonly devices: number;
   /** RFC 3339; null when no device of it was ever used. */
   readonly lastUsedAt: string | null;
-  /** Whether it is one of the server's operators (R-3.8.23); absent where the platform doesn't say (the desktop shell's page). */
+  /** Whether it is one of the server's operators (R-3.8.23); absent where the platform doesn't say. */
   readonly operator?: boolean;
-  /** Whether an operator disabled it (R-3.8.23); absent where the platform doesn't say (the desktop shell's page). */
+  /** Whether an operator disabled it (R-3.8.23); absent where the platform doesn't say. */
   readonly disabled?: boolean;
 }
 
@@ -175,8 +175,8 @@ export type SignupChoice = "open" | "invite";
 export interface ServerPage {
   /** Whether this account is one of the server's operators (R-3.8.23: its first account until the role is stored). */
   readonly operator: boolean;
-  /** This account's id on the server, where the platform says it (the web app): the row its operator steps down from. */
-  readonly userId?: string;
+  /** This account's id on the server: the row its operator steps down from. */
+  readonly userId: string;
   /** Every account, oldest first; empty unless `operator`. */
   readonly accounts: readonly ServerAccount[];
   /** The vaults this account owns (as account owner, R-3.8.15), which it can move elsewhere. */
@@ -251,21 +251,21 @@ export interface AccountsApi {
   /** The Server page of a server signed in to (R-3.6.175, R-3.8.23), where the platform can (the web and desktop apps). */
   serverPage?(server: string): Promise<ServerPage>;
   /**
-   * For an operator (R-3.8.23), where the platform can (the web app): makes `userId` an operator
+   * For an operator (R-3.8.23), where the platform can (the web and desktop apps): makes `userId` an operator
    * too, or with `operator` false steps this account down from the role (the last operator can't:
    * `last_operator`).
    */
   setOperator?(server: string, userId: string, operator: boolean): Promise<void>;
-  /** For an operator (R-3.8.23), where the platform can (the web app): who may sign up from now on. */
+  /** For an operator (R-3.8.23), where the platform can (the web and desktop apps): who may sign up from now on. */
   setSignup?(server: string, mode: SignupChoice): Promise<void>;
   /**
-   * For an operator (R-3.8.23), where the platform can (the web app): disables another account
+   * For an operator (R-3.8.23), where the platform can (the web and desktop apps): disables another account
    * (it can't sign in, its devices and agent tokens are refused; nothing is removed), or with
    * `disabled` false enables it again.
    */
   setAccountDisabled?(server: string, userId: string, disabled: boolean): Promise<void>;
   /**
-   * For an operator (R-3.8.23), where the platform can (the web app): removes another account with
+   * For an operator (R-3.8.23), where the platform can (the web and desktop apps): removes another account with
    * its devices, agent tokens, memberships and the invites it sent; refused (`account_owner`) while
    * it owns a vault.
    */
@@ -347,6 +347,10 @@ export const ACCOUNT_COMMANDS = {
   info: "accounts_info",
   acceptInvite: "accounts_accept_invite",
   serverPage: "accounts_server_page",
+  setOperator: "accounts_set_operator",
+  setSignup: "accounts_set_signup",
+  setAccountDisabled: "accounts_set_account_disabled",
+  removeAccount: "accounts_remove_account",
   exportVaultFile: "accounts_export_vault",
   importVaultFile: "accounts_import_vault",
   agentTokens: "accounts_agent_tokens",
@@ -447,16 +451,19 @@ export function decodeAgentTokens(raw: unknown): readonly AgentTokenView[] {
 export function decodeServerPage(raw: unknown): ServerPage {
   const command = ACCOUNT_COMMANDS.serverPage;
   if (!isRecord(raw)) fail(command, "not an object");
-  const { operator, accounts, ownVaults } = raw;
+  const { userId, operator, accounts, ownVaults } = raw;
   if (typeof operator !== "boolean" || !Array.isArray(accounts) || !Array.isArray(ownVaults)) fail(command, "operator, accounts or ownVaults");
+  if (typeof userId !== "string" || userId === "") fail(command, "userId");
   return {
     operator,
+    userId,
     accounts: accounts.map((item: unknown) => {
       if (!isRecord(item)) fail(command, "not an account");
-      const { id, email, createdAt, vaultsOwned, devices, lastUsedAt } = item;
+      const { id, email, createdAt, vaultsOwned, devices, lastUsedAt, operator: runs, disabled } = item;
       if (typeof id !== "string" || typeof email !== "string" || typeof createdAt !== "string" || !optionalString(lastUsedAt)) fail(command, "an account's id, email or dates");
       if (!isCount(vaultsOwned) || !isCount(devices)) fail(command, "an account's counts");
-      return { id, email, createdAt, vaultsOwned, devices, lastUsedAt: lastUsedAt ?? null };
+      if (typeof runs !== "boolean" || typeof disabled !== "boolean") fail(command, "an account's operator or disabled");
+      return { id, email, createdAt, vaultsOwned, devices, lastUsedAt: lastUsedAt ?? null, operator: runs, disabled };
     }),
     ownVaults: ownVaults.map((item: unknown) => decodeServerVault(command, item)),
   };

@@ -51,6 +51,11 @@ export interface ServerInfo {
   /** Null: no limit. */
   readonly vaultsPerAccount: number | null;
   readonly membersPerVault: number | null;
+  /**
+   * The bytes an account may store for the vaults it owns (R-3.8.21); null, also from a server
+   * that doesn't say (older than the quota).
+   */
+  readonly storagePerAccount: number | null;
   readonly fileBytes: number;
 }
 
@@ -65,9 +70,9 @@ export function decodeServerInfo(raw: unknown): ServerInfo | null {
   if (signup !== "open" && signup !== "first-user" && signup !== "invite") return null;
   if (!Array.isArray(signIn) || !signIn.every((m) => typeof m === "string")) return null;
   if (!isRecord(limits)) return null;
-  const { vaults_per_account: vaults, members_per_vault: members, file_bytes: fileBytes } = limits;
-  if (!isLimit(vaults) || !isLimit(members) || typeof fileBytes !== "number" || !Number.isSafeInteger(fileBytes) || fileBytes <= 0) return null;
-  return { name, url, signup, signIn: [...signIn], vaultsPerAccount: vaults, membersPerVault: members, fileBytes };
+  const { vaults_per_account: vaults, members_per_vault: members, storage_per_account: storage = null, file_bytes: fileBytes } = limits;
+  if (!isLimit(vaults) || !isLimit(members) || !isLimit(storage) || typeof fileBytes !== "number" || !Number.isSafeInteger(fileBytes) || fileBytes <= 0) return null;
+  return { name, url, signup, signIn: [...signIn], vaultsPerAccount: vaults, membersPerVault: members, storagePerAccount: storage, fileBytes };
 }
 
 /** Whether a server takes new accounts now: the Create account button is offered only then. */

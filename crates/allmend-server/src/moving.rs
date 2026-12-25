@@ -333,7 +333,7 @@ pub struct Identities {
 }
 
 impl Identities {
-    /// Looks up every user and device id the changes name.
+    /// Looks up every user and device id the changes name, their co-authors included.
     ///
     /// # Errors
     /// Database failures.
@@ -346,6 +346,9 @@ impl Identities {
             if let Some(device) = &change.device {
                 ids.push((ActorKind::Device, device.as_str()));
             }
+            // A session's co-authors are named as the actors are (R-3.8.24), so they are
+            // looked up the same way.
+            ids.extend(change.coauthors.iter().map(|c| (c.kind(), c.id())));
             for (kind, id) in ids {
                 if !seen.insert((kind, id.to_owned())) {
                     continue;
@@ -1028,12 +1031,17 @@ impl Reader {
             return Err(ArchiveError::at(number, "a client change id that is not one").into());
         }
         // A live session's co-authors and session as a push may state them, kept as a
-        // push records them: sorted, each once, the writer left out (R-3.6.177, R-3.9.14).
-        let (coauthors, session) =
-            vault_core::sync::pushed_coauthors(&c.actor, &c.coauthors, c.session.as_deref())
-                .map_err(|_| {
-                    ArchiveError::at(number, "co-authors or a session that no push could state")
-                })?;
+        // push records them: sorted, each once, the writer left out (R-3.6.177, R-3.9.14); an
+        // agent co-author only on a change from a device, which vouched for it.
+        let (coauthors, session) = vault_core::sync::pushed_coauthors(
+            &c.actor,
+            &c.coauthors,
+            c.session.as_deref(),
+            c.device.is_some(),
+        )
+        .map_err(|_| {
+            ArchiveError::at(number, "co-authors or a session that no push could state")
+        })?;
         self.changes.push(Change {
             rev: c.rev,
             parent: c.parent,

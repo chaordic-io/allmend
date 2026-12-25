@@ -1,19 +1,19 @@
 ---
 title: 'Change: While a refused agent''s changes are held, another device edits the same file and the next pull merges the two un'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [crates/allmend-server/src/http/sync.rs, crates/allmend-server/src/moving.rs, crates/allmend-server/src/moving, crates/allmend-server/tests, crates/vault-core/src/history, crates/vault-core/src/sync, crates/vault-core/proptest-regressions/sync, app/src-tauri/tests, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
-spec: []                     # the docs/SPEC.md section(s)
-acceptance: []               # the tests or spec rules that show it works
+spec: [R-3.9.14, R-3.4.36, R-3.4.21] # the docs/SPEC.md section(s)
+acceptance: [crates/vault-core/src/sync/tests/agent_refused.rs, crates/allmend-server/tests/db/cases/agent_attribution.rs] # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
 from: 'docs/assumptions/app-sync.md#a145' # the answered assumption it builds (docs/assumptions/…#aN): the answer approves it
-started: '2026-12-25T16:34:08.628Z'
-base: 89c60f38b6c4d1e6112b38bfede41cb275382f5b
-built:
-built-tree:
-units: []
+started: '2026-12-25T18:38:22.691Z'
+base: f3ffd1d2930dbc7c489629e125f95a6e5b185a71
+built: '2026-12-25T19:24:06.522Z'
+built-tree: 54043551743bd3e7c88eb4c0208b7c2ae451ae74
+units: [vault-core-sync, vault-core-vault-history, vaultd, vaultd-http]
 blocked-by:
 ---
 
@@ -38,3 +38,15 @@ with the reason (`--no-tests "<reason>"`). -->
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->
+
+- The pull notes the local agent whose own unpushed work alone a merge took in (the same history
+  rule as R-3.4.27) in `.allmend/local/sync/state.json` (`merged_agents`); the device's put of that
+  file names it in `coauthors` until a push of it commits (decision
+  2026-12-25-a-merge-names-the-agent-whose-unpushed-work-it-took-in-from-).
+- Assumed (not confirmed): every agent whose own unpushed work a merge took in is named, held or
+  not, as the client cannot tell at pull time which agents are held.
+- `Coauthorship::with_agents` holds agent co-authors; `Coauthorship::new` stays people-only for
+  live sessions. Only a caller on a device may name an agent (push and vault-move import alike).
+- Known limit: this device's own history records the merge as the device's without the agent
+  (`Vault::write_merge` takes no credit and is outside this task); the server and other devices
+  name it.

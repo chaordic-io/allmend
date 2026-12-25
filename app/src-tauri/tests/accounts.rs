@@ -5,7 +5,7 @@
 //! token kept in the owner-only file in the user's config folder (no keychain here), and the
 //! certificate rules: plain `http` only to this computer, a self-signed certificate only after
 //! its fingerprint was accepted, warned again when it changes, and refused when it is expired,
-//! for another name or from an unknown authority (`support/tls_proxy.rs`). Docker or Podman is
+//! for another name or from an unknown authority (`test_support::TlsProxy`). Docker or Podman is
 //! required; never skipped.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
@@ -23,9 +23,7 @@ use vault_app::accounts::Accounts;
 use vault_app::quick_capture::Registration;
 use vault_core::sync::account::{Account, AccountStore, Credentials};
 
-#[path = "support/tls_proxy.rs"]
-mod tls_proxy;
-use tls_proxy::{TlsProxy, fingerprint_of};
+use test_support::{TlsProxy, fingerprint_of};
 
 const EMAIL: &str = "owner@example.org";
 const PASSWORD: &str = "correct horse battery";

@@ -1868,6 +1868,7 @@
   "server.signup.invite": "Een nieuw account maken kan op deze server alleen met een uitnodiging.",
   "server.limit.vaults": "{count, plural, one {Elk account kan # vault hebben.} other {Elk account kan tot # vaults hebben.}}",
   "server.limit.members": "{count, plural, one {Elke vault kan # lid hebben.} other {Elke vault kan tot # leden hebben.}}",
+  "server.limit.storage": "Elk account kan tot {size} opslaan.",
   "server.accounts": "Accounts op deze server",
   "server.accountDetail": "{vaults, plural, one {# vault} other {# vaults}}, {devices, plural, one {# apparaat aangemeld} other {# apparaten aangemeld}}",
   "server.operator.badge": "Beheerder",

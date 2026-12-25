@@ -5,16 +5,18 @@
 // with history, and Import a vault with history (R-3.8.24), the desktop app's through the system's
 // file dialogs.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import en from "../../i18n/locales/en-US.json";
 import type { ServerInfo } from "../../core/hosting";
-import { AccountsFailure, type ImportedVault, type ServerAccount, type ServerPage, type SignupChoice } from "../../platform/accounts";
+import { ACCOUNT_COMMANDS, AccountsFailure, type ImportedVault, type ServerAccount, type ServerPage, type SignupChoice } from "../../platform/accounts";
 import type * as AttachmentsModule from "../attachments/Attachments";
 import { createDemoCore } from "../../test/demoData";
 import { createFakeAccounts, signedIn } from "../../test/fakeAccounts";
 import { createFakePlatform, renderApp } from "../../test/render";
+import { createTauriAccounts } from "../../platform/tauri";
 import { archiveFileName } from "./ServerPanel";
 
 const saved = vi.hoisted(() => ({ calls: [] as { url: string; name: string }[] }));
@@ -28,6 +30,7 @@ vi.mock("../attachments/Attachments", async (original) => ({
 const SERVER = "https://sync.example.org";
 const OPERATOR: ServerPage = {
   operator: true,
+  userId: "u1",
   accounts: [
     { id: "u1", email: "op@example.org", createdAt: "2026-12-01T10:00:00Z", vaultsOwned: 1, devices: 2, lastUsedAt: "2026-12-20T10:00:00Z" },
     { id: "u2", email: "sam@example.org", createdAt: "2026-12-02T10:00:00Z", vaultsOwned: 0, devices: 1, lastUsedAt: null },
@@ -39,11 +42,11 @@ interface Setup {
   page?: ServerPage;
   /** The page as it is at each ask, where it changes (over `page`). */
   serve?: () => ServerPage;
-  /** The platform's role change (R-3.8.23); absent, as on the desktop app, none is offered. */
+  /** The platform's role change (R-3.8.23); absent, none is offered. */
   setOperator?: (userId: string, operator: boolean) => Promise<void>;
   /** Who may sign up as the server says it at each ask (`GET /info`); "invite" when absent. */
   signup?: () => ServerInfo["signup"];
-  /** The platform's account management (R-3.8.23); absent, as on the desktop app, none is offered. */
+  /** The platform's account management (R-3.8.23); absent, none is offered. */
   manage?: {
     readonly setSignup: (mode: SignupChoice) => Promise<void>;
     readonly setDisabled: (userId: string, disabled: boolean) => Promise<void>;
@@ -62,7 +65,7 @@ async function openServer({ page = OPERATOR, serve, setOperator, signup, manage,
   const imports: { archive: Blob; name: string | undefined }[] = [];
   const exports: string[] = [];
   Object.assign(accounts, {
-    info: () => Promise.resolve({ name: "Home", url: SERVER, signup: signup?.() ?? "invite", signIn: ["password"], vaultsPerAccount: 3, membersPerVault: null, fileBytes: 1 }),
+    info: () => Promise.resolve({ name: "Home", url: SERVER, signup: signup?.() ?? "invite", signIn: ["password"], vaultsPerAccount: 3, membersPerVault: null, storagePerAccount: null, fileBytes: 1 }),
     serverPage: () => Promise.resolve(serve?.() ?? page),
     setOperator: setOperator === undefined ? undefined : (_server: string, userId: string, operator: boolean) => setOperator(userId, operator),
     exportVault: (_server: string, id: string) => {
@@ -92,13 +95,30 @@ async function openServer({ page = OPERATOR, serve, setOperator, signup, manage,
       importVaultFile: () => desktop.picked(),
     });
   }
-  const platform = createFakePlatform(desktop === undefined ? "web" : "desktop");
+  const { panel, section } = await showPanel(desktop === undefined ? "web" : "desktop", accounts);
+  return { panel, imports, exports, section };
+}
+
+/** Settings shown with `accounts` on `kind`'s platform, and the signed-in server's Server page opened. */
+async function showPanel(kind: "web" | "desktop", accounts: ReturnType<typeof createFakeAccounts>) {
+  const platform = createFakePlatform(kind);
   platform.accounts = accounts;
   renderApp({ core: createDemoCore({ conflicts: false }), platform });
   const section = await screen.findByRole("region", { name: en["accounts.title"] });
   await userEvent.click(await within(section).findByRole("button", { name: en["server.title"] }));
   const panel = await screen.findByRole("region", { name: en["server.title"] });
-  return { panel, imports, exports, section };
+  return { panel, section };
+}
+
+/** Make operator on Sam's row, confirmed in the dialog that asks first, until the row says Sam is one. */
+async function makeSamOperator(panel: HTMLElement) {
+  await userEvent.click(within(panel).getByRole("button", { name: "Make sam@example.org an operator" }));
+  // Make operator asks first (assumed 2026-12-25, not confirmed; docs/assumptions/).
+  const ask = await screen.findByRole("dialog", { name: "Make sam@example.org an operator?" });
+  await userEvent.click(within(ask).getByRole("button", { name: en["server.operator.make"] }));
+  await waitFor(() => {
+    expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).toHaveTextContent(en["server.operator.badge"]);
+  });
 }
 
 function pick(panel: HTMLElement, file: File) {
@@ -126,8 +146,9 @@ describe("R-3.6.175: the Server page", () => {
     expect(panel).toHaveTextContent(`Home (${SERVER})`);
     expect(panel).toHaveTextContent(en["server.signup.invite"]);
     expect(panel).toHaveTextContent("Each account can own up to 3 vaults.");
-    // No limit on members: nothing said of one.
+    // No limit on members or storage: nothing said of one.
     expect(panel).not.toHaveTextContent("Each vault can have");
+    expect(panel).not.toHaveTextContent("can store");
     const accounts = await within(panel).findByRole("list", { name: en["server.accounts"] });
     const rows = within(accounts).getAllByRole("listitem");
     expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual(["op@example.org", "sam@example.org"]);
@@ -161,13 +182,7 @@ describe("R-3.6.175: the Server page", () => {
     expect(stop).toHaveAccessibleDescription(en["server.operator.last"]);
     const sam = within(panel).getByRole("listitem", { name: "sam@example.org" });
     expect(sam).not.toHaveTextContent(en["server.operator.badge"]);
-    await userEvent.click(within(sam).getByRole("button", { name: "Make sam@example.org an operator" }));
-    // Make operator asks first (assumed 2026-12-25, not confirmed; docs/assumptions/).
-    const ask = await screen.findByRole("dialog", { name: "Make sam@example.org an operator?" });
-    await userEvent.click(within(ask).getByRole("button", { name: en["server.operator.make"] }));
-    await waitFor(() => {
-      expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).toHaveTextContent(en["server.operator.badge"]);
-    });
+    await makeSamOperator(panel);
     // Another operator's row offers no step-down: each steps down only themselves.
     expect(within(within(panel).getByRole("listitem", { name: "sam@example.org" })).queryByRole("button")).toBeNull();
     const enabled = within(within(panel).getByRole("listitem", { name: "op@example.org" })).getByRole("button", { name: en["server.operator.stop"] });
@@ -351,7 +366,7 @@ describe("R-3.6.175: the Server page", () => {
   });
 
   it("shows no accounts to anyone but the operator", async () => {
-    const { panel } = await openServer({ page: { operator: false, accounts: [], ownVaults: [] } });
+    const { panel } = await openServer({ page: { operator: false, userId: "u3", accounts: [], ownVaults: [] } });
     await within(panel).findByText(en["server.noVaults"]);
     expect(within(panel).queryByRole("list", { name: en["server.accounts"] })).toBeNull();
   });
@@ -497,6 +512,110 @@ describe("R-3.6.175: the Server page in the desktop app", () => {
     });
     await userEvent.click(await within(panel).findByRole("button", { name: en["server.import"] }));
     expect(await within(panel).findByRole("alert")).toHaveTextContent(en["accounts.error.quota"]);
+  });
+});
+
+/**
+ * The desktop app's Server page through its real adapter (app/src/platform/tauri.ts), the shell
+ * answered as accounts::server answers (task app-sync/41): the shell's page, its `/info` in the
+ * server's shape, and each operator's command with the shell's argument names.
+ */
+/** A removal refused as the shell's IPC rejects it (R-3.8.23: 409 `account_owner`). */
+const SHELL_REFUSAL: unknown = { code: "refused", message: "the account owns a vault", serverCode: "account_owner" };
+
+describe("R-3.6.175: the operator's controls in the desktop app, through the shell", () => {
+  afterEach(() => {
+    clearMocks();
+  });
+
+  async function openDesktop() {
+    const calls: { cmd: string; args: unknown }[] = [];
+    let mode = "invite";
+    let operators = new Set(["u1"]);
+    const off = new Set<string>();
+    const account = (id: string, email: string) => ({ id, email, createdAt: "2026-12-01T10:00:00Z", vaultsOwned: 1, devices: 1, lastUsedAt: null, operator: operators.has(id), disabled: off.has(id) });
+    mockIPC((cmd, args) => {
+      const asked = args as Record<string, unknown>;
+      switch (cmd) {
+        case ACCOUNT_COMMANDS.list:
+          return [{ server: SERVER, email: "op@example.org", deviceId: "d1", deviceName: "Laptop", signedIn: true, storedIn: "keychain", certificate: null }];
+        case ACCOUNT_COMMANDS.info:
+          return { name: "Home", url: SERVER, signup: mode, sign_in: ["password"], limits: { vaults_per_account: null, members_per_vault: null, storage_per_account: 1073741824, file_bytes: 1 } };
+        case ACCOUNT_COMMANDS.serverPage:
+          return { userId: "u1", operator: true, accounts: [account("u1", "op@example.org"), account("u2", "sam@example.org")], ownVaults: [] };
+        case ACCOUNT_COMMANDS.setSignup:
+          calls.push({ cmd, args });
+          mode = String(asked["mode"]);
+          return null;
+        case ACCOUNT_COMMANDS.setOperator: {
+          calls.push({ cmd, args });
+          const id = String(asked["userId"]);
+          operators = new Set(asked["operator"] === true ? [...operators, id] : [...operators].filter((o) => o !== id));
+          return null;
+        }
+        case ACCOUNT_COMMANDS.setAccountDisabled: {
+          calls.push({ cmd, args });
+          const id = String(asked["userId"]);
+          if (asked["disabled"] === true) off.add(id);
+          else off.delete(id);
+          return null;
+        }
+        case ACCOUNT_COMMANDS.removeAccount:
+          calls.push({ cmd, args });
+          // As the shell refuses it: an object, not an Error, the server's code kept (accounts::api_error).
+          throw SHELL_REFUSAL;
+        case ACCOUNT_COMMANDS.devices:
+        case ACCOUNT_COMMANDS.agentTokens:
+          return [];
+        default:
+          return null;
+      }
+    });
+    window.location.hash = "#/settings";
+    // Every call the page makes goes through the real adapter; only the fake's data stays.
+    const { panel } = await showPanel("desktop", Object.assign(createFakeAccounts(), createTauriAccounts(() => undefined)));
+    return { panel, calls };
+  }
+
+  it("says the storage limit, and offers who may sign up, Make and Stop being operator, Disable, Enable and Remove as the web app does", async () => {
+    const { panel, calls } = await openDesktop();
+    expect(await within(panel).findByText(/Each account can store up to 1\sGB\./)).toBeInTheDocument();
+    const select = await within(panel).findByRole("combobox", { name: en["server.signup.choose"] });
+    await userEvent.selectOptions(select, en["server.signup.chooseOpen"]);
+    await waitFor(() => {
+      expect(within(panel).getByRole("combobox", { name: en["server.signup.choose"] })).toHaveValue("open");
+    });
+
+    // Alone, the operator can't step down; Make operator asks first.
+    const own = await within(panel).findByRole("listitem", { name: "op@example.org" });
+    expect(within(own).getByRole("button", { name: en["server.operator.stop"] })).toBeDisabled();
+    expect(within(own).queryByRole("button", { name: "Disable op@example.org" })).toBeNull();
+    await makeSamOperator(panel);
+
+    await userEvent.click(within(panel).getByRole("button", { name: "Disable sam@example.org" }));
+    await userEvent.click(await within(panel).findByRole("button", { name: "Enable sam@example.org" }));
+    await within(panel).findByRole("button", { name: "Disable sam@example.org" });
+
+    // Remove asks first; the shell's refusal is said in the page's words, and the account stays.
+    await userEvent.click(within(panel).getByRole("button", { name: "Remove sam@example.org" }));
+    const remove = await screen.findByRole("dialog", { name: "Remove sam@example.org?" });
+    await userEvent.click(within(remove).getByRole("button", { name: en["server.account.removeConfirm"] }));
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(en["server.account.ownsVaults"]);
+    expect(within(panel).getByRole("listitem", { name: "sam@example.org" })).toBeInTheDocument();
+
+    // With another operator, this one steps down.
+    await userEvent.click(within(within(panel).getByRole("listitem", { name: "op@example.org" })).getByRole("button", { name: en["server.operator.stop"] }));
+    await waitFor(() => {
+      expect(calls).toHaveLength(6);
+    });
+    expect(calls).toEqual([
+      { cmd: ACCOUNT_COMMANDS.setSignup, args: { server: SERVER, mode: "open" } },
+      { cmd: ACCOUNT_COMMANDS.setOperator, args: { server: SERVER, userId: "u2", operator: true } },
+      { cmd: ACCOUNT_COMMANDS.setAccountDisabled, args: { server: SERVER, userId: "u2", disabled: true } },
+      { cmd: ACCOUNT_COMMANDS.setAccountDisabled, args: { server: SERVER, userId: "u2", disabled: false } },
+      { cmd: ACCOUNT_COMMANDS.removeAccount, args: { server: SERVER, userId: "u2" } },
+      { cmd: ACCOUNT_COMMANDS.setOperator, args: { server: SERVER, userId: "u1", operator: false } },
+    ]);
   });
 });
 

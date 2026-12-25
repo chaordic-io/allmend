@@ -2,7 +2,8 @@
 //! What a server offers and what its Server page does, in the desktop shell
 //! (docs/proposals/app-sync.md §3.16): finding a server from an email address or a domain
 //! (R-3.8.22), `GET /info` (R-3.8.20), accepting an invite (R-3.8.8), and the Server page
-//! (R-3.6.175): the operator's accounts (R-3.8.23) and a vault's history archive exported to a
+//! (R-3.6.175): the operator's accounts, who else runs the server, who may sign up, and
+//! disabling and removing accounts (R-3.8.23), and a vault's history archive exported to a
 //! file and imported from one (R-3.8.24). The requests are `vault_core::sync::account`'s, as the
 //! CLI's; the certificate rules are the shell's (R-3.4.33). An archive goes between the server
 //! and a file the user picks in the system's dialog, streamed, so neither the page nor the shell
@@ -15,7 +16,8 @@ use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
 use vault_core::sync::account::{
-    self, AccountApi, FindError, ImportedVault, InviteOutcome, ServerInfo, ServerPage,
+    self, AccountApi, ApiFailure, FindError, ImportedVault, InviteOutcome, ServerInfo, ServerPage,
+    SignupChoice,
 };
 
 use super::{Accounts, AccountsError, Connection, address_error, blocking, tls};
@@ -196,6 +198,100 @@ pub fn accounts_server_page<R: Runtime>(
     super::then_sync(&app, &server, false, result)
 }
 
+/// An operator's change to `server` (R-3.8.23), made with this computer's sign-in. Nothing of
+/// this computer's vaults changes with it.
+fn operator_change<R: Runtime>(
+    app: &AppHandle<R>,
+    accounts: &State<'_, Accounts>,
+    server: &str,
+    call: impl FnOnce(&AccountApi, &str) -> Result<(), ApiFailure> + Send,
+) -> Result<(), AccountsError> {
+    let store = accounts.store();
+    let result = blocking(|| Connection::open(store, server)?.signed(call));
+    super::then_sync(app, server, false, result)
+}
+
+/// For an operator of `server` (R-3.8.23): makes `user_id` an operator too, or with `operator`
+/// false steps this account (`user_id`, its own id) down from the role.
+///
+/// # Errors
+/// `notSignedIn`; `signedOut`; `certificate`; `unavailable`; `refused` with the server's code:
+/// `last_operator` for the last operator who can sign in stepping down, `forbidden` for another
+/// operator's role, `not_found` for no such account or a caller who is no operator.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn accounts_set_operator<R: Runtime>(
+    app: AppHandle<R>,
+    accounts: State<'_, Accounts>,
+    server: String,
+    user_id: String,
+    operator: bool,
+) -> Result<(), AccountsError> {
+    operator_change(&app, &accounts, &server, |api, t| {
+        api.set_operator(t, &user_id, operator)
+    })
+}
+
+/// For an operator of `server` (R-3.8.23): who may sign up from now on, anyone (`open`) or only
+/// with an invite (`invite`); the config file's mode chosen lets the file hold again.
+///
+/// # Errors
+/// `notSignedIn`; `signedOut`; `certificate`; `unavailable`; `refused` (`not_found` for a caller
+/// who is no operator).
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn accounts_set_signup<R: Runtime>(
+    app: AppHandle<R>,
+    accounts: State<'_, Accounts>,
+    server: String,
+    mode: SignupChoice,
+) -> Result<(), AccountsError> {
+    operator_change(&app, &accounts, &server, |api, t| {
+        api.set_signup(t, mode).map(drop)
+    })
+}
+
+/// For an operator of `server` (R-3.8.23): disables another account (it can't sign in, its
+/// devices and agent tokens are refused; nothing is removed), or with `disabled` false enables
+/// it again.
+///
+/// # Errors
+/// `notSignedIn`; `signedOut`; `certificate`; `unavailable`; `refused` with the server's code:
+/// `forbidden` for this account's own, `last_operator`, `not_found`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn accounts_set_account_disabled<R: Runtime>(
+    app: AppHandle<R>,
+    accounts: State<'_, Accounts>,
+    server: String,
+    user_id: String,
+    disabled: bool,
+) -> Result<(), AccountsError> {
+    operator_change(&app, &accounts, &server, |api, t| {
+        api.set_account_disabled(t, &user_id, disabled)
+    })
+}
+
+/// For an operator of `server` (R-3.8.23): removes another account with its devices, agent
+/// tokens, memberships and the invites it sent.
+///
+/// # Errors
+/// `notSignedIn`; `signedOut`; `certificate`; `unavailable`; `refused` with the server's code:
+/// `account_owner` while it is the account owner of a vault, `forbidden` for this account's
+/// own, `not_found`.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn accounts_remove_account<R: Runtime>(
+    app: AppHandle<R>,
+    accounts: State<'_, Accounts>,
+    server: String,
+    user_id: String,
+) -> Result<(), AccountsError> {
+    operator_change(&app, &accounts, &server, |api, t| {
+        api.remove_account(t, &user_id)
+    })
+}
+
 /// A file of this computer that couldn't be read or written: `vaultIo`, as the vaults' own
 /// files are (not `io`, the sign-in kept in the keychain).
 fn file_error(path: &Path, e: &std::io::Error) -> AccountsError {
@@ -374,7 +470,7 @@ mod tests {
     /// accepted, only a server's.
     #[test]
     fn r_3_8_22_a_domain_s_untrusted_certificate_is_never_offered() {
-        let proxy = super::super::tls_proxy::TlsProxy::start("127.0.0.1:9", "self-signed");
+        let proxy = test_support::TlsProxy::start("127.0.0.1:9", "self-signed");
         let at = std::net::SocketAddr::from(([127, 0, 0, 1], proxy.port));
         for text in ["ann@sync.example.test", "sync.example.test"] {
             let refused = find_resolving(text, Some(("sync.example.test", at))).unwrap_err();

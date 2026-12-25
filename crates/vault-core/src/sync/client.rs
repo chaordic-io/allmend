@@ -315,8 +315,8 @@ struct RemoteInfo {
 }
 
 /// What a pulled change's writes record of its co-authors and live session (R-3.6.177): its
-/// co-authors as people (a wire id history cannot hold made into one it can,
-/// [`Actor::from_wire`]), and its session when it has the form of one. Nothing when the change
+/// co-authors as people, and agents a merge took in (R-3.9.14), (a wire id history cannot hold
+/// made into one it can, [`Actor::from_wire`]), and its session when it has the form of one. Nothing when the change
 /// names neither, or names something no push could (an older or a compromised server).
 fn received_credit(change: &wire::Change) -> Coauthorship {
     let coauthors = change.coauthors.iter().map(Actor::from_wire).collect();
@@ -324,7 +324,7 @@ fn received_credit(change: &wire::Change) -> Coauthorship {
         .session
         .clone()
         .filter(|s| crate::history::valid_session_id(s));
-    Coauthorship::new(Some(&Actor::from_wire(&change.actor)), coauthors, session)
+    Coauthorship::with_agents(Some(&Actor::from_wire(&change.actor)), coauthors, session)
         .unwrap_or_default()
 }
 
@@ -459,6 +459,10 @@ pub struct SyncClient {
     /// (R-3.4.36): everyone else's changes went, so its files left out and merged are reported
     /// all the same (R-3.4.22). `None` after any other round.
     held_report: Mutex<Option<SyncReport>>,
+    /// The files the current pull merged a local agent's own unpushed work into, with that
+    /// agent, until the pull saves them into the sync state's `merged_agents` (R-3.4.36,
+    /// R-3.9.14). Kept when a pull fails before it saves, for the next one to save.
+    pub(super) merged_agents: Mutex<BTreeMap<wire::VaultPath, Vec<wire::Actor>>>,
     /// Told the push's progress in every round ([`SyncClient::with_push_progress`]).
     push_progress: Option<PushProgress>,
 }
@@ -505,6 +509,7 @@ impl SyncClient {
             too_large: Mutex::new(BTreeSet::new()),
             pulled: std::sync::atomic::AtomicBool::new(false),
             held_report: Mutex::new(None),
+            merged_agents: Mutex::new(BTreeMap::new()),
             push_progress: None,
         }
     }
@@ -904,7 +909,7 @@ impl SyncClient {
                     }
                     report.pushed.push(rev);
                     progress.committed(batch.len(), rest.len());
-                    self.clear_change_id()?;
+                    self.committed(&batch)?;
                     self.pull(&mut report).await?;
                     // Only our own change came: the rest of the listing still holds.
                     if more && self.state()?.rev == rev {
@@ -959,10 +964,11 @@ impl SyncClient {
             return outcome;
         }
         if let Ok(Some(people)) = self.transport.member_people().await {
+            // An agent co-author (a merge's, R-3.4.36) is no member and stays.
             let members: Vec<wire::Actor> = by
                 .coauthors
                 .iter()
-                .filter(|c| people.contains(c))
+                .filter(|c| c.kind() == wire::ActorKind::Agent || people.contains(c))
                 .cloned()
                 .collect();
             if !members.is_empty() && members.len() < by.coauthors.len() {
@@ -998,14 +1004,29 @@ impl SyncClient {
         held: &[wire::PushedBy],
         report: &mut SyncReport,
     ) -> Result<(Vec<Op>, Vec<wire::PushedBy>), SyncError> {
+        let mut merged = state.merged_agents.clone();
         let ops = if let Some(ops) = listed {
             ops
         } else {
             let changes = self.list_changes(&state.bases, false)?;
             note_left_out(report, &changes);
+            // A merged file with no local change left carries nothing of its agent any more.
+            let left_out: Vec<String> = changes
+                .skipped
+                .iter()
+                .chain(&changes.too_large)
+                .cloned()
+                .collect();
+            let still = super::attribution::still_merged(&merged, &changes.ops, &left_out);
+            if still != merged {
+                let mut saved = state.clone();
+                saved.merged_agents = still.clone();
+                saved.save(self.vault.fs().as_ref())?;
+                merged = still;
+            }
             changes.ops
         };
-        let actors = self.pushed_by(&ops)?;
+        let actors = self.pushed_by(&ops, &merged)?;
         Ok(super::attribution::hold_back(ops, actors, held))
     }
 
@@ -1663,7 +1684,16 @@ impl SyncClient {
         self.sweep_bases(&old, &manifest)?;
         saved.rev = rev;
         saved.bases = manifest;
+        for (path, agents) in lock(&self.merged_agents).iter() {
+            let named = saved.merged_agents.entry(path.clone()).or_default();
+            for agent in agents {
+                if !named.contains(agent) {
+                    named.push(agent.clone());
+                }
+            }
+        }
         saved.save(self.vault.fs().as_ref())?;
+        lock(&self.merged_agents).clear();
         report.rev = rev;
         Ok(())
     }
@@ -1848,6 +1878,8 @@ impl SyncClient {
                 &merged.conflicts,
             )?;
             if !matches!(outcome, WriteOutcome::Conflict { .. }) {
+                // A local agent's work it took in is named when it is pushed (R-3.4.36).
+                self.note_merged(path, base, expected, path)?;
                 report.updated.insert(path.clone());
                 report.merged.push(MergedFile {
                     path: path.clone(),
@@ -1866,7 +1898,9 @@ impl SyncClient {
         let decided = merge_binary(base, local, remote, &ctx, &exists)
             .map_err(|e| SyncError::Vault(VaultError::Path(e)))?;
         match decided {
-            BinaryMerge::Take { side: Side::Local } => Ok(None),
+            BinaryMerge::Take { side: Side::Local } => {
+                self.note_merged(path, base, expected, path).map(|()| None)
+            }
             BinaryMerge::Take { side: Side::Remote } => {
                 let outcome = self.vault.write_received(
                     path,
@@ -1912,6 +1946,7 @@ impl SyncClient {
                         BinaryMerge::Take { .. } => return Err(SyncError::Busy(copy.to_string())),
                     };
                 }
+                self.note_merged(path, base, expected, kept_at(winner, path, &copy))?;
                 report.updated.insert(path.clone());
                 report.updated.insert(copy.clone());
                 report.merged.push(MergedFile {
@@ -2005,6 +2040,14 @@ impl SyncClient {
         }
         self.write_base(hash, &bytes)?;
         Ok(bytes)
+    }
+}
+
+/// Where a binary clash kept this side's version: at the path when it won, else as the copy.
+fn kept_at<'a>(winner: Side, path: &'a VaultPath, copy: &'a VaultPath) -> &'a VaultPath {
+    match winner {
+        Side::Local => path,
+        Side::Remote => copy,
     }
 }
 

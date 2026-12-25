@@ -48,6 +48,14 @@ pub struct SyncState {
     /// nothing written, instead of merging it against an empty base (R-3.4.10).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub linking: bool,
+    /// Files a pull merged another device's version into while they held a local agent's own
+    /// work not pushed yet (a refused agent's changes wait, R-3.4.36), with that agent
+    /// (`agent:<name>`): the merge is this device's change, and its push names the agent as a
+    /// co-author (R-3.9.14; product owner 2026-12-25), until a push of the file commits. Local
+    /// and unsynced, like the rest of this file: lost, the file goes as the device's alone.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub merged_agents:
+        std::collections::BTreeMap<crate::sync::wire::VaultPath, Vec<crate::sync::wire::Actor>>,
 }
 
 /// A member's role in a vault, as `allmend-server` names it (R-2.2).

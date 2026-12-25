@@ -232,7 +232,8 @@ pub(super) struct PushRequest {
     #[serde(default)]
     actor: Option<vault_store::Actor>,
     /// For a live co-editing session's write: everyone else whose typing went into it,
-    /// members of the vault (R-3.6.177).
+    /// members of the vault (R-3.6.177); for a device's merge, the held agent whose text it
+    /// carries (R-3.9.14).
     #[serde(default)]
     coauthors: Vec<vault_store::Actor>,
     /// For a live co-editing session's write: the session's id (R-3.6.177).
@@ -258,7 +259,8 @@ pub fn valid_client_change_id(id: &str) -> bool {
 /// with `conflicts` when base hashes do not match the head; 422 `blobs_missing` with `missing`
 /// (editor+); 422 `validation_failed` on `actor` for an actor the caller may not state
 /// (R-3.9.14), and on `coauthors` or `session` for co-authors who are not people and members
-/// of the vault, on an agent's change, or without a session of the allowed form (R-3.6.177).
+/// of the vault, on an agent's change, or without a session of the allowed form (R-3.6.177);
+/// a device's push may also name an agent whose text it merged (R-3.9.14, R-3.4.36).
 pub(super) async fn push(
     State(state): State<AppState>,
     caller: SyncCaller,
@@ -290,12 +292,19 @@ pub(super) async fn push(
                 field: "actor",
                 detail: e.detail(),
             })?;
-    // A live session's co-authors are people of this vault, never of another (R-3.6.177).
-    let (coauthors, session) =
-        vault_core::sync::pushed_coauthors(&actor, &body.coauthors, body.session.as_deref())
-            .map_err(coauthor_refusal)?;
+    // A live session's co-authors are people of this vault, never of another (R-3.6.177); a
+    // held agent named beside a device's merge is accepted as a vouched-for actor is, only
+    // from a caller on a device (R-3.9.14, R-3.4.36).
+    let (coauthors, session) = vault_core::sync::pushed_coauthors(
+        &actor,
+        &body.coauthors,
+        body.session.as_deref(),
+        caller.device.is_some(),
+    )
+    .map_err(coauthor_refusal)?;
     let users: Vec<crate::ids::UserId> = coauthors
         .iter()
+        .filter(|c| c.kind() != vault_store::ActorKind::Agent)
         .map(|c| crate::ids::UserId::parse(c.id()))
         .collect::<Option<_>>()
         .ok_or(vault_core::sync::CoauthorRefusal::NotAMember)

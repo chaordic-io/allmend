@@ -72,12 +72,11 @@ tempfile.workspace = true
 proptest.workspace = true
 # Reads back the TOML Connect writes with a parser other than the one that wrote it.
 toml = { workspace = true, features = ["parse", "serde", "std"] }
-test-support.workspace = true
 # tests/accounts.rs puts a TLS server with a self-signed certificate in front of a real
-# allmend-server (R-3.4.33, `tests/support/tls_proxy.rs`); all three already in the build through reqwest.
+# allmend-server (R-3.4.33, `test_support::TlsProxy`, its `tls` feature).
+test-support = { workspace = true, features = ["tls"] }
+# tests/vaults_sync.rs drives the app's async commands on a runtime of its own.
 tokio = { workspace = true, features = ["net", "io-util"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
-rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 # The mock runtime drives commands through the real IPC layer without a window system.
 tauri = { version = "2.12.7", features = ["test"] }
 

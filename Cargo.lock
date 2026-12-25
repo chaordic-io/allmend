@@ -6711,11 +6711,15 @@ name = "test-support"
 version = "0.1.6"
 dependencies = [
  "flate2",
+ "hex",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -7369,7 +7373,6 @@ dependencies = [
  "reqwest",
  "rfd",
  "rustix",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -7384,7 +7387,6 @@ dependencies = [
  "test-support",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "toml 1.2.3+spec-1.1.0",
  "toml_edit 0.25.21+spec-1.1.0",
  "tracing",
@@ -7399,21 +7401,17 @@ name = "vault-cli"
 version = "0.1.6"
 dependencies = [
  "clap",
- "hex",
  "jiff 1.0.3",
  "keyring",
  "proptest",
  "reqwest",
  "rmcp",
  "rpassword",
- "rustls",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "tempfile",
  "test-support",
  "tokio",
- "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "vault-core",

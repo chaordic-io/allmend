@@ -13,13 +13,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use test_support::{Method, Seaweed, Server, api};
+use test_support::{Method, Seaweed, Server, TlsProxy, api, fingerprint_of};
 use vault_core::sync::account::AccountStore;
-
-#[path = "../../../app/src-tauri/tests/support/tls_proxy.rs"]
-#[allow(dead_code)] // Shared with the app's tests.
-mod tls_proxy;
-use tls_proxy::{TlsProxy, fingerprint_of};
 
 const BIN: &str = env!("CARGO_BIN_EXE_allmend");
 const EMAIL: &str = "owner@example.com";
@@ -723,7 +718,7 @@ fn watched_until_an_outside_edit(
 // server whose self-signed certificate the desktop app accepted (its fingerprint in
 // `accounts.json`) as the app does: trusted only once accepted, then the only certificate that
 // server is trusted with, still checked for its dates; any other refused as changed with both
-// fingerprints. The real server behind the app's TLS server (`tls_proxy`).
+// fingerprints. The real server behind the app's TLS server (`test_support::TlsProxy`).
 
 /// Runs a command that must fail with exit 6 (the server cannot be reached, R-3.3.53) saying
 /// `says`, without an error log (a refused certificate is an expected outcome, E9).
@@ -742,12 +737,100 @@ fn refused(home: &Path, args: &[&str], says: &[&str]) -> String {
     stderr
 }
 
+/// Runs `allmend login` (`args`) with no `ALLMEND_PASSWORD` and a stdin that stays open and
+/// says nothing: it must fail with exit 6 saying `says` without waiting for a password
+/// (R-3.8.20, R-3.3.62; review vault-cli#1). One that read the password would wait for good.
+fn refused_before_password(home: &Path, args: &[&str], says: &[&str]) {
+    let mut child = Command::new(BIN)
+        .envs(test_support::no_user_data())
+        .args(args)
+        .env("ALLMEND_KEYRING", "off")
+        .env("XDG_CONFIG_HOME", home)
+        .env_remove("ALLMEND_PASSWORD")
+        .env("ALLMEND_LOG", "error")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            panic!("{args:?} waited for a password from a server it refused");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(stdin);
+    let o = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{args:?}: {stderr}");
+    for part in says {
+        assert!(
+            stderr.contains(part),
+            "{args:?} does not say {part:?}: {stderr}"
+        );
+    }
+    assert!(
+        !stderr.contains("Password"),
+        "{args:?} asked for a password: {stderr}"
+    );
+    let errors = test_support::error_log_lines(&stderr);
+    assert!(errors.is_empty(), "{args:?} logged errors: {errors:#?}");
+}
+
 /// Accepts `fingerprint` for `server` as the desktop app does: in `accounts.json` in the user's
 /// config folder `home/allmend` (R-3.4.33).
 fn accept(home: &Path, server: &str, fingerprint: &str) {
     AccountStore::new(None, Some(home.join("allmend")))
         .update_server(server, |e| e.certificate = Some(fingerprint.to_owned()))
         .unwrap();
+}
+
+/// Claims the task `id` in the vault `dir` through `allmend mcp` as the agent `claimer`, spoken
+/// to over stdio as an MCP client does (JSON-RPC lines); the tool call's result, after checking
+/// the process logged no error (E9).
+fn mcp_claim(home: &Path, dir: &str, id: &str) -> Value {
+    let mut child = Command::new(BIN)
+        .envs(test_support::no_user_data())
+        .args(["--vault", dir, "mcp"])
+        .env("ALLMEND_KEYRING", "off")
+        .env("XDG_CONFIG_HOME", home)
+        .env("ALLMEND_LOG", "error")
+        .env_remove("ALLMEND_MODEL")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-03-26", "capabilities": {},
+        "clientInfo": {"name": "claimer", "version": "1.0"}}});
+    let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    let claim = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "claim_task", "arguments": {"id": id}}});
+    for message in [hello, ready, claim] {
+        writeln!(stdin, "{message}").unwrap();
+    }
+    let lines = stdout_lines(&mut child);
+    let result = loop {
+        let line = lines.recv_timeout(Duration::from_secs(60)).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        if v["id"] == 2 {
+            break v["result"].clone();
+        }
+    };
+    drop(stdin);
+    let o = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    let errors = test_support::error_log_lines(&stderr);
+    assert!(
+        errors.is_empty(),
+        "`allmend mcp` logged errors: {errors:#?}"
+    );
+    result
 }
 
 #[test]
@@ -777,6 +860,7 @@ fn r_3_3_62_the_cli_trusts_the_certificate_the_app_accepted_and_only_it() {
             "the CLI accepts no certificate itself",
         ],
     );
+    refused_before_password(home, &login, &["self-signed", &self_signed]);
     let accounts = home.join("allmend/accounts.json");
     assert!(
         !accounts.exists()
@@ -830,6 +914,34 @@ fn r_3_3_62_the_cli_trusts_the_certificate_the_app_accepted_and_only_it() {
     let c = again.path().join("c");
     refused(home, &["clone", &remote, c.to_str().unwrap()], &changed);
     refused(home, &login, &changed);
+    // A claim, which only counts once the server confirmed it (R-3.4.30), is refused saying
+    // the same, in `allmend claim` and in the MCP's `claim_task`; the task stays unclaimed.
+    let tasks = "# Inbox\n- [ ] Fix bug @assign(agent:claimer) @id(t-bugs)\n";
+    std::fs::write(laptop.path().join("Inbox.md"), tasks).unwrap();
+    let claim = ["--vault", &a, "claim", "t-bugs", "--as", "agent:claimer"];
+    refused(
+        home,
+        &claim,
+        &[changed.as_slice(), &["desktop app"]].concat(),
+    );
+    let result = mcp_claim(home, &a, "t-bugs");
+    assert_eq!(result["isError"], true, "{result}");
+    let error = &result["structuredContent"]["error"];
+    assert_eq!(error["code"], "sync_error", "{error}");
+    let message = error["message"].as_str().unwrap();
+    for part in changed.iter().chain(&[
+        "the CLI accepts no certificate itself",
+        "nothing was claimed",
+    ]) {
+        assert!(
+            message.contains(part),
+            "the MCP does not say {part:?}: {message}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(laptop.path().join("Inbox.md")).unwrap(),
+        tasks
+    );
 
     // The renewed one accepted in the app: trusted from then on.
     accept(home, &url, &renewed);

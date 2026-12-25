@@ -114,7 +114,7 @@ path = "/var/lib/allmend-server/accounts.db"
   [hosted]
   vaults_per_account = 3       # the vaults an account owns; no limit when left out
   members_per_vault = 10       # a vault's members and open invites; no limit when left out
-  storage_per_account = 10737418240  # bytes stored for the vaults an account owns; no limit when left out
+  storage_per_account = 10737418240  # bytes stored for the vaults an account owns, at most 2^53-1; no limit when left out
   ```
 - **Moving a vault between servers** (docs/proposals/app-sync.md §3.16, §Q21 (a)), SaaS to
   self-hosted and back, so there is no lock-in: export its history archive from one server (the

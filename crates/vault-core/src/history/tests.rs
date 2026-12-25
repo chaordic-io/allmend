@@ -231,6 +231,59 @@ fn r_3_6_177_coauthors_are_people_each_once_in_a_session_of_its_form() {
     assert!(valid_session_id(&"aZ09._:-".repeat(16)));
 }
 
+// R-3.9.14, R-3.4.36 (product owner 2026-12-25): a device's change carrying a held agent's
+// text merged under it names that agent, with no session; sessions stay people-only (a live
+// session's credit, `Coauthorship::new`, names no agent), and an agent's own change names no
+// agent.
+#[test]
+fn r_3_9_14_an_agent_co_authors_a_merge_without_a_session() {
+    let claude = || Actor::Agent("claude".into());
+    let sam = || Actor::User("sam".into());
+    let laptop = Actor::Device("laptop".into());
+    let merged = Coauthorship::with_agents(Some(&laptop), vec![claude(), claude()], None).unwrap();
+    assert_eq!(merged.coauthors, vec![claude()]);
+    assert_eq!(merged.session, None);
+    assert!(!merged.is_empty());
+    // Beside a session's people, people first.
+    let both = Coauthorship::with_agents(Some(&laptop), vec![claude(), sam()], Some("s-1".into()));
+    assert_eq!(both.unwrap().coauthors, vec![sam(), claude()]);
+    // People still need their session.
+    assert_eq!(
+        Coauthorship::with_agents(Some(&laptop), vec![claude(), sam()], None).unwrap_err(),
+        CoauthorshipError::NoSession
+    );
+    // Never on an agent's change, another agent's name or its own.
+    for agent in ["claude", "codex"] {
+        assert_eq!(
+            Coauthorship::with_agents(
+                Some(&Actor::Agent(agent.into())),
+                vec![claude(), Actor::Agent("codex".into())],
+                None
+            )
+            .unwrap_err(),
+            CoauthorshipError::AgentOnAgent
+        );
+    }
+    // The writer itself is left out, as for people.
+    assert!(
+        Coauthorship::with_agents(Some(&claude()), vec![claude()], None)
+            .unwrap()
+            .is_empty()
+    );
+    // Devices and programs are still no co-authors.
+    assert_eq!(
+        Coauthorship::with_agents(Some(&laptop), vec![Actor::App], None).unwrap_err(),
+        CoauthorshipError::NotAPersonOrAgent
+    );
+    for e in [
+        CoauthorshipError::NotAPerson,
+        CoauthorshipError::NotAPersonOrAgent,
+        CoauthorshipError::AgentOnAgent,
+    ] {
+        assert!(e.to_string().contains("agent"), "{e}");
+    }
+}
+
 #[test]
 fn r_3_6_177_compaction_keeps_who_wrote_a_session_and_its_id() {
     // R-3.3.12, R-3.6.177: a run of one session's writes keeps every co-author and the
@@ -392,6 +445,9 @@ fn arb_coauthorship() -> impl Strategy<Value = Coauthorship> {
             .prop_map(|(coauthors, session)| {
                 Coauthorship::new(None, coauthors, Some(session)).unwrap()
             }),
+        // A merge's held agents (R-3.9.14), without a session.
+        proptest::collection::vec("[a-z0-9_.-]{1,10}".prop_map(Actor::Agent), 1..3)
+            .prop_map(|agents| Coauthorship::with_agents(None, agents, None).unwrap()),
     ]
 }
 

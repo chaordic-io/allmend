@@ -193,6 +193,17 @@ pub enum SignupMode {
     Invite,
 }
 
+/// Who an operator lets sign up (`PUT /server/signup`, R-3.8.23): anyone, or only with an
+/// invite. The config file's mode chosen is stored as none, so the file holds again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SignupChoice {
+    /// Anyone.
+    Open,
+    /// Only by invite.
+    Invite,
+}
+
 /// The limits an account meets on a server (R-3.8.21); `None` is no limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Limits {
@@ -200,6 +211,10 @@ pub struct Limits {
     pub vaults_per_account: Option<u32>,
     /// The members a vault may have.
     pub members_per_vault: Option<u32>,
+    /// The bytes an account may store for the vaults it owns (R-3.8.21); `None`, also from a
+    /// server that doesn't say (older than the storage quota).
+    #[serde(default)]
+    pub storage_per_account: Option<u64>,
     /// The largest file a vault takes, in bytes.
     pub file_bytes: u64,
 }
@@ -237,6 +252,12 @@ pub struct ServerAccount {
     pub devices: u64,
     /// When one of its devices was last used (RFC 3339), if ever.
     pub last_used_at: Option<String>,
+    /// Whether it is one of the server's operators (R-3.8.23).
+    #[serde(default)]
+    pub operator: bool,
+    /// Whether an operator disabled it (R-3.8.23).
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -248,7 +269,10 @@ struct Accounts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerPage {
-    /// Whether this account runs the server (its first account, R-3.8.23).
+    /// This account's id on the server: the row its operator steps down from (R-3.8.23).
+    pub user_id: String,
+    /// Whether this account is one of the server's operators (its first account until the role
+    /// is stored, R-3.8.23).
     pub operator: bool,
     /// Every account, oldest first; empty unless `operator`.
     pub accounts: Vec<ServerAccount>,
@@ -411,10 +435,84 @@ impl AccountApi {
             Vec::new()
         };
         Ok(ServerPage {
+            user_id: user.to_owned(),
             operator,
             accounts,
             own_vaults,
         })
+    }
+
+    /// For an operator (R-3.8.23): `PUT /server/accounts/{user_id}/operator` makes `user_id` an
+    /// operator too; with `operator` false, `DELETE` steps the caller (`user_id` is its own id)
+    /// down from the role.
+    ///
+    /// # Errors
+    /// As [`super::send_json`]: 409 `last_operator` for the last operator who can sign in
+    /// stepping down, 403 `forbidden` for stepping another operator down, 404 `not_found` for
+    /// no such account (or a caller who is no operator).
+    pub fn set_operator(
+        &self,
+        token: &str,
+        user_id: &str,
+        operator: bool,
+    ) -> Result<(), ApiFailure> {
+        path_segment(user_id, "account")?;
+        let method = if operator {
+            Method::PUT
+        } else {
+            Method::DELETE
+        };
+        let path = format!("/server/accounts/{user_id}/operator");
+        self.send(method, &path, Some(token), None).map(drop)
+    }
+
+    /// For an operator (R-3.8.23): `PUT /server/signup {mode}`, who may sign up from now on; the
+    /// mode the server then says (`GET /info`'s `signup`).
+    ///
+    /// # Errors
+    /// As [`super::send_json`]: 404 `not_found` for a caller who is no operator;
+    /// [`ApiFailure::Protocol`] for an answer that names no mode.
+    pub fn set_signup(&self, token: &str, mode: SignupChoice) -> Result<SignupMode, ApiFailure> {
+        let body = json!({ "mode": mode });
+        let answer = self.send(Method::PUT, "/server/signup", Some(token), Some(&body))?;
+        decoded(answer["signup"].clone())
+    }
+
+    /// For an operator (R-3.8.23): `PUT /server/accounts/{user_id}/disabled` disables another
+    /// account (it can't sign in, its devices and agent tokens are refused; nothing is removed);
+    /// with `disabled` false, `DELETE` enables it again.
+    ///
+    /// # Errors
+    /// As [`super::send_json`]: 403 `forbidden` for the caller's own account, 409
+    /// `last_operator` for the last operator who can sign in, 404 `not_found` for no such
+    /// account.
+    pub fn set_account_disabled(
+        &self,
+        token: &str,
+        user_id: &str,
+        disabled: bool,
+    ) -> Result<(), ApiFailure> {
+        path_segment(user_id, "account")?;
+        let method = if disabled {
+            Method::PUT
+        } else {
+            Method::DELETE
+        };
+        let path = format!("/server/accounts/{user_id}/disabled");
+        self.send(method, &path, Some(token), None).map(drop)
+    }
+
+    /// For an operator (R-3.8.23): `DELETE /server/accounts/{user_id}` removes another account
+    /// with its devices, agent tokens, memberships and the invites it sent.
+    ///
+    /// # Errors
+    /// As [`super::send_json`]: 409 `account_owner` while it is the account owner of a vault,
+    /// 403 `forbidden` for the caller's own, 404 `not_found` for no such account.
+    pub fn remove_account(&self, token: &str, user_id: &str) -> Result<(), ApiFailure> {
+        path_segment(user_id, "account")?;
+        let path = format!("/server/accounts/{user_id}");
+        self.send(Method::DELETE, &path, Some(token), None)
+            .map(drop)
     }
 
     /// `GET /vaults/{id}/export` (R-3.8.24): the vault's history archive, as the answer to read
@@ -612,11 +710,75 @@ mod tests {
         let raw = json!({
             "name": "Home", "url": "https://sync.example.com", "signup": "first-user",
             "sign_in": ["password"],
-            "limits": {"vaults_per_account": 2, "members_per_vault": null, "file_bytes": 33_554_432}
+            "limits": {"vaults_per_account": 2, "members_per_vault": null,
+                       "storage_per_account": 1_073_741_824_u64, "file_bytes": 33_554_432}
         });
         let info: ServerInfo = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(info.signup, SignupMode::FirstUser);
+        assert_eq!(info.limits.storage_per_account, Some(1 << 30));
         assert_eq!(serde_json::to_value(&info).unwrap(), raw);
+        // A server older than the storage quota says none, which is no limit.
+        let mut older = raw;
+        older["limits"]
+            .as_object_mut()
+            .unwrap()
+            .remove("storage_per_account");
+        let info: ServerInfo = serde_json::from_value(older).unwrap();
+        assert_eq!(info.limits.storage_per_account, None);
+    }
+
+    /// R-3.8.23: an account crosses to the UI with whether it is an operator and disabled, in
+    /// the UI's names; the sign-up choice goes to the server in its own.
+    #[test]
+    fn r_3_8_23_an_account_says_whether_it_is_an_operator_or_disabled() {
+        let raw = json!({
+            "id": "u1", "email": "ann@example.org", "created_at": "2026-12-25T10:00:00Z",
+            "operator": true, "disabled": false, "vaults_owned": 2, "devices": 1,
+            "last_used_at": null
+        });
+        let account: ServerAccount = serde_json::from_value(raw).unwrap();
+        assert!(account.operator && !account.disabled);
+        assert_eq!(
+            serde_json::to_value(&account).unwrap(),
+            json!({
+                "id": "u1", "email": "ann@example.org", "createdAt": "2026-12-25T10:00:00Z",
+                "vaultsOwned": 2, "devices": 1, "lastUsedAt": null,
+                "operator": true, "disabled": false
+            })
+        );
+        let page = ServerPage {
+            user_id: "u1".to_owned(),
+            operator: true,
+            accounts: vec![account],
+            own_vaults: Vec::new(),
+        };
+        let page = serde_json::to_value(page).unwrap();
+        assert_eq!(page["userId"], "u1");
+        assert_eq!(serde_json::to_value(SignupChoice::Open).unwrap(), "open");
+        assert_eq!(
+            serde_json::to_value(SignupChoice::Invite).unwrap(),
+            "invite"
+        );
+    }
+
+    /// R-3.8.23: an account id the server could not have made is refused before any request,
+    /// as the server's 404 for no such account.
+    #[test]
+    fn r_3_8_23_an_operator_s_change_names_only_an_id_the_server_could_make() {
+        // Nothing listens there: a request sent would be `Offline`, not refused.
+        let api = AccountApi::new("http://127.0.0.1:9", Client::new());
+        for bad in ["", "../x", "a/b", "a?b"] {
+            for refused in [
+                api.set_operator("t", bad, true).unwrap_err(),
+                api.set_account_disabled("t", bad, true).unwrap_err(),
+                api.remove_account("t", bad).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(refused, ApiFailure::Refused { status: 404, .. }),
+                    "{bad}: {refused:?}"
+                );
+            }
+        }
     }
 
     #[test]

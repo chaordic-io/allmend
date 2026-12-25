@@ -32,14 +32,6 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-test-support.workspace = true
+test-support = { workspace = true, features = ["tls"] }
 tempfile.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-child-process"] }
-# tests/sync_e2e.rs puts the app's TLS server (app/src-tauri/tests/support/tls_proxy.rs, its
-# certificates in app/src-tauri/tests/fixtures/tls) in front of a real allmend-server (R-3.3.62);
-# all already in the build through reqwest and the app's tests, same versions and features.
-tokio = { workspace = true, features = ["net", "io-util"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
-rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
-sha2.workspace = true
-hex.workspace = true

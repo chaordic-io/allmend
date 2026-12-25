@@ -1868,6 +1868,7 @@
   "server.signup.invite": "New accounts join this server by invitation only.",
   "server.limit.vaults": "{count, plural, one {Each account can own # vault.} other {Each account can own up to # vaults.}}",
   "server.limit.members": "{count, plural, one {Each vault can have # member.} other {Each vault can have up to # members.}}",
+  "server.limit.storage": "Each account can store up to {size}.",
   "server.accounts": "Accounts on this server",
   "server.accountDetail": "{vaults, plural, one {# vault} other {# vaults}}, {devices, plural, one {# device signed in} other {# devices signed in}}",
   "server.operator.badge": "Operator",

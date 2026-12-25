@@ -1,18 +1,18 @@
 ---
 title: 'The desktop Server page offers the operator''s controls: Make/Stop being operator, Disable/Enable, Remove, the sign-up choice, the storage limit'
 proposal: docs/proposals/app-sync.md
-status: ready                # draft | ready | building | built | blocked | dropped
+status: built                # draft | ready | building | built | blocked | dropped
 owns: [app/src-tauri/src, app/src-tauri/tests, app/src-tauri/src/accounts, crates/vault-core/src/sync/account, app/src/core/hosting.ts, app/src/core/hosting.test.ts, app/src/platform, app/src/shell/settings, app/src/i18n/locales, docs/SPEC.md docs/spec docs/decisions docs/DECISIONS.md docs/assumptions] # the paths this task changes; nobody else edits them meanwhile
 depends-on: []               # task ids (<proposal>/<NN>) that must be done first
 exclusive: no                # yes: runs alone (renames across the code, dependency upgrades)
 spec: [R-3.6.175, R-3.8.23, R-3.8.20] # the docs/SPEC.md section(s)
 acceptance: []               # the tests or spec rules that show it works
 tracker:                     # the issue in the team's tracker, if any (e.g. LIN-412)
-started: '2026-12-25T16:35:57.474Z'
-base: 410b890aa0c8d97db52302399615d357a871a9d1
-built:
-built-tree:
-units: []
+started: '2026-12-25T19:45:47.858Z'
+base: 859617ccb75ceb06f24b00a43c02df90e0476a16
+built: '2026-12-25T20:12:06.878Z'
+built-tree: 656245a539ce9224258c801b45735f37fd82ae53
+units: [app-shell, app-ui, app-ui-core, vault-core-sync]
 blocked-by:
 ---
 
@@ -52,6 +52,17 @@ fails without the fix. `discipline tasks built` refuses code changed without a t
 with the reason (`--no-tests "<reason>"`). -->
 
 ## Built
+
+- vault-core `AccountApi::set_operator`, `set_signup` (`SignupChoice`), `set_account_disabled`,
+  `remove_account`; `ServerAccount` carries `operator` and `disabled`, `ServerPage` the account's
+  own `user_id`, `Limits` `storage_per_account` (absent from an older server: no limit).
+- Shell commands `accounts_set_operator`, `accounts_set_signup`, `accounts_set_account_disabled`,
+  `accounts_remove_account` (app/src-tauri/src/accounts/server.rs), registered (27 -> 31).
+- Tests: app/src-tauri/tests/hosting.rs `r_3_6_175_the_desktop_server_page_offers_the_operator_s_controls`
+  (real allmend-server); hosting.test.ts storage limit; accounts.test.ts decoder and adapter;
+  ServerPanel.test.tsx the desktop page through the Tauri adapter.
+- Assumptions (reported, not settled): the storage limit is worded "Each account can store up to
+  {size}." with the app's byte units (formatSize); a server that names no storage limit has none.
 
 <!-- Filled in while building: conventions taken without asking, and each assumption made where the
 spec was silent (its item in docs/assumptions/), so they can be confirmed or changed. -->

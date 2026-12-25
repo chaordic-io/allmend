@@ -631,6 +631,7 @@ impl MemoryTransport {
             &actor,
             &stated.coauthors,
             stated.session.as_deref(),
+            self.device.is_some(),
         )
         .map_err(refused)?;
         if coauthors.iter().any(|c| state.non_members.contains(c)) {

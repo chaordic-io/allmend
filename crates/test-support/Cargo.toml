@@ -20,5 +20,14 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
+# `tls`: a TLS server whose certificate a test changes (`TlsProxy`, R-3.4.33), for the app's
+# and the CLI's tests; all already in the build through reqwest, same versions and features.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"], optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+
+[features]
+tls = ["dep:tokio-rustls", "dep:rustls", "dep:sha2", "dep:hex"]
 
 [dev-dependencies]

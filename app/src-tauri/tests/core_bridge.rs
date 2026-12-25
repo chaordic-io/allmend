@@ -1708,8 +1708,10 @@ fn every_account_command_the_ui_calls_is_registered_and_its_codes_known() {
     // with the agent tokens (task app-sync/17: list, revoke, issue and forget a local agent's own
     // token; R-3.4.36, R-3.8.7); 26 with giving an agent the access it had back when Connect is
     // cancelled (R-3.6.78, assumed 2026-12-23); 27 with Connect by URL issuing a cloud agent's
-    // token shown once (task app-sync/36, R-3.6.78, owner 2026-12-25).
-    assert_eq!(names.len(), 27, "{names:?}");
+    // token shown once (task app-sync/36, R-3.6.78, owner 2026-12-25); 31 with the operator's
+    // controls on the desktop Server page (task app-sync/41: the role, the sign-up choice,
+    // disabling and removing an account; R-3.6.175, R-3.8.23).
+    assert_eq!(names.len(), 31, "{names:?}");
     for name in &names {
         assert!(
             name.starts_with("accounts_") || name.starts_with("sync_"),

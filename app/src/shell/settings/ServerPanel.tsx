@@ -14,6 +14,7 @@ import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { AccountsFailure, toAccountsFailure, type AccountsApi, type ImportedVault, type ServerAccount, type ServerVault, type SignupChoice } from "../../platform/accounts";
 import { downloadUrl } from "../attachments/Attachments";
+import { formatSize } from "../attachments/files";
 import { Dialog } from "../Dialog";
 import { formatInstant, GLYPHS } from "../format";
 import { useLoad } from "../useLoad";
@@ -395,6 +396,7 @@ export function ServerPanel({ api, server, onBusy }: { readonly api: AccountsApi
           )}
           {about.vaultsPerAccount !== null && <p className="list__detail">{t("server.limit.vaults", { count: about.vaultsPerAccount })}</p>}
           {about.membersPerVault !== null && <p className="list__detail">{t("server.limit.members", { count: about.membersPerVault })}</p>}
+          {about.storagePerAccount !== null && <p className="list__detail">{t("server.limit.storage", { size: formatSize(intl, about.storagePerAccount) })}</p>}
         </>
       )}
       {page.status === "loading" && <p className="section__status">{t("list.loading")}</p>}

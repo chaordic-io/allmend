@@ -763,14 +763,6 @@ pub fn accounts_forget_certificate<R: Runtime>(
     then_sync(&app, &server, true, result)
 }
 
-/// The TLS server the integration tests put in front of a server, shared with the unit tests of
-/// [`tls`] and [`server`], which present its certificates as a domain's (R-3.8.22).
-#[cfg(test)]
-#[path = "../../tests/support/tls_proxy.rs"]
-#[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
-#[allow(dead_code)] // Shared with tests/: the unit tests don't change the certificate presented.
-mod tls_proxy;
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {

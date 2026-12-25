@@ -156,9 +156,11 @@ impl SyncClient {
                 return Err(SyncError::Busy(path.to_owned()));
             }
             // The state as now, with the change id a lost answer left saved.
-            let change_id = self.change_id_for(&self.state()?, &ops)?;
-            // An agent's claim is pushed as that agent (R-3.9.14).
-            let by = super::attribution::common_actor(&self.pushed_by(&ops)?);
+            let state = self.state()?;
+            let change_id = self.change_id_for(&state, &ops)?;
+            // An agent's claim is pushed as that agent (R-3.9.14); a file a pull merged an
+            // agent's waiting work into names it as a co-author (R-3.4.36).
+            let by = super::attribution::common_actor(&self.pushed_by(&ops, &state.merged_agents)?);
             let outcome = match self
                 .push_credited(&ops, &change_id, &by, &mut Vec::new())
                 .await
@@ -171,7 +173,7 @@ impl SyncClient {
             };
             match outcome {
                 PushOutcome::Committed(_) => {
-                    self.clear_change_id()?;
+                    self.committed(&ops)?;
                     return Ok(Pushed::Committed);
                 }
                 PushOutcome::Conflict(_) => {

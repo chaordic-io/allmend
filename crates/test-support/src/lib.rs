@@ -2,7 +2,8 @@
 //! Test harnesses shared by the crates' integration tests (dev-dependency only, never in a shipped
 //! binary): containers under Docker or Podman ([`Container`]), `SeaweedFS` ([`Seaweed`]) and
 //! Postgres ([`Postgres`]) in them, an `allmend-server` process ([`Server`]), a JSON request helper
-//! ([`api`]), a fault-injecting proxy in front of a store ([`Proxy`]), and PDFs ([`pdf`]). Everything but the
+//! ([`api`]), a fault-injecting proxy in front of a store ([`Proxy`]), a TLS server whose certificate a
+//! test changes (`TlsProxy`, feature `tls`), and PDFs ([`pdf`]). Everything but the
 //! proxy is blocking; async tests call it through `spawn_blocking`. [`bench`] times the
 //! release-build benchmarks.
 //!
@@ -15,6 +16,8 @@ mod postgres;
 mod proxy;
 mod seaweed;
 mod server;
+#[cfg(feature = "tls")]
+mod tls;
 
 pub use engine::{
     Container, ContainerSpec, Engine, accepts, answers_http, answers_http_from, engine,
@@ -24,6 +27,8 @@ pub use postgres::{PASSWORD as POSTGRES_PASSWORD, POSTGRES_IMAGE, Postgres};
 pub use proxy::Proxy;
 pub use seaweed::{ACCESS_KEY, BUCKET, S3_PORT, SEAWEEDFS_IMAGE, SECRET_KEY, Seaweed};
 pub use server::{Server, is_error_line, server_binary};
+#[cfg(feature = "tls")]
+pub use tls::{TlsProxy, fingerprint_of};
 
 pub use reqwest::Method;
 use serde_json::Value;

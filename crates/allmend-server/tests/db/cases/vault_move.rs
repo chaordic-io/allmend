@@ -195,7 +195,8 @@ pub async fn a_vault_moves_to_another_server_with_its_history(ctx: Ctx) {
 
 // R-3.8.24, R-3.6.177, R-3.9.14: a live session's change moves with its co-authors and its
 // session, each co-author named as the actors are: as it was on another server, and on this one
-// another person's id marked moved while the importer stays themself.
+// another person's id marked moved while the importer stays themself, a person named only as a
+// co-author included.
 pub async fn a_session_s_coauthors_and_session_move_with_the_vault(ctx: Ctx) {
     let a = ctx.app("").await;
     let (owner, vault, editor, _viewer) = a.team().await;
@@ -235,6 +236,13 @@ pub async fn a_session_s_coauthors_and_session_move_with_the_vault(ctx: Ctx) {
     let here = session_change(history(&a, &owner, &back).await);
     assert_eq!(here["actor"], format!("user:moved-{ed}"));
     assert_eq!(here["coauthors"], json!([format!("user:{own}")]));
+    assert_eq!(here["session"], "s-1");
+    // Imported by the editor: they are themself, and the owner, a person of this server named
+    // only as a co-author, is marked moved too.
+    let theirs = vault_of(&import(&a, &editor, &archive, None).await.expect(201));
+    let here = session_change(history(&a, &editor, &theirs).await);
+    assert_eq!(here["actor"], format!("user:{ed}"));
+    assert_eq!(here["coauthors"], json!([format!("user:moved-{own}")]));
     assert_eq!(here["session"], "s-1");
 }
 
@@ -404,7 +412,9 @@ pub async fn a_broken_archive_is_refused_and_leaves_nothing(ctx: Ctx) {
     import(&b, &mine, &stale.join("\n"), None)
         .await
         .expect_err(422, "invalid_archive");
-    // A change naming co-authors no push could state (R-3.6.177): an agent, no session.
+    // A change naming co-authors no push could state (R-3.6.177): an agent from no device (a
+    // device's change may name the agent whose text it merged since the product owner's answer
+    // of 2026-12-25, R-3.9.14), people without a session.
     for (coauthors, session) in [
         (json!(["agent:claude"]), json!("s-1")),
         (json!(["user:someone"]), Value::Null),
@@ -416,6 +426,7 @@ pub async fn a_broken_archive_is_refused_and_leaves_nothing(ctx: Ctx) {
         let last = odd.len() - 1;
         odd[last]["coauthors"] = coauthors;
         odd[last]["session"] = session;
+        odd[last]["device"] = Value::Null;
         let odd: Vec<String> = odd.iter().map(Value::to_string).collect();
         let r = import(&b, &mine, &odd.join("\n"), None)
             .await

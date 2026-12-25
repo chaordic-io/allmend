@@ -346,6 +346,71 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] No: leave it, and accept an error log for an expected outcome
   - [ ] Other:
 
+- [ ] **A215. Is every agent whose own unpushed work a merge took in named as a co-author, or only agents whose sign-in is currently refused (held)?** — built (task app-sync/38 · crates/vault-core/src/sync/client.rs (merge) and crates/vault-core/src/sync/attribution.rs (note_merged, merged_agent); docs/SPEC.md R-3.9.14 (marked assumed 2026-12-25))
+  The client cannot know at pull time which agents are held: that is learnt only when a push is refused, and the round pulls before it pushes. A vouched agent whose edit is merged before its push has the same problem of its text going out as the device's.
+  - [x] Every agent whose own unpushed work alone made up the local side of the merge, held or not (built) _(recommended, built)_
+  - [ ] Only agents held at that moment because their own token was refused
+  - [ ] Other:
+
+- [ ] **A216. Is the agent still named when a person also edited the file before the merge?** — built (task app-sync/38 · crates/vault-core/src/sync/attribution.rs merged_agent (uses agents_of))
+  Without a merge, a file both a person and an agent changed already goes out as the device's with no agent named; it was never held back. Naming the agent only after a merge would be inconsistent with that.
+  - [x] No: only when the local side was that one agent's work alone, as R-3.4.27 already decides (built) _(recommended, built)_
+  - [ ] Yes: name any agent whose writes are among the local edits
+  - [ ] Other:
+
+- [ ] **A217. Does the retry that drops co-authors no longer in the vault keep the agent co-author?** — built (task app-sync/38 · crates/vault-core/src/sync/client.rs push_credited)
+  The spec's last-resort retry goes "without the co-authors" so a device is never blocked; keeping the agent there could keep an older server refusing the push.
+  - [x] Yes for the retry that keeps the members still listed (an agent is not a member); the last retry, without any co-authors, drops it too, as R-3.9.14 says (built) _(recommended, built)_
+  - [ ] Keep the agent even on the last retry without co-authors
+  - [ ] Other:
+
+- [ ] **A218. How is the storage limit worded on the Server page?** — built (task app-sync/41 · app/src/shell/settings/ServerPanel.tsx (server.limit.storage in app/src/i18n/locales/*.json))
+  R-3.6.175 says the page names the storage limit but doesn't give the wording or the units; formatSize is what attachments already use.
+  - [x] "Each account can store up to {size}." with the app's byte units (formatSize: KB/MB/GB in the locale's number format, base 1024) _(recommended, built)_
+  - [ ] Exact bytes
+  - [ ] Decimal units (GB = 10^9)
+  - [ ] Other:
+
+- [ ] **A219. What does the page show when a server's /info doesn't mention storage_per_account (a server older than the storage quota)?** — built (task app-sync/41 · crates/vault-core/src/sync/account/hosting.rs Limits; app/src/core/hosting.ts decodeServerInfo)
+  R-3.8.20 now lists storage_per_account, but older servers don't send it; refusing their whole info would hide the rest of the page.
+  - [x] No storage limit, nothing shown (serde default None in vault-core, null in decodeServerInfo) _(recommended, built)_
+  - [ ] Treat the answer as malformed and show none of the server's info
+  - [ ] Other:
+
+- [ ] **A220. What does the desktop Server page do if the shell's page lacks userId or an account's operator/disabled flag?** — built (task app-sync/41 · app/src/platform/accounts.ts decodeServerPage)
+  The shell built with this task always sends them, so a missing one is a bug at the boundary.
+  - [x] Reject it as a malformed shell reply (internal, reported) _(recommended, built)_
+  - [ ] Accept it and hide the controls, as before
+  - [ ] Other:
+
+- [ ] **A221. A storage limit above 2^53 bytes makes the app treat the server's whole GET /info as unreadable** — built (app/src/core/hosting.ts:75)
+  Review (behaviour): Should a `[hosted] storage_per_account` above 2^53-1 bytes (about 9 PB) be refused by the server's config, or accepted with the app tolerating or clamping it? I built the server-side refusal. It goes in crates/allmend-server/src/config.rs as STORAGE_PER_ACCOUNT_MAX, with the regression test a_storage_quota_above_what_the_apps_read_is_refused. That keeps the app's existing test, which expects 2**60 in GET /info to be rejected, and both sides now agree. The cap is not written into docs/SPEC.md as settled.
+  - [x] Server refuses a value above 2^53-1 at start (built) _(recommended, built)_
+  - [ ] App accepts any finite positive storage limit and shows it
+  - [ ] App treats an unsafe value as 'no limit shown'
+  - [ ] Other:
+  <!-- review: {"file": "app/src/core/hosting.ts", "lens": "behaviour", "title": "A storage limit above 2^53 bytes makes the app treat the server's whole GET /info as unreadable", "unit": "app-ui-core"} -->
+
+- [ ] **A222. ServerPage.userId and ServerAccount.operator/disabled stay optional, and ServerInfo.storagePerAccount was made optional, though every producer now always sets them** — **blocking**: nothing built (app/src/platform/accounts.ts:166)
+  Review (simplicity): Must every platform adapter now report each account's operator and disabled flags? The web and desktop adapters both do. If they must, the test 'offers no role change where the platform doesn't say who runs the server' covers a state that can no longer happen and can be deleted, with the fields made required.
+  - [ ] Make every adapter report them: make the fields required and delete the guard and its test, citing the decision _(recommended)_
+  - [ ] Keep operator/disabled optional, along with the guard and its test (current behaviour)
+  - [ ] Other:
+  <!-- review: {"file": "app/src/platform/accounts.ts", "lens": "simplicity", "title": "ServerPage.userId and ServerAccount.operator/disabled stay optional, and ServerInfo.storagePerAccount was made optional, though every producer now always sets them", "unit": "app-ui-core"} -->
+
+- [ ] **A223. Which MCP error code does a claim or release refused because of the server's certificate get?** — built (task app-sync/44 · crates/vault-mcp/src/service.rs (unconfirmed); docs/SPEC.md R-3.3.62 and R-3.4.30; docs/spec/03-agents-mcp-cli.md claim_task row)
+  The spec said only that an unreachable server is `offline` ("can't claim while offline"). A refused certificate never fixes itself by retrying later, and a new code would change the tools' contract. The CLI's exit code stays 6 either way.
+  - [x] `sync_error`, with the CLI's wording of the certificate problem (built) _(recommended, built)_
+  - [ ] `offline`, as before, with the certificate wording in the message
+  - [ ] A new code, e.g. `certificate`, added to the tools' error codes (R-3.3.40)
+  - [ ] Other:
+
+- [ ] **A224. What does the MCP's message say around the CLI's certificate wording?** — built (task app-sync/44 · crates/vault-mcp/src/service.rs (unconfirmed))
+  The CLI's wording includes "the CLI accepts no certificate itself ... accept it when signing in to the server in the desktop app", which is also right for an agent running under `allmend mcp`. The framing keeps the "nothing was claimed or released" ending that the other claim errors use.
+  - [x] "the vault's sync server was not trusted: <CLI wording>; nothing was claimed or released" (built) _(recommended, built)_
+  - [ ] Only the CLI's wording, with no MCP framing
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

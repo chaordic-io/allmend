@@ -267,14 +267,19 @@ fn a_replayed_session_s_coauthors_are_named_as_actors_are() {
 
 // R-3.6.177, R-3.9.14: an archive's session change is kept in the shape a push records, its
 // co-authors sorted, each once, the writer left out, however the archive lists them.
-#[test]
-fn an_archive_change_s_coauthors_are_kept_as_a_push_records_them() {
-    let limits = Limits {
+/// Room for every archive line these tests read.
+fn roomy() -> Limits {
+    Limits {
         max_blob_bytes: 1 << 20,
         snapshot_every: 100,
         max_history_bytes: 1 << 20,
         quotas: crate::config::HostedConfig::default(),
-    };
+    }
+}
+
+#[test]
+fn an_archive_change_s_coauthors_are_kept_as_a_push_records_them() {
+    let limits = roomy();
     let mut reader = Reader::default();
     // More raw entries than a push may name, but only two other people.
     let mut coauthors = vec![user("c"), user("b"), user("a")];
@@ -301,6 +306,46 @@ fn an_archive_change_s_coauthors_are_kept_as_a_push_records_them() {
     };
     assert_eq!(kept.coauthors, [user("b"), user("c")]);
     assert_eq!(kept.session.as_deref(), Some("s-1"));
+}
+
+// R-3.8.24, R-3.9.14 (product owner 2026-12-25): a device's change naming the agent whose text
+// it merged moves with it, the agent's name kept as it is; the same from no device is one no
+// push could state, and refused.
+#[test]
+fn an_archive_change_naming_a_merged_agent_moves_only_from_a_device() {
+    let agent = Actor::new(ActorKind::Agent, "claude").unwrap();
+    let read = |device: Option<&str>| {
+        let line = ChangeIn {
+            rev: Rev::new(1).unwrap(),
+            parent: Rev::ZERO,
+            actor: user("a"),
+            device: device.map(|d| d.parse().unwrap()),
+            timestamp: Timestamp::from_second(1_000).unwrap(),
+            ops: vec![put("a.md", "x", None)],
+            client_change_id: None,
+            coauthors: vec![agent.clone()],
+            session: None,
+        };
+        let mut reader = Reader::default();
+        reader
+            .take_change(1, 100, line, Rev::new(1).unwrap(), &roomy())
+            .map(|()| reader.changes)
+    };
+    let kept = read(Some("laptop")).unwrap();
+    assert_eq!(kept[0].coauthors, std::slice::from_ref(&agent));
+    assert_eq!(kept[0].session, None);
+    assert!(read(None).is_err());
+    // An export keeps the agent's name: it is no account.
+    let mut merged = change(1, vec![put("a.md", "x", None)]);
+    merged.coauthors = vec![agent.clone()];
+    let plan = Plan {
+        squashed: Rev::ZERO,
+        base: Manifest::new(),
+        squashed_at: None,
+        replay: vec![merged],
+    };
+    let out = commits(&plan, &user(IMPORTER), None, &identities());
+    assert_eq!(out[0].coauthors, [agent]);
 }
 
 // R-3.8.24, R-3.9.14: co-authors mapped as the actors are stay each once, the writer left out,

@@ -127,11 +127,13 @@ fn r_3_6_177_a_server_refuses_coauthors_no_push_could_state() {
     let user = |id: &str| -> wire::Actor { format!("user:{id}").parse().unwrap() };
     let s1 = Some("s-1".to_owned());
     for by in [
-        // An agent as a co-author, or an agent's change with co-authors.
+        // An agent's change with an agent as a co-author (a device's own change may name the
+        // held agent it merged since the product owner's answer of 2026-12-25, R-3.9.14), or
+        // with co-authors.
         wire::PushedBy {
-            actor: None,
-            coauthors: vec!["agent:claude".parse().unwrap()],
-            session: s1.clone(),
+            actor: Some("agent:claude".parse().unwrap()),
+            coauthors: vec!["agent:codex".parse().unwrap()],
+            session: None,
         },
         wire::PushedBy {
             actor: Some("agent:claude".parse().unwrap()),
@@ -277,5 +279,39 @@ fn r_3_6_177_when_the_members_left_are_still_refused_the_push_goes_without_coaut
     assert_eq!(
         recorded_credit(&server, "a.md"),
         (Vec::new(), Some("s-7".to_owned()))
+    );
+}
+
+#[test]
+fn r_3_9_14_a_merge_s_agent_keeps_its_credit_when_a_person_who_left_is_left_out() {
+    // A push naming a merge's agent beside a person who has left the vault (R-3.4.36, R-3.6.177;
+    // assumed 2026-12-23, not confirmed): the push once more names the agent and the members
+    // still listed, as an agent is no member.
+    let (server, a, _) = synced_pair();
+    server.set_non_members(vec!["user:sam".parse().unwrap()]);
+    server.set_member_people(Some(vec!["user:ana".parse().unwrap()]));
+    let content = b"merged\n";
+    let hash = wire::BlobHash::of(content);
+    a.transport.put_blob(&hash, content).unwrap();
+    let ops = [wire::Op::Put {
+        path: "m.md".parse().unwrap(),
+        hash,
+        base_hash: None,
+    }];
+    let by = wire::PushedBy {
+        actor: None,
+        coauthors: vec!["agent:claude".parse().unwrap(), "user:sam".parse().unwrap()],
+        session: Some("s-8".into()),
+    };
+    let mut uncredited = Vec::new();
+    let pushed = block_on(a.client.push_credited(&ops, "c-8", &by, &mut uncredited));
+    assert!(
+        matches!(pushed, Ok(PushOutcome::Committed(_))),
+        "{pushed:?}"
+    );
+    assert!(uncredited.is_empty(), "{uncredited:?}");
+    assert_eq!(
+        recorded_credit(&server, "m.md"),
+        (vec!["agent:claude".to_owned()], Some("s-8".to_owned()))
     );
 }

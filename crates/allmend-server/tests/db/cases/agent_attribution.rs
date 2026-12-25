@@ -11,7 +11,10 @@ use allmend_server::ids::VaultId;
 use serde_json::{Value, json};
 use vault_core::history::{Actor, ChangeFilter, ChangeRecord, Coauthorship};
 use vault_core::paths::VaultPath;
-use vault_core::sync::{ActorRefusal, CoauthorRefusal, HttpTransport, SyncClient, SyncOptions};
+use vault_core::sync::account::{AccountStore, AgentTokens, ConnectAgent, KeptAgent};
+use vault_core::sync::{
+    ActorRefusal, CoauthorRefusal, HttpTransport, SyncClient, SyncOptions, SyncTransport,
+};
 use vault_core::vault::{Fs as _, MemoryFs, NewContent, Vault, VaultConfig, VaultEnv};
 
 use crate::support::{App, Ctx, put, sha};
@@ -434,8 +437,10 @@ pub async fn coauthors_never_cross_vaults(ctx: Ctx) {
             Some("s-1"),
             CoauthorRefusal::NotAMember,
         ),
+        // A device's push may name an agent whose text it merged (product owner 2026-12-25,
+        // R-3.9.14), but only by a name an agent can have.
         (
-            vec!["agent:claude".into()],
+            vec!["agent:a b".into()],
             Some("s-1"),
             CoauthorRefusal::NotCoauthors,
         ),
@@ -536,4 +541,173 @@ pub async fn a_round_leaves_out_a_coauthor_who_is_no_member(ctx: Ctx) {
     let change = change_of(&app, &viewer, &vault, "live.md").await;
     assert_eq!(change["coauthors"], json!([format!("user:{own}")]));
     assert_eq!(change["session"], "s-10");
+}
+
+/// Asserts the newest change of `path` is the person `ed`'s on the device `laptop`, naming
+/// `agent:claude` as its co-author outside any session (R-3.9.14, R-3.4.36).
+async fn names_claude_beside(
+    app: &App,
+    viewer: &str,
+    vault: &VaultId,
+    path: &str,
+    (ed, laptop): (&str, &str),
+) {
+    let change = change_of(app, viewer, vault, path).await;
+    assert_eq!(change["actor"], format!("user:{ed}"));
+    assert_eq!(change["device"], laptop);
+    assert_eq!(change["coauthors"], json!(["agent:claude"]));
+    assert_eq!(change.get("session"), None);
+}
+
+// R-3.9.14 R-3.4.36 (product owner 2026-12-25): a device's change that carries a held agent's
+// text merged under it names the agent as a co-author, with no session, beside any session's
+// people, sorted; the agent needs no token of its own. An agent token's change names no agent.
+pub async fn a_device_s_merge_names_the_agent_it_carries(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (owner, vault, editor, viewer) = app.team().await;
+    let (ed, laptop) = me_and_device(&app, &editor).await;
+    let (own, _) = me_and_device(&app, &owner).await;
+    push_live(
+        &app,
+        &editor,
+        &vault,
+        "merged.md",
+        &["agent:claude".into()],
+        None,
+    )
+    .await
+    .expect(201);
+    names_claude_beside(&app, &viewer, &vault, "merged.md", (&ed, &laptop)).await;
+    let named = [format!("user:{own}"), "agent:claude".into()];
+    push_live(&app, &editor, &vault, "both.md", &named, Some("s-2"))
+        .await
+        .expect(201);
+    let both = change_of(&app, &viewer, &vault, "both.md").await;
+    assert_eq!(
+        both["coauthors"],
+        json!(["agent:claude", format!("user:{own}")])
+    );
+    assert_eq!(both["session"], "s-2");
+    // An agent token's own change names no agent: nothing is committed.
+    let token = app
+        .agent_token(&owner, "codex", "editor", &[&vault])
+        .await
+        .expect(201);
+    let token = token.body["token"].as_str().unwrap().to_owned();
+    let head = app
+        .get(&format!("/vaults/{vault}/head"), &viewer)
+        .await
+        .body
+        .clone();
+    let r = push_live(
+        &app,
+        &token,
+        &vault,
+        "agent.md",
+        &["agent:claude".into()],
+        None,
+    )
+    .await;
+    let r = r.expect_err(422, "validation_failed");
+    assert_eq!(r.body["field"], "coauthors");
+    assert_eq!(
+        app.get(&format!("/vaults/{vault}/head"), &viewer)
+            .await
+            .body,
+        head
+    );
+}
+
+/// A device's client whose local agent `agent` has its own token `secret` kept on this computer
+/// (R-3.4.36), each push of the agent's work going with that token.
+fn with_agent_token(
+    url: &str,
+    vault: &VaultId,
+    device_token: &str,
+    device: &str,
+    (agent, token_id, secret): (&str, &str, &str),
+    config: &std::path::Path,
+) -> SyncClient {
+    let store = AccountStore::new(None, Some(config.to_path_buf()));
+    let kept = KeptAgent {
+        name: agent.to_owned(),
+        token_id: token_id.to_owned(),
+        role: "viewer".to_owned(),
+        vault_ids: vec![vault.to_string()],
+        refused: false,
+        other: std::collections::BTreeMap::new(),
+    };
+    store.keep_agent(url, &kept, secret).unwrap();
+    let id: vault_core::sync::wire::VaultId = vault.to_string().parse().unwrap();
+    let (own_url, own_id) = (url.to_owned(), id.clone());
+    let connect: ConnectAgent = Arc::new(move |secret: &str| {
+        let own = HttpTransport::new(&own_url, &own_id, secret)?;
+        Ok(Arc::new(own) as Arc<dyn SyncTransport>)
+    });
+    let device_transport = HttpTransport::new(url, &id, device_token).unwrap();
+    let transport = AgentTokens::new(
+        Arc::new(device_transport),
+        store,
+        url,
+        &vault.to_string(),
+        connect,
+    );
+    let plain = device_vault(url, vault, device_token, device, true);
+    SyncClient::new(
+        plain.vault().clone(),
+        Arc::new(transport),
+        SyncOptions::new(device.parse().unwrap(), "Ed's laptop"),
+    )
+}
+
+// R-3.4.36 R-3.9.14 (product owner 2026-12-25, task app-sync/38): the real client holds back a
+// local agent whose own token may not write; another device edits the same file meanwhile, and
+// the next round merges the two and pushes the merge as this device's change naming the agent
+// as its co-author, which the other device's history keeps.
+pub async fn a_round_names_a_held_agent_beside_the_device_s_merge(ctx: Ctx) {
+    let app = ctx.app("").await;
+    let (owner, vault, editor, viewer) = app.team().await;
+    // Claude's own token may not write: its pushes are refused, and its changes wait.
+    let issued = app
+        .agent_token(&owner, "claude", "viewer", &[&vault])
+        .await
+        .expect(201);
+    let (_, desk) = me_and_device(&app, &owner).await;
+    let (ed, laptop) = me_and_device(&app, &editor).await;
+    let secret = issued.body["token"].as_str().unwrap().to_owned();
+    let token_id = issued.body["agent_token"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let url = format!("http://{}", app.addr);
+    let (id, device) = (vault.clone(), laptop.clone());
+    let (merged, on_b) = tokio::task::spawn_blocking(move || {
+        let config = tempfile::tempdir().unwrap();
+        let agent = ("claude", token_id.as_str(), secret.as_str());
+        let a = with_agent_token(&url, &id, &editor, &device, agent, config.path());
+        write_as(&a, "a.md", "one\n", &Actor::Cli);
+        a.sync().unwrap();
+        let b = device_vault(&url, &id, &owner, &desk, false);
+        b.sync().unwrap();
+        write_as(&a, "a.md", "one\nby the agent\n", &Actor::Agent("claude".into()));
+        let held = a.sync().unwrap_err();
+        assert!(
+            matches!(&held, vault_core::sync::SyncError::Transport(e) if e.is_agent_token_refused()),
+            "{held:?}"
+        );
+        write_as(&b, "a.md", "from b\none\n", &Actor::Cli);
+        b.sync().unwrap();
+        a.sync().unwrap();
+        b.sync().unwrap();
+        let text = b.vault().read(&VaultPath::new("a.md").unwrap()).unwrap();
+        (text.map(|v| v.content), history_of(&b, "a.md"))
+    })
+    .await
+    .unwrap();
+    assert_eq!(merged.as_deref(), Some("from b\none\nby the agent\n"));
+    names_claude_beside(&app, &viewer, &vault, "a.md", (&ed, &laptop)).await;
+    assert_eq!(
+        on_b.last().map(|r| r.coauthors.clone()),
+        Some(vec![Actor::Agent("claude".into())])
+    );
 }

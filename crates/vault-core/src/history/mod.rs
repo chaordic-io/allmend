@@ -219,9 +219,13 @@ pub const MAX_COAUTHORS: usize = 64;
 /// Who else wrote a change in a live co-editing session, and the session it was written in
 /// (R-3.6.177; docs/proposals/app-sync.md §Q16 (a)): what a session's write records beside its
 /// actor ([`ChangeRecord::coauthors`], [`ChangeRecord::session`]) and what its push carries.
+/// Beside a session's people, a device's change that carries a held local agent's text merged
+/// under it names that agent, `agent:<name>`, with no session (R-3.9.14, R-3.4.36): sessions
+/// stay people-only, and an agent's own change names no agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Coauthorship {
-    /// The others whose typing went into the change: `user:` actors, sorted, each once.
+    /// The others whose typing went into the change: `user:` actors, and `agent:` ones whose
+    /// text a merge took in, sorted, each once.
     pub coauthors: Vec<Actor>,
     /// The session's id.
     pub session: Option<String>,
@@ -230,14 +234,23 @@ pub struct Coauthorship {
 /// Why a [`Coauthorship`] is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CoauthorshipError {
-    /// A co-author that is not a person (`user:<id>`): agents and devices never join a session.
-    #[error("a co-author is a person, user:<id>")]
+    /// A live session's co-author that is not a person (`user:<id>`), from
+    /// [`Coauthorship::new`]: agents and devices never join a session.
+    #[error("a co-author in a live session is a person, user:<id>; agents never join a session")]
     NotAPerson,
+    /// A co-author that is neither a person (`user:<id>`) nor an agent (`agent:<name>`), from
+    /// [`Coauthorship::with_agents`]: devices, the app and other programs are never co-authors.
+    #[error("a co-author is a person, user:<id>, or an agent a merge took in, agent:<name>")]
+    NotAPersonOrAgent,
+    /// An agent named as a co-author of an agent's change: only a person's or a device's change
+    /// names the agent whose text it carries (R-3.9.14).
+    #[error("an agent's change names no agent as its co-author")]
+    AgentOnAgent,
     /// More co-authors than [`MAX_COAUTHORS`].
     #[error("at most 64 co-authors")]
     TooMany,
-    /// Co-authors without the session they wrote in.
-    #[error("co-authors need the session they wrote in")]
+    /// People as co-authors without the session they wrote in.
+    #[error("co-authors who are people need the session they wrote in")]
     NoSession,
     /// A session id that is not 1 to 128 of `A-Z a-z 0-9 . _ : -`.
     #[error("a session id is 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'")]
@@ -245,13 +258,37 @@ pub enum CoauthorshipError {
 }
 
 impl Coauthorship {
-    /// `coauthors` (sorted, each once, `actor` left out: the writer is never their own
-    /// co-author) in `session`.
+    /// A live session's credit: `coauthors`, people only (sorted, each once, `actor` left out:
+    /// the writer is never their own co-author), in `session` (R-3.6.177).
     ///
     /// # Errors
     /// [`CoauthorshipError`]: a co-author that is not a person, too many, co-authors without
     /// a session, or a session id of another form.
     pub fn new(
+        actor: Option<&Actor>,
+        coauthors: Vec<Actor>,
+        session: Option<String>,
+    ) -> Result<Self, CoauthorshipError> {
+        if coauthors
+            .iter()
+            .any(|c| !matches!(c, Actor::User(_)) && Some(c) != actor)
+        {
+            return Err(CoauthorshipError::NotAPerson);
+        }
+        Self::with_agents(actor, coauthors, session)
+    }
+
+    /// The credit a change may carry (R-3.6.177, R-3.9.14): a session's people, as
+    /// [`Coauthorship::new`] has them, and beside them the agents whose text a merge took in,
+    /// `agent:<name>`, which need no session (a device's change that carries a held agent's
+    /// text merged under it, R-3.4.36). Sorted, people first, each once, `actor` left out.
+    /// Sessions stay people-only: a live session's write is made with [`Coauthorship::new`].
+    ///
+    /// # Errors
+    /// [`CoauthorshipError`]: a co-author that is neither a person nor an agent, an agent named
+    /// on an agent's change, too many, people without a session, or a session id of another
+    /// form.
+    pub fn with_agents(
         actor: Option<&Actor>,
         mut coauthors: Vec<Actor>,
         session: Option<String>,
@@ -259,13 +296,21 @@ impl Coauthorship {
         coauthors.sort();
         coauthors.dedup();
         coauthors.retain(|c| Some(c) != actor);
-        if coauthors.iter().any(|c| !matches!(c, Actor::User(_))) {
-            return Err(CoauthorshipError::NotAPerson);
+        if coauthors
+            .iter()
+            .any(|c| !matches!(c, Actor::User(_) | Actor::Agent(_)))
+        {
+            return Err(CoauthorshipError::NotAPersonOrAgent);
+        }
+        if matches!(actor, Some(Actor::Agent(_)))
+            && coauthors.iter().any(|c| matches!(c, Actor::Agent(_)))
+        {
+            return Err(CoauthorshipError::AgentOnAgent);
         }
         if coauthors.len() > MAX_COAUTHORS {
             return Err(CoauthorshipError::TooMany);
         }
-        if !coauthors.is_empty() && session.is_none() {
+        if coauthors.iter().any(|c| matches!(c, Actor::User(_))) && session.is_none() {
             return Err(CoauthorshipError::NoSession);
         }
         if session.as_deref().is_some_and(|s| !valid_session_id(s)) {

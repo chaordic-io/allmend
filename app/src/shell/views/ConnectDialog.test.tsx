@@ -1183,7 +1183,7 @@ describe("R-3.6.78: connect by URL, for an agent in the cloud (docs/proposals/ap
   it("gives the server's public URL where the server names one (R-3.8.20, R-3.11.5)", async () => {
     const accounts = createFakeAccounts();
     accounts.info = (server) =>
-      Promise.resolve({ name: "Home", url: server === SERVER ? "https://allmend.example.org/" : server, signup: "invite", signIn: ["password"], vaultsPerAccount: null, membersPerVault: null, fileBytes: 1 });
+      Promise.resolve({ name: "Home", url: server === SERVER ? "https://allmend.example.org/" : server, signup: "invite", signIn: ["password"], vaultsPerAccount: null, membersPerVault: null, storagePerAccount: null, fileBytes: 1 });
     const { dialog } = await toCloud(accounts);
     expect(await within(dialog).findByText("https://allmend.example.org/mcp")).toBeInTheDocument();
     expect(within(dialog).queryByText(`${SERVER}/mcp`)).toBeNull();

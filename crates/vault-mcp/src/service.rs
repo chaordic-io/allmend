@@ -763,6 +763,14 @@ impl VaultService {
     }
 }
 
+/// What a sync client's connection refused about its server, as the person is told it: the
+/// certificate check's refusal (R-3.3.62), worded by the caller that built the client (the CLI
+/// says it as its commands do). Asking takes what it says: it is asked before each confirmed
+/// write, to forget a refusal left from an earlier round (a catch-up pull whose failure is not
+/// the write's), and again when the write could not reach the server; `None` when it refused
+/// nothing.
+pub type Explain = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// How a service's claims are confirmed (R-3.4.30): no sync server is set (a claim is reliable
 /// in this folder), a server's client, or a server is set but cannot be used (no login), so
 /// claims are refused with that reason rather than made locally.
@@ -771,8 +779,8 @@ pub enum Confirm {
     /// No sync server: local claims.
     #[default]
     None,
-    /// Through this sync client.
-    Server(Arc<SyncClient>),
+    /// Through this sync client, with what its connection can say it refused ([`Explain`]).
+    Server(Arc<SyncClient>, Option<Explain>),
     /// A server is set, but its client cannot be made; the reason.
     Unavailable(String),
 }
@@ -781,7 +789,7 @@ impl std::fmt::Debug for Confirm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::None => f.write_str("None"),
-            Self::Server(_) => f.write_str("Server"),
+            Self::Server(..) => f.write_str("Server"),
             Self::Unavailable(why) => write!(f, "Unavailable({why})"),
         }
     }
@@ -796,9 +804,12 @@ pub fn refused(reason: &ClaimRefusal) -> ToolError {
 
 /// A confirmed write that did not count (R-3.4.30): `offline` when the server cannot be
 /// reached ("can't claim while offline"), `agent_sign_in` when the server refused the agent's
-/// own sign-in or it could not be read here (R-3.4.36: renew it in the app's Connect), else
-/// `sync_error`.
-fn unconfirmed(e: ConfirmError<ToolError>) -> ToolError {
+/// own sign-in or it could not be read here (R-3.4.36: renew it in the app's Connect),
+/// `sync_error` saying what is wrong with the server's certificate when the connection refused
+/// it (`explain`, R-3.3.62), else `sync_error`. Only a connection that did not get through can
+/// be a certificate's refusal: a server's answer (a status, a conflict, a round it did not
+/// confirm) is said as itself, and `explain` is not asked.
+fn unconfirmed(e: ConfirmError<ToolError>, explain: Option<&Explain>) -> ToolError {
     match e {
         ConfirmError::Write(e) => e,
         ConfirmError::Sync(vault_core::sync::SyncError::Transport(t))
@@ -806,18 +817,38 @@ fn unconfirmed(e: ConfirmError<ToolError>) -> ToolError {
         {
             ToolError::new("agent_sign_in", AGENT_SIGN_IN)
         }
-        ConfirmError::Sync(e) if vault_core::sync::is_offline(&e) => ToolError::new(
+        ConfirmError::Sync(
+            e
+            @ vault_core::sync::SyncError::Transport(vault_core::sync::TransportError::Offline(_)),
+        ) => match explain.and_then(|explain| explain()) {
+            Some(said) => ToolError::new(
+                "sync_error",
+                format!(
+                    "the vault's sync server was not trusted: {said}; nothing was claimed or released"
+                ),
+            ),
+            None => unreached(&e),
+        },
+        ConfirmError::Sync(e) => unreached(&e),
+    }
+}
+
+/// [`unconfirmed`] for a round that failed with nothing refused about the server's connection.
+fn unreached(e: &vault_core::sync::SyncError) -> ToolError {
+    if vault_core::sync::is_offline(e) {
+        ToolError::new(
             "offline",
             format!(
                 "can't claim while offline: the vault's sync server cannot be reached ({e}); nothing was claimed or released"
             ),
-        ),
-        ConfirmError::Sync(e) => ToolError::new(
+        )
+    } else {
+        ToolError::new(
             "sync_error",
             format!(
                 "the vault's sync server did not confirm it ({e}); nothing was claimed or released"
             ),
-        ),
+        )
     }
 }
 
@@ -844,12 +875,18 @@ fn confirmed<T>(
                 "this vault syncs with a server, which claims must reach, but {why}; nothing was claimed or released"
             ),
         )),
-        Confirm::Server(client) => client
-            .confirmed(&mut || {
-                s.refresh()?;
-                step(s)
-            })
-            .map_err(unconfirmed),
+        Confirm::Server(client, explain) => {
+            // A refusal left from an earlier round says nothing of this one.
+            if let Some(explain) = explain {
+                let _ = explain();
+            }
+            client
+                .confirmed(&mut || {
+                    s.refresh()?;
+                    step(s)
+                })
+                .map_err(|e| unconfirmed(e, explain.as_ref()))
+        }
     }
 }
 
@@ -871,7 +908,7 @@ pub fn claim(
     actor: &Actor,
     confirm: &Confirm,
 ) -> Result<ClaimResult, ToolError> {
-    let server = matches!(confirm, Confirm::Server(_));
+    let server = matches!(confirm, Confirm::Server(..));
     confirmed(s, confirm, &mut |s| {
         let at = task_at(s, id)?;
         claim_step(s, &at, claimant, force, actor, server)
@@ -902,7 +939,7 @@ pub fn claim_at(
             format!("no task {} in {}", at.index + 1, at.path),
         )
     })?;
-    let server = matches!(confirm, Confirm::Server(_));
+    let server = matches!(confirm, Confirm::Server(..));
     confirmed(s, confirm, &mut |s| {
         if s.task_line(at).as_deref() != Some(chosen.as_str()) {
             return Ok((None, None));
@@ -2119,7 +2156,8 @@ mod tests {
     #[test]
     fn r_3_4_36_a_refused_agent_sign_in_says_to_renew_it() {
         use vault_core::sync::{SyncError, TransportError};
-        let sync = |e: TransportError| unconfirmed(ConfirmError::Sync(SyncError::Transport(e)));
+        let sync =
+            |e: TransportError| unconfirmed(ConfirmError::Sync(SyncError::Transport(e)), None);
         for status in [401, 403] {
             let e = sync(TransportError::Server {
                 status,
@@ -2137,6 +2175,76 @@ mod tests {
             code: "invalid_path".into(),
         });
         assert_eq!(other.code, "sync_error");
+    }
+
+    /// R-3.3.62 (task app-sync/44): a claim the server's certificate check refused says what
+    /// is wrong with the certificate, as its connection words it, not that it is offline; with
+    /// nothing refused, the failure is said as before.
+    #[test]
+    fn r_3_3_62_a_claim_refused_for_the_certificate_says_what_is_wrong() {
+        use vault_core::sync::{SyncError, TransportError};
+        let offline = || {
+            ConfirmError::Sync(SyncError::Transport(TransportError::Offline(
+                "error sending request".into(),
+            )))
+        };
+        let said = "the server's certificate changed: accepted SHA-256 ab, now cd";
+        let explain: Explain = Arc::new(move || Some(said.to_owned()));
+        let e = unconfirmed(offline(), Some(&explain));
+        assert_eq!(e.code, "sync_error");
+        assert!(e.message.contains(said), "{}", e.message);
+        assert!(e.message.contains("nothing was claimed"), "{}", e.message);
+        assert!(!e.message.contains("offline"), "{}", e.message);
+        let nothing: Explain = Arc::new(|| None);
+        assert_eq!(unconfirmed(offline(), Some(&nothing)).code, "offline");
+        assert_eq!(unconfirmed(offline(), None).code, "offline");
+        // A refused agent sign-in is still said as one; a write's own error as itself.
+        let agent = ConfirmError::Sync(SyncError::Transport(TransportError::Server {
+            status: 401,
+            code: vault_core::sync::account::AGENT_TOKEN_REFUSED.to_owned(),
+        }));
+        assert_eq!(unconfirmed(agent, Some(&explain)).code, "agent_sign_in");
+        let own = ConfirmError::Write(ToolError::new("not_found", "no task"));
+        assert_eq!(unconfirmed(own, Some(&explain)).code, "not_found");
+    }
+
+    /// R-3.3.62, R-3.4.30 (review vault-mcp#1): only a connection that did not get through can
+    /// be a certificate's refusal. A server's answer (a status, a round it did not confirm, a
+    /// file that kept changing) is said as itself even when a refusal is left over, and the
+    /// leftover is not asked for.
+    #[test]
+    fn r_3_3_62_a_server_s_answer_is_never_said_as_a_refused_certificate() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use vault_core::sync::{SyncError, TransportError};
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        let explain: Explain = Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some("the server's certificate changed: accepted SHA-256 ab, now cd".to_owned())
+        });
+        let busy = || {
+            ConfirmError::Sync(SyncError::Transport(TransportError::Server {
+                status: 503,
+                code: "unavailable".into(),
+            }))
+        };
+        let e = unconfirmed(busy(), Some(&explain));
+        assert_eq!(e.code, "offline", "{}", e.message);
+        assert!(!e.message.contains("not trusted"), "{}", e.message);
+        for answer in [
+            ConfirmError::Sync(SyncError::Unconfirmed("Inbox.md".into())),
+            ConfirmError::Sync(SyncError::Busy("Inbox.md".into())),
+            ConfirmError::Sync(SyncError::Transport(TransportError::Server {
+                status: 422,
+                code: "invalid_path".into(),
+            })),
+        ] {
+            let e = unconfirmed(answer, Some(&explain));
+            assert_eq!(e.code, "sync_error", "{}", e.message);
+            assert!(e.message.contains("did not confirm"), "{}", e.message);
+            assert!(!e.message.contains("not trusted"), "{}", e.message);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
     }
 
     #[test]

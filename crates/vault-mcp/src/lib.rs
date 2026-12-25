@@ -18,8 +18,8 @@ pub use server::{
     tools_for, uri,
 };
 pub use service::{
-    Confirm, TOOLS, ToolSpec, VaultService, claim, claim_at, claim_json, context_json, refused,
-    release, release_json,
+    Confirm, Explain, TOOLS, ToolSpec, VaultService, claim, claim_at, claim_json, context_json,
+    refused, release, release_json,
 };
 
 use serde::Serialize;

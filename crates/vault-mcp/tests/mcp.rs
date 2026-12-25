@@ -2297,12 +2297,9 @@ fn r_3_4_30_a_server_without_a_usable_login_refuses_claims() {
     assert_claims_refused_as_sync_error(dir, &service, &["claim_task", "release_task"], "no login");
 }
 
-#[test]
-fn r_3_4_30_a_server_that_cannot_commit_the_claim_is_a_sync_error() {
-    // R-3.4.30: the server is reachable but cannot commit the file (too large for it): not
-    // `offline`, `sync_error`, and the claim is put back.
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
+/// A vault in `dir` with the task `t-mine` assigned to `agent:test-agent`, and a client of it
+/// on a server reachable but too small to commit a file (its blobs at most 8 bytes).
+fn too_small_server(dir: &Path) -> (vault_core::sync::MemoryServer, vault_core::sync::SyncClient) {
     vault(dir);
     std::fs::write(
         dir.join("Inbox.md"),
@@ -2311,14 +2308,42 @@ fn r_3_4_30_a_server_that_cannot_commit_the_claim_is_a_sync_error() {
     .unwrap();
     let server = vault_core::sync::MemoryServer::new();
     server.set_max_blob_bytes(Some(8));
-    let transport = server.connect("agent:test-agent".parse().unwrap(), None);
-    let client = vault_core::sync::SyncClient::new(
-        vault_open(dir),
-        Arc::new(transport),
-        vault_core::sync::SyncOptions::new("laptop".parse().unwrap(), "laptop"),
-    );
-    let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client)));
+    let client = synced(&server, vault_open(dir), "laptop");
+    (server, client)
+}
+
+#[test]
+fn r_3_4_30_a_server_that_cannot_commit_the_claim_is_a_sync_error() {
+    // R-3.4.30: the server is reachable but cannot commit the file (too large for it): not
+    // `offline`, `sync_error`, and the claim is put back.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let (_server, client) = too_small_server(dir);
+    let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client), None));
     assert_claims_refused_as_sync_error(dir, &service, &["claim_task"], "did not confirm");
+}
+
+#[test]
+fn r_3_3_62_a_refusal_left_from_an_earlier_round_says_nothing_of_this_one() {
+    // R-3.3.62, R-3.4.30 (review vault-mcp#1): a certificate refusal recorded in an earlier
+    // round (a catch-up pull whose failure was not a claim's) is forgotten when the next claim
+    // starts, so that claim's own failure is said as itself, not as an untrusted server.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let (_server, client) = too_small_server(dir);
+    let seen = Arc::new(std::sync::Mutex::new(Some(
+        "the server's certificate changed".to_owned(),
+    )));
+    let slot = Arc::clone(&seen);
+    let explain: vault_mcp::Explain = Arc::new(move || slot.lock().unwrap().take());
+    let service =
+        service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client), Some(explain)));
+    assert_claims_refused_as_sync_error(dir, &service, &["claim_task"], "did not confirm");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        None,
+        "the leftover refusal was forgotten"
+    );
 }
 
 /// A client of `server` on the vault `vault`, as device `name`.
@@ -2382,7 +2407,8 @@ fn r_3_4_30_a_task_without_an_id_moved_by_the_pull_is_not_claimed_in_its_place()
     let b_dir = tmp_b.path();
     assert_eq!(read(b_dir, "Inbox.md"), read(a_dir, "Inbox.md"));
 
-    let service = service_in(a_dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(a_client)));
+    let service =
+        service_in(a_dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(a_client), None));
     let mut s = service.session();
     s.refresh().unwrap();
     let claimant = Claimant {
@@ -2476,7 +2502,8 @@ fn r_3_4_30_with_a_server_a_claim_that_changes_nothing_in_the_file_is_refused() 
 
     let actor = Actor::Agent("test-agent".into());
     for (dir, client, instance) in [(a_dir, a_client, "one"), (b_dir, b_client, "two")] {
-        let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client)));
+        let service =
+            service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client), None));
         let e = service
             .call_as(
                 "claim_task",
@@ -2554,7 +2581,7 @@ fn r_3_4_30_with_a_server_releasing_a_claim_that_never_reached_it_succeeds() {
     let server = vault_core::sync::MemoryServer::new();
     let client = synced(&server, vault_open(dir), "laptop");
     client.sync().unwrap();
-    let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client)));
+    let service = service_in(dir).with_confirm(vault_mcp::Confirm::Server(Arc::new(client), None));
     // Still held: another instance is refused.
     let e = service
         .call_as(
