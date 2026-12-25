@@ -48,9 +48,27 @@ impl Heard {
     /// Waits for a message to `participant` that `wanted` accepts, its data read as JSON (null
     /// for `closed`).
     fn until(&self, participant: &str, event: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        self.until_after(0, participant, event, wanted)
+    }
+
+    /// How many messages were heard so far: a mark for [`Heard::until_after`].
+    fn mark(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
+    /// [`Heard::until`], among the messages heard after `mark` only, so the answer to an action
+    /// is never taken from what was heard before it (a race seen in the gate on 2026-12-25: the
+    /// presence a stream heard when it opened stood in for the reply to a later one).
+    fn until_after(
+        &self,
+        mark: usize,
+        participant: &str,
+        event: &str,
+        wanted: impl Fn(&Value) -> bool,
+    ) -> Value {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let found = self.0.lock().unwrap().iter().find_map(|m| {
+            let found = self.0.lock().unwrap().iter().skip(mark).find_map(|m| {
                 if m["participant"] != participant || m["event"] != event {
                     return None;
                 }
@@ -407,8 +425,9 @@ fn r_3_9_15_a_participants_newest_stream_stays_and_a_closed_vault_ends_its_strea
     assert!(after.skip(1).all(|m| m["stream"] == second), "{told:?}");
 
     // Closed: nothing it hears from now on reaches the UI, and it is not told closed.
+    let mark = heard.mark();
     assert_eq!(presence(PAGE, Value::Null), true);
-    heard.until(PAGE, "presence", |p| open_in(p).is_empty());
+    heard.until_after(mark, PAGE, "presence", |p| open_in(p).is_empty());
     bo.ok("live_close", json!({"participant": PAGE, "stream": second}));
     let told = heard.to(PAGE).len();
     let other = open(OTHER_PAGE);
@@ -460,4 +479,24 @@ fn r_3_9_15_a_participants_newest_stream_stays_and_a_closed_vault_ends_its_strea
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(bo.ok("live_targets", json!({})), json!([]));
+}
+
+// The race the gate met on 2026-12-25: a wait for the answer to an action is never met by a
+// message heard before it.
+#[test]
+fn a_wait_after_a_mark_skips_what_was_heard_before() {
+    let message = |data: &str| json!({"participant": "p", "event": "presence", "data": data});
+    let heard = Heard(Arc::new(Mutex::new(vec![message("[]")])));
+    let mark = heard.mark();
+    let later = Arc::clone(&heard.0);
+    let feeder = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        later.lock().unwrap().push(message("[1]"));
+    });
+    assert_eq!(
+        heard.until_after(mark, "p", "presence", |_| true),
+        json!([1])
+    );
+    feeder.join().unwrap();
+    assert_eq!(heard.until("p", "presence", |_| true), json!([]));
 }
