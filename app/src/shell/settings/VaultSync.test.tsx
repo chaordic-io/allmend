@@ -44,6 +44,14 @@ async function chooseTeam(picked: string | null, team: VaultId | null = null) {
   return { accounts, core, dialog };
 }
 
+/** Upload from `group`'s row with the dialog as it opens: the dialog. */
+async function upload(group: HTMLElement) {
+  await userEvent.click(within(group).getByRole("button", { name: en["vaultSync.upload"] }));
+  const dialog = await screen.findByRole("dialog", { name: `Upload ${VAULT.name} to a server` });
+  await userEvent.click(within(dialog).getByRole("button", { name: en["vaultSync.uploadAction"] }));
+  return dialog;
+}
+
 describe("R-3.6.170: a vault's sync in Settings → Vaults", () => {
   it("shows the state, the server, the last sync and the skipped files with the CLI's advice", async () => {
     const at = Date.UTC(2026, 11, 22, 9, 30);
@@ -153,14 +161,45 @@ describe("R-3.6.170: a vault's sync in Settings → Vaults", () => {
     });
   });
 
+  it("R-3.4.34: while an Upload runs, it says how many of the vault's files are on the server, from the shell's batch progress", async () => {
+    const state = setUp({ state: "local", vault: VAULT.id, vaults: [{ vault: VAULT.id, state: "local" }] });
+    let finish: () => void = () => undefined;
+    state.accounts.upload = () =>
+      new Promise((resolve) => {
+        finish = () => {
+          resolve(undefined);
+        };
+      });
+    const { group, core } = await openVaults(state);
+    const dialog = await upload(group);
+    // Before the first batch is told: only that it uploads.
+    expect(within(dialog).getByRole("button", { name: en["vaultSync.uploading"] })).toBeDisabled();
+    expect(within(dialog).queryByRole("status")).toBeNull();
+    const progress = (done: number, total: number) => {
+      act(() => {
+        core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "syncing", server: SERVER, progress: { done, total } } });
+      });
+    };
+    progress(0, 1);
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("Uploading 0 of 1 file");
+    progress(2, 7);
+    await waitFor(() => {
+      expect(within(dialog).getByRole("status")).toHaveTextContent("Uploading 2 of 7 files");
+    });
+    act(() => {
+      finish();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
   it("R-3.8.21: an Upload past the server's vault quota is said as the quota, never as access lost, and the dialog stays", async () => {
     const state = setUp();
     // As the shell refuses it (app/src-tauri/tests/hosting.rs): the server's 403 quota_exceeded.
     state.accounts.upload = () => Promise.reject(new AccountsFailure("refused", "quota", { field: "quota", serverCode: "quota_exceeded" }));
     const { group } = await openVaults(state);
-    await userEvent.click(within(group).getByRole("button", { name: en["vaultSync.upload"] }));
-    const dialog = await screen.findByRole("dialog", { name: `Upload ${VAULT.name} to a server` });
-    await userEvent.click(within(dialog).getByRole("button", { name: en["vaultSync.uploadAction"] }));
+    const dialog = await upload(group);
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["accounts.error.quota"]);
     expect(dialog).not.toHaveTextContent(en["accounts.error.accessLost"]);
   });

@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Vælg en tom mappe…",
   "vaultSync.openActionBrowser": "Download og åbn",
   "vaultSync.uploading": "Uploader…",
+  "vaultSync.uploadProgress": "Uploader {done} af {total, plural, one {# fil} other {# filer}}",
   "vaultSync.working": "Et øjeblik…",
   "vaultSync.noServer": "Log først ind på en server under Konti.",
   "vaultSync.noServerVaults": "Din konto har ingen vaults på denne server endnu.",

@@ -292,7 +292,8 @@ There are three entry points, all in Settings → Vaults and in the vault menu:
    - Every file is a put with no base, as in crates/vault-core/src/sync/tests.rs:136
      `r_3_4_22_first_push_and_clone`. Batches of at most 1,000 ops, and any vault size in one
      round (R-3.4.25).
-   - The status shows "Uploading N of M files" from the round's batches *(convention)*.
+   - The status shows "Uploading N of M files" from the round's batches (product owner
+     2026-12-25; A15, A38, A43; built by task app-sync/26).
    - The local config's vault id stays, and `remote.json` carries the server's id *(convention)*.
 2. **Open from server:** lists `GET /vaults` and asks for an empty folder (or one it creates). It
    then does what `allmend clone` does (R-3.3.63) without copying credentials into the vault, and
@@ -1209,7 +1210,8 @@ the real-phone check before a release that changes the phone layout, and the wak
   (the agent list's "An agent in the cloud": each server's `/mcp` address to copy, the token
   coming from the server's OAuth consent; R-3.6.78). No token to paste is given for a hosted agent
   without OAuth (assumed 2026-12-23, not confirmed).
-- No "Uploading N of M files" (§3.2; A15, A38, A43).
+- "Uploading N of M files" (§3.2; A15, A38, A43): built since by task app-sync/26, from the round's
+  batch progress the shell sends with the vault's sync (R-3.4.34, R-3.6.170).
 - §Q16 (a): co-authors on a session's writes and undo of a session as a whole are built since
   task app-sync/22 (R-3.6.177; A116 superseded). The desktop app takes no part in live
   co-editing (A115).

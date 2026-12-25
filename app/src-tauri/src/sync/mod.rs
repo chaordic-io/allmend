@@ -403,14 +403,16 @@ fn first_sync(
 /// written first, then the first round runs. A round that fails, even before it reached the
 /// server, leaves the vault linked, and its runner finishes the upload; the server vault never
 /// stays behind unlinked, nor does a retry make another (assumed 2026-12-22, not confirmed;
-/// review question app-shell#12).
+/// review question app-shell#12). The first round tells `progress` how far its push has got
+/// (files pushed, files to push; R-3.4.34).
 fn first_upload(
     store: &AccountStore,
     vault: &Vault,
     remote: &Remote,
+    progress: impl Fn(usize, usize) + Send + Sync + 'static,
 ) -> Result<SyncView, AccountsError> {
     let opened = Opened::new(store, remote)?;
-    let client = opened.client(vault.clone())?;
+    let client = opened.client(vault.clone())?.with_push_progress(progress);
     let remote = Remote {
         server: opened.server.clone(),
         vault_id: remote.vault_id.clone(),
@@ -809,7 +811,9 @@ fn unconnected(vaults: &Vaults, vault: &str) -> Result<Arc<OpenVault>, AccountsE
 
 /// Uploads the open vault `vault` to `server` as a new server vault named `name` (its own name
 /// by default): §3.2 entry 1, §3.2a row 1. The server's id goes to `remote.json` ([`first_upload`]);
-/// the vault keeps its own. Then it syncs like every connected vault.
+/// the vault keeps its own. While the first round pushes, the vault's `syncStatus` events say
+/// how many of its files are on the server ("Uploading N of M files", R-3.4.34, R-3.6.170). Then
+/// it syncs like every connected vault.
 ///
 /// # Errors
 /// `notFound` for a vault that is not open; `connected` for one with a remote; as
@@ -831,6 +835,8 @@ pub fn sync_upload<R: Runtime>(
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| open.summary().name);
     let local = open.session().vault().clone();
+    let publish = publisher(&app);
+    let id = vault.clone();
     let view = crate::accounts::blocking(move || {
         let connection = Connection::open(store.clone(), &server)?;
         let created = connection.signed(|api, token| api.create_vault(token, &name))?;
@@ -838,7 +844,11 @@ pub fn sync_upload<R: Runtime>(
             server: connection.server().to_owned(),
             vault_id: created.id,
         };
-        first_upload(&store, &local, &remote)
+        let server = remote.server.clone();
+        let progress = move |done, total| {
+            publish(&id, &SyncView::uploading(&server, done, total));
+        };
+        first_upload(&store, &local, &remote, progress)
     })?;
     connect(&app, &open);
     Ok(VaultSync { vault, view })
@@ -1418,7 +1428,7 @@ mod tests {
             vault_id: "new-vault".to_owned(),
         };
         // The vault stays linked, for its runner to finish the upload.
-        first_upload(&store, &vault, &remote).unwrap();
+        first_upload(&store, &vault, &remote, |_, _| {}).unwrap();
         assert_eq!(Remote::load(vault.fs().as_ref()).unwrap(), Some(remote));
         assert!(
             !has_state(folder.path()),
@@ -1547,6 +1557,39 @@ mod tests {
             v.too_large == ["big.md"] && matches!(&v.state, SyncState::Error { code: Some(_), .. })
         };
         drive_until(vault, &url, &vault_id, &store, "never shown held", held);
+        server.assert_no_error_lines();
+    }
+
+    /// R-3.4.34, R-3.6.170: Upload's first round tells how many of the vault's files are on the
+    /// server as its push goes, against a real allmend-server (E5), ending with all of them.
+    #[test]
+    fn r_3_4_34_an_upload_tells_how_many_files_are_up() {
+        use test_support::{Seaweed, Server};
+        let seaweed = Seaweed::start(false);
+        let server = Server::start(&seaweed, "sync-progress");
+        let url = server.url.clone();
+        let (_, vault_id) =
+            test_support::owner_with_vault(&url, "u@example.org", "correct horse battery", "V");
+        let (_config, store, _) = signed_in(&url, "u@example.org");
+        let folder = tempfile::tempdir().unwrap();
+        let vault = vault_in(folder.path());
+        for name in ["a.md", "b.md", "c.md"] {
+            std::fs::write(folder.path().join(name), format!("{name}\n")).unwrap();
+        }
+        let told: Arc<Mutex<Vec<(usize, usize)>>> = Arc::default();
+        let heard = Arc::clone(&told);
+        let remote = Remote {
+            server: url.clone(),
+            vault_id,
+        };
+        let view = first_upload(&store, &vault, &remote, move |done, total| {
+            heard.lock().unwrap().push((done, total));
+        })
+        .unwrap();
+        assert_eq!(view.state, SyncState::Synced);
+        assert_eq!(view.progress, None, "the upload is done");
+        // The config and the three notes, in one batch.
+        assert_eq!(*told.lock().unwrap(), vec![(0, 4), (4, 4)]);
         server.assert_no_error_lines();
     }
 

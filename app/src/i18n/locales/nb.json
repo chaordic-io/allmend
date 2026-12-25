@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Velg en tom mappe…",
   "vaultSync.openActionBrowser": "Last ned og åpne",
   "vaultSync.uploading": "Laster opp…",
+  "vaultSync.uploadProgress": "Laster opp {done} av {total, plural, one {# fil} other {# filer}}",
   "vaultSync.working": "Et øyeblikk…",
   "vaultSync.noServer": "Logg først inn på en server under Kontoer.",
   "vaultSync.noServerVaults": "Kontoen din har ingen vaults på denne serveren ennå.",

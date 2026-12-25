@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Scegli una cartella vuota…",
   "vaultSync.openActionBrowser": "Scarica e apri",
   "vaultSync.uploading": "Caricamento…",
+  "vaultSync.uploadProgress": "Caricamento in corso: {done} su {total, plural, one {# file} other {# file}}",
   "vaultSync.working": "Un momento…",
   "vaultSync.noServer": "Prima accedi a un server in Account.",
   "vaultSync.noServerVaults": "Il tuo account non ha ancora vault su questo server.",

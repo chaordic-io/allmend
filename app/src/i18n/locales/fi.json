@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Valitse tyhjä kansio…",
   "vaultSync.openActionBrowser": "Lataa ja avaa",
   "vaultSync.uploading": "Lähetetään…",
+  "vaultSync.uploadProgress": "Lähetetty {done}/{total, plural, one {# tiedosto} other {# tiedostoa}}",
   "vaultSync.working": "Hetkinen…",
   "vaultSync.noServer": "Kirjaudu ensin palvelimeen kohdassa Tilit.",
   "vaultSync.noServerVaults": "Tililläsi ei ole vielä vaulteja tällä palvelimella.",

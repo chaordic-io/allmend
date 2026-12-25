@@ -4,7 +4,7 @@
 // Link to a server vault (refused, with the files, when any differs), Open from server into an
 // empty folder, and Disconnect, which keeps every file. Desktop only.
 import { useId, useState } from "react";
-import type { SyncStatus, VaultId, VaultSummary } from "../../core/types";
+import type { SyncProgress, SyncStatus, VaultId, VaultSummary } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { toAccountsFailure, type AccountsApi, type AccountsFailure } from "../../platform/accounts";
 import { usePlatform } from "../../platform/PlatformProvider";
@@ -71,6 +71,7 @@ export function VaultSyncRow({ vault, status }: { readonly vault: VaultSummary; 
           api={api}
           mode={mode}
           vault={vault}
+          progress={status.progress}
           onMode={setMode}
           onClose={() => {
             setMode(null);
@@ -128,9 +129,24 @@ const ROLES = { owner: "settings.people.role.owner", editor: "settings.people.ro
 
 /**
  * Upload, Link or Open from server: the server (one this computer is signed in to), then, to link
- * or open, the server vault; to upload, the server vault's name (the vault's by default).
+ * or open, the server vault; to upload, the server vault's name (the vault's by default). While an
+ * Upload runs, "Uploading N of M files" from the progress the shell sends with the vault's sync.
  */
-function ServerVaultDialog({ api, mode, vault, onMode, onClose }: { readonly api: AccountsApi; readonly mode: Mode; readonly vault: VaultSummary | null; readonly onMode: (mode: Mode) => void; readonly onClose: () => void }) {
+function ServerVaultDialog({
+  api,
+  mode,
+  vault,
+  progress,
+  onMode,
+  onClose,
+}: {
+  readonly api: AccountsApi;
+  readonly mode: Mode;
+  readonly vault: VaultSummary | null;
+  readonly progress?: SyncProgress | undefined;
+  readonly onMode: (mode: Mode) => void;
+  readonly onClose: () => void;
+}) {
   const t = useT();
   const platform = usePlatform();
   const { vaultOpened } = useAppState();
@@ -249,6 +265,11 @@ function ServerVaultDialog({ api, mode, vault, onMode, onClose }: { readonly api
       )}
       {mode === "link" && <p className="field-hint">{t("vaultSync.linkHelp")}</p>}
       {mode === "open" && <p className="field-hint">{t(api.fixedServer === undefined ? "vaultSync.openHelp" : "vaultSync.openHelpBrowser")}</p>}
+      {busy && mode === "upload" && progress !== undefined && (
+        <p className="dialog__note" role="status">
+          {t("vaultSync.uploadProgress", { done: progress.done, total: progress.total })}
+        </p>
+      )}
       {failure !== null && failure.code !== "filesDiffer" && <AccountsErrorMessage failure={failure} />}
       {failure?.code === "filesDiffer" && (
         <div role="alert" className="vault-sync__differ">

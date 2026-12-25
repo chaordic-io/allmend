@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Lege map kiezen…",
   "vaultSync.openActionBrowser": "Downloaden en openen",
   "vaultSync.uploading": "Bezig met uploaden…",
+  "vaultSync.uploadProgress": "{done} van {total, plural, one {# bestand} other {# bestanden}} geüpload",
   "vaultSync.working": "Even geduld…",
   "vaultSync.noServer": "Meld je eerst bij een server aan onder Accounts.",
   "vaultSync.noServerVaults": "Je account heeft nog geen vaults op deze server.",

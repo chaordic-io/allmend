@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Välj en tom mapp…",
   "vaultSync.openActionBrowser": "Ladda ner och öppna",
   "vaultSync.uploading": "Laddar upp…",
+  "vaultSync.uploadProgress": "Laddar upp {done} av {total, plural, one {# fil} other {# filer}}",
   "vaultSync.working": "Ett ögonblick…",
   "vaultSync.noServer": "Logga först in på en server under Konton.",
   "vaultSync.noServerVaults": "Ditt konto har inga vaults på den här servern än.",

@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Choisir un dossier vide…",
   "vaultSync.openActionBrowser": "Télécharger et ouvrir",
   "vaultSync.uploading": "Envoi en cours…",
+  "vaultSync.uploadProgress": "Envoi en cours : {done} sur {total, plural, one {# fichier} other {# fichiers}}",
   "vaultSync.working": "Un instant…",
   "vaultSync.noServer": "Connecte-toi d’abord à un serveur dans Comptes.",
   "vaultSync.noServerVaults": "Ton compte n’a encore aucun vault sur ce serveur.",

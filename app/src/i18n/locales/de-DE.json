@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Leeren Ordner wählen …",
   "vaultSync.openActionBrowser": "Herunterladen und öffnen",
   "vaultSync.uploading": "Wird hochgeladen …",
+  "vaultSync.uploadProgress": "{done} von {total, plural, one {# Datei} other {# Dateien}} hochgeladen",
   "vaultSync.working": "Einen Moment …",
   "vaultSync.noServer": "Melde dich zuerst unter Konten bei einem Server an.",
   "vaultSync.noServerVaults": "Dein Konto hat auf diesem Server noch keine Vaults.",

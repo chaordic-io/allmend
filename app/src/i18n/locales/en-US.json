@@ -1838,6 +1838,7 @@
   "vaultSync.openAction": "Choose an empty folder…",
   "vaultSync.openActionBrowser": "Download and open",
   "vaultSync.uploading": "Uploading…",
+  "vaultSync.uploadProgress": "Uploading {done} of {total, plural, one {# file} other {# files}}",
   "vaultSync.working": "Working…",
   "vaultSync.noServer": "Sign in to a server under Accounts first.",
   "vaultSync.noServerVaults": "Your account has no vaults on this server yet.",

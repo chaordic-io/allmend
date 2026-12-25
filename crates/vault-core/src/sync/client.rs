@@ -369,6 +369,56 @@ impl WaitingCount {
     }
 }
 
+/// What a round tells of its push as its batches go (R-3.4.34): the files pushed so far in the
+/// round, and the files to push (those pushed plus those still waiting).
+type PushProgress = Arc<dyn Fn(usize, usize) + Send + Sync>;
+
+/// A round's push progress as it is told ([`SyncClient::with_push_progress`]): each count once,
+/// and only when it changed.
+struct ProgressTold<'a> {
+    tell: Option<&'a (dyn Fn(usize, usize) + Send + Sync)>,
+    /// The files pushed so far in the round.
+    pushed: usize,
+    /// The last counts told.
+    last: Option<(usize, usize)>,
+}
+
+impl<'a> ProgressTold<'a> {
+    fn new(tell: Option<&'a (dyn Fn(usize, usize) + Send + Sync)>) -> Self {
+        Self {
+            tell,
+            pushed: 0,
+            last: None,
+        }
+    }
+
+    /// `waiting` files still to push after those pushed so far.
+    fn waiting(&mut self, waiting: usize) {
+        let counts = (self.pushed, self.pushed + waiting);
+        if self.last == Some(counts) {
+            return;
+        }
+        if let Some(tell) = self.tell {
+            tell(counts.0, counts.1);
+            self.last = Some(counts);
+        }
+    }
+
+    /// A batch of `files` was committed, with `waiting` files behind it.
+    fn committed(&mut self, files: usize, waiting: usize) {
+        self.pushed += files;
+        self.waiting(waiting);
+    }
+
+    /// The round pushed everything: once anything was told, it ends with all of it pushed (the
+    /// files to push being fewer than told when some were left out on the way).
+    fn finished(&mut self) {
+        if self.last.is_some() {
+            self.waiting(0);
+        }
+    }
+}
+
 /// The sync client of one vault.
 pub struct SyncClient {
     vault: Vault,
@@ -395,6 +445,8 @@ pub struct SyncClient {
     /// (R-3.4.36): everyone else's changes went, so its files left out and merged are reported
     /// all the same (R-3.4.22). `None` after any other round.
     held_report: Mutex<Option<SyncReport>>,
+    /// Told the push's progress in every round ([`SyncClient::with_push_progress`]).
+    push_progress: Option<PushProgress>,
 }
 
 impl std::fmt::Debug for SyncClient {
@@ -439,7 +491,24 @@ impl SyncClient {
             too_large: Mutex::new(BTreeSet::new()),
             pulled: std::sync::atomic::AtomicBool::new(false),
             held_report: Mutex::new(None),
+            push_progress: None,
         }
+    }
+
+    /// The client, telling `progress` how each round's push goes (R-3.4.34: Upload's "Uploading
+    /// N of M files"): `progress(pushed, to_push)` once the round has listed its changes, and
+    /// again after each batch the server committed, the files pushed so far in the round and the
+    /// files to push (pushed plus still waiting). The files to push can grow (a file edited
+    /// during the round) or shrink (a file the server refused as too large), the files pushed
+    /// never go back, and a round that pushed everything ends with the two equal. A round with
+    /// nothing to push tells nothing. Called on the round's own thread, between its requests.
+    #[must_use]
+    pub fn with_push_progress(
+        mut self,
+        progress: impl Fn(usize, usize) + Send + Sync + 'static,
+    ) -> Self {
+        self.push_progress = Some(Arc::new(progress));
+        self
     }
 
     /// The vault.
@@ -740,22 +809,21 @@ impl SyncClient {
         // then fails with that refusal. Never pushed as the device's instead.
         let mut held: Vec<wire::PushedBy> = Vec::new();
         let mut held_refusal: Option<TransportError> = None;
+        let mut progress = ProgressTold::new(self.push_progress.as_deref());
         while attempts < ATTEMPTS {
             let state = self.state()?;
             let (ops, actors) = self.next_changes(&state, listed.take(), &held, &mut report)?;
             if ops.is_empty() {
                 self.clear_change_id()?;
                 if let Some(refusal) = held_refusal {
-                    // Only the held agents' changes wait; a link's check stays on for them. What
-                    // the round did for everyone else is kept for the caller to report.
-                    report.rev = state.rev;
-                    *lock(&self.held_report) = Some(report);
-                    return Err(SyncError::Transport(refusal));
+                    return Err(self.hold(report, state.rev, refusal));
                 }
                 // A link's round has finished: from now on every file has its base.
                 report.rev = self.end_link()?;
+                progress.finished();
                 return Ok(report);
             }
+            progress.waiting(ops.len());
             let (mut batch, actors) = super::attribution::group_by_actor(ops, actors);
             // One push states one actor, and for a live session's writes one set of co-authors
             // and one session (R-3.9.14, R-3.6.177).
@@ -821,6 +889,7 @@ impl SyncClient {
                         attempts += 1;
                     }
                     report.pushed.push(rev);
+                    progress.committed(batch.len(), rest.len());
                     self.clear_change_id()?;
                     self.pull(&mut report).await?;
                     // Only our own change came: the rest of the listing still holds.
@@ -844,6 +913,15 @@ impl SyncClient {
             }
         }
         Err(SyncError::Busy("push".into()))
+    }
+
+    /// A round whose only changes left wait for local agents whose own token the server refused
+    /// (R-3.4.36): a link's check stays on for them, and what the round did for everyone else, at
+    /// `rev`, is kept for the caller to report. The round's error.
+    fn hold(&self, mut report: SyncReport, rev: Rev, refusal: TransportError) -> SyncError {
+        report.rev = rev;
+        *lock(&self.held_report) = Some(report);
+        SyncError::Transport(refusal)
     }
 
     /// [`AsyncTransport::push_by`] of `ops` stated `by`; when the server refuses the push for
@@ -1961,5 +2039,136 @@ fn op_path(op: &Op) -> &wire::VaultPath {
     match op {
         Op::Put { path, .. } | Op::Delete { path, .. } => path,
         Op::Rename { to, .. } => to,
+    }
+}
+
+#[cfg(test)]
+mod push_progress_tests {
+    #![allow(clippy::unwrap_used)] // tests: a panic is the failure report
+
+    use std::sync::{Arc, Mutex};
+
+    use proptest::prelude::*;
+
+    use super::{MAX_OPS_PER_PUSH, ProgressTold, SyncClient, SyncOptions};
+    use crate::history::Actor;
+    use crate::ids::SeededIdGen;
+    use crate::paths::VaultPath;
+    use crate::sync::MemoryServer;
+    use crate::vault::{Fs, ManualClock, MemoryFs, Vault, VaultConfig, VaultEnv};
+
+    /// The counts a client told: (files pushed, files to push).
+    type Told = Arc<Mutex<Vec<(usize, usize)>>>;
+
+    /// A new vault (the six files `init` writes) on a fresh server, its client telling the
+    /// push's progress to the returned list.
+    fn uploading() -> (Arc<MemoryFs>, SyncClient, Told) {
+        let fs = Arc::new(MemoryFs::new());
+        let env = VaultEnv {
+            clock: Arc::new(ManualClock::new("2026-12-25T10:00:00Z".parse().unwrap())),
+            id_gen: Box::new(SeededIdGen::new(7)),
+        };
+        let vault = Vault::init(
+            fs.clone(),
+            VaultConfig::new("Notes", "UTC"),
+            &Actor::System,
+            env,
+        )
+        .unwrap();
+        let server = MemoryServer::new();
+        let transport = server.connect("user:sam".parse().unwrap(), Some("desk".parse().unwrap()));
+        let told: Told = Arc::default();
+        let heard = Arc::clone(&told);
+        let client = SyncClient::new(
+            vault,
+            Arc::new(transport),
+            SyncOptions::new("desk".parse().unwrap(), "Sam's desk"),
+        )
+        .with_push_progress(move |pushed, total| heard.lock().unwrap().push((pushed, total)));
+        (fs, client, told)
+    }
+
+    fn write(fs: &MemoryFs, path: &str, text: &str) {
+        fs.write_atomic(&VaultPath::new(path).unwrap(), text.as_bytes())
+            .unwrap();
+    }
+
+    /// R-3.4.34: an Upload of more files than one push carries tells the files pushed after
+    /// each committed batch, of all the files to push, and ends with all of them pushed.
+    #[test]
+    fn r_3_4_34_an_upload_tells_its_progress_batch_by_batch() {
+        let (fs, client, told) = uploading();
+        for i in 0..MAX_OPS_PER_PUSH {
+            write(&fs, &format!("bulk/{i}.md"), &format!("{i}\n"));
+        }
+        let report = client.link().unwrap();
+        assert_eq!(report.pushed.len(), 2);
+        let total = MAX_OPS_PER_PUSH + 6;
+        assert_eq!(
+            *told.lock().unwrap(),
+            vec![(0, total), (MAX_OPS_PER_PUSH, total), (total, total)]
+        );
+
+        // A round with nothing to push tells nothing; one with an edit tells that file.
+        told.lock().unwrap().clear();
+        client.sync().unwrap();
+        assert_eq!(*told.lock().unwrap(), Vec::<(usize, usize)>::new());
+        write(&fs, "bulk/0.md", "changed\n");
+        client.sync().unwrap();
+        assert_eq!(*told.lock().unwrap(), vec![(0, 1), (1, 1)]);
+    }
+
+    /// A client made without a progress callback rounds as before (the runner's, the CLI's).
+    #[test]
+    fn r_3_4_34_progress_is_told_only_to_who_asked() {
+        let mut progress = ProgressTold::new(None);
+        progress.waiting(3);
+        progress.committed(3, 0);
+        progress.finished();
+        assert_eq!(progress.last, None);
+    }
+
+    /// What a round can do between two listings: list `n` waiting files, commit `n` of them with
+    /// some waiting behind, or end.
+    #[derive(Debug, Clone)]
+    enum Step {
+        Listed(usize),
+        Committed(usize, usize),
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            (0usize..3000).prop_map(Step::Listed),
+            (1usize..1001, 0usize..3000).prop_map(|(n, w)| Step::Committed(n, w)),
+        ]
+    }
+
+    proptest! {
+        /// Whatever the round does, the files pushed never go back nor pass the files to push,
+        /// no count is told twice in a row, and a round that finishes ends with all of it pushed.
+        #[test]
+        fn r_3_4_34_progress_never_goes_back(steps in prop::collection::vec(step(), 1..40)) {
+            let told: Mutex<Vec<(usize, usize)>> = Mutex::default();
+            let tell = |pushed: usize, total: usize| told.lock().unwrap().push((pushed, total));
+            let mut progress = ProgressTold::new(Some(&tell));
+            for step in &steps {
+                match *step {
+                    Step::Listed(n) => progress.waiting(n),
+                    Step::Committed(n, w) => progress.committed(n, w),
+                }
+            }
+            progress.finished();
+            let told = told.into_inner().unwrap();
+            prop_assert!(!told.is_empty());
+            for (pushed, total) in &told {
+                prop_assert!(pushed <= total);
+            }
+            for pair in told.windows(2) {
+                prop_assert!(pair[0].0 <= pair[1].0, "{told:?}");
+                prop_assert_ne!(pair[0], pair[1]);
+            }
+            let (pushed, total) = *told.last().unwrap();
+            prop_assert_eq!(pushed, total);
+        }
     }
 }

@@ -82,6 +82,24 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Yes: only an agent with an active token may be named
   - [ ] Other:
 
+- [ ] **A170. Where does the 'Uploading N of M files' progress show?** — built (task app-sync/26 · app/src/shell/settings/VaultSync.tsx (ServerVaultDialog))
+  The spec (R-3.6.170) puts it under Upload. The row and popover come from SyncDetails/SyncStateLine, which this task doesn't own.
+  - [x] In the Upload dialog only, as a status line while the upload runs; the sidebar indicator and the vault's row just say syncing _(recommended, built)_
+  - [ ] Also in the sidebar's sync popover and the vault's row in Settings → Vaults
+  - [ ] Other:
+
+- [ ] **A171. What does 'files' count in N of M?** — built (task app-sync/26 · crates/vault-core/src/sync/client.rs (with_push_progress))
+  The owner's wording is files, and the round batches by ops. M can grow if a file is edited during the round, or shrink if the server refuses one as too large.
+  - [x] The round's ops (each file put, deleted or moved), N pushed of M to push in this round _(recommended, built)_
+  - [ ] Bytes uploaded, or blobs only
+  - [ ] Other:
+
+- [ ] **A172. How is the line worded?** — built (task app-sync/26 · app/src/i18n/locales/*.json vaultSync.uploadProgress)
+  Wording that can be changed later; the translations are written per market (for example de 'N von M Dateien hochgeladen').
+  - [x] 'Uploading {done} of {total} file(s)' in a status line, the button keeping 'Uploading…' _(recommended, built)_
+  - [ ] The button's label replaced by the count
+  - [ ] Other:
+
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)

@@ -3255,7 +3255,11 @@ tests, and a runner thread for native clients.
     that fails (even before it reached the server) leaves the vault linked and its runner
     finishes the upload, with no server vault left behind unlinked (review app-shell#12). The
     round reports its progress as its batches are pushed (files pushed of the files to push),
-    which the shell sends to the page (product owner 2026-12-25).
+    which the shell sends to the page (product owner 2026-12-25): once the round has listed its
+    changes and after each batch the server committed, a `syncStatus` event of the vault in the
+    state `syncing` with `progress` `{done, total}`. The files pushed never go back, the files to
+    push can grow (a file edited meanwhile) or shrink (one refused as too large), and a round
+    that pushed everything ends with the two equal; a round with nothing to push tells nothing.
   - **Open from server** (§3.2a rows 2 and 6): lists the account's vaults (`GET /vaults`, with
     name and role) and downloads one into a folder the user picked that is empty (`notEmpty`
     otherwise, field `folder`) and neither inside a vault nor holding one (R-3.6.28; `invalid`,

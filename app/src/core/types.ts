@@ -2033,6 +2033,14 @@ export interface SyncDetails {
   readonly tooLarge?: readonly string[];
   /** When the last round that reached the server ended well, in milliseconds since the Unix epoch. */
   readonly lastSync?: number;
+  /** While Upload's first round pushes the vault: the files on the server so far of those to push (R-3.4.34). */
+  readonly progress?: SyncProgress;
+}
+
+/** How far an Upload's push has got: `done` of `total` files (R-3.4.34, R-3.6.170). */
+export interface SyncProgress {
+  readonly done: number;
+  readonly total: number;
 }
 
 /** 06-ux "Sync status". `local` is a vault with no server (phase 1). */

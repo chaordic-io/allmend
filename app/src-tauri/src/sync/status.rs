@@ -66,6 +66,16 @@ fn agent_sign_in(message: &str) -> Option<&'static str> {
         .then_some("agentSignIn")
 }
 
+/// How far a first upload's push has got (R-3.4.34, R-3.6.170: "Uploading N of M files").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    /// The files pushed so far.
+    pub done: usize,
+    /// The files to push, those pushed among them.
+    pub total: usize,
+}
+
 /// One vault's sync as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +95,9 @@ pub struct SyncView {
     /// When the last round finished well, in milliseconds since the Unix epoch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_sync: Option<i64>,
+    /// While Upload's first round pushes the vault: how far it has got.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
 }
 
 impl SyncView {
@@ -103,6 +116,16 @@ impl SyncView {
             skipped: Vec::new(),
             too_large: Vec::new(),
             last_sync: None,
+            progress: None,
+        }
+    }
+
+    /// A vault being uploaded to `server`, `done` of its `total` files pushed (R-3.4.34).
+    #[must_use]
+    pub fn uploading(server: &str, done: usize, total: usize) -> Self {
+        Self {
+            progress: Some(Progress { done, total }),
+            ..Self::of(State::Syncing, Some(server.to_owned()))
         }
     }
 
@@ -274,6 +297,16 @@ mod tests {
             serde_json::to_value(&view).unwrap(),
             serde_json::json!({"state": "error", "message": "m", "code": "certificate",
                 "skipped": ["Big.pdf"], "tooLarge": ["Big.pdf"], "lastSync": 7})
+        );
+    }
+
+    /// R-3.4.34, R-3.6.170: an Upload's progress reaches the page as `types.ts` reads it.
+    #[test]
+    fn r_3_4_34_an_uploads_progress_crosses_the_bridge() {
+        assert_eq!(
+            serde_json::to_value(SyncView::uploading("https://s.example", 1000, 1006)).unwrap(),
+            serde_json::json!({"state": "syncing", "server": "https://s.example",
+                "progress": {"done": 1000, "total": 1006}})
         );
     }
 
