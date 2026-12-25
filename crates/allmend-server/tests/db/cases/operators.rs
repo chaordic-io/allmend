@@ -84,6 +84,27 @@ pub async fn the_first_account_shares_the_role_and_hands_it_over(ctx: Ctx) {
     );
 }
 
+// Regression (the desktop's hosting test in the gate, 2026-12-25): the role went to the oldest
+// account by `created_at` in seconds, then by id, so an account made in the same second as the
+// first, its id sorting lower, took the role over. The first account is stored at its sign-up.
+pub async fn an_account_made_in_the_first_one_s_second_never_takes_the_role(ctx: Ctx) {
+    let a = ctx.app("").await;
+    let (first_id, first) = a.user("first@example.com").await;
+    // Accounts in the same second until one's id sorts below the first's.
+    let mut lower = None;
+    for n in 0..500 {
+        let (id, token) = a.user(&format!("same{n}@example.com")).await;
+        if id.as_str() < first_id.as_str() {
+            lower = Some(token);
+            break;
+        }
+    }
+    let lower = lower.expect("an id below the first account's");
+    assert!(is_operator(&a, &first).await);
+    assert!(!is_operator(&a, &lower).await);
+    assert_eq!(operators(&a, &first).await, ["first@example.com"]);
+}
+
 pub async fn only_an_operator_changes_the_operators(ctx: Ctx) {
     let a = ctx.app("").await;
     let [(first_id, first), (second_id, second), (third_id, third)] = accounts(&a).await;

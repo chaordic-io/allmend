@@ -1008,13 +1008,11 @@ pub async fn an_export_cut_short_is_logged_once_and_refused_on_import(ctx: Ctx) 
 // second in id order, the operator first.
 pub async fn the_accounts_list_counts_what_is_live(ctx: Ctx) {
     let a = ctx.app("").await;
-    let mut people = [
-        a.user("one@example.com").await,
-        a.user("two@example.com").await,
-    ];
-    people.sort_by(|x, y| x.0.as_str().cmp(y.0.as_str()));
-    let (op_id, operator) = people[0].clone();
-    let (busy_id, busy) = people[1].clone();
+    // The first account signed up runs the server, whatever its id: it used to be the lower id
+    // of two made in the same second, which let a later account take the role over (decision
+    // 2026-12-25-the-first-account-is-stored-as-operator-at-its-sign-up).
+    let (op_id, operator) = a.user("one@example.com").await;
+    let (busy_id, busy) = a.user("two@example.com").await;
     let kept = a.vault(&busy, "Kept").await;
     let gone = a.vault(&busy, "Gone").await;
     let deleted = a.delete(&format!("/vaults/{gone}"), &busy).await;
@@ -1059,15 +1057,18 @@ pub async fn the_accounts_list_counts_what_is_live(ctx: Ctx) {
     let r = a.get("/server/accounts", &operator).await.expect(200);
     let accounts = r.body["accounts"].as_array().unwrap();
     let ids: Vec<&str> = accounts.iter().map(|x| x["id"].as_str().unwrap()).collect();
+    let mut same_second = [op_id.as_str(), busy_id.as_str()];
+    same_second.sort_unstable();
     assert_eq!(
         ids,
-        [op_id.as_str(), busy_id.as_str(), idle.id.as_str()],
+        [same_second[0], same_second[1], idle.id.as_str()],
         "the same second by id, then by creation"
     );
-    assert_eq!(accounts[1]["vaults_owned"], 1, "{kept} only");
-    assert_eq!(accounts[1]["devices"], 1);
+    let busy_row = &accounts[ids.iter().position(|id| *id == busy_id.as_str()).unwrap()];
+    assert_eq!(busy_row["vaults_owned"], 1, "{kept} only");
+    assert_eq!(busy_row["devices"], 1);
     assert_eq!(
-        accounts[1]["last_used_at"],
+        busy_row["last_used_at"],
         allmend_server::clock::rfc3339(a.clock.now())
     );
     assert_eq!(accounts[2]["devices"], 0);

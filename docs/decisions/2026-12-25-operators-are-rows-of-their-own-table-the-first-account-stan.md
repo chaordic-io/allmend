@@ -41,7 +41,8 @@ server knew its operator only as the oldest account, computed on every ask.
 - A boolean column on `users`: the fallback would then need the column set on the first sign-up,
   racing the first-user sign-up, and an upgrade migration to pick the first account.
 - Seeding the first account's row at sign-up: two moving parts for what the empty-table fallback
-  gives for free.
+  gives for free. (Reversed: decision 2026-12-25-the-first-account-is-stored-as-operator-at-its-sign-up; the
+  fallback can't tell apart two accounts made in the same second.)
 - A conditional `DELETE ... WHERE (SELECT COUNT(*) FROM operators) > 1` without a lock: under
   Postgres's read committed, two concurrent step-downs each see two operators and both delete.
 - `LOCK TABLE` (Postgres only) or an advisory lock: not portable to SQLite, which the same SQL

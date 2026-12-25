@@ -52,7 +52,8 @@ impl From<sqlx::Error> for SignupError {
 
 impl Db {
     /// Creates an account. The first account claims the instance in the same transaction, so two
-    /// simultaneous first sign-ups cannot both succeed under [`SignupPolicy::FirstUserOnly`].
+    /// simultaneous first sign-ups cannot both succeed under [`SignupPolicy::FirstUserOnly`], and
+    /// is stored as the server's operator.
     ///
     /// # Errors
     /// [`SignupError::Closed`]; [`StoreError::EmailTaken`]; database failures.
@@ -89,6 +90,15 @@ impl Db {
             Ok(_) => {}
             Err(e) if is_unique_violation(&e) => return Err(StoreError::EmailTaken.into()),
             Err(e) => return Err(e.into()),
+        }
+        // The first account is stored as the server's operator with its sign-up (R-3.8.23), so
+        // the role never moves to an account made in the same second whose id sorts lower.
+        if claimed {
+            sqlx::query("INSERT INTO operators (user_id, since) VALUES ($1, $2)")
+                .bind(id.as_str())
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(User {

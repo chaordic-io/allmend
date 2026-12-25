@@ -58,6 +58,7 @@ fn storage_cases() -> Vec<(String, CaseFn)> {
 fn operator_cases() -> Vec<(String, CaseFn)> {
     cases![
         operators::the_first_account_shares_the_role_and_hands_it_over,
+        operators::an_account_made_in_the_first_one_s_second_never_takes_the_role,
         operators::only_an_operator_changes_the_operators,
         operators::operators_stepping_down_together_leave_one,
         operators::an_undecodable_account_id_is_not_found,
