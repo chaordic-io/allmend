@@ -21,6 +21,9 @@ regression test:
 - the merge's Keep theirs on a title whose @id one side lost (24ed1eb);
 - the harness's readiness checks, and three test races (dea7033, 858068a, 6220bcb).
 Nothing pushed (the owner pushes).
+2026-12-26 the owner asked for one command to set up and start a self-hosted server with the port
+settable: deploy/self-host.sh (make self-host PORT=N), tested by deploy/self-host.test.sh in the gate
+(decision 2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server); a real run was ready.
 Next only when the owner says: the open assumptions in docs/assumptions/ (the builders'
 conventions A161–A229; A111–A113 need real devices), the retro (docs/proposals/retro-2026-12-23.md
 §Q1–3), then the roadmap (STATUS.md: mobile, 0.2.0).
@@ -69,7 +72,7 @@ conventions A161–A229; A111–A113 need real devices), the retro (docs/proposa
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-nothing
+Owner 2026-12-26: scripts/clean-target.sh (make clean-stale), its test, Makefile, decision.
 
 ## State
 

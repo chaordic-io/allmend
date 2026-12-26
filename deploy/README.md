@@ -7,7 +7,32 @@ account database (users, devices, tokens, memberships) is local to `allmend-serv
 
 ## Run it
 
-You need Docker with the compose plugin (Podman's Docker API works too).
+You need git and Docker with the compose plugin (Podman's Docker API works too; with only
+the `podman` command, set `ALLMEND_DOCKER=podman`). From the checkout, one command sets up and
+starts everything:
+
+```sh
+deploy/self-host.sh --port 8090           # or: make self-host PORT=8090
+```
+
+It writes `deploy/.env` the first time, with random S3 keys (only you can read the file), builds
+the `allmend-server:local` image, starts the compose file and waits until `/readyz` answers. It
+refuses a port another program holds. Run it again to change a setting or to upgrade: the keys and
+the data are kept, and only what you pass changes. Its options:
+
+| Option | Default | |
+|---|---|---|
+| `--port N` | 8080 | the host port the server listens on |
+| `--public-url URL` | `http://localhost:<port>` | the address clients use: your `https://` address behind a TLS proxy |
+| `--bind ADDR` | `127.0.0.1` | the host address; see below |
+| `--signup first-user\|open` | `first-user` | who may sign up |
+| `--no-build` | | start with the image already built |
+
+`deploy/self-host.sh status` shows the containers and `deploy/self-host.sh stop` stops them; the
+data stays in the volumes `allmend_allmend-server-data` (the account database) and
+`allmend_seaweedfs-data` (the vaults), on this computer's disk.
+
+The same by hand:
 
 ```sh
 cp deploy/.env.example deploy/.env        # set S3_ACCESS_KEY, S3_SECRET_KEY, ALLMEND_SERVER_PUBLIC_URL
@@ -15,6 +40,16 @@ make image                                # builds allmend-server:local from dep
 docker compose -f deploy/compose.yml --env-file deploy/.env up -d
 curl -fsS http://localhost:8080/readyz    # {"status":"ready"}
 ```
+
+### Your vaults on it
+
+On the same computer, the desktop app reaches the server over plain `http://localhost:<port>`
+(SPEC R-3.4.33): Settings → Accounts → **Sign in to a server**, with that address; create your
+account there the first time (it becomes the server's operator). Then, for a vault you already
+have, Settings → Vaults → **Upload to server…** next to it: the vault's files go to the server and
+the folder stays where it is, syncing from then on. Other devices sign in and use **Open from
+server…**. The CLI in a synced vault signs in with `allmend login http://localhost:<port>`.
+Browsers, other computers and phones need HTTPS (below, and "The web app").
 
 `make image` sends only the files git knows about as the build context. Plain
 `docker build -f deploy/allmend-server/Dockerfile .` also works from a clean checkout (no `target/`).

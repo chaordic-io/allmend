@@ -36,7 +36,7 @@ COVERAGE_SHELL_MIN := 65
 # (the one list, which CI installs too), so a target added there is checked here without a second copy.
 PORTABLE_TARGETS := $(shell sed -n 's/^targets *= *//p' rust-toolchain.toml | tr -d '[]",')
 
-.PHONY: check-parallel check-timed app-timing wasm-timing setup setup-test tools case-check name-check pipe-check licence-check notices-check image smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build e2e-programs app-e2e-desktop app-e2e-web perf wasm wasm-js-test
+.PHONY: check-parallel check-timed app-timing wasm-timing setup setup-test tools case-check name-check pipe-check licence-check notices-check image self-host self-host-test smoke smoke-test bundles bundle-smoke bundle-smoke-test portability check lint fmt-check clippy test coverage scale fuzz deny dup discipline-check app-lint app-test app-audit app-licences app-build e2e-programs app-e2e-desktop app-e2e-web perf wasm wasm-js-test
 
 # The gate in two passes (decision 2026-12-13-the-checks-run-side-by-side-what-measures-time-runs-alone):
 # every check that measures no time side by side (`-j`, each step's output kept together), then
@@ -55,7 +55,7 @@ check:
 	$(MAKE) -j$(CHECK_JOBS) $(OUTPUT_SYNC) check-parallel
 	$(MAKE) check-timed
 
-check-parallel: setup-test bundle-smoke-test smoke-test case-check name-check pipe-check licence-check lint coverage portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
+check-parallel: setup-test bundle-smoke-test smoke-test self-host-test case-check name-check pipe-check licence-check lint coverage portability deny dup discipline-check app-test app-audit app-licences notices-check wasm-js-test
 
 check-timed: scale app-timing wasm-timing
 
@@ -323,6 +323,15 @@ ALLMEND_SERVER_IMAGE ?= allmend-server:local
 image:
 	git ls-files -z -co --exclude-standard | tar --null -T - --ignore-failed-read -cf - 2>/dev/null \
 	  | docker build -f deploy/allmend-server/Dockerfile -t $(ALLMEND_SERVER_IMAGE) -
+
+# Set up and start a self-hosted server from this checkout in one go: deploy/.env, the image,
+# compose, ready (deploy/self-host.sh; deploy/README.md "Run it"). `make self-host PORT=8090`.
+self-host:
+	bash deploy/self-host.sh $(if $(PORT),--port $(PORT))
+
+# The self-host script's own test (fake docker; part of `make check`).
+self-host-test:
+	bash deploy/self-host.test.sh
 
 # The self-hosting smoke's own test (fake docker; part of `make check`).
 smoke-test:

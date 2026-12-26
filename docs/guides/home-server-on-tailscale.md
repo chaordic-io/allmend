@@ -32,12 +32,18 @@ Transparency logs, as every publicly trusted certificate is. Name the machine wi
 
 ## 1. Run the server
 
-Follow deploy/README.md "Run it", with these settings in `deploy/.env`:
+Follow deploy/README.md "Run it", with the machine's Tailscale address:
+
+```sh
+deploy/self-host.sh --port 8080 --public-url https://<machine>.<tailnet>.ts.net
+```
+
+That sets these in `deploy/.env`:
 
 ```sh
 ALLMEND_SERVER_PUBLIC_URL=https://<machine>.<tailnet>.ts.net
 ALLMEND_SERVER_BIND=127.0.0.1     # the default: only Tailscale on this machine reaches it
-ALLMEND_SERVER_PORT=8080
+ALLMEND_SERVER_PORT=8080          # use the same port in `tailscale serve` below
 ALLMEND_SERVER_SIGNUP=first-user  # the default: your account is the only one
 ```
 
