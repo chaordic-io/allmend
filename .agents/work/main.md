@@ -20,11 +20,8 @@ regression test:
 - the operator role lost to a same-second account (28de9c8); Keep theirs on a lost @id (24ed1eb);
 - the harness's readiness checks, and three test races (dea7033, 858068a, 6220bcb).
 Nothing pushed (the owner pushes).
-2026-12-26 the owner asked for one command to set up and start a self-hosted server with the port
-settable: deploy/self-host.sh (make self-host PORT=N), tested by deploy/self-host.test.sh in the gate
-(decision 2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server); a real run was ready.
---data-dir DIR (owner "yes" 2026-12-26) keeps the data in a folder (compose.data-dir.yml; smoke.sh checks .env.example against both compose files); real Podman run ready, gate green 16:26.
-scripts/clean-target.sh (make clean-stale, default 1 day, ALL=1) frees what no build used; 130 GB freed, gate green after.
+2026-12-26: deploy/self-host.sh (make self-host PORT=N; --data-dir DIR, compose.data-dir.yml), tested
+in the gate, real Podman runs ready; scripts/clean-target.sh (make clean-stale) frees unused build output.
 2026-12-26 owner's iPhone/iPad feedback: docs/proposals/open-vaults-and-unknown-projects.md (tasks
 01-07: unknown #project asks, every way in to a vault, web New vault, 16px fields, the vault's name,
 Invite..., print on iPad) built; gate, e2e web+desktop, smoke, bundles, AppImage green 20:27.
