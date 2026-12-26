@@ -5,7 +5,7 @@
 // R-3.6.172, R-3.6.50); from 768 px (a tablet) the desktop layout (R-3.6.171). Web only: the
 // desktop window's size is the driver's.
 import type { TestInfo } from "@playwright/test";
-import type { AppDriver } from "./app";
+import { type AppDriver, MORE } from "./app";
 import { expect, test } from "./fixtures";
 
 /** The desktop window's size and pointer are the driver's: these journeys are a browser's. */
@@ -56,7 +56,8 @@ test.describe("R-3.6.171: a phone", () => {
     const { app } = await launch({ viewport: PHONE, touch: true });
     await app.waitFor({ role: "heading", name: "Today" });
     for (const name of ["Today", "Upcoming", "Inbox"]) expect(await app.exists({ role: "link", name, within: { role: "navigation", name: "Main places" } })).toBe(true);
-    for (const name of ["Notes", "More"]) expect(await app.exists({ role: "button", name, within: { role: "navigation", name: "Main places" } })).toBe(true);
+    // More is read with its badge when the drawer holds something for you (R-3.6.171, task app-sync/31).
+    for (const name of ["Notes", MORE]) expect(await app.exists({ role: "button", name, within: { role: "navigation", name: "Main places" } })).toBe(true);
     const { bar, fab, page } = await app.evaluate<{ bar: Box | null; fab: Box; page: { width: number; scroll: number; height: number } }>(BOXES);
     if (bar === null) throw new Error("no bottom bar at a phone's width");
     // At the screen's foot, the whole width; the targets a thumb's size.
@@ -78,7 +79,7 @@ test.describe("R-3.6.171: a phone", () => {
     expect(await app.hash()).toBe("#/inbox");
     await app.click({ role: "button", name: "Notes", within: { role: "navigation", name: "Main places" } });
     await app.waitFor({ role: "tree", name: "Notes" });
-    await app.click({ role: "button", name: "More", within: { role: "navigation", name: "Main places" } });
+    await app.click({ role: "button", name: MORE, within: { role: "navigation", name: "Main places" } });
     await app.waitFor({ role: "link", name: "Settings" });
     await app.click({ role: "link", name: "Settings" });
     await app.waitFor({ role: "heading", name: "Settings" });

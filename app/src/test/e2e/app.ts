@@ -83,6 +83,9 @@ export async function openTemplatePicker(app: AppDriver): Promise<void> {
   await app.waitFor(TEMPLATE_PICKER, 15_000);
 }
 
+/** The phone bar's More, with or without its badge: "More", or "More 2 items need your attention" (R-3.6.171). */
+export const MORE = /^More(\s|$)/;
+
 /** The modifier the app uses for its shortcuts on this machine (R-3.6.3). */
 export const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
