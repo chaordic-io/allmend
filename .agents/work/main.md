@@ -62,7 +62,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Building the owner's 2026-12-25 changes. Committed: everything through task 45. Task 46 (the agent co-author in this device's own history) is built, uncommitted. Its gate failed on the desktop hosting test r_3_6_175: a real server bug. The operator fallback (oldest by created_at in seconds, then by random id) let an account made in the first one's second take the role. Fixed: Db::sign_up stores the first account as operator; migration 0012 stores it once on upgraded servers. Regression case operators::an_account_made_in_the_first_one_s_second_never_takes_the_role; vault_move::the_accounts_list_counts_what_is_live corrected (it pinned the bug); decision 2026-12-25-the-first-account-is-stored-as-operator-at-its-sign-up; R-3.8.23 updated. Next: `discipline tasks built app-sync/46` (built46.log), commit, the review loop, then the slow suites.
+The owner's 2026-12-25 changes are all built and committed (through 22a5f44). The review loop is clean: run 1 wf_6c88f23b-72f (9 fixed, 2 rejected), run 2 wf_0c32a3e4-e71 (5 fixed: R-3.6.24 wording, agent credit following a rename in sync/attribution.rs and client.rs, the binary copy's credit test, one shared helper), 181/181 pairs current. The fixes are uncommitted. Running: make check (scratchpad gate33.log). Next: commit the review fixes, the slow suites (app-e2e-web, app-e2e-desktop, smoke, bundles, AppImage start), the proposal back to built. Then merge the duplicate assumptions (A175 = A161, A178–180 = A181–183), give the bare markers items, and report.
 
 ## State
 

@@ -313,10 +313,7 @@ fn connect(addr: &str) -> Option<TcpStream> {
 /// Whether `addr` accepts a TCP connection.
 #[must_use]
 pub fn accepts(addr: &str) -> bool {
-    std::net::ToSocketAddrs::to_socket_addrs(addr)
-        .ok()
-        .and_then(|mut a| a.next())
-        .is_some_and(|sock| TcpStream::connect_timeout(&sock, Duration::from_secs(1)).is_ok())
+    connect(addr).is_some()
 }
 
 #[cfg(test)]

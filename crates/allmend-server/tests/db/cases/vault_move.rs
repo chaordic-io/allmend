@@ -1004,8 +1004,8 @@ pub async fn an_export_cut_short_is_logged_once_and_refused_on_import(ctx: Ctx) 
 }
 
 // R-3.8.23: the list counts only vaults not deleted and devices not revoked, says when an
-// account's devices were last used (null for never), and keeps accounts made in the same
-// second in id order, the operator first.
+// account's devices were last used (null for never), keeps accounts made in the same second
+// in id order, and marks the account that runs the server, wherever it sits in that order.
 pub async fn the_accounts_list_counts_what_is_live(ctx: Ctx) {
     let a = ctx.app("").await;
     // The first account signed up runs the server, whatever its id: it used to be the lower id
@@ -1064,7 +1064,11 @@ pub async fn the_accounts_list_counts_what_is_live(ctx: Ctx) {
         [same_second[0], same_second[1], idle.id.as_str()],
         "the same second by id, then by creation"
     );
-    let busy_row = &accounts[ids.iter().position(|id| *id == busy_id.as_str()).unwrap()];
+    let row = |id: &str| &accounts[ids.iter().position(|x| *x == id).unwrap()];
+    assert_eq!(row(op_id.as_str())["operator"], true);
+    assert_eq!(row(busy_id.as_str())["operator"], false);
+    assert_eq!(row(idle.id.as_str())["operator"], false);
+    let busy_row = row(busy_id.as_str());
     assert_eq!(busy_row["vaults_owned"], 1, "{kept} only");
     assert_eq!(busy_row["devices"], 1);
     assert_eq!(

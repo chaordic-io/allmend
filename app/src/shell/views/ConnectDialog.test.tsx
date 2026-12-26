@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // R-3.6.78 to R-3.6.80: the Connect dialog's steps on each path, against the fake connect engine
 // (app/src/test/fakeAgents.ts).
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1240,6 +1240,103 @@ describe("R-3.6.78: connect by URL, for an agent in the cloud (docs/proposals/ap
     });
     expect(accountCalls(accounts, "revokeAgentToken")).toEqual([]);
     expect(accountCalls(accounts, "forgetAgentToken")).toEqual([]);
+  });
+
+  const WORK: VaultSummary = { ...VAULT, id: "v-work" as VaultId, name: "Work", location: { kind: "folder", path: "/home/me/Work" } };
+  const WORK_SERVER = "https://work.example";
+  /** Connect with Personal and Work open, Personal syncing as `personal` says and Work with its own server. */
+  async function withWork(personal: "synced" | "local") {
+    const { accounts, issue } = withCloudTokens();
+    const { platform } = syncing(accounts);
+    const opened = await openConnect({
+      platform,
+      vaults: [VAULT, WORK],
+      prepare: (core) => {
+        core.data.sync = {
+          state: "synced",
+          server: WORK_SERVER,
+          vaults: [personal === "synced" ? { vault: VAULT.id, state: "synced", server: SERVER } : { vault: VAULT.id, state: "local" }, { vault: WORK.id, state: "synced", server: WORK_SERVER }],
+        };
+      },
+    });
+    return { ...opened, issue };
+  }
+  /** Names the token `chatgpt`, creates it, and answers the secret's field. */
+  async function createChatgpt(dialog: HTMLElement, user: User) {
+    const form = tokenForm(dialog);
+    await user.type(within(form).getByRole("textbox", { name: en["connect.name"] }), "chatgpt");
+    await user.click(within(form).getByRole("button", { name: en["connect.cloud.token.create"] }));
+    return within(dialog).findByText("vlt_agt_secret_chatgpt");
+  }
+  const secretLabel = (server: string) => en["connect.cloud.token.secret"].replace("{agent}", "agent:chatgpt").replace("{server}", server);
+
+  it("starts on the vault chosen in the dialog when several sync, and issues the token for the one picked (R-3.6.78)", async () => {
+    const { dialog, user, issue } = await withWork("synced");
+    // The vault chosen in the details, then back to the agents and on to the cloud.
+    await toDetails(dialog, user, "Cursor", en["connect.how.connect"]);
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: en["connect.vault"] }), "Work");
+    while (within(dialog).queryByRole("heading", { name: en["connect.step.agent"] }) === null) {
+      await user.click(within(dialog).getByRole("button", { name: en["connect.back"] }));
+    }
+    await user.click(choose(dialog, en["connect.cloud"]));
+    await within(dialog).findByRole("heading", { name: en["connect.step.cloud"] });
+    const select = within(tokenForm(dialog)).getByRole("combobox", { name: en["connect.vault"] });
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual([VAULT.name, "Work"]);
+    expect(select).toHaveValue(WORK.id);
+    // Both servers' addresses, each its own.
+    expect(within(dialog).getByText(`${SERVER}/mcp`)).toBeInTheDocument();
+    expect(within(dialog).getByText(`${WORK_SERVER}/mcp`)).toBeInTheDocument();
+    await user.selectOptions(select, VAULT.name);
+    expect(select).toHaveValue(VAULT.id);
+    const secret = await createChatgpt(dialog, user);
+    expect(issue).toHaveBeenCalledExactlyOnceWith(VAULT.id, "chatgpt", false);
+    expect(secret).toHaveAccessibleName(secretLabel(SERVER));
+    expect(secret.closest<HTMLElement>(".connect__block")?.previousElementSibling).toHaveTextContent(`${SERVER}/mcp`);
+  });
+
+  it("issues the token for the vault that syncs when the open one doesn't", async () => {
+    const { dialog, user, issue } = await withWork("local");
+    await user.click(choose(dialog, en["connect.cloud"]));
+    const form = await within(dialog).findByRole("form", { name: en["connect.cloud.token"] });
+    expect(within(form).queryByRole("combobox")).toBeNull();
+    expect(form).toHaveTextContent(en["agents.vault"].replace("{vault}", "Work"));
+    const secret = await createChatgpt(dialog, user);
+    expect(issue).toHaveBeenCalledExactlyOnceWith(WORK.id, "chatgpt", false);
+    expect(secret).toHaveAccessibleName(secretLabel(WORK_SERVER));
+  });
+
+  it("keeps Back, Done, Escape and the backdrop from closing while a token is being made, so its one-time secret is never thrown away", async () => {
+    const { accounts } = withCloudTokens();
+    let settle: (made: { token: AgentTokenView; secret: string }) => void = () => undefined;
+    accounts.issueCloudAgentToken = () =>
+      new Promise((resolve) => {
+        settle = resolve;
+      });
+    const { dialog, user } = await toCloud(accounts);
+    const form = tokenForm(dialog);
+    const name = within(form).getByRole("textbox", { name: en["connect.name"] });
+    await user.type(name, "chatgpt");
+    await user.click(within(form).getByRole("button", { name: en["connect.cloud.token.create"] }));
+    const done = within(dialog).getByRole("button", { name: en["connect.done"] });
+    const back = within(dialog).getByRole("button", { name: en["connect.back"] });
+    expect(done).toBeDisabled();
+    expect(back).toBeDisabled();
+    // Escape is pressed inside the dialog: the disabled Create button gave focus up.
+    await user.click(name);
+    await user.keyboard("{Escape}");
+    const backdrop = dialog.parentElement;
+    expect(backdrop).toHaveClass("dialog-backdrop");
+    if (backdrop !== null) fireEvent.mouseDown(backdrop);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    act(() => {
+      settle({ token: agentToken("chatgpt", { role: "editor", vaultIds: [VAULT.id] }), secret: "vlt_agt_secret_chatgpt" });
+    });
+    expect(await within(dialog).findByText("vlt_agt_secret_chatgpt")).toBeInTheDocument();
+    expect(done).toBeEnabled();
+    expect(back).toBeEnabled();
+    await user.click(name);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("refuses a name a token cannot have before asking, and says when the account has a token of that name", async () => {

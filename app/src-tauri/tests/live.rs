@@ -351,6 +351,8 @@ fn r_3_6_176_two_desktop_apps_share_presence_and_relay_through_their_shells() {
     );
 
     // Sam closes the note and his stream: ana sees her alone again; nothing of sam's goes out.
+    // Only what ana hears after sam left counts: she was alone once before sam joined.
+    let left = ana_heard.mark();
     assert_eq!(
         sam.ok(
             "live_presence",
@@ -358,7 +360,7 @@ fn r_3_6_176_two_desktop_apps_share_presence_and_relay_through_their_shells() {
         ),
         true
     );
-    ana_heard.until(ANA_PAGE, "presence", |p| {
+    ana_heard.until_after(left, ANA_PAGE, "presence", |p| {
         open_in(p) == plan(&[ANA_PAGE]) && p["open"].as_array().unwrap().len() == 1
     });
     sam.ok(

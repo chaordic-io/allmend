@@ -40,6 +40,14 @@ pub struct Ctx {
 impl Ctx {
     /// A fresh, migrated database, and the `[storage.accounts]` TOML for it.
     pub async fn fresh_db(&self) -> (Db, String, Option<tempfile::TempDir>) {
+        let (db, toml, dir) = self.empty_db().await;
+        db.migrate().await.expect("migrate");
+        (db, toml, dir)
+    }
+
+    /// A fresh database no migration has run on yet (a case that runs them itself, as an
+    /// upgraded server would), and the `[storage.accounts]` TOML for it.
+    pub async fn empty_db(&self) -> (Db, String, Option<tempfile::TempDir>) {
         let n = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match self.backend {
             Backend::Sqlite => {
@@ -52,7 +60,6 @@ impl Ctx {
                 let config: allmend_server::config::AccountsConfig =
                     toml::from_str(&toml).expect("accounts config");
                 let db = Db::connect(&config).await.expect("connect sqlite");
-                db.migrate().await.expect("migrate sqlite");
                 (db, toml, Some(dir))
             }
             Backend::Postgres => {
@@ -64,7 +71,6 @@ impl Ctx {
                 let db = Db::connect_url(&url, Backend::Postgres)
                     .await
                     .expect("connect postgres");
-                db.migrate().await.expect("migrate postgres");
                 (db, format!("kind = \"postgres\"\nurl = {url:?}"), None)
             }
         }

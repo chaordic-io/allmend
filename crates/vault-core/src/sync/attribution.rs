@@ -331,21 +331,16 @@ impl SyncClient {
             return Ok(());
         };
         let kept_at = VaultPath::from_portable(kept_at);
-        let add = |merged: &mut BTreeMap<VaultPath, Vec<Actor>>| {
-            let named = merged.entry(kept_at.clone()).or_default();
-            if named.contains(&agent) {
-                false
-            } else {
-                named.push(agent.clone());
-                true
-            }
-        };
-        add(&mut self
-            .merged_agents
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner));
+        name_agents(
+            &mut self
+                .merged_agents
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            &kept_at,
+            [&agent],
+        );
         let mut state = self.state()?;
-        if add(&mut state.merged_agents) {
+        if name_agents(&mut state.merged_agents, &kept_at, [&agent]) {
             state.save(self.vault().fs().as_ref())?;
         }
         Ok(())
@@ -353,11 +348,14 @@ impl SyncClient {
 
     /// The merged agents (`merged`, the sync state's [`super::SyncState::merged_agents`]) with
     /// each note of a file renamed since (R-3.4.36; as a note's records follow its renames,
-    /// R-3.3.79) moved to the path the file has now: a file the listing `ops` shows gone from a
-    /// noted path (a delete or a rename from it) whose content is now put at another path,
-    /// history's records chaining from the one to the other across the rename. A rename
-    /// history did not record (an outside `mv` of a changed file) is not followed: the old
-    /// path's note goes with its delete.
+    /// R-3.3.79) moved to the path the file has now: a noted path the listing `ops` renames
+    /// away, or one history's records chain from, across a recorded rename made since the note
+    /// ([`noted_at`]; without such a record, only from a path the listing deletes), to content
+    /// now put at another path. The old path may have a put of its own (a new file written
+    /// there after the rename): the note still goes with the renamed file, not with the new
+    /// one. A rename from before the note (pushed long ago, the merged file being a new one at
+    /// the old path) is not followed, and neither is a rename history did not record (an
+    /// outside `mv` of a changed file): the old path's note goes with its delete.
     ///
     /// # Errors
     /// History cannot be read.
@@ -366,6 +364,9 @@ impl SyncClient {
         merged: &BTreeMap<VaultPath, Vec<Actor>>,
         ops: &[Op],
     ) -> Result<BTreeMap<VaultPath, Vec<Actor>>, SyncError> {
+        if merged.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         let gone: Vec<&VaultPath> = ops
             .iter()
             .filter_map(|op| match op {
@@ -373,33 +374,37 @@ impl SyncClient {
                 Op::Rename { from, .. } => Some(from),
                 Op::Put { .. } => None,
             })
-            .filter(|path| merged.contains_key(*path))
             .collect();
-        if gone.is_empty() {
-            return Ok(merged.clone());
-        }
         let mut moves: Vec<(VaultPath, VaultPath)> = ops
             .iter()
             .filter_map(|op| match op {
-                Op::Rename { from, to, .. } if gone.contains(&from) => {
+                Op::Rename { from, to, .. } if merged.contains_key(from) => {
                     Some((from.clone(), to.clone()))
                 }
                 _ => None,
             })
             .collect();
-        let records = self.locked_records()?;
-        let by_path = by_path(&records);
-        for op in ops {
-            let Op::Put { path, .. } = op else { continue };
-            let (start, origin) = points(op);
-            let (found, _) = chain(&records, &by_path, start, origin);
-            for from in found
-                .iter()
-                .filter_map(|&i| records.get(i)?.from.as_ref())
-                .map(VaultPath::from_portable)
-            {
-                if gone.contains(&&from) {
-                    moves.push((from, path.clone()));
+        if ops.iter().any(|op| matches!(op, Op::Put { .. })) {
+            let records = self.locked_records()?;
+            let by_path = by_path(&records);
+            for op in ops {
+                let Op::Put { path, .. } = op else { continue };
+                let (start, origin) = points(op);
+                let (found, _) = chain(&records, &by_path, start, origin);
+                for (hop, from) in found.iter().filter_map(|&i| {
+                    let from = records.get(i)?.from.as_ref()?;
+                    Some((i, VaultPath::from_portable(from)))
+                }) {
+                    let Some(agents) = merged.get(&from).filter(|_| from != *path) else {
+                        continue;
+                    };
+                    let since_noted = match noted_at(&records, &by_path, &from, agents) {
+                        Some(noted) => hop > noted,
+                        None => gone.contains(&&from),
+                    };
+                    if since_noted {
+                        moves.push((from, path.clone()));
+                    }
                 }
             }
         }
@@ -408,12 +413,7 @@ impl SyncClient {
             let Some(agents) = out.remove(&from) else {
                 continue;
             };
-            let named = out.entry(to).or_default();
-            for agent in agents {
-                if !named.contains(&agent) {
-                    named.push(agent);
-                }
-            }
+            name_agents(&mut out, &to, &agents);
         }
         Ok(out)
     }
@@ -593,6 +593,48 @@ fn agents_of(records: &[ChangeRecord], ops: &[Op]) -> Vec<Option<Actor>> {
                 .and_then(|name| Actor::new(ActorKind::Agent, &name).ok())
         })
         .collect()
+}
+
+/// The newest record of `path` the note of its merged `agents` (R-3.4.36) can date from: an
+/// agent's own write there, a write naming one of them as a co-author (the merge), or a rename
+/// to `path` (a note follows its file's renames). `None` when history has none of them.
+fn noted_at(
+    records: &[ChangeRecord],
+    by_path: &HashMap<&str, Vec<usize>>,
+    path: &VaultPath,
+    agents: &[Actor],
+) -> Option<usize> {
+    let agents: Vec<LocalActor> = agents.iter().map(LocalActor::from_wire).collect();
+    by_path
+        .get(path.as_str())?
+        .iter()
+        .rev()
+        .copied()
+        .find(|&i| {
+            records.get(i).is_some_and(|r| {
+                r.from.is_some()
+                    || agents.contains(&r.actor)
+                    || r.coauthors.iter().any(|c| agents.contains(c))
+            })
+        })
+}
+
+/// Adds `agents` to the merged agents of `path` in `merged` (R-3.4.36), each once; whether
+/// any was new.
+pub(super) fn name_agents<'a>(
+    merged: &mut BTreeMap<VaultPath, Vec<Actor>>,
+    path: &VaultPath,
+    agents: impl IntoIterator<Item = &'a Actor>,
+) -> bool {
+    let named = merged.entry(path.clone()).or_default();
+    let mut added = false;
+    for agent in agents {
+        if !named.contains(agent) {
+            named.push(agent.clone());
+            added = true;
+        }
+    }
+    added
 }
 
 /// Each path's records, by their place in `records`.

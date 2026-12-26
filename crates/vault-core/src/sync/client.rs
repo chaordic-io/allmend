@@ -1689,12 +1689,7 @@ impl SyncClient {
         saved.rev = rev;
         saved.bases = manifest;
         for (path, agents) in lock(&self.merged_agents).iter() {
-            let named = saved.merged_agents.entry(path.clone()).or_default();
-            for agent in agents {
-                if !named.contains(agent) {
-                    named.push(agent.clone());
-                }
-            }
+            super::attribution::name_agents(&mut saved.merged_agents, path, agents);
         }
         saved.save(self.vault.fs().as_ref())?;
         lock(&self.merged_agents).clear();

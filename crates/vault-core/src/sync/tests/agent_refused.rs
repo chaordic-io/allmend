@@ -426,6 +426,20 @@ fn r_3_4_36_a_held_agent_s_version_of_a_binary_clash_names_the_agent() {
     if theirs != "pic.png" {
         assert_eq!(coauthors_of(&server, &theirs), Vec::<String>::new());
     }
+    // This device's own history credits the same way (R-3.9.14): the conflict copy holding
+    // the agent's bytes is the device's with the agent as co-author; at the path, the agent's
+    // own write stands. The file holding the other device's bytes names no co-author.
+    let agents_record = super::attribution::newest_record(&a, &agents_file);
+    if agents_file == "pic.png" {
+        assert_eq!(agents_record.actor, claude());
+    } else {
+        assert_eq!(agents_record.actor, Actor::Device("laptop".into()));
+        assert_eq!(agents_record.coauthors, [claude()]);
+    }
+    assert_eq!(
+        super::attribution::newest_record(&a, &theirs).coauthors,
+        Vec::<Actor>::new()
+    );
 }
 
 /// A device whose refused agent's `a.md` waits, while another device put its own line on top
@@ -585,6 +599,56 @@ fn r_3_4_36_a_merged_file_renamed_before_its_push_names_the_agent() {
     agents.client.sync().unwrap();
     assert!(!on_server(&server, "a.md"));
     pushed_naming_the_agent(&server, "c.md", "from b\none\nby the agent\n");
+    assert!(agents.client.state().unwrap().merged_agents.is_empty());
+}
+
+/// R-3.4.36, R-3.3.79, regression: a merged file renamed away, with a new file written at its
+/// old path before the push (an inbox or daily note), keeps the credit at its new path; the
+/// new file at the old path is the device's alone. The note stayed at the old path, so the new
+/// file went out naming the agent and the renamed one did not.
+#[test]
+fn r_3_4_36_a_merged_file_renamed_and_replaced_names_the_agent_at_its_new_path() {
+    let (server, a, b) = synced_pair();
+    let agents = merged_not_pushed(&server, &a, &b);
+    rename_a_to_c(&a);
+    a.put("a.md", "a new note\n");
+    agents.client.sync().unwrap();
+    pushed_naming_the_agent(&server, "c.md", "from b\none\nby the agent\n");
+    assert_eq!(
+        server.blob(&newest_put(&server, "a.md")).as_deref(),
+        Some(b"a new note\n".as_slice())
+    );
+    assert_eq!(coauthors_of(&server, "a.md"), Vec::<String>::new());
+    assert!(agents.client.state().unwrap().merged_agents.is_empty());
+}
+
+/// R-3.4.36, R-3.3.79, regression: a rename pushed long ago does not take the note of a new
+/// file at its old path. `a.md` was renamed to `c.md` and pushed, and a new `a.md` synced; a
+/// pull merged a held agent's work into the new `a.md`; then `c.md` was edited and renamed
+/// again before the push. History chains `d.md` back across the old rename to `a.md`, which
+/// moved the note to `d.md`: `d.md` went out naming the agent and the merged `a.md` did not.
+#[test]
+fn r_3_4_36_an_old_rename_does_not_take_the_note_of_a_new_file_at_its_old_path() {
+    let (server, a, b) = synced_pair();
+    rename_a_to_c(&a);
+    a.put("a.md", "one\n");
+    a.sync();
+    b.sync();
+    let agents = merged_not_pushed(&server, &a, &b);
+    a.put("c.md", "one\nedited\n");
+    let current = a.vault.read(&p("c.md")).unwrap().unwrap().hash;
+    let out = a
+        .vault
+        .rename(&p("c.md"), &p("d.md"), &current, &Actor::App)
+        .unwrap();
+    assert!(matches!(out, WriteOutcome::Written(_)), "{out:?}");
+    agents.client.sync().unwrap();
+    pushed_naming_the_agent(&server, "a.md", "from b\none\nby the agent\n");
+    assert_eq!(
+        server.blob(&newest_put(&server, "d.md")).as_deref(),
+        Some(b"one\nedited\n".as_slice())
+    );
+    assert_eq!(coauthors_of(&server, "d.md"), Vec::<String>::new());
     assert!(agents.client.state().unwrap().merged_agents.is_empty());
 }
 

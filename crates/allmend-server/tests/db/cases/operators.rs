@@ -223,3 +223,57 @@ pub async fn the_store_checks_the_caller_is_still_an_operator(ctx: Ctx) {
     );
     assert_eq!(operators(&a, &second).await, ["second@example.com"]);
 }
+
+/// Migration 0012 on a server upgraded with accounts (R-3.8.23; decision
+/// 2026-12-25-the-first-account-is-stored-as-operator-at-its-sign-up): with no operator stored,
+/// the oldest account, then the lowest id among those made in its second, is stored once as the
+/// only operator; a server that stored one already gets none added.
+pub async fn an_upgraded_server_keeps_the_operator_it_had(ctx: Ctx) {
+    use allmend_server::db::MIGRATOR;
+
+    /// Applies the migrations before 0012, adds the accounts (id, created at) and the stored
+    /// operators, applies the rest, and answers who is stored as operator.
+    async fn upgraded(ctx: &Ctx, users: &[(&str, i64)], stored: &[&str]) -> Vec<String> {
+        let (db, _, _dir) = ctx.empty_db().await;
+        MIGRATOR.run_to(11, db.pool()).await.unwrap();
+        for (id, at) in users {
+            sqlx::query(
+                "INSERT INTO users (id, email, password_hash, created_at) VALUES ($1, $2, 'x', $3)",
+            )
+            .bind(*id)
+            .bind(format!("{id}@example.com"))
+            .bind(*at)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+        for id in stored {
+            sqlx::query("INSERT INTO operators (user_id, since) VALUES ($1, 100)")
+                .bind(*id)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        db.migrate().await.unwrap();
+        let rows: Vec<(String,)> = sqlx::query_as("SELECT user_id FROM operators ORDER BY user_id")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        rows.into_iter().map(|(id,)| id).collect()
+    }
+
+    // Two accounts in one second, listed with the higher id first, and an older one made later.
+    let users = [
+        ("u-c", 2_000),
+        ("u-b", 2_000),
+        ("u-z", 1_000),
+        ("u-a", 3_000),
+    ];
+    assert_eq!(upgraded(&ctx, &users, &[]).await, ["u-z"]);
+    let same_second = [("u-c", 2_000), ("u-b", 2_000), ("u-a", 3_000)];
+    assert_eq!(upgraded(&ctx, &same_second, &[]).await, ["u-b"]);
+    // An operator stored before: nobody is added, not even the oldest account.
+    assert_eq!(upgraded(&ctx, &users, &["u-a"]).await, ["u-a"]);
+    // No accounts: no operator.
+    assert_eq!(upgraded(&ctx, &[], &[]).await, Vec::<String>::new());
+}

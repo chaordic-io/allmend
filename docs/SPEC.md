@@ -3722,8 +3722,10 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
     line it would be a subtask with the same `@id`; its tokens were merged into the task line
     already). Keep theirs replaces the local text with the quote: for a text callout, the record's
     local text, only while it is still right before the callout; for a title callout, the task line
-    right above it (kept at its indent) while it is the quoted task (the same `@id`; without ids, the
-    record's task line), never a line typed under the task since; for a frontmatter callout, the
+    right above it (kept at its indent) while it is the quoted task (the same `@id` when both lines
+    have one; otherwise the record's task line, unchanged since; when the quote has no `@id`, Keep
+    theirs leaves the task without one, as the remote version is), never a line typed under the task
+    since; for a frontmatter callout, the
     entries with the quoted keys (or, for clashing lines of frontmatter that is not valid YAML, the
     record's local lines, found once as whole lines of the YAML). When
     that local side is not known any more, `keep_theirs` is false and Keep theirs is refused

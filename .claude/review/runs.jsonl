@@ -68,3 +68,5 @@
 {"agents": 8, "finished": 1798234174040, "flakes": [], "loop": "review", "repairs": 0, "run": "review-2026-12-25T21:25:50.214Z", "started": 1798233950214, "units": ["vault-wasm", "app-ui-core"]}
 {"agents": 15, "finished": 1798235055103, "flakes": [], "loop": "build", "repairs": 1, "run": "build-2026-12-25T21:08:27.250Z", "started": 1798232907250, "tasks": ["app-sync/43", "app-sync/45"]}
 {"agents": 10, "finished": 1798238606061, "flakes": [], "loop": "build", "repairs": 1, "run": "build-2026-12-25T22:09:16.490Z", "started": 1798236556490, "tasks": ["app-sync/46"]}
+{"agents": 21, "finished": 1798241829761, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-25T23:07:20.176Z", "started": 1798240040176, "units": ["test-support", "vault-core-session", "app-ui-tasks", "app-ui-core", "app-ui", "app-shell", "vaultd-db", "vaultd"]}
+{"agents": 14, "finished": 1798244302316, "flakes": [], "loop": "review", "repairs": 1, "run": "review-2026-12-25T23:37:23.880Z", "started": 1798241843880, "units": ["vault-core-format", "vault-core-merge", "vault-core-vault-history", "vault-core-sync", "dependencies"]}

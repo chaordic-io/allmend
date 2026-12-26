@@ -63,6 +63,7 @@ fn operator_cases() -> Vec<(String, CaseFn)> {
         operators::operators_stepping_down_together_leave_one,
         operators::an_undecodable_account_id_is_not_found,
         operators::the_store_checks_the_caller_is_still_an_operator,
+        operators::an_upgraded_server_keeps_the_operator_it_had,
         account_admin::an_operator_sets_who_may_sign_up,
         account_admin::a_disabled_account_is_refused_until_it_is_enabled,
         account_admin::an_operator_never_disables_or_removes_their_own_account,

@@ -429,16 +429,22 @@ interface Issued {
 function CloudConnect({
   vaults,
   preferred,
-  back,
+  onBack,
   onDone,
+  onBusy,
   headingRef,
   headingId,
 }: {
   readonly vaults: readonly CloudVault[];
   /** The vault chosen first, when it syncs: the one open. */
   readonly preferred: VaultId | null;
-  readonly back: ReactNode;
+  readonly onBack: () => void;
   readonly onDone: () => void;
+  /**
+   * Told when a token starts and stops being made, so the dialog cannot be dismissed (Escape,
+   * the backdrop) before its one-time secret is shown.
+   */
+  readonly onBusy: (busy: boolean) => void;
   readonly headingRef: React.RefObject<HTMLHeadingElement | null>;
   readonly headingId: string;
 }) {
@@ -453,7 +459,11 @@ function CloudConnect({
   const [vault, setVault] = useState<VaultId | null>(preferred);
   const [name, setName] = useState("");
   const [readOnly, setReadOnly] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyHere] = useState(false);
+  const setBusy = (now: boolean) => {
+    setBusyHere(now);
+    onBusy(now);
+  };
   const [failure, setFailure] = useState<AccountsFailure | null>(null);
   const [issued, setIssued] = useState<readonly Issued[]>([]);
   const servers = [...new Set(vaults.map((v) => v.server))];
@@ -609,9 +619,13 @@ function CloudConnect({
           </div>
         </form>
       )}
+      {/* While a token is being made, leaving would throw away the secret the server shows only
+          once, and the token would stay on the server unseen. */}
       <div className="dialog__actions">
-        {back}
-        <button type="button" className="button button--primary" onClick={onDone}>
+        <button type="button" className="button" disabled={busy} onClick={onBack}>
+          {t("connect.back")}
+        </button>
+        <button type="button" className="button button--primary" disabled={busy} onClick={onDone}>
           {t("connect.done")}
         </button>
       </div>
@@ -742,6 +756,8 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   const [nameError, setNameError] = useState(false);
   const [error, setError] = useState<CoreError | null>(null);
   const [busy, setBusy] = useState(false);
+  /** A token being made on the cloud step: until its secret is shown the dialog stays open. */
+  const [cloudBusy, setCloudBusy] = useState(false);
   /** Where the sandbox mounts the vault, once its setup is shown. */
   const [mount, setMount] = useState<string | null>(null);
   /**
@@ -1334,7 +1350,9 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
       />
     );
   } else if (step.kind === "cloud") {
-    body = <CloudConnect vaults={cloudVaults} preferred={vault} back={back({ kind: "agent" })} onDone={close} headingRef={heading} headingId={stepId} />;
+    body = <CloudConnect vaults={cloudVaults} preferred={vault} onBack={() => {
+      setStep({ kind: "agent" });
+    }} onDone={close} onBusy={setCloudBusy} headingRef={heading} headingId={stepId} />;
   } else if (step.kind === "why") {
     body = <SandboxWhy back={back(step.from)} headingRef={heading} headingId={stepId} />;
   } else if (vault !== null) {
@@ -1346,7 +1364,7 @@ export function ConnectDialog({ agents, onClose, onConnected }: { readonly agent
   }
 
   return (
-    <Dialog labelledBy={titleId} onClose={close} className="dialog--connect">
+    <Dialog labelledBy={titleId} onClose={cloudBusy ? undefined : close} className="dialog--connect">
       <h2 id={titleId} className="dialog__title">
         {t("connect.title")}
       </h2>
