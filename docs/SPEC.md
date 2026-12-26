@@ -4874,7 +4874,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   (waiting decisions, conflicts; product owner 2026-12-25, decision
   2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-): their count, summed from
   their items in the drawer (the Agents item's badge and the conflicts indicator), beside More's name and
-  said with it ("More, 3 items need your attention"); none while nothing does *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a161: a count rather than a dot)*; Notes or More pressed again while the drawer shows its tab closes
+  said with it ("More, 3 items need your attention"); none while nothing does; Notes or More pressed again while the drawer shows its tab closes
   the drawer, and choosing a place in the drawer closes it. Capture is the round button above the
   bar's right end; search is the top bar's magnifying glass (R-3.6.11). The bar, the top bar and the
   drawer keep clear of the notch and the home indicator (the safe areas), and the bar's items are
@@ -4930,7 +4930,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   vault, member and storage limits it sets); for an operator, every account (R-3.8.23) with the
   vaults it owns, its devices signed in, when one was last used and whether it is an operator or
   disabled, with **Make operator** on an account that isn't one, which asks first, naming the account and
-  saying only they can give the role up *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a186)*, or **Stop being
+  saying only they can give the role up, or **Stop being
   operator** on the operator's own row, at once (off, with the reason, for the last one), **Disable** or **Enable** and **Remove** on every other
   account's row (never the operator's own), Remove asking first, naming the account and what
   goes with it, and saying why it was refused (an account owner of a vault), and who may create
@@ -4939,8 +4939,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   reads the accounts and what the server offers again, after a refusal too; in the desktop app
   the shell asks each with the device's sign-in, the server's refusals kept with their codes
   (`last_operator`, `account_owner`), and its page names the account's own id and whether each
-  account is an operator or disabled (app-sync task 41) *(assumed 2026-12-25, not confirmed;
-  docs/assumptions/app-sync.md#a162: the buttons and their words)* (product owner 2026-12-25, decision
+  account is an operator or disabled (app-sync task 41) (product owner 2026-12-25, decision
   2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-); and the vaults this account owns there,
   each with **Export with history**, which has the browser download the vault's history archive
   (R-3.8.24) from the server straight to disk as `<vault>.allmend-history.jsonl` (the page never
@@ -5443,10 +5442,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the agent sends the secret as its bearer token (R-3.11.6). A name the account has a token for
   already is the server's refusal (409 `token_name_taken`), shown there; nothing is revoked or
   replaced. Each token made shows under its server's address, with a note that it is shown only
-  this once, and the form can make another *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a199)*. Only the desktop
+  this once, and the form can make another. Only the desktop
   app offers it (`accounts_issue_cloud_agent_token`). The secret is never
-  kept on this computer, and closing the dialog doesn't revoke the token *(assumed 2026-12-25, not
-  confirmed; docs/assumptions/app-sync.md#a163)*. Nothing is planned or recorded in the vault there; Back returns to the agents and
+  kept on this computer, and closing the dialog doesn't revoke the token. Nothing is planned or recorded in the vault there; Back returns to the agents and
   Done closes the dialog.
   The web build shows "Connect
   agents from the desktop app; connecting from here comes with sync." instead. Product names,
@@ -6171,8 +6169,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   excerpt the line); the note's own links to itself and to its headings (`[[#Budget]]`,
   `[[Plan#Budget]]` written in Plan) are not listed, as the graph counts them for nothing (02 "The
   graph"). Each entry's excerpt is its line as the link card shows a line (R-3.10.38): links as
-  their text, markers and tokens dropped, so no `[[…]]` (as a task's "mentioned in" shows it too)
-  (assumed 2026-12-11, not confirmed; docs/assumptions/app-sync.md#a228). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
+  their text, markers and tokens dropped, so no `[[…]]` (as a task's "mentioned in" shows it too). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
   2026-12-10-a-section-link-whose-heading-is-gone-shows-as-missing-and-li).
 - **R-3.6.167** Task descriptions (docs/proposals/task-description-ux.md; decision
   2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o, which replaced the box
@@ -6741,21 +6738,17 @@ OIDC (05 "Identity and auth") comes later.
   storage_per_account` bounds the bytes stored for the vaults an account owns (product owner
   2026-12-25, decision 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-; in bytes, counting
   each blob the vault store keeps for those vaults once per vault, history versions included until
-  GC removes them, R-3.9.9: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a164;
-  a deleted vault's bytes count again when it is restored, as its place in the vault quota does
-  *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a178)*). A quota left out is no limit, and a server without `[hosted]` has none; 0 is
+  GC removes them, R-3.9.9;
+  a deleted vault's bytes count again when it is restored, as its place in the vault quota does). A quota left out is no limit, and a server without `[hosted]` has none; 0 is
   refused at start, and so is a `storage_per_account` above 2^53-1 (9007199254740991) bytes, the
-  largest the apps read exactly from `GET /info` *(the upper bound: assumed 2026-12-25, not
-  confirmed; docs/assumptions/app-sync.md#a221)*. Creating a vault, restoring one and a transfer to an account at its quota,
+  largest the apps read exactly from `GET /info`. Creating a vault, restoring one and a transfer to an account at its quota,
   and an invite or an accept past a vault's, and a blob upload (also an agent's write through
-  MCP, R-3.13.2), an import, a restore or a transfer that would take an account past its storage
-  *(the transfer: assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a179)*, are
+  MCP, R-3.13.2), an import, a restore or a transfer that would take an account past its storage, are
   refused with 403 `quota_exceeded`, whose body names the `quota` and its `limit` (bytes for
   storage); nothing is changed, and a refused blob is not stored. Filling the storage exactly
   passes. A blob the vault has already counts nothing and is never refused, so a retried upload
   passes; a push stores no bytes of its own (its contents were counted when they were uploaded),
-  so it is never refused for storage *(assumed 2026-12-25, not confirmed;
-  docs/assumptions/app-sync.md#a180)*. An agent's write through MCP past the storage quota is
+  so it is never refused for storage. An agent's write through MCP past the storage quota is
   refused to the agent as that quota, never logged as an error.
   The count is taken in the transaction that would pass it, under the account's row lock (vaults,
   storage) or the vault's (members), so requests racing each other never pass a quota together; a vault
@@ -6794,13 +6787,12 @@ OIDC (05 "Identity and auth") comes later.
   accounts and none stored keeps, once, the one it had (the oldest by creation, then by id;
   decision 2026-12-25-the-first-account-is-stored-as-operator-at-its-sign-up). An operator can make another account an operator and stop being one, so the role can
   be shared or handed over and a server never depends on one person; the last operator can't give
-  the role up, so a server always has one (409 `last_operator`) *(assumed 2026-12-25, not
-  confirmed; docs/assumptions/app-sync.md#a165)*. `PUT /server/accounts/{user_id}/operator` → 204
+  the role up, so a server always has one (409 `last_operator`). `PUT /server/accounts/{user_id}/operator` → 204
   makes an account an operator too (one already is stays one; 404 `not_found` for no such
   account); while no role is stored, the first account is stored with it, so it stays one.
   `DELETE /server/accounts/{user_id}/operator` → 204 is the caller stepping down, for their own
   id only (403 `forbidden` for another operator's: an operator never takes the role from
-  another) *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a184: who can take the role away)*. Changes of the
+  another). Changes of the
   operators are serialised on the server's settings row, so operators stepping down together
   never leave it without one. `GET /me` → `{user, operator}` says whether the caller is one. `GET
   /server/accounts` → `{accounts: [{id, email, created_at, operator, disabled, vaults_owned,
@@ -6811,15 +6803,13 @@ OIDC (05 "Identity and auth") comes later.
   caller checked first). An operator also:
   - sets who may sign up (`open`, or by invite after the first account), stored in the account
     database, which wins over the config file's `[signup] mode` until it is set back to the
-    config file's *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a166)*:
+    config file's:
     `PUT /server/signup` `{mode: "open" | "invite"}` → 200 `{signup}`, as `GET /info` then says
     it (R-3.8.20); the config file's mode chosen is stored as none, so the file holds again
     (400 `invalid_body` for any other mode);
   - disables an account: it can't sign in (answered `invalid_credentials`, as a wrong password
     is, R-3.8.4), and its device tokens, sessions and agent tokens, OAuth refresh tokens included,
-    are refused (401; `invalid_grant`) until it is enabled again; nothing of it is removed
-    *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a167: what disabling
-    stops)*. `PUT /server/accounts/{user_id}/disabled` → 204 disables it, `DELETE` → 204
+    are refused (401; `invalid_grant`) until it is enabled again; nothing of it is removed. `PUT /server/accounts/{user_id}/disabled` → 204 disables it, `DELETE` → 204
     enables it again (either one twice changes nothing);
   - removes an account: `DELETE /server/accounts/{user_id}` → 204. Its device tokens, sessions,
     agent tokens, vault memberships and the invites it sent go, and history keeps naming it as
@@ -6827,10 +6817,9 @@ OIDC (05 "Identity and auth") comes later.
     account that is the account owner of a vault (R-3.8.15) is refused (409 `account_owner`)
     until that vault is transferred or deleted, so no vault is left without one; the vaults it
     deleted that wait for their purge (R-3.8.12) can no longer be restored and are purged by the
-    next GC pass, held by the operator who removed it until then *(assumed 2026-12-25, not
-    confirmed; docs/assumptions/app-sync.md#a168: what removal takes and what it refuses)*.
+    next GC pass, held by the operator who removed it until then.
   An operator disables or removes only other accounts (403 `forbidden` for their own: another
-  operator does it) *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a187)*, and every change is checked again
+  operator does it), and every change is checked again
   under the settings row's lock against an operator who can still sign in, so neither ever
   reaches the last operator who can: two operators disabling each other at once leave one. A
   disabled operator stays one, but doesn't count as one who can sign in, so the last enabled
@@ -6979,8 +6968,7 @@ use a device token or an agent token.
   accepted as a vouched-for actor is, without checking that the agent has a token *(assumed
   2026-12-25, not confirmed; docs/assumptions/app-sync.md#a169)*. The client names the agent when
   the local side of a pull's merge (from the file's base to its local content) was that one
-  agent's own work alone, as R-3.4.27 decides it, whether its push would have waited or not
-  *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a215)*; for a binary clash (R-3.4.29), on whichever file keeps
+  agent's own work alone, as R-3.4.27 decides it, whether its push would have waited or not; for a binary clash (R-3.4.29), on whichever file keeps
   that version, the path or the conflict copy. The device's own history records the merge as
   the device's with the agent as its co-author, as the server and every other device do (task
   app-sync/46); a binary clash's conflict copy that keeps the agent's version names it there too. A retry without
@@ -7713,8 +7701,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   blank lines between). A blank line is put after a block when the next line would otherwise read
   on into it. A Decision or Section changes how no other line reads: every heading stays one, and
   a line after the block that would still join its last step (an indented line of text, which a
-  blank line doesn't stop and which no edit re-indents) refuses it, nothing written (R-3.6.99)
-  (assumed 2026-12-11, not confirmed; docs/assumptions/app-sync.md#a229). Lines end in the note's line ending (R-3.1.4). Minimal writes (R-3.1.25): a Decision
+  blank line doesn't stop and which no edit re-indents) refuses it, nothing written (R-3.6.99). Lines end in the note's line ending (R-3.1.4). Minimal writes (R-3.1.25): a Decision
   or Section only inserts lines (or takes a blank or bare line's place) and an Input changes only
   the cursor's line and the `inputs:` entry. Every edit is applied, parsed again and refused unless
   the note is still a procedure, the inserted parts read back as asked (a Decision a decision with

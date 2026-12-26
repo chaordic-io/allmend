@@ -7,7 +7,7 @@ people: [product owner]      # who decided (names or roles); empty when an agent
 area: [release, sync]        # one or two of the spec's areas, e.g. invoicing
 spec: ["7"]                  # the docs/SPEC.md section(s)
 tests: []                    # the tests that pin it
-superseded-by:               # set later: the file of the decision that replaced it
+superseded-by: 2026-12-26-0-2-0-is-app-sync-and-the-web-app-mobile-is-0-3-0.md   # its 0.2.0 part; 0.1.0 stands
 ---
 
 ## Trigger

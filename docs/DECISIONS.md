@@ -8,8 +8,10 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-26 | [The owner confirms the builders' conventions A161 to A229 as built](decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md) | product | people (product owner) | sync |  |
 | 2026-12-26 | [One command sets up and starts a self-hosted server](decisions/2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server.md) | product | people (product owner) | server |  |
 | 2026-12-26 | [A script frees the space in target that no build uses](decisions/2026-12-26-a-script-frees-the-space-in-target-that-no-build-uses.md) | technical | people (product owner) | build |  |
+| 2026-12-26 | [0.2.0 is app sync and the web app; mobile is 0.3.0](decisions/2026-12-26-0-2-0-is-app-sync-and-the-web-app-mobile-is-0-3-0.md) | product | people (product owner) | method |  |
 | 2026-12-25 | [Upload progress is a callback on SyncClient and rides the vault's syncStatus event](decisions/2026-12-25-upload-progress-is-a-callback-on-syncclient-and-rides-the-va.md) | technical | agent | sync |  |
 | 2026-12-25 | [The storage quota counts blob sizes in the account database](decisions/2026-12-25-the-storage-quota-counts-blob-sizes-in-the-account-database.md) | technical | agent | server |  |
 | 2026-12-25 | [The Server page's account fields are required: every platform reports the operator and disabled flags, the user id and the storage limit](decisions/2026-12-25-the-server-page-s-account-fields-are-required-every-platform.md) | technical | agent | sync |  |
@@ -156,7 +158,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | 2026-12-03 | [Sync tools and their conflict-copy names are data, and a copy counts only beside its original](decisions/2026-12-03-sync-tools-and-their-conflict-copy-names-are-data-and-a-copy.md) | technical | agent | sync, format |  |
 | 2026-12-03 | [Right-click opens the app's own menus, never the web view's](decisions/2026-12-03-right-click-opens-the-app-s-own-menus-never-the-web-view-s.md) | product | together (product owner) | ux |  |
 | 2026-12-03 | [Resize handles move once per frame and size work waits for the drag's end; the sidebar and side panel are resizable](decisions/2026-12-03-resize-handles-move-once-per-frame-and-size-work-waits-for-t.md) | technical | together (product owner) | ux |  |
-| 2026-12-03 | [Release plan: 0.1.0 is desktop with safe bring-your-own sync; 0.2.0 brings Android, iOS and iPadOS with app sync](decisions/2026-12-03-release-plan-0-1-0-is-desktop-with-safe-bring-your-own-sync-.md) | product | people (product owner) | release, sync |  |
+| 2026-12-03 | [Release plan: 0.1.0 is desktop with safe bring-your-own sync; 0.2.0 brings Android, iOS and iPadOS with app sync](decisions/2026-12-03-release-plan-0-1-0-is-desktop-with-safe-bring-your-own-sync-.md) | product | people (product owner) | release, sync | superseded |
 | 2026-12-03 | [Per-computer state from another device is noticed and left in place, never moved aside](decisions/2026-12-03-per-computer-state-from-another-device-is-noticed-and-left-i.md) | technical | agent | sync, format |  |
 | 2026-12-03 | [New vaults get eight starter templates, written per market](decisions/2026-12-03-new-vaults-get-eight-starter-templates-written-per-market.md) | product | together (product owner) | format, ux |  |
 | 2026-12-03 | [macOS builds are signed ad hoc and Windows stays unsigned for now; Linux releases support Ubuntu 22.04 and Debian 12 or newer](decisions/2026-12-03-macos-builds-are-signed-ad-hoc-and-windows-stays-unsigned-fo.md) | product | people (product owner) | infra, ux |  |

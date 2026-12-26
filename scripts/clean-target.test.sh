@@ -4,7 +4,8 @@
 # target folder, never the real one: a unit, an incremental cache and a top-level folder nothing
 # used for longer than --days go, whole; ones used within it stay, a unit counting as used when
 # only its fingerprint was read; tools/ and e2e-locales/ stay however old; the programs at the top
-# of a profile folder stay; old *.profraw go and fresh ones stay; --dry-run deletes nothing; bad
+# of a profile folder stay; old *.profraw go and fresh ones stay; the default is one day; --all
+# leaves only tools/ and e2e-locales/; --dry-run deletes nothing; bad
 # arguments and a running cargo are refused with nothing deleted.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -94,7 +95,33 @@ kept llvm-cov-target
 echo "$out" | grep -q "would delete .*debug/build/serde/aaaa111122223333" || fail "the dry run does not list the old unit: $out"
 echo "$out" | grep -q "would free .* in 5 paths" || fail "the dry run's summary: $out"
 
+# The default is one day: a unit last used two days ago goes, one used today stays.
+build
+touch -a -m -t "$(date -u -d '2 days ago' +%Y%m%d%H%M 2>/dev/null || date -u -v-2d +%Y%m%d%H%M)" \
+  "$t/release/build/serde/dddd000011112222/fingerprint/lib-x" "$t/release/build/serde/dddd000011112222/out/libx.rlib"
+run
+[ "$status" -eq 0 ] || fail "a default run failed: $out"
+gone release/build/serde/dddd000011112222
+kept debug/build/serde/bbbb444455556666
+echo "$out" | grep -q "unused for 1 days" || fail "the default is not one day: $out"
+
+# --all: everything but tools/ and e2e-locales/, used or not; a dry run of it deletes nothing.
+build
+run --all --dry-run
+kept debug/build/serde/bbbb444455556666
+build
+run --all
+[ "$status" -eq 0 ] || fail "--all failed: $out"
+gone debug
+gone release
+gone new.profraw
+[ ! -e "$repo/default_old.profraw" ] || fail "--all kept the root's profraw"
+kept tools/bin/tauri-driver
+kept e2e-locales/de
+echo "$out" | grep -q "all of target/ but tools/ and e2e-locales/" || fail "--all's summary: $out"
+
 # Refused, deleting nothing: bad arguments, and a running cargo.
+build
 for args in "--days 0" "--days x" "--days" "--bogus"; do
   # shellcheck disable=SC2086 # each case is several words on purpose
   run $args

@@ -23,17 +23,20 @@ run on 2026-12-22 directly in target/ (2 GB).
 ## Decision
 
 `scripts/clean-target.sh` (`make clean-stale [DAYS=N]`, `--dry-run`) deletes, each whole, what no
-build read or wrote in N days (default 7): a cargo unit (`build/<crate>/<hash>/`, cargo 1.100's
+build read or wrote in N days (default 1; the owner, on the first default of 7: "anything you are not
+actively using at the moment can go", so it runs after a verified point, which reads everything
+a command of ours uses): a cargo unit (`build/<crate>/<hash>/`, cargo 1.100's
 build-dir layout, judged by its fingerprint, which every build reads), an incremental cache, a
 folder directly in target/ (except tools/ and e2e-locales/, made once by the Makefile), and
 *.profraw older than a day in target/ and the repository root. Use is judged by files' access and
-change times only, as listing a folder sets its own. It refuses while cargo or rustc runs. Nothing
+change times only, as listing a folder sets its own. `--all` deletes everything in target/ but tools/ and e2e-locales/, for a cold start. It refuses
+while cargo or rustc runs. Nothing
 in target/ is a source of truth, so the worst a deletion costs is a rebuild.
 
 ## Alternatives turned down
 
-- `cargo clean`: deletes the units every build still uses too; each of the gate's five target
-  folders would build from scratch.
+- `cargo clean` as the only cleanup: deletes the units every build still uses too, so each of the
+  gate's five target folders builds from scratch; kept as `--all`, chosen on purpose.
 - cargo-sweep: a new tool to pin and trust for what a short script does; and it predates cargo's
   new build-dir layout.
 - Keeping only the newest hash per crate: several hashes of one crate are in use at once (test,

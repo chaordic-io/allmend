@@ -334,10 +334,11 @@ self-host-test:
 	bash deploy/self-host.test.sh
 
 # Free the space in target/ that no build uses any more: units and caches nothing read for DAYS
-# (default 7) days, old coverage files (scripts/clean-target.sh). `make clean-stale DAYS=3`;
+# (default 1) days, old coverage files (scripts/clean-target.sh); best after a verified point.
+# `make clean-stale DAYS=3`; `make clean-stale ALL=1` empties target/ but the tools and locales;
 # `scripts/clean-target.sh --dry-run` lists first.
 clean-stale:
-	bash scripts/clean-target.sh $(if $(DAYS),--days $(DAYS))
+	bash scripts/clean-target.sh $(if $(DAYS),--days $(DAYS)) $(if $(ALL),--all)
 
 # The target cleanup's own test, on a made-up target folder (part of `make check`).
 clean-stale-test:

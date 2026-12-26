@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! R-3.8.23: the server's operators. The first account runs the server until a role is stored;
 //! an operator shares the role or hands it over, and the last one can't give it up (product
-//! owner 2026-12-25; the last-operator rule assumed 2026-12-25, docs/assumptions/app-sync.md#a165).
+//! owner 2026-12-25; the last-operator rule confirmed 2026-12-26, docs/assumptions/app-sync.md#a165).
 
 use allmend_server::db::StoreError;
 use allmend_server::ids::UserId;

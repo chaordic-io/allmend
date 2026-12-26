@@ -2,7 +2,7 @@
 //! R-3.8.23: what an operator manages on the Server page besides the operators: who may sign up,
 //! and disabling and removing accounts (product owner 2026-12-25, decision
 //! 2026-12-25-the-owner-changes-eleven-assumptions-2026-12-25-an-operator-; what disabling stops
-//! and what removal takes assumed 2026-12-25, docs/assumptions/app-sync.md#a166 to #a168).
+//! and what removal takes confirmed 2026-12-26, docs/assumptions/app-sync.md#a166 to #a168).
 
 use std::time::Duration;
 

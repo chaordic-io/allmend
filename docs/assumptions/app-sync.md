@@ -28,389 +28,6 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] The commands or flags differ on the owner's Tailscale version, or serve sets the header and the guide should switch trust_forwarded_for on
   - [ ] Other:
 
-- [ ] **A161. Is the badge on More (phone bar) a count or a dot?** — built (task app-sync/31 · docs/SPEC.md R-3.6.171)
-  The owner chose 'Dot or count' on 2026-12-25 (A70) without saying which.
-  - [x] A count of the waiting decisions and conflicts _(recommended, built)_
-  - [ ] A dot only
-  - [ ] Other:
-
-- [ ] **A162. What do the Server page's new operator buttons say?** — built (task app-sync/34 · docs/SPEC.md R-3.6.175)
-  Copy choice for the account actions the owner asked for (A81).
-  - [x] The wording in R-3.6.175 (written per market in all 12 catalogues) _(recommended, built)_
-  - [ ] Other wording
-  - [ ] Other:
-
-- [ ] **A163. Is a cloud agent's token secret kept on this computer, and does closing Connect revoke it?** — built (task app-sync/36 · docs/SPEC.md R-3.6.78)
-  The owner asked for a token shown once to copy (A134).
-  - [x] Never kept here, shown once; closing the dialog doesn't revoke it (it is listed and revoked under Server tokens) _(recommended, built)_
-  - [ ] Revoke it when the dialog is closed before the user confirms they copied it
-  - [ ] Other:
-
-- [ ] **A164. What counts towards the storage quota per account?** — built (task app-sync/32 · docs/SPEC.md R-3.8.21)
-  The owner asked for a storage quota (A73).
-  - [x] Every stored blob of the vaults the account owns, once per vault, history versions included until GC removes them _(recommended, built)_
-  - [ ] Only the current files' sizes
-  - [ ] Other:
-
-- [ ] **A165. Can the last operator give the role up?** — built (task app-sync/33 · docs/SPEC.md R-3.8.23)
-  Follows from the owner's A80 answer (reduce the bus factor).
-  - [x] No: 409 last_operator, so a server always has an operator _(recommended, built)_
-  - [ ] Yes: the server then falls back to the first account
-  - [ ] Other:
-
-- [ ] **A166. Where does a sign-up mode set on the Server page live, and which wins over the config file?** — built (task app-sync/34 · docs/SPEC.md R-3.8.23, R-3.8.2)
-  The owner asked that the operator can change the sign-up mode from the app (A81).
-  - [x] In the database; it wins over [signup] mode until set back to the config file's _(recommended, built)_
-  - [ ] The config file always wins; the page only shows it
-  - [ ] Other:
-
-- [ ] **A167. What does disabling an account do?** — built (task app-sync/34 · docs/SPEC.md R-3.8.23)
-  Account management asked for in A81.
-  - [x] Every token of the account is refused (401) until it is enabled again; nothing is removed _(recommended, built)_
-  - [ ] Also revoke its tokens, so enabling needs a new sign-in
-  - [ ] Other:
-
-- [ ] **A168. What does removing an account take, and when is it refused?** — built (task app-sync/34 · docs/SPEC.md R-3.8.23)
-  Account management asked for in A81.
-  - [x] Its tokens and memberships go, history keeps its name; refused while the account owns a vault or is the last operator _(recommended, built)_
-  - [ ] Also remove the vaults it owns
-  - [ ] Other:
-
-- [ ] **A169. Is an agent named as co-author of a device's merge checked against the agent's token?** — built (task app-sync/38 · docs/SPEC.md R-3.9.14)
-  Follows the owner's A145 answer: the held agent is credited as co-author of the merge.
-  - [x] No: it is accepted as an actor the device vouches for, as the device's other agent changes are _(recommended, built)_
-  - [ ] Yes: only an agent with an active token may be named
-  - [ ] Other:
-
-- [ ] **A170. Where does the 'Uploading N of M files' progress show?** — built (task app-sync/26 · app/src/shell/settings/VaultSync.tsx (ServerVaultDialog))
-  The spec (R-3.6.170) puts it under Upload. The row and popover come from SyncDetails/SyncStateLine, which this task doesn't own.
-  - [x] In the Upload dialog only, as a status line while the upload runs; the sidebar indicator and the vault's row just say syncing _(recommended, built)_
-  - [ ] Also in the sidebar's sync popover and the vault's row in Settings → Vaults
-  - [ ] Other:
-
-- [ ] **A171. What does 'files' count in N of M?** — built (task app-sync/26 · crates/vault-core/src/sync/client.rs (with_push_progress))
-  The owner's wording is files, and the round batches by ops. M can grow if a file is edited during the round, or shrink if the server refuses one as too large.
-  - [x] The round's ops (each file put, deleted or moved), N pushed of M to push in this round _(recommended, built)_
-  - [ ] Bytes uploaded, or blobs only
-  - [ ] Other:
-
-- [ ] **A172. How is the line worded?** — built (task app-sync/26 · app/src/i18n/locales/*.json vaultSync.uploadProgress)
-  Wording that can be changed later; the translations are written per market (for example de 'N von M Dateien hochgeladen').
-  - [x] 'Uploading {done} of {total} file(s)' in a status line, the button keeping 'Uploading…' _(recommended, built)_
-  - [ ] The button's label replaced by the count
-  - [ ] Other:
-
-- [ ] **A173. Which platforms should the image's notices cover for the server's crates?** — built (task app-sync/29 · app/scripts/notices.ts IMAGE_TARGETS; docs/SPEC.md R-3.8.19)
-  The Dockerfile names no platform; `make image` builds for the host. Covering both architectures can only list more crates than one build uses, never fewer.
-  - [x] Linux x86-64 and ARM64 (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu), the platforms of the distroless base, so one file holds for an image built on either _(recommended, built)_
-  - [ ] Only the platform of the machine building the image
-  - [ ] Other:
-
-- [ ] **A174. How should the smoke tell that the notices cover the server and the web app?** — built (task app-sync/29 · deploy/smoke.sh, the step that checks the image's THIRD-PARTY-NOTICES.txt)
-  The complete check against cargo tree and the lockfiles already runs in the build. The smoke only guards the copy into the runtime image and that both halves are there.
-  - [x] Check that `tokio` (a server crate) and `react` (a web app package) are listed _(recommended, built)_
-  - [ ] Only check that the file exists and is not empty
-  - [ ] Other:
-
-- [ ] **A176. What goes into the count?** — built (task app-sync/31 · app/src/shell/layout/PhoneBar.tsx useAttention)
-  The answer names only waiting decisions and conflicts. The drawer also shows an unreviewed-changes count and an unavailable-vault indicator.
-  - [x] Only waiting decisions and conflicts (callouts plus sync and git conflicts), counted the way the drawer counts them _(recommended, built)_
-  - [ ] Also unreviewed changes and unavailable vaults
-  - [ ] Other:
-
-- [ ] **A177. What does the badge look like and what does a screen reader hear?** — built (task app-sync/31 · app/src/shell/layout/PhoneBar.tsx; app/src/i18n/locales/*.json nav.moreBadge; docs/SPEC.md R-3.6.171)
-  styles.css is outside this task's paths, so I reused the badge style the sidebar already has.
-  - [x] The existing .badge pill placed inline after 'More', and the button is read as 'More, N items need your attention' (new key nav.moreBadge, written for each of the 12 locales) _(recommended, built)_
-  - [ ] A dot over the icon, which needs new CSS in styles.css (outside this task's paths)
-  - [ ] Other:
-
-- [ ] **A178. Does a deleted vault's storage still count until it is purged?** — built (task app-sync/32 · crates/allmend-server/src/db/quotas.rs OWNED_BYTES; docs/SPEC.md R-3.8.21)
-  The store keeps a deleted vault's blobs until its purge (30 days). Counting them would leave an account that deletes a vault to make room blocked until then.
-  - [x] No: a deleted vault's bytes count again when it is restored, as its place in the vault quota does, and a restore past the storage quota is refused _(recommended, built)_
-  - [ ] Yes: its bytes count until the purge, so a restore never passes the quota
-  - [ ] Other:
-
-- [ ] **A179. Is a transfer refused when the vault's bytes would take the new account owner past its storage quota?** — built (task app-sync/32 · crates/allmend-server/src/db/vaults.rs transfer_vault; docs/SPEC.md R-3.8.21)
-  The spec listed transfers only under the vault quota. Without the check, a transfer would let an account hold more than its quota.
-  - [x] Yes, 403 quota_exceeded naming storage_per_account, and the vault stays where it was _(recommended, built)_
-  - [ ] No: only the vault quota applies to a transfer
-  - [ ] Other:
-
-- [ ] **A180. Is a push ever refused for storage?** — built (task app-sync/32 · crates/allmend-server/src/sync.rs put_blob; docs/SPEC.md R-3.8.21)
-  The spec listed 'a push' among the storage refusals, but a push stores no bytes of its own: its contents are uploaded, and counted, first. A blob the vault already has is never refused, so a retry or a re-upload always passes.
-  - [x] No: the refusal comes at the upload; a push of contents already uploaded is never refused for storage _(recommended, built)_
-  - [ ] Also check the account's storage again on every push (refusing pushes once an operator has lowered the quota below what is stored)
-  - [ ] Other:
-
-- [ ] **A184. Can an operator take the operator role away from another operator, or only give up their own?** — built (task app-sync/33 · crates/allmend-server/src/http/operators.rs (stop_being_operator); docs/SPEC.md R-3.8.23; app/src/shell/settings/ServerPanel.tsx (Stop being operator only on your own row))
-  The owner's answer (A80) and R-3.8.23 say an operator can make others operators and stop being one; they don't say whether one operator can remove another. Only-yourself is the conservative choice: nobody loses the role without acting themselves.
-  - [x] Only their own: DELETE /server/accounts/{id}/operator works for the caller's own id; another operator's gets 403 forbidden _(recommended, built)_
-  - [ ] Any operator can remove any other operator's role (the last one still can't go)
-  - [ ] Other:
-
-- [ ] **A185. What do the role controls say?** — built (task app-sync/33 · app/src/i18n/locales/*.json server.operator.*)
-  Wording only, easy to change later. It follows the button names already in R-3.6.175 (whose wording is assumption A162, task app-sync/34).
-  - [x] 'Make operator' (aria label 'Make {email} an operator'), 'Stop being operator', an 'Operator' marker in the account's detail line, and for the last operator 'You're the only operator. Make someone else an operator first.', written per market in all 12 catalogues _(recommended, built)_
-  - [ ] Other wording
-  - [ ] Other:
-
-- [ ] **A186. Should Make operator ask first, given that the operator who grants the role can never take it back?** — built (app/src/shell/settings/ServerPanel.tsx:91)
-  Review (security): Make operator gives server-wide operator rights the moment it is clicked. It is one button per account row in a list of email addresses. Under R-3.8.23 only the new operator can give the role up (`DELETE` is own-id only, 403 for another's), so clicking the wrong row hands a stranger permanent rights to see every account, disable or remove accounts and change sign-up, and nobody can undo it. Stop being operator likewise locks the user out of the operator role at once with no confirmation. R-3.6.175 says only that Remove 'asks first'. The buttons and their words are assumption a162, so the documents don't settle whether these two ask.
-  - [x] Have Make operator ask first, naming the email and saying the grant can't be taken back by you. This is the more restrictive choice and can be loosened later. Stop being operator can stay a single click, or ask too if the owner prefers. _(recommended, built)_
-  - [ ] No confirmation for either button (current behaviour)
-  - [ ] Make operator asks first, naming the account and saying that only that person can give the role up; Stop being operator acts at once
-  - [ ] Both ask first
-  - [ ] Other:
-  <!-- review: {"file": "app/src/shell/settings/ServerPanel.tsx", "lens": "security", "title": "Should Make operator ask first, given that the operator who grants the role can never take it back?", "unit": "app-ui"} -->
-
-- [ ] **A187. Can an operator disable or remove their own account?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs (checked_other); docs/SPEC.md R-3.8.23; app/src/shell/settings/ServerPanel.tsx (no buttons on one's own row))
-  Self-removal would also leave nobody to hold the account's deleted vaults until their purge. The spec only said neither action applies to the last operator.
-  - [x] No: 403 forbidden; another operator does it (so the operator acting always stays one who can sign in) _(recommended, built)_
-  - [ ] Yes, unless they are the last operator who can sign in
-  - [ ] Other:
-
-- [ ] **A188. Can an operator disable or remove another operator?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs; docs/SPEC.md R-3.8.23)
-  The owner wants the role shared to reduce the bus factor, so co-operators can deal with one who has left. It is in tension with the A184 rule that an operator never takes the role from another.
-  - [x] Yes; the actor is an enabled operator, so a server always keeps one who can sign in _(recommended, built)_
-  - [ ] No: the other operator has to step down first
-  - [ ] Other:
-
-- [ ] **A189. What does a disabled account see when it signs in?** — built (task app-sync/34 · crates/allmend-server/src/http/accounts.rs authenticate_password; crates/allmend-server/src/db/users.rs sign_in_account; docs/SPEC.md R-3.8.23)
-  A distinct code would need new wording in every sign-in flow, including the desktop shell, which is outside this task.
-  - [x] invalid_credentials, the same answer as a wrong password _(recommended, built)_
-  - [ ] A distinct account_disabled code, given only after the correct password
-  - [ ] Other:
-
-- [ ] **A190. What happens to the deleted vaults (waiting for their 30-day purge) of an account that is removed?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs remove_account; crates/allmend-server/src/db/vaults.rs vaults_due_for_purge; docs/SPEC.md R-3.8.12, R-3.8.23)
-  vaults.owner_id references users without a cascade. No client lists deleted vaults, and only the removed account could have restored them.
-  - [x] They can no longer be restored and are purged by the next GC pass; the removing operator holds them until then _(recommended, built)_
-  - [ ] Removal is refused until they are purged
-  - [ ] They pass to the removing operator, who can still restore them for the rest of the 30 days
-  - [ ] Other:
-
-- [ ] **A191. Do the open invites a removed account sent stay open?** — built (task app-sync/34 · crates/allmend-server/src/db/admin.rs remove_account; docs/SPEC.md R-3.8.23; the removeBody string)
-  invites.created_by already cascades on delete, so keeping them would need a schema change.
-  - [x] No, they go with the account _(recommended, built)_
-  - [ ] Yes, they stay usable
-  - [ ] Other:
-
-- [ ] **A192. Does Disable ask first, as Remove does?** — built (task app-sync/34 · app/src/shell/settings/ServerPanel.tsx (ManageButtons, AskFirst))
-  Belongs to A162, the page's buttons and their words.
-  - [x] No: Disable and Enable act at once (reversible); only Remove asks _(recommended, built)_
-  - [ ] Both ask
-  - [ ] Other:
-
-- [ ] **A193. How does the operator change the sign-up mode?** — built (task app-sync/34 · app/src/shell/settings/ServerPanel.tsx SignupChooser; server.signup.choose* strings)
-  Choosing the config file's mode stores nothing, so the config file applies again (A166).
-  - [x] A dropdown: Anyone / Only people with an invitation, in place of the read-only line _(recommended, built)_
-  - [ ] Two buttons, or a toggle
-  - [ ] Other:
-
-- [ ] **A194. Open invites sent by a disabled account can still be accepted, including to sign up where sign-up is closed** — built (crates/allmend-server/src/http/invites.rs:201)
-  Review (behaviour): R-3.8.23 lists what disabling stops: signing in, device tokens, sessions, and agent tokens including OAuth refresh tokens. It says nothing about the invites the account sent. Every token lookup now filters on `users.disabled_at` (devices.rs:96, agents.rs:358/423, oauth.rs:353, users.rs:122), but invite acceptance and invite-backed sign-up (`invited()` in accounts.rs) do not. So an operator who disables an abusive account does not stop the open invites it handed out. Anyone holding one can still join that account's vaults. Where sign-up is closed (R-3.8.2) they can still create an account on the server. Removal deletes those invites (admin.rs), so disabling and removing treat them differently. Nothing in the spec, the decisions (2026-12-25-a-disabled-account-is-a-column-on-users-...) or task app-sync/34 covers this.
-  - [x] Option 2. It is the more restrictive choice, it matches 'nothing of it is removed' and 'refused until it is enabled again', and it can be loosened later. Add `AND creator not disabled` to the invite lookups used by accept and sign-up, and record the rule in R-3.8.23. _(recommended, built)_
-  - [ ] Current: a disabled account's open invites still work, both for joining a vault and for signing up
-  - [ ] Refuse invites created by a disabled account while it is disabled, answered as a closed or unknown invite, and keep them so they work again once it is enabled (nothing removed)
-  - [ ] Revoke the account's open invites when it is disabled
-  - [ ] Other:
-  <!-- review: {"file": "crates/allmend-server/src/http/invites.rs", "lens": "behaviour", "title": "Open invites sent by a disabled account can still be accepted, including to sign up where sign-up is closed", "unit": "vaultd-http"} -->
-
-- [ ] **A195. When the server logs this computer out but fails to revoke one of its agent tokens, does the sign-out count as 'server told'?** — built (task app-sync/35 · crates/vault-core/src/sync/account/api.rs (sign_out); docs/SPEC.md R-3.4.32)
-  Reporting not told is the cautious choice because the agent token still works on the server. The cost is that in this rare case the note's line that the device stays in the account's list is wrong.
-  - [x] No: it counts as not told, and the app shows its existing 'server couldn't be reached' note _(recommended, built)_
-  - [ ] Yes: only the logout itself counts
-  - [ ] Other:
-
-- [ ] **A196. Should the 'Signed out, server couldn't be reached' note also mention the agent tokens left on the server?** — built (task app-sync/35 · app/src/i18n/locales/*.json accounts.signedOutNotTold; app/src/shell/settings/Accounts.tsx)
-  The current wording makes no claim about agents, so it isn't wrong. Changing it would mean passing a new field through app/src/platform/accounts.ts, which this task doesn't own.
-  - [x] Leave the wording unchanged (it names only the device) _(recommended, built)_
-  - [ ] Add that the agents' sign-ins stay in Settings → Agents until revoked from another device, in all 12 locales
-  - [ ] Other:
-
-- [ ] **A197. When the server rejects this computer's token as no longer valid (401) and the app forgets the sign-in, should it also forget the agent tokens?** — built (task app-sync/35 · app/src-tauri/src/accounts/mod.rs forget_refused; AccountStore::forget_sign_in)
-  The owner's answer covers signing out. Agent tokens stay valid on the server after the device token is revoked, and forgetting them here without revoking them would leave them on the server with nothing on this computer to show they exist.
-  - [x] No: only an explicit sign-out forgets them _(recommended, built)_
-  - [ ] Yes: forget them whenever the sign-in is forgotten
-  - [ ] Other:
-
-- [ ] **A198. Does the cloud agent's name field start empty or with a default name?** — built (task app-sync/36 · app/src/shell/views/ConnectDialog.tsx (CloudConnect); docs/SPEC.md R-3.6.78)
-  The brief says to issue for the agent's name but gives no default for a hosted agent.
-  - [x] Empty: the user types the agent's name, and Create token stays disabled until it is a valid token name _(recommended, built)_
-  - [ ] A default such as "cloud" or the provider's name
-  - [ ] Other:
-
-- [ ] **A199. Can one visit to the cloud step create more than one token?** — built (task app-sync/36 · app/src/shell/views/ConnectDialog.tsx (CloudConnect); docs/SPEC.md R-3.6.78)
-  The spec says the secret is shown once beside the address, and says nothing about issuing several.
-  - [x] Yes: each token is shown under its server's address, and the form clears so another can be made _(recommended, built)_
-  - [ ] One token per visit, then the form is hidden
-  - [ ] Other:
-
-- [ ] **A200. Where does the token form sit, and which vault does it start on?** — built (task app-sync/36 · app/src/shell/views/ConnectDialog.tsx (CloudConnect))
-  The spec says "the vault and access chosen there" without saying how they are chosen.
-  - [x] Below the addresses and notes, as an "An agent that can't sign in" part; it starts on the open vault when that vault syncs, and offers a vault choice when several open vaults sync _(recommended, built)_
-  - [ ] A separate step after the address
-  - [ ] Other:
-
-- [ ] **A201. Is this offered only in the desktop app?** — built (task app-sync/36 · app/src/platform/accounts.ts (issueCloudAgentToken); app/src/platform/web.ts unchanged)
-  R-3.6.78 says Connect is desktop-only on the web.
-  - [x] Only the desktop app (the platform call is optional, and the web adapter doesn't offer it) _(recommended, built)_
-  - [ ] The web app too
-  - [ ] Other:
-
-- [ ] **A205. Should the quota error carry the body's `quota` and `limit` through the transport and the sync error, as the brief asks?** — built (task app-sync/42 · crates/vault-core/src/sync/http.rs (error_of), crates/vault-core/src/sync/client.rs (SyncError::Quota))
-  A new variant breaks code outside this task's paths. The R-3.6.169 wording only needs to know it is a quota refusal.
-  - [x] Carry only the code (`Server { 403, "quota_exceeded" }` becomes `SyncError::Quota`); the wording names no number _(recommended, built)_
-  - [ ] Add `TransportError::QuotaExceeded { quota, limit }` and `SyncError::Quota { quota, limit }`, which means editing vault-cli (its exhaustive `transport_failure` match) and the places in vault-mcp and vault-wasm that build `Server { status, code }` directly
-  - [ ] Other:
-
-- [ ] **A206. After a quota refusal, should the 5-minute runner round keep trying?** — built (task app-sync/42 · crates/vault-core/src/sync/client.rs (SyncError::is_retried), docs/SPEC.md R-3.4.26)
-  The spec says any other refusal is not retried on the interval. The copy was written so it does not promise an automatic sync.
-  - [x] No: wait for the next edit, server event or Sync now, as other refusals do (R-3.4.26) _(recommended, built)_
-  - [ ] Yes: keep the interval round, so space freed elsewhere is picked up within 5 minutes, at the cost of uploading the refused file again each time
-  - [ ] Other:
-
-- [ ] **A207. What does the vault's sync line say for a round past the storage quota?** — built (task app-sync/42 · app/src/i18n/locales/*.json `sync.errorQuota`, app/src/shell/settings/VaultSync.tsx)
-  R-3.6.169 says it is said as that limit of the account, never as access lost or as a refusal to try again later.
-  - [x] en-US: "Your account is at the storage limit this server sets, so your edits weren't uploaded. They're kept on this device until there's space again." (written per market in all 12 catalogues) _(recommended, built)_
-  - [ ] Also name the limit in bytes, which needs the body's `limit` carried through (see the first assumption)
-  - [ ] Other:
-
-- [ ] **A208. Does a link's first-sync check stay on after a quota refusal?** — built (task app-sync/42 · crates/vault-core/src/sync/client.rs (locked_round))
-  Read-only ends the link because that refusal never goes away. A quota does go away, so ending the check is not needed.
-  - [x] Yes: the quota passes once space is freed, so the link's check carries on in the next round _(recommended, built)_
-  - [ ] End it, as a read-only refusal does
-  - [ ] Other:
-
-- [ ] **A209. sync.errorQuota tells a member of a shared vault that *their* account is full, but the storage quota is the vault owner's** — built (app/src/i18n/locales/en-US.json:1739)
-  Review (behaviour): How Settings → Vaults and the popover should word a sync round past the storage quota when the reader may be a member of someone else's vault, not its owner. The status does not carry the vault's role.
-  - [x] One neutral wording that names the account that owns the vault ("The account that owns this vault is at the storage limit this server sets…"), in all 12 locales _(recommended, built)_
-  - [ ] Separate owner and member wordings, picked by the vault's role
-  - [ ] Keep "Your account is at the storage limit"
-  - [ ] Other:
-  <!-- review: {"file": "app/src/i18n/locales/en-US.json", "lens": "behaviour", "title": "sync.errorQuota tells a member of a shared vault that *their* account is full, but the storage quota is the vault owner's", "unit": "app-ui-core"} -->
-
-- [ ] **A210. A sign-out that told the server and forgot the sign-in still fails when one agent token can't be forgotten, and the retry then says 'server not told'** — built (crates/vault-core/src/sync/account/mod.rs:314)
-  Review (behaviour): What a sign-out should report when the server was told and the sign-in was forgotten, but an agent token's secret or entry can't then be forgotten on this computer.
-  - [x] Report the sign-out as told (Ok(true)), log a warning, and forget the leftover agent token at the next sign-out _(recommended, built)_
-  - [ ] Report the sign-out as failed (the old behaviour; a retry then wrongly says the server wasn't told)
-  - [ ] Add a separate outcome for the leftover agent tokens
-  - [ ] Other:
-  <!-- review: {"file": "crates/vault-core/src/sync/account/mod.rs", "lens": "behaviour", "title": "A sign-out that told the server and forgot the sign-in still fails when one agent token can't be forgotten, and the retry then says 'server not told'", "unit": "vault-core-sync"} -->
-
-- [ ] **A211. How does the CLI report a certificate that the check refuses?** — built (task app-sync/37 · crates/vault-cli/src/remote.rs (certificate_failure, certificate_message, watch_failure_line); docs/SPEC.md R-3.3.62)
-  R-3.3.62 says such a certificate is refused, naming both fingerprints, but not the exit code or the wording. An untrusted certificate already exited 6 before this change.
-  - [x] Exit 6 with CertificateProblem::describe(); for a self-signed or changed certificate it adds that the CLI accepts no certificate itself and that you compare the fingerprint and accept it when signing in to the server in the desktop app _(recommended, built)_
-  - [ ] Exit 1, as for a server that refused the request
-  - [ ] The bare transport error, as before
-  - [ ] Other:
-
-- [ ] **A212. Should the CLI keep following redirects from a sync server now that it uses the app's check?** — built (task app-sync/37 · crates/vault-cli/src/remote.rs server_client; docs/SPEC.md R-3.3.62)
-  The app follows no redirects (R-3.4.33), and the spec says the app is stricter than the CLI. Dropping redirects would be a CLI change nobody asked for. A redirect to another host still meets the pin check.
-  - [x] Yes: reqwest's default redirects as before, but https-only for an https:// server (never from https to http) _(recommended, built)_
-  - [ ] No redirects, exactly like the app's client
-  - [ ] Other:
-
-- [ ] **A213. Does the login's domain or email lookup also honour pins?** — built (task app-sync/37 · crates/vault-cli/src/find.rs (unchanged))
-  R-3.8.22 has the app's discovery trust the OS only. Once found, the server's own requests do honour its pin.
-  - [x] No: OS trust only, as in the app (no pin is ever kept for a domain) _(recommended, built)_
-  - [ ] Yes: use the pin of the server the lookup finds
-  - [ ] Other:
-
-- [ ] **A214. Should the OS verifier's error-level log of each refused certificate be suppressed?** — built (task app-sync/37 · crates/vault-cli/src/main.rs subscriber; crates/vault-core/src/sync/account/tls.rs is_refusal_log)
-  E9 says expected outcomes are never logged as errors. The new end-to-end test failed on this log.
-  - [x] Yes: the CLI's subscriber drops rustls_platform_verifier error-level events and keeps its warnings _(recommended, built)_
-  - [ ] No: leave it, and accept an error log for an expected outcome
-  - [ ] Other:
-
-- [ ] **A215. Is every agent whose own unpushed work a merge took in named as a co-author, or only agents whose sign-in is currently refused (held)?** — built (task app-sync/38 · crates/vault-core/src/sync/client.rs (merge) and crates/vault-core/src/sync/attribution.rs (note_merged, merged_agent); docs/SPEC.md R-3.9.14 (marked assumed 2026-12-25))
-  The client cannot know at pull time which agents are held: that is learnt only when a push is refused, and the round pulls before it pushes. A vouched agent whose edit is merged before its push has the same problem of its text going out as the device's.
-  - [x] Every agent whose own unpushed work alone made up the local side of the merge, held or not (built) _(recommended, built)_
-  - [ ] Only agents held at that moment because their own token was refused
-  - [ ] Other:
-
-- [ ] **A216. Is the agent still named when a person also edited the file before the merge?** — built (task app-sync/38 · crates/vault-core/src/sync/attribution.rs merged_agent (uses agents_of))
-  Without a merge, a file both a person and an agent changed already goes out as the device's with no agent named; it was never held back. Naming the agent only after a merge would be inconsistent with that.
-  - [x] No: only when the local side was that one agent's work alone, as R-3.4.27 already decides (built) _(recommended, built)_
-  - [ ] Yes: name any agent whose writes are among the local edits
-  - [ ] Other:
-
-- [ ] **A217. Does the retry that drops co-authors no longer in the vault keep the agent co-author?** — built (task app-sync/38 · crates/vault-core/src/sync/client.rs push_credited)
-  The spec's last-resort retry goes "without the co-authors" so a device is never blocked; keeping the agent there could keep an older server refusing the push.
-  - [x] Yes for the retry that keeps the members still listed (an agent is not a member); the last retry, without any co-authors, drops it too, as R-3.9.14 says (built) _(recommended, built)_
-  - [ ] Keep the agent even on the last retry without co-authors
-  - [ ] Other:
-
-- [ ] **A218. How is the storage limit worded on the Server page?** — built (task app-sync/41 · app/src/shell/settings/ServerPanel.tsx (server.limit.storage in app/src/i18n/locales/*.json))
-  R-3.6.175 says the page names the storage limit but doesn't give the wording or the units; formatSize is what attachments already use.
-  - [x] "Each account can store up to {size}." with the app's byte units (formatSize: KB/MB/GB in the locale's number format, base 1024) _(recommended, built)_
-  - [ ] Exact bytes
-  - [ ] Decimal units (GB = 10^9)
-  - [ ] Other:
-
-- [ ] **A219. What does the page show when a server's /info doesn't mention storage_per_account (a server older than the storage quota)?** — built (task app-sync/41 · crates/vault-core/src/sync/account/hosting.rs Limits; app/src/core/hosting.ts decodeServerInfo)
-  R-3.8.20 now lists storage_per_account, but older servers don't send it; refusing their whole info would hide the rest of the page.
-  - [x] No storage limit, nothing shown (serde default None in vault-core, null in decodeServerInfo) _(recommended, built)_
-  - [ ] Treat the answer as malformed and show none of the server's info
-  - [ ] Other:
-
-- [ ] **A220. What does the desktop Server page do if the shell's page lacks userId or an account's operator/disabled flag?** — built (task app-sync/41 · app/src/platform/accounts.ts decodeServerPage)
-  The shell built with this task always sends them, so a missing one is a bug at the boundary.
-  - [x] Reject it as a malformed shell reply (internal, reported) _(recommended, built)_
-  - [ ] Accept it and hide the controls, as before
-  - [ ] Other:
-
-- [ ] **A221. A storage limit above 2^53 bytes makes the app treat the server's whole GET /info as unreadable** — built (app/src/core/hosting.ts:75)
-  Review (behaviour): Should a `[hosted] storage_per_account` above 2^53-1 bytes (about 9 PB) be refused by the server's config, or accepted with the app tolerating or clamping it? I built the server-side refusal. It goes in crates/allmend-server/src/config.rs as STORAGE_PER_ACCOUNT_MAX, with the regression test a_storage_quota_above_what_the_apps_read_is_refused. That keeps the app's existing test, which expects 2**60 in GET /info to be rejected, and both sides now agree. The cap is not written into docs/SPEC.md as settled.
-  - [x] Server refuses a value above 2^53-1 at start (built) _(recommended, built)_
-  - [ ] App accepts any finite positive storage limit and shows it
-  - [ ] App treats an unsafe value as 'no limit shown'
-  - [ ] Other:
-  <!-- review: {"file": "app/src/core/hosting.ts", "lens": "behaviour", "title": "A storage limit above 2^53 bytes makes the app treat the server's whole GET /info as unreadable", "unit": "app-ui-core"} -->
-
-- [ ] **A223. Which MCP error code does a claim or release refused because of the server's certificate get?** — built (task app-sync/44 · crates/vault-mcp/src/service.rs (unconfirmed); docs/SPEC.md R-3.3.62 and R-3.4.30; docs/spec/03-agents-mcp-cli.md claim_task row)
-  The spec said only that an unreachable server is `offline` ("can't claim while offline"). A refused certificate never fixes itself by retrying later, and a new code would change the tools' contract. The CLI's exit code stays 6 either way.
-  - [x] `sync_error`, with the CLI's wording of the certificate problem (built) _(recommended, built)_
-  - [ ] `offline`, as before, with the certificate wording in the message
-  - [ ] A new code, e.g. `certificate`, added to the tools' error codes (R-3.3.40)
-  - [ ] Other:
-
-- [ ] **A224. What does the MCP's message say around the CLI's certificate wording?** — built (task app-sync/44 · crates/vault-mcp/src/service.rs (unconfirmed))
-  The CLI's wording includes "the CLI accepts no certificate itself ... accept it when signing in to the server in the desktop app", which is also right for an agent running under `allmend mcp`. The framing keeps the "nothing was claimed or released" ending that the other claim errors use.
-  - [x] "the vault's sync server was not trusted: <CLI wording>; nothing was claimed or released" (built) _(recommended, built)_
-  - [ ] Only the CLI's wording, with no MCP framing
-  - [ ] Other:
-
-- [ ] **A225. How should the web accounts UI word a Link or Open whose first round fails with the quota code?** — built (task app-sync/43 · app/src/core/webSync.ts failureOf)
-  A link's quota refusal comes after its reads reached the server, so the vault is usually linked and the quota shows in the status. This mapping is a safeguard, and it follows R-3.6.169: never read-only or access lost.
-  - [x] As the server's quota refusal (code `refused`, field `quota`, serverCode `quota_exceeded`, so `accounts.error.quota`), as the desktop shell's Upload refusal _(recommended, built)_
-  - [ ] As read-only (`refused` without a field)
-  - [ ] As a generic failure (`internal`)
-  - [ ] Other:
-
-- [ ] **A226. Should the merge's agent credit follow a rename that history did not record, such as an outside `mv` of the changed file (which the scan sees as a delete plus a new file)?** — built (task app-sync/46 · docs/SPEC.md R-3.4.21 (marked assumed 2026-12-25, not confirmed); crates/vault-core/src/sync/attribution.rs follow_renames)
-  R-3.3.79's lineage and R-3.4.27's attribution both go by history's records, so the credit does the same. A merged file's content differs from its base, so the scan never lists its rename as a rename op.
-  - [x] No. Only renames history recorded (made through the app, CLI or MCP) are followed. After an outside mv the old path's note goes with its delete, and the file at the new path goes out as the device's alone. _(recommended, built)_
-  - [ ] Yes. Infer the rename from the note id or the content and move the credit there too.
-  - [ ] Other:
-
-- [ ] **A227. When a binary clash keeps the agent's local version as the conflict copy, should the copy's record in this device's history name the agent too?** — built (task app-sync/46 · crates/vault-core/src/sync/client.rs merge (BinaryMerge::Conflict); docs/SPEC.md R-3.9.14)
-  R-3.9.14 already credits whichever file keeps the agent's version when it is pushed. The brief only named write_merge.
-  - [x] Yes. The copy's local record names the agent as co-author, matching what the push does. _(recommended, built)_
-  - [ ] No. Only the text merge's record names the agent.
-  - [ ] Other:
-
-- [ ] **A228. In a note's 'Linked from' list, does each entry's excerpt show its line as plain text (links as their text, markers and tokens dropped, no [[…]])?** — built (docs/SPEC.md R-3.6.166)
-  R-3.6.166 was marked assumed on 2026-12-11 without an item to answer it by.
-  - [x] Yes: as the link card shows a line, the same as a task's 'mentioned in' (built) _(recommended, built)_
-  - [ ] No: show the line as written, [[…]] and tokens included
-  - [ ] Other:
-
-- [ ] **A229. When a Decision or Section block would make a following indented line read as its last step, is the insert refused with nothing written?** — built (docs/SPEC.md R-3.10.53 (a procedure's Decision and Section))
-  This rule was marked assumed on 2026-12-11 without an item to answer it by.
-  - [x] Yes: refused, nothing written (R-3.6.99), so no other line changes how it reads (built) _(recommended, built)_
-  - [ ] No: insert it and put a blank line after it
-  - [ ] Other:
-
 ## Settled
 
 - A5. Task app-sync/02 has to write the callout's local text into the sync merge's history record, but the code that builds that record is outside the task's owns. Can the task also own crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs, or should it be built without the record for now? → (a, recommended) Add crates/vault-core/src/sync/client.rs and crates/vault-core/src/vault/tests.rs to the task's owns. In client.rs, `let note = MergeNote { resolutions: …, dropped_duplicates: … }` (about line 1278) becomes `let note = MergeNote::of(&merged);`. vault/tests.rs::losing_due gets `..MergeNote::default()`. Task 01 is built, and no other building task owns either file now. (changed from what was built) (agent, 2026-12-22) → docs/decisions/2026-12-22-task-app-sync-02-also-owns-the-sync-client-s-merge-record-ca.md (task app-sync/02)
@@ -574,3 +191,64 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
 - A203. Can task app-sync/38's owned paths be widened to the server's push handler and the history module? The held agent can't be recorded as a co-author of the device's merge inside crates/vault-core/src/sync and app/src-tauri/tests alone. → Widen owns to crates/allmend-server/src/http/sync.rs (check membership only for the `user:` co-authors and pass `agent:` ones through when the recorded actor is a person or device), crates/allmend-server/src/moving.rs plus its tests if needed, crates/allmend-server/tests, and crates/vault-core/src/history (let Coauthorship hold `agent:` co-authors without a session on a non-agent change; sessions stay people-only). Then build it in sync/attribution.rs (pushed_by/hold_back add the held agent as co-author of a merged file) and sync/client.rs, with tests against MemoryServer and the real server. (recommended) (changed from what was built) (agent (main session), 2026-12-25) → docs/decisions/2026-12-25-tasks-app-sync-37-38-and-41-own-the-files-their-builds-need-.md (task app-sync/38)
 - A204. Can task app-sync/41 own app/src-tauri/src/lib.rs and app/src-tauri/tests/core_bridge.rs? The new shell commands can't be reached without them. → Add app/src-tauri/src/lib.rs and app/src-tauri/tests/core_bridge.rs to the task's owns and build it as briefed: four commands (accounts_set_operator, accounts_set_signup, accounts_set_account_disabled, accounts_remove_account), registered and counted 27 -> 31. Optionally also add app/src-tauri/tests/hosting.rs for the end-to-end shell tests; otherwise they go in the unit tests under src/accounts, as agents.rs does. (changed from what was built) (agent (main session), 2026-12-25) → docs/decisions/2026-12-25-tasks-app-sync-37-38-and-41-own-the-files-their-builds-need-.md (task app-sync/41)
 - A222. ServerPage.userId and ServerAccount.operator/disabled stay optional, and ServerInfo.storagePerAccount was made optional, though every producer now always sets them → Make every adapter report them: make the fields required and delete the guard and its test, citing the decision (changed from what was built) (agent (main session), 2026-12-25) → docs/decisions/2026-12-25-the-server-page-s-account-fields-are-required-every-platform.md (answer task app-sync/45)
+- A161. Is the badge on More (phone bar) a count or a dot? → A count of the waiting decisions and conflicts (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/31)
+- A162. What do the Server page's new operator buttons say? → The wording in R-3.6.175 (written per market in all 12 catalogues) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A163. Is a cloud agent's token secret kept on this computer, and does closing Connect revoke it? → Never kept here, shown once; closing the dialog doesn't revoke it (it is listed and revoked under Server tokens) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/36)
+- A164. What counts towards the storage quota per account? → Every stored blob of the vaults the account owns, once per vault, history versions included until GC removes them (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/32)
+- A165. Can the last operator give the role up? → No: 409 last_operator, so a server always has an operator (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/33)
+- A166. Where does a sign-up mode set on the Server page live, and which wins over the config file? → In the database; it wins over [signup] mode until set back to the config file's (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A167. What does disabling an account do? → Every token of the account is refused (401) until it is enabled again; nothing is removed (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A168. What does removing an account take, and when is it refused? → Its tokens and memberships go, history keeps its name; refused while the account owns a vault or is the last operator (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A169. Is an agent named as co-author of a device's merge checked against the agent's token? → No: it is accepted as an actor the device vouches for, as the device's other agent changes are (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/38)
+- A170. Where does the 'Uploading N of M files' progress show? → In the Upload dialog only, as a status line while the upload runs; the sidebar indicator and the vault's row just say syncing (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/26)
+- A171. What does 'files' count in N of M? → The round's ops (each file put, deleted or moved), N pushed of M to push in this round (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/26)
+- A172. How is the line worded? → 'Uploading {done} of {total} file(s)' in a status line, the button keeping 'Uploading…' (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/26)
+- A173. Which platforms should the image's notices cover for the server's crates? → Linux x86-64 and ARM64 (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu), the platforms of the distroless base, so one file holds for an image built on either (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/29)
+- A174. How should the smoke tell that the notices cover the server and the web app? → Check that `tokio` (a server crate) and `react` (a web app package) are listed (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/29)
+- A176. What goes into the count? → Only waiting decisions and conflicts (callouts plus sync and git conflicts), counted the way the drawer counts them (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/31)
+- A177. What does the badge look like and what does a screen reader hear? → The existing .badge pill placed inline after 'More', and the button is read as 'More, N items need your attention' (new key nav.moreBadge, written for each of the 12 locales) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/31)
+- A178. Does a deleted vault's storage still count until it is purged? → No: a deleted vault's bytes count again when it is restored, as its place in the vault quota does, and a restore past the storage quota is refused (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/32)
+- A179. Is a transfer refused when the vault's bytes would take the new account owner past its storage quota? → Yes, 403 quota_exceeded naming storage_per_account, and the vault stays where it was (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/32)
+- A180. Is a push ever refused for storage? → No: the refusal comes at the upload; a push of contents already uploaded is never refused for storage (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/32)
+- A184. Can an operator take the operator role away from another operator, or only give up their own? → Only their own: DELETE /server/accounts/{id}/operator works for the caller's own id; another operator's gets 403 forbidden (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/33)
+- A185. What do the role controls say? → 'Make operator' (aria label 'Make {email} an operator'), 'Stop being operator', an 'Operator' marker in the account's detail line, and for the last operator 'You're the only operator. Make someone else an operator first.', written per market in all 12 catalogues (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/33)
+- A186. Should Make operator ask first, given that the operator who grants the role can never take it back? → Have Make operator ask first, naming the email and saying the grant can't be taken back by you. This is the more restrictive choice and can be loosened later. Stop being operator can stay a single click, or ask too if the owner prefers. (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md
+- A187. Can an operator disable or remove their own account? → No: 403 forbidden; another operator does it (so the operator acting always stays one who can sign in) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A188. Can an operator disable or remove another operator? → Yes; the actor is an enabled operator, so a server always keeps one who can sign in (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A189. What does a disabled account see when it signs in? → invalid_credentials, the same answer as a wrong password (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A190. What happens to the deleted vaults (waiting for their 30-day purge) of an account that is removed? → They can no longer be restored and are purged by the next GC pass; the removing operator holds them until then (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A191. Do the open invites a removed account sent stay open? → No, they go with the account (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A192. Does Disable ask first, as Remove does? → No: Disable and Enable act at once (reversible); only Remove asks (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A193. How does the operator change the sign-up mode? → A dropdown: Anyone / Only people with an invitation, in place of the read-only line (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/34)
+- A194. Open invites sent by a disabled account can still be accepted, including to sign up where sign-up is closed → Option 2. It is the more restrictive choice, it matches 'nothing of it is removed' and 'refused until it is enabled again', and it can be loosened later. Add `AND creator not disabled` to the invite lookups used by accept and sign-up, and record the rule in R-3.8.23. (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md
+- A195. When the server logs this computer out but fails to revoke one of its agent tokens, does the sign-out count as 'server told'? → No: it counts as not told, and the app shows its existing 'server couldn't be reached' note (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/35)
+- A196. Should the 'Signed out, server couldn't be reached' note also mention the agent tokens left on the server? → Leave the wording unchanged (it names only the device) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/35)
+- A197. When the server rejects this computer's token as no longer valid (401) and the app forgets the sign-in, should it also forget the agent tokens? → No: only an explicit sign-out forgets them (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/35)
+- A198. Does the cloud agent's name field start empty or with a default name? → Empty: the user types the agent's name, and Create token stays disabled until it is a valid token name (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/36)
+- A199. Can one visit to the cloud step create more than one token? → Yes: each token is shown under its server's address, and the form clears so another can be made (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/36)
+- A200. Where does the token form sit, and which vault does it start on? → Below the addresses and notes, as an "An agent that can't sign in" part; it starts on the open vault when that vault syncs, and offers a vault choice when several open vaults sync (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/36)
+- A201. Is this offered only in the desktop app? → Only the desktop app (the platform call is optional, and the web adapter doesn't offer it) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/36)
+- A205. Should the quota error carry the body's `quota` and `limit` through the transport and the sync error, as the brief asks? → Carry only the code (`Server { 403, "quota_exceeded" }` becomes `SyncError::Quota`); the wording names no number (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/42)
+- A206. After a quota refusal, should the 5-minute runner round keep trying? → No: wait for the next edit, server event or Sync now, as other refusals do (R-3.4.26) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/42)
+- A207. What does the vault's sync line say for a round past the storage quota? → en-US: "Your account is at the storage limit this server sets, so your edits weren't uploaded. They're kept on this device until there's space again." (written per market in all 12 catalogues) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/42)
+- A208. Does a link's first-sync check stay on after a quota refusal? → Yes: the quota passes once space is freed, so the link's check carries on in the next round (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/42)
+- A209. sync.errorQuota tells a member of a shared vault that *their* account is full, but the storage quota is the vault owner's → One neutral wording that names the account that owns the vault ("The account that owns this vault is at the storage limit this server sets…"), in all 12 locales (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md
+- A210. A sign-out that told the server and forgot the sign-in still fails when one agent token can't be forgotten, and the retry then says 'server not told' → Report the sign-out as told (Ok(true)), log a warning, and forget the leftover agent token at the next sign-out (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md
+- A211. How does the CLI report a certificate that the check refuses? → Exit 6 with CertificateProblem::describe(); for a self-signed or changed certificate it adds that the CLI accepts no certificate itself and that you compare the fingerprint and accept it when signing in to the server in the desktop app (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/37)
+- A212. Should the CLI keep following redirects from a sync server now that it uses the app's check? → Yes: reqwest's default redirects as before, but https-only for an https:// server (never from https to http) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/37)
+- A213. Does the login's domain or email lookup also honour pins? → No: OS trust only, as in the app (no pin is ever kept for a domain) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/37)
+- A214. Should the OS verifier's error-level log of each refused certificate be suppressed? → Yes: the CLI's subscriber drops rustls_platform_verifier error-level events and keeps its warnings (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/37)
+- A215. Is every agent whose own unpushed work a merge took in named as a co-author, or only agents whose sign-in is currently refused (held)? → Every agent whose own unpushed work alone made up the local side of the merge, held or not (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/38)
+- A216. Is the agent still named when a person also edited the file before the merge? → No: only when the local side was that one agent's work alone, as R-3.4.27 already decides (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/38)
+- A217. Does the retry that drops co-authors no longer in the vault keep the agent co-author? → Yes for the retry that keeps the members still listed (an agent is not a member); the last retry, without any co-authors, drops it too, as R-3.9.14 says (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/38)
+- A218. How is the storage limit worded on the Server page? → "Each account can store up to {size}." with the app's byte units (formatSize: KB/MB/GB in the locale's number format, base 1024) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/41)
+- A219. What does the page show when a server's /info doesn't mention storage_per_account (a server older than the storage quota)? → No storage limit, nothing shown (serde default None in vault-core, null in decodeServerInfo) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/41)
+- A220. What does the desktop Server page do if the shell's page lacks userId or an account's operator/disabled flag? → Reject it as a malformed shell reply (internal, reported) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/41)
+- A221. A storage limit above 2^53 bytes makes the app treat the server's whole GET /info as unreadable → Server refuses a value above 2^53-1 at start (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md
+- A223. Which MCP error code does a claim or release refused because of the server's certificate get? → `sync_error`, with the CLI's wording of the certificate problem (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/44)
+- A224. What does the MCP's message say around the CLI's certificate wording? → "the vault's sync server was not trusted: <CLI wording>; nothing was claimed or released" (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/44)
+- A225. How should the web accounts UI word a Link or Open whose first round fails with the quota code? → As the server's quota refusal (code `refused`, field `quota`, serverCode `quota_exceeded`, so `accounts.error.quota`), as the desktop shell's Upload refusal (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/43)
+- A226. Should the merge's agent credit follow a rename that history did not record, such as an outside `mv` of the changed file (which the scan sees as a delete plus a new file)? → No. Only renames history recorded (made through the app, CLI or MCP) are followed. After an outside mv the old path's note goes with its delete, and the file at the new path goes out as the device's alone. (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/46)
+- A227. When a binary clash keeps the agent's local version as the conflict copy, should the copy's record in this device's history name the agent too? → Yes. The copy's local record names the agent as co-author, matching what the push does. (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md (task app-sync/46)
+- A228. In a note's 'Linked from' list, does each entry's excerpt show its line as plain text (links as their text, markers and tokens dropped, no [[…]])? → Yes: as the link card shows a line, the same as a task's 'mentioned in' (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md
+- A229. When a Decision or Section block would make a following indented line read as its last step, is the insert refused with nothing written? → Yes: refused, nothing written (R-3.6.99), so no other line changes how it reads (built) (product owner, 2026-12-26) → docs/decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md

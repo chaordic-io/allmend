@@ -24,10 +24,11 @@ Nothing pushed (the owner pushes).
 2026-12-26 the owner asked for one command to set up and start a self-hosted server with the port
 settable: deploy/self-host.sh (make self-host PORT=N), tested by deploy/self-host.test.sh in the gate
 (decision 2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server); a real run was ready.
-scripts/clean-target.sh (make clean-stale) frees what no build used for N days; run once, 42 GB freed, gate green after it.
-Next only when the owner says: the open assumptions in docs/assumptions/ (the builders'
-conventions A161–A229; A111–A113 need real devices), the retro (docs/proposals/retro-2026-12-23.md
-§Q1–3), then the roadmap (STATUS.md: mobile, 0.2.0).
+scripts/clean-target.sh (make clean-stale, default 1 day, ALL=1) frees what no build used; 130 GB freed, gate green after.
+0.2.0 = app sync + web, mobile 0.3.0 (decision 2026-12-26-0-2-0-…). Only A111–A113 stay open.
+2026-12-26 the owner confirmed A161–A229 as built (decision 2026-12-26-the-owner-confirms-…).
+Next only when the owner says: A111–A113 (need real devices), the 0.2.0 release (the owner's), the retro (docs/proposals/retro-2026-12-23.md
+§Q1–3), then the roadmap (STATUS.md: mobile is 0.3.0).
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -40,15 +41,13 @@ conventions A161–A229; A111–A113 need real devices), the retro (docs/proposa
 - A blocking product question takes the recommended answer, marked `(assumed <date>, not confirmed)`
   in the spec and reported; tell the owner what was decided for them when they are at the keyboard.
 - Status and ETAs: as a table, clock times from `date`. Correctness over speed. No data loss, ever.
-- **The only stop point:** before app sync ("We stop before the sync server, that is your only
-  point to stop working, unless I say otherwise"). The release push, the CLA and the release itself
-  are the owner's, later.
+- The release push, the CLA and the release itself are the owner's.
 
-## Queue to the stop point (estimates from the proposals; each step fully verified and committed)
+## Queue (estimates from the proposals; each step fully verified and committed)
 
 | # | Step | Est. | Where |
 |---|---|---|---|
-| | **STOP**: then 0.2.0 = Android + iOS/iPadOS + app sync (decision 2026-12-03-release-plan-…) | | |
+| | 0.2.0 = app sync + web app + self-hosting (owner 2026-12-26, decision 2026-12-26-0-2-0-is-app-sync-…); 0.3.0 = Android + iOS/iPadOS | | |
 
 ## Other sessions (owner, 2026-12-11)
 
@@ -62,8 +61,7 @@ conventions A161–A229; A111–A113 need real devices), the retro (docs/proposa
 - Every assumption up to 2026-12-08 confirmed by the owner ("agree to all assumptions"; decision
   2026-12-08-the-owner-confirms-every-assumption-made-up-to-2026-12-08). `discipline assumptions` is
   empty; new assumptions are listed here again.
-- Assumption to confirm (2026-12-11, R-3.6.166): "Linked from" and a task's "mentioned in" show each excerpt as the link card shows a line (links as their text, no `[[…]]`). Options: (a) as built (recommended); (b) the line as written.
-- Assumption to confirm (2026-12-11, R-3.10.53): a Decision or Section that would make an indented line after it part of its last step (e.g. undo a setext heading) is refused, nothing written; found by the property test. Options: (a) refuse (recommended; nothing re-indents a line); (b) put the block elsewhere (after that paragraph).
+- A228 and A229 (2026-12-11, R-3.6.166, R-3.10.53) confirmed by the owner 2026-12-26 with A161–A229.
 - Answered by the owner 2026-12-11 (app-ui-tasks#3): no task without a title; with only a description the title is marked (decision 2026-12-11-a-task-needs-a-title-saving-with-only-a-description-marks-th).
 - 23 review questions (incl. Q app-shell#7: real agent CLIs in CI) (`discipline review questions`),
   each with its recommendation; not assumptions, nothing built on them.
@@ -73,9 +71,7 @@ conventions A161–A229; A111–A113 need real devices), the retro (docs/proposa
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-Owner 2026-12-26, after the cleanup commit: the cleanup's default to 1 day plus --all; 0.2.0 = app sync
-and web, mobile 0.3.0 (decision, STATUS.md); the owner confirmed A161–A229 as built (docs/assumptions/app-sync.md,
-a decision, SPEC markers). Files: scripts/clean-target*.sh, Makefile, docs/, .agents/STATUS.md.
+nothing
 
 ## State
 

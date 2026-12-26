@@ -3,10 +3,12 @@
 # Frees the space in target/ that no build uses any more (`make clean-stale`): everything in
 # target/ can be built again, so the worst a deletion costs is a rebuild, never a file of ours.
 #
-#   scripts/clean-target.sh [--days N] [--dry-run]
+#   scripts/clean-target.sh [--days N] [--all] [--dry-run]
 #
 # A build reads its units' fingerprints each time it runs, so a unit whose fingerprint nobody read
-# (or wrote) in N days (default 7) belongs to no build still made: an old version of a dependency,
+# (or wrote) in N days (default 1, owner 2026-12-26: what nothing works with now goes; run it
+# after a full verified point, which reads everything a command of ours still uses) belongs to no
+# build still made: an old version of a dependency,
 # old features or flags, a profile or target folder no longer built. Deleted, each whole:
 # - such a cargo unit, `target/**/build/<crate>/<hash>/` (cargo's build-dir layout, one folder per
 #   unit with its fingerprint and outputs);
@@ -15,6 +17,8 @@
 #   older Makefile used, such as llvm-cov-target), except tools/ and e2e-locales/, which the
 #   Makefile makes once and keeps;
 # - coverage leftovers older than a day: *.profraw directly in target/ and in the repository root.
+# --all deletes everything in target/ but tools/ and e2e-locales/, used or not: the next build
+# starts from nothing.
 # The programs and bundles cargo puts at the top of a profile folder stay.
 # Last access times need a file system that keeps them (Linux's default `relatime` does); without
 # them a unit counts as used when it was last built, which only rebuilds more.
@@ -25,8 +29,9 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 target="${CLEAN_TARGET_DIR:-$root/target}"
-days=7
+days=1
 dry=0
+all=0
 
 die() { echo "clean-target: $*" >&2; exit 1; }
 
@@ -35,7 +40,8 @@ while [ $# -gt 0 ]; do
     --days) [ $# -ge 2 ] || die "--days needs a value"; days="$2"; shift ;;
     --days=*) days="${1#--days=}" ;;
     --dry-run) dry=1 ;;
-    -h | --help) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --all) all=1 ;;
+    -h | --help) sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument '$1' (see --help)" ;;
   esac
   shift
@@ -70,6 +76,22 @@ drop() {
 used() {
   [ -n "$(find "$1" -type f \( -atime "-$days" -o -mtime "-$days" \) -print 2>/dev/null | head -n 1)" ]
 }
+
+# --all: everything but the tools and the locales, files directly in target/ too.
+if [ "$all" -eq 1 ]; then
+  for path in "$target"/* "$target"/.[!.]* "$root"/*.profraw; do
+    [ -e "$path" ] || continue
+    case "$(basename "$path")" in tools | e2e-locales) continue ;; esac
+    drop "$path"
+  done
+  mib=$((freed / 1024))
+  if [ "$dry" -eq 1 ]; then
+    echo "clean-target: would free ${mib} MiB in $count paths (all of target/ but tools/ and e2e-locales/)"
+  else
+    echo "clean-target: freed ${mib} MiB in $count paths (all of target/ but tools/ and e2e-locales/)"
+  fi
+  exit 0
+fi
 
 # Folders directly in target/ that no build touched (a profile or target folder inside one is
 # handled below when the folder itself is still used).
