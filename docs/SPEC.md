@@ -4930,7 +4930,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   vault, member and storage limits it sets); for an operator, every account (R-3.8.23) with the
   vaults it owns, its devices signed in, when one was last used and whether it is an operator or
   disabled, with **Make operator** on an account that isn't one, which asks first, naming the account and
-  saying only they can give the role up *(assumed 2026-12-25, not confirmed)*, or **Stop being
+  saying only they can give the role up *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a186)*, or **Stop being
   operator** on the operator's own row, at once (off, with the reason, for the last one), **Disable** or **Enable** and **Remove** on every other
   account's row (never the operator's own), Remove asking first, naming the account and what
   goes with it, and saying why it was refused (an account owner of a vault), and who may create
@@ -5443,7 +5443,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the agent sends the secret as its bearer token (R-3.11.6). A name the account has a token for
   already is the server's refusal (409 `token_name_taken`), shown there; nothing is revoked or
   replaced. Each token made shows under its server's address, with a note that it is shown only
-  this once, and the form can make another *(assumed 2026-12-25, not confirmed)*. Only the desktop
+  this once, and the form can make another *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a199)*. Only the desktop
   app offers it (`accounts_issue_cloud_agent_token`). The secret is never
   kept on this computer, and closing the dialog doesn't revoke the token *(assumed 2026-12-25, not
   confirmed; docs/assumptions/app-sync.md#a163)*. Nothing is planned or recorded in the vault there; Back returns to the agents and
@@ -6172,7 +6172,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   `[[Plan#Budget]]` written in Plan) are not listed, as the graph counts them for nothing (02 "The
   graph"). Each entry's excerpt is its line as the link card shows a line (R-3.10.38): links as
   their text, markers and tokens dropped, so no `[[…]]` (as a task's "mentioned in" shows it too)
-  (assumed 2026-12-11, not confirmed). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
+  (assumed 2026-12-11, not confirmed; docs/assumptions/app-sync.md#a228). The index's backlinks (R-3.2.23; MCP `backlinks`) keep every link (decision
   2026-12-10-a-section-link-whose-heading-is-gone-shows-as-missing-and-li).
 - **R-3.6.167** Task descriptions (docs/proposals/task-description-ux.md; decision
   2026-12-12-a-task-s-description-is-added-on-request-and-edited-in-the-o, which replaced the box
@@ -6800,7 +6800,7 @@ OIDC (05 "Identity and auth") comes later.
   account); while no role is stored, the first account is stored with it, so it stays one.
   `DELETE /server/accounts/{user_id}/operator` → 204 is the caller stepping down, for their own
   id only (403 `forbidden` for another operator's: an operator never takes the role from
-  another) *(assumed 2026-12-25, not confirmed: who can take the role away)*. Changes of the
+  another) *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a184: who can take the role away)*. Changes of the
   operators are serialised on the server's settings row, so operators stepping down together
   never leave it without one. `GET /me` → `{user, operator}` says whether the caller is one. `GET
   /server/accounts` → `{accounts: [{id, email, created_at, operator, disabled, vaults_owned,
@@ -6830,7 +6830,7 @@ OIDC (05 "Identity and auth") comes later.
     next GC pass, held by the operator who removed it until then *(assumed 2026-12-25, not
     confirmed; docs/assumptions/app-sync.md#a168: what removal takes and what it refuses)*.
   An operator disables or removes only other accounts (403 `forbidden` for their own: another
-  operator does it) *(assumed 2026-12-25, not confirmed)*, and every change is checked again
+  operator does it) *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a187)*, and every change is checked again
   under the settings row's lock against an operator who can still sign in, so neither ever
   reaches the last operator who can: two operators disabling each other at once leave one. A
   disabled operator stays one, but doesn't count as one who can sign in, so the last enabled
@@ -6980,7 +6980,7 @@ use a device token or an agent token.
   2026-12-25, not confirmed; docs/assumptions/app-sync.md#a169)*. The client names the agent when
   the local side of a pull's merge (from the file's base to its local content) was that one
   agent's own work alone, as R-3.4.27 decides it, whether its push would have waited or not
-  *(assumed 2026-12-25, not confirmed)*; for a binary clash (R-3.4.29), on whichever file keeps
+  *(assumed 2026-12-25, not confirmed; docs/assumptions/app-sync.md#a215)*; for a binary clash (R-3.4.29), on whichever file keeps
   that version, the path or the conflict copy. The device's own history records the merge as
   the device's with the agent as its co-author, as the server and every other device do (task
   app-sync/46); a binary clash's conflict copy that keeps the agent's version names it there too. A retry without
@@ -7714,7 +7714,7 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   on into it. A Decision or Section changes how no other line reads: every heading stays one, and
   a line after the block that would still join its last step (an indented line of text, which a
   blank line doesn't stop and which no edit re-indents) refuses it, nothing written (R-3.6.99)
-  (assumed 2026-12-11, not confirmed). Lines end in the note's line ending (R-3.1.4). Minimal writes (R-3.1.25): a Decision
+  (assumed 2026-12-11, not confirmed; docs/assumptions/app-sync.md#a229). Lines end in the note's line ending (R-3.1.4). Minimal writes (R-3.1.25): a Decision
   or Section only inserts lines (or takes a blank or bare line's place) and an Input changes only
   the cursor's line and the `inputs:` entry. Every edit is applied, parsed again and refused unless
   the note is still a procedure, the inserted parts read back as asked (a Decision a decision with

@@ -112,12 +112,6 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   - [ ] Only check that the file exists and is not empty
   - [ ] Other:
 
-- [ ] **A175. Is the badge on More a count or a dot?** — built (task app-sync/31 · app/src/shell/layout/PhoneBar.tsx (More's label); docs/SPEC.md R-3.6.171; already listed as docs/assumptions/app-sync.md#a161)
-  The owner answered A70 with 'a dot or count' and didn't say which. A161 was already recorded and marked (assumed 2026-12-25, not confirmed) in the spec.
-  - [x] A count of the waiting decisions plus the open conflicts _(recommended, built)_
-  - [ ] A dot only
-  - [ ] Other:
-
 - [ ] **A176. What goes into the count?** — built (task app-sync/31 · app/src/shell/layout/PhoneBar.tsx useAttention)
   The answer names only waiting decisions and conflicts. The drawer also shows an unreviewed-changes count and an unavailable-vault indicator.
   - [x] Only waiting decisions and conflicts (callouts plus sync and git conflicts), counted the way the drawer counts them _(recommended, built)_
@@ -146,24 +140,6 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   The spec listed 'a push' among the storage refusals, but a push stores no bytes of its own: its contents are uploaded, and counted, first. A blob the vault already has is never refused, so a retry or a re-upload always passes.
   - [x] No: the refusal comes at the upload; a push of contents already uploaded is never refused for storage _(recommended, built)_
   - [ ] Also check the account's storage again on every push (refusing pushes once an operator has lowered the quota below what is stored)
-  - [ ] Other:
-
-- [ ] **A181. Does a deleted vault's storage still count until it is purged?** — built (task app-sync/32 · crates/allmend-server/src/db/quotas.rs (OWNED_BYTES), crates/allmend-server/src/db/vaults.rs restore_vault; docs/SPEC.md R-3.8.21; docs/assumptions/app-sync.md#a178)
-  The store keeps a deleted vault's blobs for 30 days. Counting them would leave an account that deletes a vault to make room blocked until the purge.
-  - [x] No: its bytes count again when it is restored (as its place in the vault quota does), and a restore past the storage quota is refused _(recommended, built)_
-  - [ ] Yes: its bytes count until the purge, so a restore never passes the quota
-  - [ ] Other:
-
-- [ ] **A182. Is a transfer refused when the vault's bytes would take the new account owner past its storage quota?** — built (task app-sync/32 · crates/allmend-server/src/db/vaults.rs transfer_vault; docs/SPEC.md R-3.8.21; docs/assumptions/app-sync.md#a179)
-  The spec listed transfers only under the vault quota. Without this check, a transfer could let an account hold more than its quota.
-  - [x] Yes: 403 quota_exceeded naming storage_per_account, and the vault stays where it was _(recommended, built)_
-  - [ ] No: only the vault quota applies to a transfer
-  - [ ] Other:
-
-- [ ] **A183. Is a push ever refused for storage?** — built (task app-sync/32 · crates/allmend-server/src/sync.rs put_blob; docs/SPEC.md R-3.8.21 (reworded from 'a push, a blob upload or an import'); docs/assumptions/app-sync.md#a180)
-  A push stores no bytes of its own: its contents are uploaded, and counted, first.
-  - [x] No: the refusal comes at the upload; a push of contents already uploaded is never refused for storage _(recommended, built)_
-  - [ ] Also check the account's storage on every push, refusing pushes once an operator has lowered the quota below what is stored
   - [ ] Other:
 
 - [ ] **A184. Can an operator take the operator role away from another operator, or only give up their own?** — built (task app-sync/33 · crates/allmend-server/src/http/operators.rs (stop_being_operator); docs/SPEC.md R-3.8.23; app/src/shell/settings/ServerPanel.tsx (Stop being operator only on your own row))
@@ -421,6 +397,18 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
   R-3.9.14 already credits whichever file keeps the agent's version when it is pushed. The brief only named write_merge.
   - [x] Yes. The copy's local record names the agent as co-author, matching what the push does. _(recommended, built)_
   - [ ] No. Only the text merge's record names the agent.
+  - [ ] Other:
+
+- [ ] **A228. In a note's 'Linked from' list, does each entry's excerpt show its line as plain text (links as their text, markers and tokens dropped, no [[…]])?** — built (docs/SPEC.md R-3.6.166)
+  R-3.6.166 was marked assumed on 2026-12-11 without an item to answer it by.
+  - [x] Yes: as the link card shows a line, the same as a task's 'mentioned in' (built) _(recommended, built)_
+  - [ ] No: show the line as written, [[…]] and tokens included
+  - [ ] Other:
+
+- [ ] **A229. When a Decision or Section block would make a following indented line read as its last step, is the insert refused with nothing written?** — built (docs/SPEC.md R-3.10.53 (a procedure's Decision and Section))
+  This rule was marked assumed on 2026-12-11 without an item to answer it by.
+  - [x] Yes: refused, nothing written (R-3.6.99), so no other line changes how it reads (built) _(recommended, built)_
+  - [ ] No: insert it and put a blank line after it
   - [ ] Other:
 
 ## Settled

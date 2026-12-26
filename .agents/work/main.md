@@ -10,13 +10,20 @@ owns: []
 
 ## Continuation point (start here)
 
-Earlier history: .agents/HISTORY.md and docs/history.md. 2026-12-21 to 12-23 (owner: "Build out the
-entire sync/web proposal, as intended, to the end running our discipline process."): app-sync
-(tasks 01–25) and review-answers-2026-12-21 (01–09) built and committed through 81761bb, proposals
-set to built; gate, e2e web 263 / desktop 136 and smoke green 2026-12-23. Nothing pushed (the owner
-pushes). Retro written: docs/proposals/retro-2026-12-23.md (status proposal; §Q1–3 are the owner's).
-Next only when the owner says: answer the assumptions in docs/assumptions/ (A145 and the Connect /
-co-author ones first), accept or change the retro, then the roadmap (STATUS.md: mobile, 0.2.0).
+Earlier history: .agents/HISTORY.md and docs/history.md. 2026-12-21 to 12-23: app-sync (tasks
+01–25) and review-answers-2026-12-21 (01–09) built. 2026-12-25 the owner answered the assumptions
+(a16addf: 164 confirmed, eleven changes). Those changes were built as app-sync/26–46 and committed
+through a397254, with the follow-ups the builders found (41–46). The proposal is back to built. The
+review loop is clean (181/181 pairs current), and on 2026-12-26 the gate, e2e web, e2e desktop,
+smoke, bundles and the AppImage start were all green. Bugs found on the way, each fixed with a
+regression test:
+- the first account could lose the operator role to an account made in the same second (28de9c8);
+- the merge's Keep theirs on a title whose @id one side lost (24ed1eb);
+- the harness's readiness checks, and three test races (dea7033, 858068a, 6220bcb).
+Nothing pushed (the owner pushes).
+Next only when the owner says: the open assumptions in docs/assumptions/ (the builders'
+conventions A161–A229; A111–A113 need real devices), the retro (docs/proposals/retro-2026-12-23.md
+§Q1–3), then the roadmap (STATUS.md: mobile, 0.2.0).
 
 **How to work (product owner, standing; details in .agents/USER.md and WORKING.md):**
 - Autonomous: work through the queue below without waiting. Commit at verified points on `main` as
@@ -62,7 +69,7 @@ co-author ones first), accept or change the retro, then the roadmap (STATUS.md: 
 - Owner's open suggestion (not built): `[[` suggestions rank title matches before text matches (R-3.2.24 is path order).
 
 ## In progress
-The owner's 2026-12-25 changes are all built and committed (through 22a5f44). The review loop is clean: run 1 wf_6c88f23b-72f (9 fixed, 2 rejected), run 2 wf_0c32a3e4-e71 (5 fixed: R-3.6.24 wording, agent credit following a rename in sync/attribution.rs and client.rs, the binary copy's credit test, one shared helper), 181/181 pairs current. The fixes are uncommitted. Running: make check (scratchpad gate33.log). Next: commit the review fixes, the slow suites (app-e2e-web, app-e2e-desktop, smoke, bundles, AppImage start), the proposal back to built. Then merge the duplicate assumptions (A175 = A161, A178–180 = A181–183), give the bare markers items, and report.
+nothing
 
 ## State
 
