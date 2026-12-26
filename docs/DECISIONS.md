@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-26 | [One command sets up and starts a self-hosted server](decisions/2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server.md) | product | people (product owner) | server |  |
+| 2026-12-26 | [A script frees the space in target that no build uses](decisions/2026-12-26-a-script-frees-the-space-in-target-that-no-build-uses.md) | technical | people (product owner) | build |  |
 | 2026-12-25 | [Upload progress is a callback on SyncClient and rides the vault's syncStatus event](decisions/2026-12-25-upload-progress-is-a-callback-on-syncclient-and-rides-the-va.md) | technical | agent | sync |  |
 | 2026-12-25 | [The storage quota counts blob sizes in the account database](decisions/2026-12-25-the-storage-quota-counts-blob-sizes-in-the-account-database.md) | technical | agent | server |  |
 | 2026-12-25 | [The Server page's account fields are required: every platform reports the operator and disabled flags, the user id and the storage limit](decisions/2026-12-25-the-server-page-s-account-fields-are-required-every-platform.md) | technical | agent | sync |  |
