@@ -6,7 +6,9 @@
 # builds the image and starts compose; a second run with another port keeps the keys and moves the
 # address with the port; a public URL given is kept across later runs; bad arguments are refused
 # before anything runs; a port another program holds is refused; a server never ready fails with
-# its logs, bounded; stop stops.
+# its logs, bounded; stop stops; --data-dir keeps the data in a folder (compose.data-dir.yml on top,
+# the server's subfolder handed to its user), kept on later runs, and refuses to move away from
+# data already somewhere else, or onto a vault.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=deploy/bounded.sh
@@ -22,6 +24,7 @@ cat >"$dir/bin/docker" <<'FAKE'
 echo "docker $*" >>"$FAKE_CALLS"
 case "$1" in
   build) cat >/dev/null ;;
+  volume) case " ${FAKE_VOLUMES:-} " in *" $3 "*) ;; *) exit 1 ;; esac ;;
   compose)
     case "$*" in
       *" ps -q "*) ;;
@@ -38,7 +41,7 @@ env_file="$dir/env"
 run() {
   status=0
   : >"$dir/calls"
-  out=$(bounded 30 env FAKE_CALLS="$dir/calls" FAKE_READY="${READY:-yes}" SELF_HOST_ENV="$env_file" \
+  out=$(bounded 30 env FAKE_CALLS="$dir/calls" FAKE_VOLUMES="${VOLUMES:-}" FAKE_READY="${READY:-yes}" SELF_HOST_ENV="$env_file" \
     SELF_HOST_WAIT_SECONDS=2 PATH="$dir/bin:$PATH" bash "$here/self-host.sh" "$@" 2>&1) || status=$?
   [ "$status" -ne 124 ] || fail "self-host hung on '$*': $out"
 }
@@ -115,5 +118,51 @@ echo "$out" | grep -q "fake server log line" || fail "the server's logs not show
 run stop
 [ "$status" -eq 0 ] || fail "stop failed: $out"
 grep -q "^docker compose -f .*deploy/compose.yml --env-file $env_file stop$" "$dir/calls" || fail "stop did not stop: $(cat "$dir/calls")"
+
+# --data-dir: a relative folder is stored as an absolute one, its subfolders made, the server's
+# handed to uid 65532 in a container, and compose run with the override on top.
+env_file="$dir/env-data"
+cd "$dir"
+run --port "$port" --no-build --data-dir "data/srv/"
+cd - >/dev/null
+[ "$status" -eq 0 ] || fail "a run with --data-dir failed: $out"
+[ "$(val ALLMEND_DATA_DIR)" = "$dir/data/srv" ] || fail "data folder not stored absolute: $(cat "$env_file")"
+[ -d "$dir/data/srv/seaweedfs" ] && [ -d "$dir/data/srv/server" ] || fail "the data subfolders not made"
+override="-f .*deploy/compose.yml -f .*deploy/compose.data-dir.yml --env-file $env_file"
+grep -q "^docker compose $override run --rm --no-deps -T --user 0 --entrypoint chown -v $dir/data/srv/server:/d:z seaweedfs 65532:65532 /d$" "$dir/calls" \
+  || fail "the server's folder not handed to its user: $(cat "$dir/calls")"
+grep -q "^docker compose $override up -d$" "$dir/calls" || fail "compose not started with the data folder: $(cat "$dir/calls")"
+echo "$out" | grep -q "Data:     $dir/data/srv/server (accounts) and $dir/data/srv/seaweedfs (vaults)" || fail "the data folder not printed: $out"
+# A later run without the option keeps the folder; so does stop.
+run --no-build
+grep -q "^docker compose $override up -d$" "$dir/calls" || fail "the data folder not kept: $(cat "$dir/calls")"
+run stop
+grep -q "^docker compose $override stop$" "$dir/calls" || fail "stop without the data folder: $(cat "$dir/calls")"
+# Moving away from a folder that holds data: refused, the folder kept, nothing started.
+run --no-build --data-dir "$dir/elsewhere"
+[ "$status" -ne 0 ] || fail "a move away from data was allowed"
+echo "$out" | grep -q "the data is in $dir/data/srv" || fail "the move's refusal does not name the data: $out"
+[ "$(val ALLMEND_DATA_DIR)" = "$dir/data/srv" ] || fail "a refused move changed the env file"
+grep -q "up -d" "$dir/calls" && fail "started after a refused move: $(cat "$dir/calls")"
+# The same folder again is no move.
+run --no-build --data-dir "$dir/data/srv"
+[ "$status" -eq 0 ] || fail "the same data folder again was refused: $out"
+
+# From volumes that exist to a folder: refused, naming the volume.
+env_file="$dir/env-vol"
+VOLUMES="allmend_seaweedfs-data" run --port "$port" --no-build --data-dir "$dir/fresh"
+[ "$status" -ne 0 ] || fail "a data folder beside existing volumes was allowed"
+echo "$out" | grep -q "in the volume allmend_seaweedfs-data" || fail "the volume not named: $out"
+[ -z "$(val ALLMEND_DATA_DIR)" ] || fail "a refused data folder was stored"
+grep -q "up -d" "$dir/calls" && fail "started beside existing volumes: $(cat "$dir/calls")"
+
+# A vault folder, /, and paths compose can't carry: refused before anything runs.
+mkdir -p "$dir/vault/.allmend"
+for d in "$dir/vault" / "$dir/a:b" "$dir/a\$b"; do
+  run --data-dir "$d"
+  [ "$status" -ne 0 ] || fail "--data-dir '$d' was not refused"
+  [ -s "$dir/calls" ] && fail "--data-dir '$d' ran something: $(cat "$dir/calls")"
+done
+echo "$out" | grep -q "must not contain" || fail "the bad path's refusal unclear: $out"
 
 echo "self-host.test: ok"

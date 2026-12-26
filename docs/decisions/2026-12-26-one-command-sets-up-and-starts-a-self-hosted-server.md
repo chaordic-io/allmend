@@ -33,7 +33,9 @@ is built or started. The compose file, its volumes and the manual steps are unch
 
 - Bind mounts to a folder the user chooses instead of the named volumes: with rootless Podman the
   server's user (65532) maps to a host uid that can't write a folder the user owns, so it would
-  fail on exactly the setup this was asked for; the volumes are on the computer's disk already.
+  fail on exactly the setup this was asked for; the volumes are on the computer's disk already. Later the
+  same day the owner asked for it as an option, with the ownership solved in a container:
+  `2026-12-26-self-hosted-server-data-can-live-in-a-folder-the-owner-choos.md`.
 - Publishing an image so no build is needed: a release decision for the owner, not part of this.
 
 ## Conventions taken during the build

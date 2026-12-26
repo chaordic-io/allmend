@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Keeps the server's data in a folder you choose instead of the compose project's volumes: added
+# on top of compose.yml when ALLMEND_DATA_DIR is set (deploy/self-host.sh --data-dir does both).
+#
+#   docker compose -f deploy/compose.yml -f deploy/compose.data-dir.yml --env-file deploy/.env up -d
+#
+# Each mount replaces the volume compose.yml mounts at the same path. The folder's `server`
+# subfolder must belong to uid 65532, the server's user (self-host.sh sees to it); SeaweedFS
+# takes over its own `seaweedfs` subfolder when it starts. `z` lets SELinux hosts share them.
+
+services:
+  seaweedfs:
+    volumes:
+      - ${ALLMEND_DATA_DIR:?set ALLMEND_DATA_DIR}/seaweedfs:/data:z
+  allmend-server:
+    volumes:
+      - ${ALLMEND_DATA_DIR:?set ALLMEND_DATA_DIR}/server:/var/lib/allmend-server:z

@@ -85,7 +85,8 @@ path = "/var/lib/allmend-server/accounts.db"
 - **Self-host:** the minimal setup is a compose file with `allmend-server` (SQLite) and SeaweedFS,
   set up and started from a checkout by one command, `deploy/self-host.sh` (its env file with
   random store keys kept across runs, the image, compose, ready; the host port and the public
-  URL as options; owner 2026-12-26). All vault
+  URL as options; owner 2026-12-26). The data is in the compose project's volumes, or with
+  `--data-dir` in a folder the owner chooses (`deploy/compose.data-dir.yml`; owner 2026-12-26). All vault
   data is in the store, and only the SQLite account file is local to `allmend-server`. The image
   carries the web app, and the compose file serves it at `/` (R-3.8.19), and in
   `/usr/share/doc/allmend-server/` the licence and the third-party notices; a browser reaches it

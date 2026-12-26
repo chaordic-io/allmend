@@ -9,6 +9,7 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
 | 2026-12-26 | [The owner confirms the builders' conventions A161 to A229 as built](decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md) | product | people (product owner) | sync |  |
+| 2026-12-26 | [Self-hosted server data can live in a folder the owner chooses](decisions/2026-12-26-self-hosted-server-data-can-live-in-a-folder-the-owner-choos.md) | product | people (product owner) | server |  |
 | 2026-12-26 | [One command sets up and starts a self-hosted server](decisions/2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server.md) | product | people (product owner) | server |  |
 | 2026-12-26 | [A script frees the space in target that no build uses](decisions/2026-12-26-a-script-frees-the-space-in-target-that-no-build-uses.md) | technical | people (product owner) | build |  |
 | 2026-12-26 | [0.2.0 is app sync and the web app; mobile is 0.3.0](decisions/2026-12-26-0-2-0-is-app-sync-and-the-web-app-mobile-is-0-3-0.md) | product | people (product owner) | method |  |

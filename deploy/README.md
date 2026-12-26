@@ -26,11 +26,32 @@ the data are kept, and only what you pass changes. Its options:
 | `--public-url URL` | `http://localhost:<port>` | the address clients use: your `https://` address behind a TLS proxy |
 | `--bind ADDR` | `127.0.0.1` | the host address; see below |
 | `--signup first-user\|open` | `first-user` | who may sign up |
+| `--data-dir DIR` | the volumes | keep the data in this folder instead; see below |
 | `--no-build` | | start with the image already built |
 
 `deploy/self-host.sh status` shows the containers and `deploy/self-host.sh stop` stops them; the
 data stays in the volumes `allmend_allmend-server-data` (the account database) and
-`allmend_seaweedfs-data` (the vaults), on this computer's disk.
+`allmend_seaweedfs-data` (the vaults), on this computer's disk (`docker volume inspect` shows
+where; with rootless Podman, under `~/.local/share/containers/storage/volumes/`).
+
+To keep the data in a folder of your choosing, such as a disk you back up, pass `--data-dir`
+on the first run:
+
+```sh
+deploy/self-host.sh --port 8090 --data-dir ~/allmend-server-data
+```
+
+`DIR/seaweedfs` then holds the vaults and `DIR/server` the account database; later runs keep the
+folder without the option. The script hands `DIR/server` to the server's user (uid 65532) from
+inside a container, so it works with rootless Podman too. It refuses to switch to a folder
+while the volumes exist, or to another folder while the old one holds data, so an empty server
+never starts beside your data: stop it, move the files yourself, then run again. The folder holds
+the store's own files, not markdown (your readable copy is the vault folder on your computer).
+With rootless Podman its files belong to your sub-uids, so back it up with
+`podman unshare tar -czf backup.tgz -C ~/allmend-server-data .` while the server is stopped.
+By hand: add `-f deploy/compose.data-dir.yml` after `-f deploy/compose.yml`, with
+`ALLMEND_DATA_DIR` set in `deploy/.env` and `DIR/server` owned by uid 65532 as the engine maps it
+(`podman unshare chown 65532:65532 DIR/server`, or `sudo chown` with rootful Docker).
 
 The same by hand:
 

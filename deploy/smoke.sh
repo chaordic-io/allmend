@@ -53,15 +53,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# --- deploy/.env.example names exactly the variables compose.yml reads ------------------------
+# --- deploy/.env.example names exactly the variables the compose files read -------------------
 # The smoke test exports its own variables, so without this check a renamed or missing variable
-# in the template operators copy (deploy/README.md) would go unnoticed.
-step "check deploy/.env.example matches compose.yml"
+# in the template operators copy (deploy/README.md) would go unnoticed. The template serves
+# compose.yml and the data-folder override on top of it (compose.data-dir.yml), so both count.
+step "check deploy/.env.example matches the compose files"
 # `$${VAR}` in compose.yml is a literal `${VAR}` for the container's shell, not a compose variable.
-compose_vars=$(grep -o '[^$]\${[A-Z_][A-Z0-9_]*' "$HERE/compose.yml" | sed 's/.*{//' | sort -u)
+compose_vars=$(cat "$HERE/compose.yml" "$HERE/compose.data-dir.yml" | grep -o '[^$]\${[A-Z_][A-Z0-9_]*' | sed 's/.*{//' | sort -u)
 example_vars=$(grep -E '^[A-Z_][A-Z0-9_]*=' "$HERE/.env.example" | cut -d= -f1 | sort -u)
 [ -n "$compose_vars" ] || fail "found no variables in deploy/compose.yml"
-[ "$compose_vars" = "$example_vars" ] || fail "deploy/.env.example does not match deploy/compose.yml:
+[ "$compose_vars" = "$example_vars" ] || fail "deploy/.env.example does not match the compose files:
 $(diff <(echo "$compose_vars") <(echo "$example_vars") || true)"
 
 # --- the example config parses (it is not used by compose) -----------------------------------

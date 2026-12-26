@@ -24,6 +24,7 @@ Nothing pushed (the owner pushes).
 2026-12-26 the owner asked for one command to set up and start a self-hosted server with the port
 settable: deploy/self-host.sh (make self-host PORT=N), tested by deploy/self-host.test.sh in the gate
 (decision 2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server); a real run was ready.
+--data-dir DIR (owner "yes" 2026-12-26) keeps the data in a folder (compose.data-dir.yml; smoke.sh checks .env.example against both compose files); real Podman run ready, gate green 16:26.
 scripts/clean-target.sh (make clean-stale, default 1 day, ALL=1) frees what no build used; 130 GB freed, gate green after.
 0.2.0 = app sync + web, mobile 0.3.0 (decision 2026-12-26-0-2-0-…). Only A111–A113 stay open.
 2026-12-26 the owner confirmed A161–A229 as built (decision 2026-12-26-the-owner-confirms-…).
