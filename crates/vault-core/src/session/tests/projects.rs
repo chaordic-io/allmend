@@ -46,6 +46,7 @@ fn r_3_3_58_create_project_op_in_the_root_or_a_folder() {
         Op::CreateProject {
             name: "Website relaunch".into(),
             folder: String::new(),
+            key: None,
         },
     );
     assert_eq!(r.created, Some(vp("Website relaunch/index.md")));
@@ -59,6 +60,7 @@ fn r_3_3_58_create_project_op_in_the_root_or_a_folder() {
         Op::CreateProject {
             name: "Acme".into(),
             folder: "/work/clients/".into(),
+            key: None,
         },
     );
     assert_eq!(r2.created, Some(vp("work/clients/Acme/index.md")));
@@ -74,6 +76,7 @@ fn r_3_3_58_create_project_op_in_the_root_or_a_folder() {
             Op::CreateProject {
                 name: taken.into(),
                 folder: "elsewhere".into(),
+                key: None,
             },
         );
         assert_eq!(e, "invalid", "{taken}");
@@ -81,12 +84,14 @@ fn r_3_3_58_create_project_op_in_the_root_or_a_folder() {
     let blank = Op::CreateProject {
         name: " ".into(),
         folder: String::new(),
+        key: None,
     };
     assert_eq!(refused(&mut s, blank), "invalid");
     for folder in [".allmend", "views", "views/x", "attachments", ".hidden/x"] {
         let op = Op::CreateProject {
             name: "New".into(),
             folder: folder.into(),
+            key: None,
         };
         assert_eq!(refused(&mut s, op), "invalid", "{folder}");
     }
@@ -234,6 +239,8 @@ fn r_3_7_15_a_new_hash_project_goes_to_the_folder_asked_for() {
         project_folder: "Home".into(),
         parent: None,
         description: Vec::new(),
+        unknown_project: None,
+        project_name: None,
     };
     let done = s.capture(&request, &APP).unwrap();
     assert_eq!(done.created_project.as_deref(), Some("garden"));
@@ -268,6 +275,7 @@ fn r_3_10_16_a_project_or_note_made_in_another_spelling_of_a_folder_is_refused_w
         let project = Op::CreateProject {
             name: "Acme".into(),
             folder: folder.into(),
+            key: None,
         };
         assert_eq!(refused(&mut s, project), "invalid", "{folder}");
         let note = Op::CreateNote {
@@ -287,6 +295,8 @@ fn r_3_10_16_a_project_or_note_made_in_another_spelling_of_a_folder_is_refused_w
         project_folder: "work".into(),
         parent: None,
         description: Vec::new(),
+        unknown_project: None,
+        project_name: None,
     };
     assert_eq!(s.capture(&request, &APP).unwrap_err().code, "invalid");
     let work: Vec<String> = fs
@@ -304,6 +314,7 @@ fn r_3_10_16_a_project_or_note_made_in_another_spelling_of_a_folder_is_refused_w
         Op::CreateProject {
             name: "Acme".into(),
             folder: "Work".into(),
+            key: None,
         },
     );
     assert_eq!(r.created, Some(vp("Work/Acme/index.md")));

@@ -60,6 +60,8 @@ import { LINK_DRAG, linkSourceOf, linkTextFor, useCopyLink, vaultOf } from "../l
 import { minimalChange } from "./merge";
 import { editorShadow } from "./shadow";
 import { changeOf, useCompletionToast } from "../tasks/useTaskActions";
+import { CreateProjectDialog, type ProjectAnswer } from "../notes/ProjectFolder";
+import { unknownProjectToken } from "./projectToken";
 import { buildSpecs, taskId } from "./specs";
 import { acquireNote, asEditorText, fromCore, fromTwin, type Member, type SharedNote } from "./sharedNote";
 import { LiveSession, type LiveState } from "./liveSession";
@@ -412,6 +414,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
    */
   const taskOpRef = useRef<(line: number, change: TaskChange) => void>(() => undefined);
   /**
+   * The cursor left line `line` (docs/proposals/open-vaults-and-unknown-projects.md §Q6): a task
+   * there with a `@project(key)` naming no project asks "Create project “key”?" (`projectAsk`).
+   */
+  const leftLineRef = useRef<(line: number) => void>(() => undefined);
+  /** Where the line the cursor is on starts, to tell when it leaves it. */
+  const cursorLineStart = useRef<number | null>(null);
+  /** The lines (by their text) answered No or dismissed: not asked about again while they read the same. */
+  const dismissedLines = useRef(new Set<string>());
+  /** The question about a line's unknown `@project(key)`: its line, its text then, and the key. */
+  const [projectAsk, setProjectAsk] = useState<{ readonly line: number; readonly text: string; readonly key: string } | null>(null);
+  const projectAsking = useRef(false);
+  /**
    * "/date" (R-3.6.99): off a task's line, where the picked date goes as text; on one, the task's
    * due date the dialog opens on, and `answer`, which takes the picked date (null clears it) or
    * `undefined` for none.
@@ -683,6 +697,30 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   // What a clicked checkbox does; the widgets call the latest version through this ref.
   const toggleRef = useRef<(task: number, line: number) => void>(() => undefined);
   useEffect(() => {
+    leftLineRef.current = (lineNumber) => {
+      const editor = view.current;
+      const reparse = parser.current;
+      if (editor === null || reparse === null || projectAsking.current || lineNumber > editor.state.doc.lines) return;
+      const text = editor.state.doc.line(lineNumber).text;
+      // Only a line with a project token is worth a parse; the core's parse decides what it holds.
+      if (!text.includes("@project(") || dismissedLines.current.has(text)) return;
+      const stillThere = (editorView: EditorView | null) => editorView !== null && lineNumber <= editorView.state.doc.lines && editorView.state.doc.line(lineNumber).text === text;
+      whenParsed(editor, reparse, (state) => {
+        const parsed = freshParse(state);
+        if (parsed === null || !stillThere(view.current)) return;
+        core.listProjects({ kind: "vault", vault: vault.id }).then(
+          (projects) => {
+            const key = unknownProjectToken(parsed, lineNumber, projects);
+            if (key === null || projectAsking.current || !stillThere(view.current)) return;
+            projectAsking.current = true;
+            setProjectAsk({ line: lineNumber, text, key });
+          },
+          (raw: unknown) => {
+            reportError(raw);
+          },
+        );
+      });
+    };
     taskOpRef.current = (lineNumber, change) => {
       const run = async () => {
         const note = shared.current;
@@ -742,6 +780,34 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       });
     };
   });
+
+  /**
+   * The answer about a line's unknown `@project(key)` (§Q6, §Q8): Create project makes it under the
+   * name given, keeping `key` as its key so the token matches; Don't add a project takes the token
+   * off that task through the core (a minimal write); either, or Cancel, leaves that line unasked
+   * while it reads the same.
+   */
+  const answerProjectAsk = (ask: { readonly line: number; readonly text: string; readonly key: string }, answer: ProjectAnswer | null) => {
+    projectAsking.current = false;
+    setProjectAsk(null);
+    dismissedLines.current.add(ask.text);
+    view.current?.focus();
+    if (answer === null) return;
+    if (answer.kind === "drop") {
+      taskOpRef.current(ask.line, (ref) => Promise.resolve({ op: { kind: "update_task", task: ref, changes: [{ kind: "remove", key: "project" }] } }));
+      return;
+    }
+    const op = { kind: "create_project", name: answer.name, folder: answer.folder, key: ask.key } as const;
+    core.applyOps(vault.id, [op]).then(
+      (result) => {
+        bump(changeOf([op], result, vault.id));
+        toast({ text: t("addTask.projectCreated", { name: answer.name }) });
+      },
+      (raw: unknown) => {
+        toast({ text: t(ERROR_MESSAGES[toCoreError(raw).code]) });
+      },
+    );
+  };
 
   // How a Ctrl/Cmd+clicked link opens (R-3.6.13): the editor's handlers call the latest version.
   const openLinkRef = useRef(openLink);
@@ -1152,6 +1218,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   const at = placeLinkAt(update.state);
                   setCursorLink((prev) => (prev === null || at === null ? at : linkKey(prev) === linkKey(at) ? prev : at));
                 }
+                if (update.docChanged || update.selectionSet) {
+                  // The line the cursor was on, where it is in the new text: left when it is not
+                  // the line the cursor is on now (§Q6).
+                  const now = update.state.doc.lineAt(update.state.selection.main.head);
+                  const was = cursorLineStart.current;
+                  cursorLineStart.current = now.from;
+                  if (was !== null) {
+                    const at = Math.min(update.docChanged ? update.changes.mapPos(was, -1) : was, update.state.doc.length);
+                    const left = update.state.doc.lineAt(at).number;
+                    if (left !== now.number) leftLineRef.current(left);
+                  }
+                }
                 if (update.docChanged || update.selectionSet || parsed) {
                   const model = freshModel(update.state);
                   if (model !== null) {
@@ -1419,6 +1497,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
               const parsed = await core.parseNote(path, text);
               return { title: parsed.title, vault: vault.name, body: <NotePrint vault={vault.id} path={path} text={text} parsed={parsed} remote={embedNote.current.remote} linkStates={view.current?.state.field(linkStatesField, false) ?? new Map()} /> };
             },
+            // What the print is made from: the text (a new value on each change), the chips' states and the remote images loaded.
+            version: () => [view.current?.state.doc ?? shared.current?.doc?.text, view.current?.state.field(linkStatesField, false), embedNote.current.remote.size],
           }
         : null,
     [state, core, path, vault.id, vault.name],
@@ -1784,6 +1864,18 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   view.current?.focus();
                 },
               );
+            }}
+          />
+        )}
+        {projectAsk !== null && (
+          <CreateProjectDialog
+            vault={vault.id}
+            name={projectAsk.key}
+            onAnswer={(answer) => {
+              answerProjectAsk(projectAsk, answer);
+            }}
+            onCancel={() => {
+              answerProjectAsk(projectAsk, null);
             }}
           />
         )}

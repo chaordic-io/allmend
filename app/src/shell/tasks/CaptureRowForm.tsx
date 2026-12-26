@@ -68,11 +68,12 @@ export interface CaptureRow {
   /** The text, status and error back to how the row opened. */
   readonly reset: () => void;
   /**
-   * Saves what is typed with the list's defaults and `extra` (a parent, a project's folder). On
+   * Saves what is typed with the list's defaults and `extra` (a parent; the answer to "Create
+   * project “Name”?" with its name and folder, R-3.7.15). On
    * success the row is emptied for the next one, the lists reload and `after` runs; a failure
    * (of the save or of `after`) is shown on the row, its text kept.
    */
-  readonly send: (extra: Pick<CaptureRequest, "parent" | "project_folder">, after?: (result: CaptureResult) => Promise<void> | void) => Promise<void>;
+  readonly send: (extra: Pick<CaptureRequest, "parent" | "project_folder" | "unknown_project" | "project_name">, after?: (result: CaptureResult) => Promise<void> | void) => Promise<void>;
 }
 
 export function useCaptureRow(vault: VaultSummary | null, defaults: CaptureDefaults | null, options?: { readonly placement?: boolean }): CaptureRow {

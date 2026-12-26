@@ -1325,6 +1325,31 @@ pub enum Op {
         /// The new title.
         title: String,
     },
+    /// Replace the title as the app's edit box does, reading its project as capture does
+    /// (R-3.7.15; docs/proposals/open-vaults-and-unknown-projects.md): the first `#Name` or
+    /// `#"Quoted name"` of `title` that is not a tag the task has already
+    /// ([`super::Session::title_project`] previews it) is taken out of the title and names the
+    /// task's project. An existing project gets the task as triage gives it one (R-3.1.48: a
+    /// top-level Inbox task moves into the project, any other gets `@project(key)`); one that
+    /// does not exist needs `unknown_project`: `create` makes it (named `project_name`, else as
+    /// typed, in `project_folder`) and files the task there, `drop` leaves the task's project as
+    /// it is; without an answer the op is `invalid` (field `unknown_project`) and nothing is
+    /// written. A title with no such phrase is `set_title`.
+    EditTitle {
+        /// The task.
+        task: TaskAddress,
+        /// The new title, as typed.
+        title: String,
+        /// The answer for a project that does not exist.
+        #[serde(default)]
+        unknown_project: Option<UnknownProject>,
+        /// The name `create` gives the project; absent or null: the name typed.
+        #[serde(default)]
+        project_name: Option<String>,
+        /// The folder `create` makes the project in (`""`, the default: the vault's root).
+        #[serde(default)]
+        project_folder: String,
+    },
     /// Set or clear the due date; a time the task's `@due` has is kept (R-3.6.14).
     SetDue {
         /// The task.
@@ -1409,6 +1434,15 @@ pub enum Op {
         task: TaskAddress,
         /// The project key.
         project: String,
+    },
+    /// Take a task out of its project: "No project" in the project picker
+    /// (docs/proposals/open-vaults-and-unknown-projects.md §3). Its `@project` token goes; a
+    /// top-level task whose project is the folder it is in moves to the Inbox, as triage moves
+    /// one out of it (R-3.1.48). A subtask that has its parent's project is `invalid`; a task
+    /// with no project is left as it is.
+    ClearProject {
+        /// The task.
+        task: TaskAddress,
     },
     /// Move a task with its subtree to the end of a note.
     Move {
@@ -1554,6 +1588,12 @@ pub enum Op {
         /// The folder to make it in (`""`, the default: the vault's root; R-3.6.43).
         #[serde(default)]
         folder: String,
+        /// Its key, written into its `index.md` (R-3.1.37): a project made for a `@project(key)`
+        /// token keeps the token's value, so the token matches it
+        /// (docs/proposals/open-vaults-and-unknown-projects.md §Q8). Absent or null: the key
+        /// its folder's name gives (R-3.3.58). A key taken already or not valid is `invalid`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
     },
     /// Make a folder a project: `type: project` in its `index.md`, created when missing
     /// (R-3.10.22); `created` is the `index.md` when it was made.
@@ -1925,6 +1965,30 @@ pub struct CaptureRequest {
     /// save (R-3.10.8, R-3.6.167): nothing in it is read as a token; blank lines are dropped.
     #[serde(default)]
     pub description: Vec<String>,
+    /// The answer to "Create project “Name”?" for a project the text names that does not exist
+    /// (the preview's `project` with `exists: false`; R-3.7.15): `create` makes it and files the
+    /// task there, `drop` saves the task without a project. Absent or null: a new `#Name` is
+    /// created, as before, and a typed `@project(key)` naming no project is refused (`invalid`,
+    /// field `unknown_project`), so no save writes a project that does not exist
+    /// (docs/proposals/open-vaults-and-unknown-projects.md). Ignored when the project exists.
+    #[serde(default)]
+    pub unknown_project: Option<UnknownProject>,
+    /// The name of the project `create` makes (one line): absent or null, the `#Name` as typed,
+    /// or the token's value. A project made from a typed `@project(key)` keeps `key` as its key
+    /// whatever its name, so the token matches it.
+    #[serde(default)]
+    pub project_name: Option<String>,
+}
+
+/// The answer to "Create project “Name”?" for a project typed in a capture or a title edit that
+/// does not exist yet (R-3.7.15; docs/proposals/open-vaults-and-unknown-projects.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnknownProject {
+    /// Make it, a top-level project unless a folder is given, and file the task there.
+    Create,
+    /// Save the task without a project: no `@project` token, the `#Name` taken out of the title.
+    Drop,
 }
 
 /// A saved capture.

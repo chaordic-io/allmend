@@ -768,7 +768,9 @@ describe("vault-wasm in Node", () => {
     expect((vault.listFolders("projects/Web") as { notes: { path: string }[] }[])[0]?.notes.map((n) => n.path)).toEqual(["projects/Web/index.md"]);
     expect(vault.listProjects()).toMatchObject([{ key: "web", folder: "projects/Web", index: "projects/Web/index.md" }]);
     const preview = vault.capturePreview("Fix bug #web", [], "en-GB") as { project: { key: string; exists: boolean } };
-    expect(preview.project).toEqual({ name: "web", key: "web", exists: true });
+    // `token`: whether a typed `@project(key)` named the project, not a `#Name` (R-3.10.8; task
+    // open-vaults-and-unknown-projects/01 added it to the preview).
+    expect(preview.project).toEqual({ name: "web", key: "web", exists: true, token: false });
     const saved = await client.write((v) => v.capture({ vault: "v1", text: "Plan", ignored: [], locale: "en-GB", defaults: { project: "web", due: "2026-12-01" } }));
     expect(saved.result).toMatchObject({ task: { path: "projects/Web/index.md" }, created_project: null });
   });

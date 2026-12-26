@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type {
+  CaptureProject,
   FolderKind,
   RecentVault,
   AddedAttachment,
@@ -333,6 +334,12 @@ export interface CoreApi {
    */
   capturePreview(text: string, ignored: readonly Span[], locale: string, vault?: VaultId, dateOrder?: DateOrder | null): Promise<CapturePreview>;
   capture(request: CaptureRequest): Promise<CaptureResult>;
+  /**
+   * The project a title typed for `task` names (R-3.7.15): its first `#Name` that is not a tag
+   * the task has, read as capture reads it, with whether it exists; null without one. The edit
+   * asks "Create project “Name”?" for one that does not exist and saves with `edit_title`.
+   */
+  titleProject(task: TaskRef, title: string): Promise<CaptureProject | null>;
   /**
    * The order the capture grammar for `locale` reads numeric dates in when no `dateOrder` is sent
    * (R-3.7.12), which the date field reads typed dates in with "Follow language" (R-3.6.7). Pure:

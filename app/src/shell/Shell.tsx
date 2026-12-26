@@ -55,6 +55,7 @@ import { menuOwningCloseKey, useAppMenu } from "./appMenu";
 import { useContextCommands } from "./contextCommands";
 import { installContextMenuRule } from "./ui/contextMenu";
 import { MakeVaultDialog, vaultToChoose } from "./VaultMenu";
+import { serverChoiceOf, VaultOpeners } from "./VaultOpeners";
 
 const THEME_COMMANDS = { system: "command.themeSystem", light: "command.themeLight", dark: "command.themeDark" } as const;
 
@@ -87,11 +88,13 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
   const t = useT();
   const core = useCore();
   const platform = usePlatform();
+  // Open from server or Sign in to a server among the start page's ways in: its text names it.
+  const serverChoice = serverChoiceOf(platform) !== undefined;
   const toast = useToast();
   const { navigate } = useRoute();
   const { setPreference } = useTheme();
   const state = useVaultState();
-  const { vaults, vault, target, vaultError, openFolder, openBrowserVault, scope, bump, recent, openRecent, clearRecent, makeVault } = state;
+  const { vaults, vault, target, vaultError, openFolder, scope, bump, recent, openRecent, clearRecent, makeVault } = state;
   // The open vaults whose people the shell is asked for (app-sync §3.6, §3.7).
   const vaultIds = useMemo(() => (vaults ?? []).map((v) => v.id), [vaults]);
   // The main area's panes and tabs (R-3.6.107); the address is the active tab's route (R-3.6.110).
@@ -477,28 +480,25 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
                     platform.privateWindow
                       ? "vault.private.body"
                       : platform.browserStorage
-                        ? // Say "open one" only where a folder can be picked (Firefox and Safari can't).
+                        ? // Say "open one" only where a folder can be picked (Firefox and Safari can't),
+                          // and name the server where its choice shows (VaultOpeners; owner 2026-12-26).
                           platform.canPickFolder
-                          ? "vault.none.browserBody"
-                          : "vault.none.browserOnlyBody"
+                          ? serverChoice
+                            ? "vault.none.browserServerBody"
+                            : "vault.none.browserBody"
+                          : serverChoice
+                            ? "vault.none.browserOnlyServerBody"
+                            : "vault.none.browserOnlyBody"
                         : platform.canPickFolder
-                          ? "vault.none.body"
+                          ? serverChoice
+                            ? "vault.none.serverBody"
+                            : "vault.none.body"
                           : "vault.none.unsupported",
                   )}
                   alert={platform.privateWindow}
                 >
-                  <div className="empty-state__actions">
-                    {platform.canPickFolder && (
-                      <button type="button" className="button button--primary" onClick={() => void openFolder()}>
-                        {t("vault.open")}
-                      </button>
-                    )}
-                    {platform.browserStorage && (
-                      <button type="button" className={`button${platform.canPickFolder ? "" : " button--primary"}`} onClick={() => void openBrowserVault()}>
-                        {t("vault.useBrowser")}
-                      </button>
-                    )}
-                  </div>
+                  {/* The ways in, as the vault menu and Settings → Vaults offer them (VaultOpeners). */}
+                  <VaultOpeners className="empty-state__actions" />
                   {vaultError !== null && vaultError.code !== "unavailable" && (
                     <CoreErrorMessage error={vaultError} />
                   )}

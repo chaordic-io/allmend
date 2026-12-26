@@ -296,6 +296,8 @@ describe("R-3.6.29: the web core over vault-wasm", () => {
     expect(await core.getTaskContext({ vault: v, path: "a.md" as NotePath, line: 1, id: null }, { exclude: ["Venue.md"] })).toEqual({ exclude: ["Venue.md"], items: [] });
     expect((await core.history(all, { limit: 1 })).map((e) => e.at)).toEqual(["2026-11-25T12:00:00Z"]);
     expect(await core.capturePreview("Call", [], "en-US")).toEqual({ title: "Call" });
+    // R-3.7.15: a title edit's project, read by the task's vault's module.
+    expect(await core.titleProject({ vault: v, path: "a.md" as NotePath, line: 1, id: null }, "Call #Bob")).toBeNull();
     await expect(core.readNote("nope" as VaultId, "a.md" as NotePath)).rejects.toMatchObject({ code: "notFound" });
   });
 
@@ -842,6 +844,8 @@ describe("R-3.12.8 to R-3.12.12: the web core with its server's sync", () => {
       upload: () => Promise.resolve(),
       link: () => Promise.resolve(),
       open: (id) => (bound === null ? Promise.reject(new Error("unbound")) : bound.openFromServer(id, "Shared", { userId: "u", email: "e", deviceId: "d1", deviceName: "Firefox" }, { cancelStreams: () => undefined } as never)),
+      create: (id, name, created) => (bound === null ? Promise.reject(new Error("unbound")) : bound.setUpServerVault(id, name, created)),
+      opened: () => Promise.resolve(new Map()),
       disconnect: () => Promise.resolve(),
       liveTargets: () => new Map(),
       onTargets: () => () => undefined,
@@ -936,6 +940,19 @@ describe("R-3.12.8 to R-3.12.12: the web core with its server's sync", () => {
     // A build with no sync opens no server vault.
     const plain = createWasmCore(() => Promise.resolve(fake.module));
     expect(await plain.listVaults()).toEqual([]);
+  });
+
+  // The product owner, 2026-12-26: a New vault on the web "same as desktop" (R-3.12.12).
+  it("sets a New vault up as every new vault is, named so, in the folder its server vault syncs into, opened again on the next visit", async () => {
+    const fake = fakeModule();
+    const { sync, log } = fakeSync();
+    createWasmCore(() => Promise.resolve(fake.module), { sync });
+    const created = { statuses: ["Offen", "Erledigt"], locale: "de-CH", starters: true };
+    expect(await sync.create("sv9", "Garten", created)).toBe("server:sv9");
+    expect(fake.opened).toEqual([{ id: "server:sv9", storage: { opfs: "server-sv9" }, init: { init: { name: "Garten", timezone: "UTC", ...created } } }]);
+    expect(log).toContain("attach server:sv9 server:sv9");
+    const visit = createWasmCore(() => Promise.resolve(fake.module), { sync: fakeSync().sync });
+    expect((await visit.listVaults()).map((s) => s.id)).toEqual(["server:sv9"]);
   });
 
   it("downloads again what a download that did not finish left: a config with no remote is no vault (E13)", async () => {

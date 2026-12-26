@@ -199,8 +199,10 @@ test("R-3.6.44, R-3.7.15: add a task to Today with a new #project; it shows in T
   await app.waitFor({ role: "button", name: "Keep “#Garage” as text (New project)" });
   await app.waitForText("New project: Garage");
   await app.press("Enter");
-  // R-3.7.15: the save asks for the new project's folder; Enter keeps the vault's root.
-  await app.waitFor({ role: "dialog", name: "New project “Garage” in:" });
+  // R-3.7.15: the save asks "Create project “Garage”?" (name and folder,
+  // docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md);
+  // Enter makes it at the vault's top level.
+  await app.waitFor({ role: "dialog", name: "Create project “Garage”?" });
   await app.press("Enter");
   await app.waitForText("Project “Garage” created.");
   await expect.poll(() => vault.readIfThere("Garage/index.md")).toMatch(/^- \[ \] Buy domain .*@due\(/m);

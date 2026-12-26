@@ -2,7 +2,7 @@
 // R-3.6.123: Settings → People. A local vault's collaborators (add with the handle the core would
 // give, edit a name, remove after asking), a damaged file and "Start a new list", and a synced
 // vault's members with the collaborators left from before.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { CoreError } from "../../core/errors";
@@ -191,6 +191,21 @@ describe("R-3.6.123: Settings → People in a vault on a sync server", () => {
       expect(within(section).queryByRole("heading", { name: en["settings.people.notMembers"] })).toBeNull();
     });
     expect(core.data.collaborators).toEqual([]);
+  });
+
+  // Regression (task open-vaults-and-unknown-projects/06, found by invites.e2e.ts): after an
+  // Upload the section still showed a local vault's collaborators, as no file changed.
+  it("follows the vault onto a server: its members, no longer Add a collaborator", async () => {
+    const { section, core } = await openPeople((c) => {
+      c.data.collaborators = [];
+    });
+    expect(await within(section).findByRole("form", { name: en["settings.people.add"] })).toBeInTheDocument();
+    core.data.synced = [VAULT.id];
+    act(() => {
+      core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "synced" } });
+    });
+    expect(await within(section).findByText(en["settings.people.membersLater"])).toBeInTheDocument();
+    expect(within(section).queryByRole("form", { name: en["settings.people.add"] })).toBeNull();
   });
 
   it("says the members come at the next sync when none are cached yet", async () => {

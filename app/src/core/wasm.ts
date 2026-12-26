@@ -153,6 +153,7 @@ export interface WebVaultLike extends SyncVaultLike {
   undoChanges(changes: unknown, dryRun: boolean): unknown;
   /** `dateOrder`: `"dmy"`, `"mdy"`, `"ymd"` or null for the locale's order (R-3.7.12). */
   capturePreview(text: string, ignored: unknown, locale: string, dateOrder?: string | null): unknown;
+  titleProject(task: unknown, title: string): unknown;
   applyOps(ops: unknown): unknown;
   undo(change: string): unknown;
   restore(change: string): unknown;
@@ -422,10 +423,11 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     return state;
   };
 
-  const openStorage = async (key: string, created?: NewVault): Promise<VaultSummary> => {
+  // `name`: what a server vault's folder set up as a new vault is named (its New vault's, R-3.12.12).
+  const openStorage = async (key: string, created?: NewVault, name = "Vault"): Promise<VaultSummary> => {
     const m = await wasm();
     const server = serverVaultOf(key);
-    const folder = key === BROWSER_VAULT ? { name: "Vault", storage: await m.openOpfs(BROWSER_VAULT) } : server !== null ? { name: "Vault", storage: await m.openOpfs(opfsOf(server)) } : takeFolder(key);
+    const folder = key === BROWSER_VAULT ? { name: "Vault", storage: await m.openOpfs(BROWSER_VAULT) } : server !== null ? { name, storage: await m.openOpfs(opfsOf(server)) } : takeFolder(key);
     if (folder === undefined) throw new CoreError("notFound", `no picked folder ${key}`);
     // The write-ahead copy is keyed by what identifies the storage across visits: the browser
     // vault's fixed id, or the id kept in a picked folder, never the page's key for it, which
@@ -506,7 +508,10 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
     markDownload(vaultId, false);
     return (await mount(m, key, key, vault)).id;
   };
-  sync?.bind({ emit, report }, { openFromServer: openServerVault });
+  // A New vault on the web (R-3.12.12): set up as every new vault is, in the folder its server
+  // vault syncs into, so it opens again on the next visit as every server vault does.
+  const setUpServerVault = async (vaultId: string, name: string, created: NewVault): Promise<VaultId> => (await openStorage(serverVaultKey(vaultId), created, name)).id;
+  sync?.bind({ emit, report }, { openFromServer: openServerVault, setUpServerVault });
 
   return {
     listVaults: () =>
@@ -670,6 +675,7 @@ export function createWasmCore(load: () => Promise<WasmModule> = loadModule, { r
         if (first === undefined) throw new CoreError("unavailable", "no vault is open");
         return read(first, (v) => v.capturePreview(text, ignored, locale, dateOrder ?? null));
       }),
+    titleProject: (task, title) => call(() => read(get(task.vault), (v) => v.titleProject(task, title))),
     captureDateOrder: (locale) => call(async () => (await wasm()).captureDateOrder(locale) as never),
     contextText: (text) => call(async () => (await wasm()).contextText(text) as never),
     capture: (request) => call(() => write(get(request.vault), (v) => v.capture(request))),

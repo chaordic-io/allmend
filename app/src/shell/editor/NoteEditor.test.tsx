@@ -1689,3 +1689,76 @@ describe("R-3.6.106: note embeds in the editor", () => {
     });
   });
 });
+
+describe("§Q6: a @project(key) naming no project asks when the cursor leaves its line", () => {
+  // docs/proposals/open-vaults-and-unknown-projects.md §Q6 (owner, 2026-12-26: "Ask on leaving the
+  // line"), §Q8 (the name asked, prefilled with the key, which the project keeps).
+  const PATH = "Errands.md" as NotePath;
+  const TEXT = "# Errands\n\n- [ ] Call Bob @project(acme)\n- [ ] Fix the site @project(website)\nSome text\n";
+  const openErrands = () =>
+    openNote("#/notes/Errands.md", false, createFakePlatform(), (core) => {
+      core.data.notes[PATH] = { text: TEXT, parsed: coreParse(PATH, TEXT), hash: "h-errands" };
+    });
+  const moveTo = (editor: EditorView, line: number) => {
+    act(() => {
+      editor.dispatch({ selection: EditorSelection.cursor(editor.state.doc.line(line).from + 2) });
+    });
+  };
+  const ACME = "Create project “acme”?";
+
+  it("asks nothing for a token naming a project, nor while the cursor stays on the line", async () => {
+    const { editor, core } = await openErrands();
+    moveTo(editor, 4);
+    act(() => {
+      editor.dispatch({ selection: EditorSelection.cursor(editor.state.doc.line(4).from + 5) });
+    });
+    moveTo(editor, 5);
+    await settle();
+    expect(screen.queryByRole("dialog", { name: ACME })).toBeNull();
+    expect(core.applied).toHaveLength(0);
+  });
+
+  it("Don't add a project takes the token off that task through the core, and the line isn't asked about again", async () => {
+    const { editor, core } = await openErrands();
+    moveTo(editor, 3);
+    moveTo(editor, 5);
+    const asked = await screen.findByRole("dialog", { name: ACME });
+    expect(within(asked).getByRole("textbox", { name: en["project.createName"] })).toHaveValue("acme");
+    await userEvent.click(within(asked).getByRole("button", { name: en["project.createNo"] }));
+    await waitFor(() => {
+      expect(core.applied.at(-1)?.ops).toEqual([{ kind: "update_task", task: { vault: VAULT.id, path: PATH, line: 3, id: null }, changes: [{ kind: "remove", key: "project" }] }]);
+    });
+    moveTo(editor, 3);
+    moveTo(editor, 5);
+    await settle();
+    expect(screen.queryByRole("dialog", { name: ACME })).toBeNull();
+  });
+
+  it("Create project makes it under the name given, keeping the token's value as its key; Cancel asks again only once the line changes", async () => {
+    const { editor, core } = await openErrands();
+    moveTo(editor, 3);
+    moveTo(editor, 1);
+    const asked = await screen.findByRole("dialog", { name: ACME });
+    await userEvent.click(within(asked).getByRole("button", { name: en["capture.cancel"] }));
+    moveTo(editor, 3);
+    moveTo(editor, 1);
+    await settle();
+    expect(screen.queryByRole("dialog", { name: ACME })).toBeNull();
+    // The line changed: asked again.
+    act(() => {
+      const line = editor.state.doc.line(3);
+      editor.dispatch({ changes: { from: line.to, insert: " today" }, selection: EditorSelection.cursor(line.to + 6) });
+    });
+    moveTo(editor, 1);
+    const again = await screen.findByRole("dialog", { name: ACME });
+    const name = within(again).getByRole("textbox", { name: en["project.createName"] });
+    await userEvent.clear(name);
+    await userEvent.type(name, "Acme Inc.");
+    await userEvent.click(within(again).getByRole("button", { name: en["project.createYes"] }));
+    await waitFor(() => {
+      expect(core.applied.flatMap((a) => a.ops)).toContainEqual({ kind: "create_project", name: "Acme Inc.", folder: "", key: "acme" });
+    });
+    expect(core.data.projects.find((p) => p.title === "Acme Inc.")?.key).toBe("acme");
+    expect(await screen.findByText(en["addTask.projectCreated"].replace("{name}", "Acme Inc."))).toBeInTheDocument();
+  });
+});

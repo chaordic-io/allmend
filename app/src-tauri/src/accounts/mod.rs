@@ -12,6 +12,7 @@
 //! per sign-in and is never kept or logged (R-3.8.3).
 
 pub mod agents;
+pub mod invites;
 pub mod server;
 pub mod tls;
 

@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { WebServer, WebSession } from "../core/webServer";
 import type { WebSync } from "../core/webSync";
+import type { NewVault, VaultId } from "../core/types";
 import { NO_SYNC_PEOPLE } from "./accounts";
 import { browserDeviceName, createWebAccounts } from "./webAccounts";
 import { createWebPlatform } from "./web";
@@ -12,7 +13,7 @@ import { CoreError } from "../core/errors";
 const ORIGIN = "https://sync.example.org";
 const SESSION: WebSession = { userId: "u1", email: "sam@example.org", deviceId: "d1", deviceName: "Firefox on Linux" };
 
-function setUp(session: WebSession | null = SESSION) {
+function setUp(opened: ReadonlyMap<string, VaultId> = new Map(), session: WebSession | null = SESSION) {
   const calls: string[] = [];
   let current = session;
   const server = {
@@ -64,9 +65,25 @@ function setUp(session: WebSession | null = SESSION) {
       calls.push(`import ${String(name)}`);
       return Promise.resolve({ vault: { id: "sv3", name: "Moved", role: "owner" }, head: 3, squashed: 0 });
     },
+    createVault: (name: string) => {
+      calls.push(`create ${name}`);
+      return Promise.resolve("sv9");
+    },
     acceptInvite: (token: string) => {
       calls.push(`accept ${token}`);
       return Promise.resolve({ joined: { id: "sv2", name: "Team", role: "editor" } });
+    },
+    vaultInvites: (id: string) => {
+      calls.push(`invites ${id}`);
+      return Promise.resolve({ owner: true, invites: [] });
+    },
+    invite: (id: string, email: string, role: string) => {
+      calls.push(`invite ${id} ${email} ${role}`);
+      return Promise.resolve({ invite: { id: "i1", email, role, createdAt: "a", expiresAt: "b" }, link: "https://sync.example.org/#/settings?invite=vlt_inv_x" });
+    },
+    revokeInvite: (id: string, invite: string) => {
+      calls.push(`revoke invite ${id} ${invite}`);
+      return Promise.resolve();
     },
   } as unknown as WebServer;
   const sync = {
@@ -82,6 +99,11 @@ function setUp(session: WebSession | null = SESSION) {
       calls.push(`open ${id}`);
       return Promise.resolve(`server:${id}`);
     },
+    create: (id: string, name: string, created: NewVault) => {
+      calls.push(`set up ${id} ${name} ${created.locale} ${created.statuses.join("/")} ${String(created.starters)}`);
+      return Promise.resolve(`server:${id}`);
+    },
+    opened: () => Promise.resolve(opened),
     disconnect: (vault: string) => {
       calls.push(`disconnect ${vault}`);
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an error as the binding raises it
@@ -97,21 +119,21 @@ describe("createWebAccounts (R-3.12.8)", () => {
     const { api } = setUp();
     expect(api.fixedServer).toBe(ORIGIN);
     expect(await api.list()).toEqual([{ server: ORIGIN, email: "sam@example.org", deviceId: "d1", deviceName: "Firefox on Linux", signedIn: true, storedIn: null, certificate: null }]);
-    expect(await setUp(null).api.list()).toEqual([{ server: ORIGIN, email: null, deviceId: null, deviceName: null, signedIn: false, storedIn: null, certificate: null }]);
+    expect(await setUp(new Map(), null).api.list()).toEqual([{ server: ORIGIN, email: null, deviceId: null, deviceName: null, signedIn: false, storedIn: null, certificate: null }]);
     expect(await api.checkCertificate(ORIGIN)).toBeNull();
     await expect(api.acceptCertificate(ORIGIN, "ab")).rejects.toMatchObject({ code: "certificate" });
     await api.forgetCertificate(ORIGIN);
   });
 
   it("signs in and up as this browser, named as the user said or after the browser", async () => {
-    const { api, calls } = setUp(null);
+    const { api, calls } = setUp(new Map(), null);
     expect(await api.signIn({ server: ORIGIN, email: "sam@example.org", password: "p" })).toMatchObject({ signedIn: true });
     await api.signUp({ server: ORIGIN, email: "sam@example.org", password: "p", deviceName: " Desk " });
     expect(calls).toEqual(["signIn sam@example.org Chrome on macOS", "signUp sam@example.org Desk"]);
   });
 
   it("signs up with the invite that lets its address in (R-3.8.2, assumed 2026-12-22)", async () => {
-    const { api, calls } = setUp(null);
+    const { api, calls } = setUp(new Map(), null);
     await api.signUp({ server: ORIGIN, email: "sam@example.org", password: "p", invite: "vlt_inv_abc" });
     expect(calls).toEqual(["signUp sam@example.org Chrome on macOS vlt_inv_abc"]);
   });
@@ -174,6 +196,38 @@ describe("createWebAccounts (R-3.12.8)", () => {
     await expect(api.disconnect("v1")).rejects.toMatchObject({ code: "notConnected", name: "AccountsFailure" });
     expect(await api.people("v1")).toEqual(NO_SYNC_PEOPLE);
     expect(calls).toEqual(["upload v1 undefined", "upload v1 Named", "link v1 sv1", "open sv1", "disconnect v1"]);
+  });
+
+  // docs/proposals/open-vaults-and-unknown-projects.md §3: New vault on the web.
+  // The product owner, 2026-12-26: "same as desktop": set up as every new vault is, in the
+  // folder the new server vault syncs into (R-3.12.12).
+  it("makes a new vault on its own server and sets it up as every new vault is, in the folder it syncs into, and on no other server", async () => {
+    const { api, calls } = setUp();
+    const created = { statuses: ["Zu erledigen", "Erledigt"], locale: "de-CH", starters: true };
+    expect(await api.createVault?.(ORIGIN, "Garten", created)).toBe("server:sv9");
+    expect(calls).toEqual(["create Garten", "set up sv9 Garten de-CH Zu erledigen/Erledigt true"]);
+    await expect(api.createVault?.("https://elsewhere.example", "Garden", created)).rejects.toMatchObject({ code: "invalidAddress" });
+    expect(calls).toHaveLength(2);
+  });
+
+  // R-3.8.8, docs/proposals/open-vaults-and-unknown-projects.md task 06: a vault's invites go to
+  // the server vault this browser's vault syncs with, and a vault on this device only has none.
+  it("asks a vault's invites of the server vault it syncs with, and refuses one that syncs with none", async () => {
+    const { api, calls } = setUp(new Map([["sv1", "browser" as VaultId]]));
+    expect(await api.vaultInvites?.("browser")).toEqual({ owner: true, invites: [] });
+    expect((await api.invite?.("browser", "ana@example.org", "editor"))?.link).toBe("https://sync.example.org/#/settings?invite=vlt_inv_x");
+    await api.revokeInvite?.("browser", "i1");
+    expect(calls).toEqual(["invites sv1", "invite sv1 ana@example.org editor", "revoke invite sv1 i1"]);
+    await expect(api.vaultInvites?.("local")).rejects.toMatchObject({ code: "notConnected" });
+    await expect(api.invite?.("local", "ana@example.org", "viewer")).rejects.toMatchObject({ code: "notConnected" });
+    await expect(api.revokeInvite?.("local", "i1")).rejects.toMatchObject({ code: "notConnected" });
+    expect(calls).toHaveLength(3);
+  });
+
+  // The product owner, 2026-12-26: Open from server didn't know a server vault already open.
+  it("R-3.6.170: lists each server vault with the open vault in this browser that syncs with it", async () => {
+    const { api } = setUp(new Map([["sv1", "browser" as VaultId]]));
+    expect(await api.serverVaults(ORIGIN)).toEqual([{ id: "sv1", name: "Work", role: "owner", open: "browser" }]);
   });
 
   it.each([

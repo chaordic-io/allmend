@@ -386,8 +386,11 @@ fn r_3_3_57_task_commands() {
             "- [ ] Call Bob back @start(2026-11-30) @due(2026-12-01) @p(medium) @id({id}) @waiting @energy(low)"
         )
     );
+    // The project must exist: `work`, made by the capture above (the owner, 2026-12-26:
+    // docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md;
+    // before it this set `--project web`, which named no project).
     assert_eq!(
-        ok(dir, &["edit", &id, "--project", "web"]),
+        ok(dir, &["edit", &id, "--project", "work"]),
         format!("Updated {id}\n")
     );
     ok(dir, &["edit", &id, "--unset", "project"]);
@@ -4533,4 +4536,64 @@ fn r_3_3_121_templates_add_starter_adds_only_the_missing_ones() {
         read(dir, "daily/2026-12-03.md"),
         "# 2026-12-03\n\n## Top 3 today\n1. \n2.\n3.\n\n## Log\n\n## Carried over\n"
     );
+}
+
+#[test]
+fn add_refuses_a_typed_project_token_naming_no_project_and_files_an_existing_one() {
+    // docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md
+    // (§Q5, §Q7 of docs/proposals/open-vaults-and-unknown-projects.md): before it the task went
+    // to the Inbox with `@project(acme)` naming no project.
+    let tmp = init();
+    let dir = tmp.path();
+    let inbox = read(dir, "Inbox.md");
+    let r = refused(dir, &["add", "Call", "Bob", "@project(acme)"], "", 1);
+    assert!(
+        r.err.contains("`@project(acme)` names no project"),
+        "{}",
+        r.err
+    );
+    assert_eq!(read(dir, "Inbox.md"), inbox);
+    std::fs::create_dir_all(dir.join("Acme")).unwrap();
+    std::fs::write(
+        dir.join("Acme/index.md"),
+        "---\ntype: project\nkey: acme\n---\n# Acme\n",
+    )
+    .unwrap();
+    ok(dir, &["add", "Call", "Bob", "@project(acme)"]);
+    let acme = read(dir, "Acme/index.md");
+    assert!(acme.contains("- [ ] Call Bob @id("), "{acme}");
+    assert_eq!(read(dir, "Inbox.md"), inbox);
+}
+
+#[test]
+fn edit_refuses_a_project_that_does_not_exist() {
+    // docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md
+    // (§Q7 of docs/proposals/open-vaults-and-unknown-projects.md): refused, exit 1, nothing
+    // written; one that exists, by key or title, is written as its key.
+    let tmp = init();
+    let dir = tmp.path();
+    let id = json(dir, &["add", "Call", "Bob"])["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before = read(dir, "Inbox.md");
+    for args in [["--project", "web"], ["--set", "project=web"]] {
+        let mut edit = vec!["edit", id.as_str()];
+        edit.extend(args);
+        let r = refused(dir, &edit, "", 1);
+        assert!(
+            r.err.contains("no project has the key or name `web`"),
+            "{}",
+            r.err
+        );
+    }
+    assert_eq!(read(dir, "Inbox.md"), before);
+    std::fs::create_dir_all(dir.join("Web")).unwrap();
+    std::fs::write(
+        dir.join("Web/index.md"),
+        "---\ntype: project\ntitle: Website\n---\n# Website\n",
+    )
+    .unwrap();
+    ok(dir, &["edit", &id, "--project", "Website"]);
+    assert!(read(dir, "Inbox.md").contains("@project(web)"));
 }

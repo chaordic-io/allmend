@@ -21,7 +21,7 @@ pub mod claims;
 pub mod people;
 pub mod status;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -792,18 +792,55 @@ pub fn summary(vaults: &Vaults) -> SyncSummary {
     )
 }
 
-/// The vaults of the account on `server` (R-2.1), for Open from server and Link.
+/// A server vault as Open from server and Link list it: with the open vault on this computer
+/// that syncs with it, if one does (R-3.6.170; the product owner, 2026-12-26).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ListedServerVault {
+    /// The server vault, as the server lists it.
+    #[serde(flatten)]
+    pub vault: ServerVault,
+    /// The id of the open vault here that syncs with it, if one does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+}
+
+/// The vaults of the account on `server` (R-2.1), for Open from server and Link, each with the
+/// open vault here whose `remote.json` names it on that server: Open from server shows it open
+/// and goes to it instead of downloading it again (R-3.6.170).
 ///
 /// # Errors
 /// As `accounts_devices`: `notSignedIn`, `signedOut`, `certificate`, `unavailable`.
 #[tauri::command(async)]
 #[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
 pub fn sync_server_vaults(
+    vaults: State<'_, Vaults>,
     accounts: State<'_, Accounts>,
     server: String,
-) -> Result<Vec<ServerVault>, AccountsError> {
+) -> Result<Vec<ListedServerVault>, AccountsError> {
     let store = accounts.store();
-    crate::accounts::blocking(move || Connection::open(store, &server)?.signed(AccountApi::vaults))
+    let open = vaults.listed();
+    let canonical = account::server_url(&server).ok();
+    let listed = crate::accounts::blocking(move || {
+        Connection::open(store, &server)?.signed(AccountApi::vaults)
+    })?;
+    Ok(listed
+        .into_iter()
+        .map(|vault| {
+            let here = open.iter().find(|o| {
+                Remote::load(o.session().vault().fs().as_ref())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|remote| {
+                        remote.vault_id == vault.id
+                            && account::server_url(&remote.server).ok() == canonical
+                    })
+            });
+            ListedServerVault {
+                open: here.map(|o| o.id.clone()),
+                vault,
+            }
+        })
+        .collect())
 }
 
 /// The open vault `vault` with no remote yet.
@@ -851,6 +888,8 @@ pub fn sync_upload<R: Runtime>(
     let view = crate::accounts::blocking(move || {
         let connection = Connection::open(store.clone(), &server)?;
         let created = connection.signed(|api, token| api.create_vault(token, &name))?;
+        // A name typed names the vault too, at once, and its first round takes it to the server.
+        vault_core::sync::name_vault(&local, &name).map_err(|e| io_error(&e))?;
         let remote = Remote {
             server: connection.server().to_owned(),
             vault_id: created.id,
@@ -896,6 +935,34 @@ fn is_empty(root: &Path) -> bool {
     std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_none())
 }
 
+/// The empty folder `folder` the user picked, for a vault that comes from a server: Open from
+/// server, and New vault (docs/proposals/open-vaults-and-unknown-projects.md §3).
+fn empty_new_folder(vaults: &Vaults, folder: &str) -> Result<PathBuf, AccountsError> {
+    let root = vaults
+        .new_vault_folder(Path::new(folder))
+        .map_err(|e| core_error(&e).on("folder"))?;
+    if !is_empty(&root) {
+        return Err(error("notEmpty", format!("{} is not empty", root.display())).on("folder"));
+    }
+    Ok(root)
+}
+
+/// Whether a New vault (docs/proposals/open-vaults-and-unknown-projects.md §3) can be made in
+/// `folder`: the page then opens it there, made as every new vault is, and uploads it. Nothing
+/// is written.
+///
+/// # Errors
+/// As [`sync_open`] refuses its folder: `invalid` for a folder the user did not pick, or one
+/// inside a vault or holding one (R-3.6.28); `notEmpty` (field `folder`).
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn sync_check_new_folder(
+    vaults: State<'_, Vaults>,
+    folder: String,
+) -> Result<(), AccountsError> {
+    empty_new_folder(&vaults, &folder).map(|_| ())
+}
+
 /// The config an opened server vault starts with: the server's own, else a new one named as the
 /// server vault (as `allmend clone` does, R-3.3.63, with the name the server lists).
 fn server_config(
@@ -932,12 +999,7 @@ pub fn sync_open<R: Runtime>(
     vault_id: String,
     folder: String,
 ) -> Result<VaultSync, AccountsError> {
-    let root = vaults
-        .new_vault_folder(Path::new(&folder))
-        .map_err(|e| core_error(&e).on("folder"))?;
-    if !is_empty(&root) {
-        return Err(error("notEmpty", format!("{} is not empty", root.display())).on("folder"));
-    }
+    let root = empty_new_folder(&vaults, &folder)?;
     let store = accounts.store();
     let device = vaults.device();
     let target = root.clone();
@@ -963,7 +1025,10 @@ pub fn sync_open<R: Runtime>(
             fs.write_atomic(&path, &config).map_err(|e| io_error(&e))?;
             let env = crate::core::vault_env().map_err(|e| core_error(&e))?;
             let vault = Vault::open(fs.clone(), env).map_err(|e| io_error(&e))?;
-            first_sync(&store, &vault, &remote)
+            let view = first_sync(&store, &vault, &remote)?;
+            vault_core::sync::name_as_listed(&vault, &server_vault.name)
+                .map_err(|e| io_error(&e))?;
+            Ok(view)
         };
         set_up_or_undo(&target, set_up)
     })?;

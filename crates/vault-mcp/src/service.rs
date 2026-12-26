@@ -90,19 +90,19 @@ pub const TOOLS: [ToolSpec; 38] = [
     },
     ToolSpec {
         name: "create_task",
-        description: "Adds a task (text with optional @key(value) tokens) to the inbox, a note, a project or under a task. Returns its id. Times (`2026-11-28T15:00`) are local times in the vault's timezone and are stored in UTC (`Z`); a time with `Z` or an offset is that instant.",
+        description: "Adds a task (text with optional @key(value) tokens) to the inbox, a note, a project or under a task. Returns its id. A project (`project`, `fields.project` or `@project(...)` in the text) must exist, named by key or by title or folder name, and is written as its key; one that doesn't is `not_found` (make it first: `write_note` of `<Name>/index.md` with `type: project` in its frontmatter). Times (`2026-11-28T15:00`) are local times in the vault's timezone and are stored in UTC (`Z`); a time with `Z` or an offset is that instant.",
         read_only: false,
         destructive: false,
     },
     ToolSpec {
         name: "capture",
-        description: "Adds a task from natural language (`Call Bob tomorrow 3pm #work p1`) to the inbox, or to the note or project named with >Name.",
+        description: "Adds a task from natural language (`Call Bob tomorrow 3pm #work p1`) to the inbox, or to the note or project named with >Name. `#Name` files it in that project, made at the vault's root when there is none; a typed `@project(key)` files it in the project with that key, and one naming no project is `not_found`.",
         read_only: false,
         destructive: false,
     },
     ToolSpec {
         name: "update_task",
-        description: "Changes a task's title and fields (set, flag, remove). Untouched text and unknown tokens stay as they are. Times for start, due and remind are local times in the vault's timezone, stored in UTC (`Z`); a time with `Z` or an offset is that instant; a value the task already has stays as written. `add_blocked_by` and `remove_blocked_by` add and remove blockers by task id (`@blocked-by`), the only way to change them: `fields` naming `blocked-by` is `invalid_input`. `context` replaces the task's `Context:` list (links to the notes and tasks it needs; a plain name is a note's), and `context_add_text` adds text bullets to it (a summary or a note for whoever works on the task, word for word, one line each, not starting with a link), in the same write.",
+        description: "Changes a task's title and fields (set, flag, remove). Untouched text and unknown tokens stay as they are. `fields.project` must name a project that exists, by key or by title or folder name, and is written as its key; one that doesn't is `not_found`. Times for start, due and remind are local times in the vault's timezone, stored in UTC (`Z`); a time with `Z` or an offset is that instant; a value the task already has stays as written. `add_blocked_by` and `remove_blocked_by` add and remove blockers by task id (`@blocked-by`), the only way to change them: `fields` naming `blocked-by` is `invalid_input`. `context` replaces the task's `Context:` list (links to the notes and tasks it needs; a plain name is a note's), and `context_add_text` adds text bullets to it (a summary or a note for whoever works on the task, word for word, one line each, not starting with a link), in the same write.",
         read_only: false,
         destructive: false,
     },
@@ -1273,6 +1273,22 @@ fn create_task(s: &mut Session, a: &args::CreateTask, actor: &Actor) -> Result<V
         .ok_or_else(|| invalid("the text cannot be a task"))?;
     let mut tokens: Vec<(String, Option<String>)> =
         line.tokens.into_iter().map(|t| (t.key, t.value)).collect();
+    // A `@project` in the text names a project that exists, written as its key; an unknown one
+    // is refused, never written (docs/proposals/open-vaults-and-unknown-projects.md §Q7).
+    for (key, value) in &mut tokens {
+        if key == KnownKey::Project.as_str() {
+            let typed = value.clone().unwrap_or_default();
+            *value = Some(s.existing_project_key(value.as_deref()).map_err(|e| {
+                ToolError::new(
+                    ToolError::from(e).code,
+                    format!(
+                        "text: `@project({typed})` names no project; create the project first \
+                         (write `<Name>/index.md` with `type: project`) or leave the token out"
+                    ),
+                )
+            })?);
+        }
+    }
     // `p` must be a level and `status` one of the vault's (R-3.1.18, R-3.1.66).
     for c in s.checked_fields(field_changes(&a.fields)?)? {
         match c {
@@ -1317,8 +1333,21 @@ fn capture(s: &mut Session, a: &args::Capture, actor: &Actor) -> Result<Value, T
         project_folder: String::new(), // a new `#Name` project is made at the vault's root (R-3.3.58)
         parent: None,
         description: Vec::new(),
+        // A new `#Name` is created, as before (R-3.3.58); a typed `@project(key)` naming no
+        // project is refused, never written (docs/proposals/open-vaults-and-unknown-projects.md
+        // §Q7).
+        unknown_project: None,
+        project_name: None,
     };
-    let prepared = s.prepare_capture(&request, actor)?;
+    let prepared = s
+        .prepare_capture(&request, actor)
+        .map_err(|e| match &e.refusal {
+            Some(vault_core::session::Refusal::UnknownProject { name, .. }) => not_found(format!(
+                "text: `@project({name})` names no project; create the project first (write \
+                 `<Name>/index.md` with `type: project`) or leave the token out"
+            )),
+            _ => ToolError::from(e),
+        })?;
     let (task, target) = (&prepared.task, &prepared.target);
     let mut out = VaultService::run_op(s, actor, None, &|set, g| {
         ops::create_task(set, task, target, g)

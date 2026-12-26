@@ -205,9 +205,11 @@ fn r_3_4_34_upload_open_link_and_disconnect_against_a_real_server() {
     let (remote_server, vault_id) = remote_of(&a);
     assert_eq!(remote_server, url);
     let listed = desk.ok("sync_server_vaults", json!({"server": url}));
+    // With the open vault that syncs with it (R-3.6.170; the product owner, 2026-12-26: Open
+    // from server knows a server vault already open here).
     assert_eq!(
         listed,
-        json!([{"id": vault_id, "name": "Desk", "role": "owner"}])
+        json!([{"id": vault_id, "name": "Desk", "role": "owner", "open": a_id}])
     );
     assert!(server_files(&url, &token, &vault_id).contains(&"Plan.md".to_owned()));
     // Uploading again is refused: the vault has its server.
@@ -997,5 +999,128 @@ fn r_3_4_36_a_local_agent_s_own_sign_in_over_an_accepted_certificate() {
         json!({"server": url, "email": EMAIL, "password": PASSWORD, "deviceName": "desk"}),
     );
     agent_sign_in_journey(&desk, &url, &server.url, work.path(), &config);
+    server.assert_no_error_lines();
+}
+
+/// New vault (docs/proposals/open-vaults-and-unknown-projects.md §3): the page asks whether a
+/// picked folder can take it before making the vault there, refused as Open from server refuses
+/// its folder, and nothing is written either way.
+#[test]
+fn a_new_vault_goes_only_into_an_empty_folder_the_user_picked() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&home.path().join("allmend"));
+    let check = |folder: &Path| {
+        desk.invoke(
+            "sync_check_new_folder",
+            json!({"folder": folder.display().to_string()}),
+        )
+    };
+
+    let empty = work.path().join("Garden");
+    std::fs::create_dir_all(&empty).unwrap();
+    // Not picked: refused, as every folder the shell did not get from the user (R-3.6.34).
+    assert_eq!(check(&empty).unwrap_err()["code"], "invalid");
+    desk.app.state::<Vaults>().grant(&empty);
+    assert_eq!(check(&empty), Ok(Value::Null));
+    assert!(is_empty(&empty));
+
+    let full = work.path().join("Full");
+    std::fs::create_dir_all(&full).unwrap();
+    write(&full, "x.md", "x\n");
+    desk.app.state::<Vaults>().grant(&full);
+    let refused = check(&full).unwrap_err();
+    assert_eq!(
+        (refused["code"].as_str(), refused["field"].as_str()),
+        (Some("notEmpty"), Some("folder"))
+    );
+
+    // A vault, or an empty folder inside one, never takes a second vault (R-3.6.28).
+    let vault = work.path().join("Vault");
+    desk.open(&vault);
+    let inside = vault.join("Sub");
+    std::fs::create_dir_all(&inside).unwrap();
+    desk.app.state::<Vaults>().grant(&inside);
+    for folder in [&vault, &inside] {
+        let refused = check(folder).unwrap_err();
+        assert_eq!(
+            (refused["code"].as_str(), refused["field"].as_str()),
+            (Some("invalid"), Some("folder"))
+        );
+    }
+    assert!(is_empty(&inside));
+}
+
+/// The product owner, 2026-12-26: a vault uploaded under another name than its own showed its
+/// own once opened from the server, and Open from server didn't know it was open already. An
+/// Upload under a name typed names the vault so at once; opened from the server, a vault is named
+/// as the server lists it (R-3.12.12, R-3.4.34); and the server's list names the open vault that
+/// syncs with each server vault (R-3.6.170).
+#[test]
+fn r_3_12_12_a_vault_opened_from_the_server_is_named_as_listed_and_known_as_open() {
+    let store = Seaweed::start(false);
+    let server = Server::start(&store, "vaults-sync-named");
+    let url = server.url.clone();
+    let home = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&home.path().join("allmend"));
+    let work = tempfile::tempdir().unwrap();
+    desk.ok(
+        "accounts_sign_up",
+        json!({"server": url, "email": EMAIL, "password": PASSWORD, "deviceName": "desk"}),
+    );
+
+    let a = work.path().join("Vault");
+    let a_id = desk.open(&a);
+    write(&a, "Plan.md", "# Plan\n- [ ] ship app sync\n");
+    desk.ok(
+        "sync_upload",
+        json!({"vault": a_id, "server": url, "name": "Garden"}),
+    );
+    // The product owner, 2026-12-26 (Q1 "rename at once"): the vault uploaded under a name typed
+    // is named so at once, a minimal edit of `name` alone.
+    let config = read(&a, ".allmend/config.toml").unwrap();
+    assert!(config.contains("name = \"Garden\""), "{config}");
+    let listed_now = desk.ok("core_list_vaults", json!({}));
+    assert!(
+        listed_now
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["id"] == a_id && v["name"] == "Garden"),
+        "{listed_now}"
+    );
+    let (_, vault_id) = remote_of(&a);
+    let b = work.path().join("Phone");
+    std::fs::create_dir_all(&b).unwrap();
+    desk.app.state::<Vaults>().grant(&b);
+    let opened = desk.ok(
+        "sync_open",
+        json!({"server": url, "vaultId": vault_id, "folder": b.display().to_string()}),
+    );
+    let b_id = opened["vault"].as_str().unwrap().to_owned();
+    let vaults = desk.ok("core_list_vaults", json!({}));
+    let named = |id: &str| {
+        vaults
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .map(|v| v["name"].clone())
+    };
+    assert_eq!(named(&b_id), Some(json!("Garden")), "{vaults}");
+    assert!(
+        read(&b, ".allmend/config.toml").is_some_and(|c| c.contains("name = \"Garden\"")),
+        "{:?}",
+        read(&b, ".allmend/config.toml")
+    );
+
+    let listed = desk.ok("sync_server_vaults", json!({"server": url}));
+    let open = &listed[0]["open"];
+    assert!(open == &json!(a_id) || open == &json!(b_id), "{listed}");
+    // Closed, it is no longer open here.
+    desk.ok("core_close_vault", json!({"vault": a_id}));
+    desk.ok("core_close_vault", json!({"vault": b_id}));
+    let closed = desk.ok("sync_server_vaults", json!({"server": url}));
+    assert_eq!(closed[0].get("open"), None, "{closed}");
     server.assert_no_error_lines();
 }

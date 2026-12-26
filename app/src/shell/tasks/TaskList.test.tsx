@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// A title edit is saved with `edit_title` (it was `set_title`): its new `#Name` is read as capture
+// reads it (docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md, R-3.7.15).
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -310,13 +312,52 @@ describe("R-3.6.14: keyboard", () => {
     // Typing in the field never triggers list keys or app shortcuts.
     await userEvent.clear(field);
     await userEvent.type(field, "Pick a CMS today{Enter}");
-    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Pick a CMS today" });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "edit_title", title: "Pick a CMS today" });
     list.focus();
     await userEvent.keyboard("e");
     await userEvent.keyboard("{Escape}");
     // The title field is a combobox: it suggests links (R-3.6.98, friendlier-linking §Q13).
     expect(screen.queryByRole("combobox", { name: en["task.editTitle"] })).toBeNull();
     expect(core.applied).toHaveLength(1);
+  });
+
+  it("R-3.7.15: a new #Name typed into the title asks Create project first; Yes, No and Cancel", async () => {
+    // Owner, 2026-12-26 ("I tried both. Neither had effect."): a title edit reads its new `#Name`
+    // as capture does (docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md).
+    const { core, list } = await openToday();
+    const edit = async (title: string) => {
+      list.focus();
+      await userEvent.keyboard("e");
+      const field = screen.getByRole("combobox", { name: en["task.editTitle"] });
+      await userEvent.clear(field);
+      await userEvent.type(field, `${title}{Enter}`);
+      return field;
+    };
+    const field = await edit("Pick a CMS #web #Errands");
+    const asked = await screen.findByRole("dialog", { name: "Create project “Errands”?" });
+    expect(core.titlesPreviewed.at(-1)?.title).toBe("Pick a CMS #web #Errands");
+    expect(core.applied).toHaveLength(0);
+    // Cancel saves nothing and keeps the edit open with what was typed.
+    await userEvent.click(within(asked).getByRole("button", { name: en["capture.cancel"] }));
+    expect(core.applied).toHaveLength(0);
+    expect(field).toHaveValue("Pick a CMS #web #Errands");
+    await userEvent.type(field, "{Enter}");
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Create project “Errands”?" })).getByRole("button", { name: en["project.createYes"] }));
+    await waitFor(() => {
+      expect(lastOps(core)[0]).toEqual({ kind: "edit_title", task: expect.anything() as unknown, title: "Pick a CMS #web #Errands", unknown_project: "create" });
+    });
+    // No: saved without the project.
+    await edit("Pick a CMS #web #Chores");
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Create project “Chores”?" })).getByRole("button", { name: en["project.createNo"] }));
+    await waitFor(() => {
+      expect(lastOps(core)[0]).toMatchObject({ kind: "edit_title", title: "Pick a CMS #web #Chores", unknown_project: "drop" });
+    });
+    // An existing project, or a tag the task has, asks nothing.
+    await edit("Pick a CMS #web #Garden");
+    await waitFor(() => {
+      expect(lastOps(core)[0]).toEqual({ kind: "edit_title", task: expect.anything() as unknown, title: "Pick a CMS #web #Garden" });
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("d picks a due date or clears it", async () => {
@@ -465,6 +506,40 @@ describe("R-3.6.14: keyboard", () => {
     await userEvent.keyboard("p");
     await userEvent.type(screen.getByRole("textbox", { name: en["task.triageFilter"] }), "zzz");
     expect(screen.getByText(en["task.triageEmpty"])).toBeInTheDocument();
+  });
+
+  it("p offers No project, which takes the task out of its project (proposal open-vaults-and-unknown-projects §3)", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("p");
+    const dialog = screen.getByRole("dialog", { name: en["task.triageTitle"] });
+    // The selected task is in Website relaunch: No project comes first, and goes once text is typed.
+    const options = within(dialog).getAllByRole("button");
+    expect(options[0]).toHaveTextContent(en["task.noProject"]);
+    await userEvent.type(within(dialog).getByRole("textbox"), "g");
+    expect(within(dialog).queryByRole("button", { name: en["task.noProject"] })).toBeNull();
+    await userEvent.clear(within(dialog).getByRole("textbox"));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.noProject"] }));
+    expect(lastOps(core)).toEqual([{ kind: "clear_project", task: expect.objectContaining({ path: "projects/Website relaunch/index.md" }) as unknown }]);
+    expect(screen.queryByRole("dialog", { name: en["task.triageTitle"] })).toBeNull();
+  });
+
+  it("p offers Create “text” for a name no project has: a top-level project, then the task is set to it", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("p");
+    const dialog = screen.getByRole("dialog", { name: en["task.triageTitle"] });
+    const field = within(dialog).getByRole("textbox");
+    // A name a project has, in any letter case, offers no Create.
+    await userEvent.type(field, "garden");
+    expect(within(dialog).queryByRole("button", { name: "Create “garden”" })).toBeNull();
+    await userEvent.clear(field);
+    await userEvent.type(field, "Errands");
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Create “Errands”" }));
+    await waitFor(() => {
+      expect(lastOps(core)[0]).toMatchObject({ kind: "set_project", project: "errands" });
+    });
+    expect(core.applied.some((a) => a.ops.some((op) => op.kind === "create_project" && op.name === "Errands" && op.folder === ""))).toBe(true);
   });
 
   it("o opens the source note at the task's line", async () => {
@@ -831,7 +906,7 @@ describe("R-3.6.17: a panel open while its task is renamed", () => {
     core.applyOps = async (vault, ops) => {
       const result = await applyOps(vault, ops);
       const op = ops[0];
-      if (op?.kind === "set_title") {
+      if (op?.kind === "edit_title") {
         const renamed = { ...row, title: op.title.trim() };
         core.data.tasks["today"] = (core.data.tasks["today"] ?? []).map((r) => (r === row ? renamed : r));
         core.data.details[key] = { ...detail, task: renamed };
@@ -866,7 +941,7 @@ describe("R-3.6.17: a panel opened while another task's rename is pending", () =
     const applyOps = core.applyOps.bind(core);
     core.applyOps = async (vault, ops) => {
       const op = ops[0];
-      if (op?.kind === "set_title") await written;
+      if (op?.kind === "edit_title") await written;
       return applyOps(vault, ops);
     };
     await renameFromItsPanel(core, row.title, "Renamed task");
@@ -878,7 +953,7 @@ describe("R-3.6.17: a panel opened while another task's rename is pending", () =
       await written;
     });
     await waitFor(() => {
-      expect(core.applied.at(-1)?.ops[0]?.kind).toBe("set_title");
+      expect(core.applied.at(-1)?.ops[0]?.kind).toBe("edit_title");
     });
     expect(screen.getByRole("complementary", { name: other.title })).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: "Renamed task" })).toBeNull();

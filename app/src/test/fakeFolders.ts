@@ -167,7 +167,7 @@ export function applyFolderOp(state: FolderState, vault: VaultId, op: Op, change
         throw new CoreError("invalid", `${op.name} exists`, "name");
       const index = `${folderPath}/index.md` as NotePath;
       addNote(state, vault, index, op.name);
-      state.projects.push({ vault, key: op.name.toLowerCase().replace(/\s+/g, "-"), title: op.name, path: index, open_tasks: 0, status: "active", folder: folderPath, index });
+      state.projects.push({ vault, key: op.key ?? op.name.toLowerCase().replace(/\s+/g, "-"), title: op.name, path: index, open_tasks: 0, status: "active", folder: folderPath, index });
       return { created: index, changes: [change()], files: [index] };
     }
   if (op.kind === "mark_project" || op.kind === "unmark_project") {

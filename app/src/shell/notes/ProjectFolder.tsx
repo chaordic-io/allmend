@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The folder a new project is made in (R-3.7.15): saving a capture whose `#Name` is a new project
-// asks for the folder, offering every folder of the vault's notes tree with the vault's root
-// selected (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
+// A project that doesn't exist yet (R-3.7.15): a capture, an "Add task" row, a title edit or the
+// editor asks "Create project “Name”?", with its name and the folder it is made in, every folder of
+// the vault's notes tree offered with the vault's top level first and selected
+// (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md,
+// docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md).
 // "New project" asks for a name only and makes it at the vault's top level (R-3.6.43,
 // docs/decisions/2026-12-04-new-project-asks-only-for-a-name.md).
 import { useEffect, useId, useRef, useState } from "react";
@@ -54,44 +56,73 @@ export function NewProjectDialog({ onSave, onClose }: { readonly onSave: (name: 
   return <NameDialog title={t("project.new")} onSave={onSave} onClose={onClose} />;
 }
 
+/** The answer to "Create project “Name”?": make it under `name` in `folder` ("": top level), or don't add one. */
+export type ProjectAnswer = { readonly kind: "create"; readonly name: string; readonly folder: string } | { readonly kind: "drop" };
+
+/** What a capture or a title edit sends for `answer` (R-3.7.15): `create` with its name (when changed from `asked`) and folder, or `drop`. */
+export function answerFields(answer: ProjectAnswer, asked: string): { readonly unknown_project: "create" | "drop"; readonly project_name?: string; readonly project_folder?: string } {
+  if (answer.kind === "drop") return { unknown_project: "drop" };
+  return {
+    unknown_project: "create",
+    ...(answer.name === asked ? {} : { project_name: answer.name }),
+    ...(answer.folder === "" ? {} : { project_folder: answer.folder }),
+  };
+}
+
 /**
- * Saving a capture whose `#Name` is a new project (R-3.7.15): "New project “<name>” in:" with
- * the vault's root selected; Enter (or Save) keeps the folder shown, Cancel goes back to the
- * capture unsaved. A form of its own, for a dialog that holds it (`titleId` its heading's id).
+ * A task is about to get a project that doesn't exist (R-3.7.15; docs/proposals/open-vaults-and-unknown-projects.md,
+ * docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md): "Create project “<name>”?"
+ * with its name (prefilled, editable) and its folder (Top level first and selected), then **Create
+ * project** or **Don't add a project**. Enter (Create project has the focus) makes it at the top
+ * level under the name shown; Cancel or Escape goes back unsaved. A form of its own, for a dialog
+ * that holds it (`titleId` its heading's id).
  */
-export function ProjectFolderQuestion({
+export function CreateProjectQuestion({
   vault,
   name,
   titleId,
   busy = false,
-  onPick,
+  onAnswer,
   onCancel,
 }: {
   readonly vault: VaultId;
+  /** The name typed (`#Name`), or a `@project(key)` token's value: the name field starts with it. */
   readonly name: string;
   readonly titleId: string;
-  /** The save is in flight: Save is disabled, so a second Enter or click saves nothing more. */
+  /** The save is in flight: the answers are disabled, so a second Enter or click saves nothing more. */
   readonly busy?: boolean;
-  readonly onPick: (folder: string) => void;
+  readonly onAnswer: (answer: ProjectAnswer) => void;
   readonly onCancel: () => void;
 }) {
   const t = useT();
   const [folder, setFolder] = useState("");
-  const save = useRef<HTMLButtonElement>(null);
-  // Save takes the focus the question is asked with, so Enter keeps the folder selected.
+  const [projectName, setProjectName] = useState(name);
+  const create = useRef<HTMLButtonElement>(null);
+  const nameId = useId();
+  /**
+   * A key pressed or a pointer put down in the question: until then nothing answers it. The Enter
+   * that saved the text asking it goes on (as a keypress) to Create project once that has the
+   * focus, which would answer before the question was seen (regression, e2e captureNewProject).
+   */
+  const armed = useRef(false);
+  // Create project takes the focus the question is asked with, so Enter makes it as shown.
   useEffect(() => {
-    save.current?.focus();
+    create.current?.focus();
   }, []);
-  const title = t("capture.projectFolder", { name });
+  const named = projectName.trim();
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy) onPick(folder);
+        if (armed.current && !busy && named !== "") onAnswer({ kind: "create", name: named, folder });
+      }}
+      onPointerDown={() => {
+        armed.current = true;
       }}
       onKeyDown={(event) => {
-        // The list it is in never acts on these keys (Tab is the dialog's); Escape goes back to
-        // the capture.
+        armed.current = true;
+        // The list or editor it is over never acts on these keys (Tab is the dialog's); Escape
+        // goes back to the text.
         if (event.key !== "Tab") event.stopPropagation();
         if (event.key === "Escape") {
           event.preventDefault();
@@ -100,27 +131,52 @@ export function ProjectFolderQuestion({
       }}
     >
       <h2 id={titleId} className="dialog__title">
-        {title}
+        {t("project.createTitle", { name })}
       </h2>
-      <FolderSelect vault={vault} label={title} value={folder} onChange={setFolder} />
+      <div className="field-stack">
+        <label htmlFor={nameId}>{t("project.createName")}</label>
+        <input
+          id={nameId}
+          className="capture__input"
+          type="text"
+          value={projectName}
+          onChange={(event) => {
+            setProjectName(event.target.value);
+          }}
+        />
+        <label className="field-stack">
+          {t("project.createFolder")}
+          <FolderSelect vault={vault} label={t("project.createFolder")} value={folder} onChange={setFolder} />
+        </label>
+      </div>
       <div className="dialog__actions">
         <button type="button" className="button" onClick={onCancel}>
           {t("capture.cancel")}
         </button>
-        <button ref={save} type="submit" className="button button--primary" disabled={busy}>
-          {t("notes.save")}
+        <button
+          type="button"
+          className="button"
+          disabled={busy}
+          onClick={() => {
+            if (armed.current) onAnswer({ kind: "drop" });
+          }}
+        >
+          {t("project.createNo")}
+        </button>
+        <button ref={create} type="submit" className="button button--primary" disabled={busy || named === ""}>
+          {t("project.createYes")}
         </button>
       </div>
     </form>
   );
 }
 
-/** [`ProjectFolderQuestion`] in a dialog of its own (an "Add task" row in a list). */
-export function ProjectFolderDialog(props: Omit<Parameters<typeof ProjectFolderQuestion>[0], "titleId">) {
+/** {@link CreateProjectQuestion} in a dialog of its own (an "Add task" row, a title edit, the editor). */
+export function CreateProjectDialog(props: Omit<Parameters<typeof CreateProjectQuestion>[0], "titleId">) {
   const titleId = useId();
   return (
     <Dialog labelledBy={titleId} onClose={props.onCancel} initialFocus="button[type='submit']">
-      <ProjectFolderQuestion {...props} titleId={titleId} />
+      <CreateProjectQuestion {...props} titleId={titleId} />
     </Dialog>
   );
 }

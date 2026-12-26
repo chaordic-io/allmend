@@ -2598,6 +2598,8 @@ fn a_capture_with_typed_tokens_or_clicked_text_saves() {
                 project_folder: String::new(),
                 parent: None,
                 description: Vec::new(),
+                unknown_project: None,
+                project_name: None,
             },
             &APP,
         )
@@ -2664,6 +2666,7 @@ mod sync_conflicts;
 mod task_notes;
 mod templates;
 mod times;
+mod unknown_projects;
 mod versions;
 mod views;
 
@@ -2691,6 +2694,8 @@ fn capture_request(text: &str, defaults: Option<TaskDefaults>) -> CaptureRequest
         project_folder: String::new(),
         parent: None,
         description: Vec::new(),
+        unknown_project: None,
+        project_name: None,
     }
 }
 

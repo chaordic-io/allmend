@@ -10,7 +10,12 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 |---|---|---|---|---|---|
 | 2026-12-26 | [The owner confirms the builders' conventions A161 to A229 as built](decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md) | product | people (product owner) | sync |  |
 | 2026-12-26 | [Self-hosted server data can live in a folder the owner chooses](decisions/2026-12-26-self-hosted-server-data-can-live-in-a-folder-the-owner-choos.md) | product | people (product owner) | server |  |
+| 2026-12-26 | [Print is prepared on the intent to print, not kept ready all the time](decisions/2026-12-26-print-is-prepared-on-the-intent-to-print-not-kept-ready-all-.md) | technical | agent | ux |  |
 | 2026-12-26 | [One command sets up and starts a self-hosted server](decisions/2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server.md) | product | people (product owner) | server |  |
+| 2026-12-26 | [Invites are made in Settings → People beside a vault's members, by its owner, at the server's default validity](decisions/2026-12-26-invites-are-made-in-settings-people-beside-a-vault-s-members.md) | product | people (product owner) | sync |  |
+| 2026-12-26 | [Every way in to a vault offers Open from server or Sign in to a server, and Open from server makes a New vault](decisions/2026-12-26-every-way-in-to-a-vault-offers-open-from-server-or-sign-in-t.md) | product | people (product owner) | sync |  |
+| 2026-12-26 | [A web New vault is set up as every new vault, and a server vault is named as listed](decisions/2026-12-26-a-web-new-vault-is-set-up-as-every-new-vault-and-a-server-va.md) | product | people (product owner) | sync |  |
+| 2026-12-26 | [A task is never given a project that does not exist silently](decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md) | product | people (product owner) | tasks |  |
 | 2026-12-26 | [A script frees the space in target that no build uses](decisions/2026-12-26-a-script-frees-the-space-in-target-that-no-build-uses.md) | technical | people (product owner) | build |  |
 | 2026-12-26 | [0.2.0 is app sync and the web app; mobile is 0.3.0](decisions/2026-12-26-0-2-0-is-app-sync-and-the-web-app-mobile-is-0-3-0.md) | product | people (product owner) | method |  |
 | 2026-12-25 | [Upload progress is a callback on SyncClient and rides the vault's syncStatus event](decisions/2026-12-25-upload-progress-is-a-callback-on-syncclient-and-rides-the-va.md) | technical | agent | sync |  |

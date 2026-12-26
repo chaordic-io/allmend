@@ -17,6 +17,8 @@ import { PRIORITIES, priorityOf } from "./priority";
 import { currentPick } from "./statusPicks";
 import { TaskStatusMenu, useStatusLabel } from "./StatusMenu";
 import { TitleInput } from "./TitleInput";
+import { useTitleProject } from "./titleProject";
+import { useReportError } from "../CoreErrorMessage";
 import { AssigneePicker } from "../people/AssigneePicker";
 
 type Apply = (row: TaskRow, ops: readonly Op[]) => Promise<unknown>;
@@ -349,41 +351,58 @@ function ListField({
   );
 }
 
-/** The panel's title, edited in place on click (Enter or leaving the field saves, Escape cancels). */
+/**
+ * The panel's title, edited in place on click (Enter or leaving the field saves, Escape cancels).
+ * A new `#Name` naming no project asks "Create project “Name”?" first; Cancel there saves nothing
+ * (R-3.7.15).
+ */
 export function TitleField({ row, apply, titleId, children }: { readonly row: TaskRow; readonly apply: Apply; readonly titleId: string; readonly children: React.ReactNode }) {
   const [editing, setEditing] = useState(false);
+  const titleProject = useTitleProject();
+  const reportError = useReportError();
   const save = (value: string) => {
     setEditing(false);
-    if (value.trim() !== "" && value !== row.title) void apply(row, [{ kind: "set_title", task: refOf(row), title: value }]);
+    if (value.trim() === "" || value === row.title) return;
+    titleProject.titleOp(row, value).then(
+      (op) => {
+        if (op !== null) void apply(row, [op]);
+      },
+      (raw: unknown) => {
+        reportError(raw);
+      },
+    );
   };
   return (
-    // The panel is named by the title's text: the heading while it is edited.
-    <h2 id={editing ? titleId : undefined} className="detail__title">
-      {editing ? (
-        <TitleInput
-          row={row}
-          onEnter={save}
-          onEscape={() => {
-            setEditing(false);
-          }}
-          onBlur={save}
-        />
-      ) : (
-        // A click on the title edits it; its links open, and are reached by Tab (R-3.6.97). The
-        // edit button lies under the text, as in a row, so no link sits inside a button.
-        <span
-          className="task__title detail__title-view"
-          onClick={() => {
-            setEditing(true);
-          }}
-        >
-          <button type="button" className="task__title-edit" aria-labelledby={titleId} />
-          <span id={titleId} className="task__title-text">
-            {children}
+    <>
+      {/* The panel is named by the title's text: the heading while it is edited. */}
+      <h2 id={editing ? titleId : undefined} className="detail__title">
+        {editing ? (
+          <TitleInput
+            row={row}
+            onEnter={save}
+            onEscape={() => {
+              setEditing(false);
+            }}
+            onBlur={save}
+          />
+        ) : (
+          // A click on the title edits it; its links open, and are reached by Tab (R-3.6.97). The
+          // edit button lies under the text, as in a row, so no link sits inside a button.
+          <span
+            className="task__title detail__title-view"
+            onClick={() => {
+              setEditing(true);
+            }}
+          >
+            <button type="button" className="task__title-edit" aria-labelledby={titleId} />
+            <span id={titleId} className="task__title-text">
+              {children}
+            </span>
           </span>
-        </span>
-      )}
-    </h2>
+        )}
+      </h2>
+      {titleProject.question}
+    </>
   );
 }
 
@@ -581,6 +600,14 @@ export function TaskFields({ detail, apply }: { readonly detail: TaskDetail; rea
             setTriage(false);
             void apply(row, [{ kind: "set_project", task: ref, project: project.key }]);
           }}
+          {...(row.project === null
+            ? {}
+            : {
+                onNone: () => {
+                  setTriage(false);
+                  void apply(row, [{ kind: "clear_project", task: ref }]);
+                },
+              })}
         />
       )}
     </>

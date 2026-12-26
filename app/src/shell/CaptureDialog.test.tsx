@@ -19,15 +19,20 @@ async function openCapture(languages = ["en-US"], keyboard: "mac" | "other" = "o
   return { core, dialog, input };
 }
 
-const ERRANDS = "New project “Errands” in:";
+// The question is "Create project “Errands”?" with its name and folder (product owner, 2026-12-26:
+// docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md), where
+// it was "New project “Errands” in:" with the folder only.
+const ERRANDS = "Create project “Errands”?";
+const CREATE = en["project.createYes"];
+const DROP = en["project.createNo"];
 
-/** The question saving a new project's capture asks: its dialog and its folder select. */
+/** The question saving a new project's capture asks: its dialog, its name field and its folder select. */
 function folderQuestion() {
   const dialog = screen.getByRole("dialog", { name: ERRANDS });
-  return { dialog, folder: within(dialog).getByRole("combobox", { name: ERRANDS }) };
+  return { dialog, name: within(dialog).getByRole("textbox", { name: en["project.createName"] }), folder: within(dialog).getByRole("combobox", { name: en["project.createFolder"] }) };
 }
 
-/** Quick capture with "Prune roses #Errands" typed and Enter pressed: its folder question asked. */
+/** Quick capture with "Prune roses #Errands" typed and Enter pressed: its project question asked. */
 async function askFolder() {
   const opened = await openCapture();
   await userEvent.type(opened.input, "Prune roses #Errands");
@@ -209,16 +214,78 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
   it("R-3.6.18, R-3.7.15: saving a new #Name asks for its folder, the root selected, and says the project was made", async () => {
     // Asked first (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md):
     // nothing is saved until the folder is chosen; Enter keeps the root.
-    const { core, dialog, folder } = await askFolder();
+    const { core, dialog, folder, name } = await askFolder();
     expect(folder).toHaveValue("");
-    expect(within(dialog).getByRole("button", { name: en["notes.save"] })).toHaveFocus();
+    expect(name).toHaveValue("Errands");
+    expect(within(dialog).getByRole("button", { name: CREATE })).toHaveFocus();
     expect(core.captured).toHaveLength(0);
     await userEvent.keyboard("{Enter}");
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
     expect(core.captured[0]?.project_folder).toBeUndefined();
+    expect(core.captured[0]?.unknown_project).toBe("create");
+    expect(core.captured[0]?.project_name).toBeUndefined();
     expect(await screen.findByText(en["addTask.projectCreated"].replace("{name}", "Errands"))).toBeInTheDocument();
+  });
+
+  it("R-3.7.15: a click no key or pointer in the question began answers nothing", async () => {
+    // Regression (e2e captureNewProject): in a browser the Enter that saved the text went on, as a
+    // keypress, to Create project once it had the focus, so the project was made unasked.
+    const { core, dialog } = await askFolder();
+    fireEvent.click(within(dialog).getByRole("button", { name: CREATE }));
+    fireEvent.click(within(dialog).getByRole("button", { name: DROP }));
+    expect(core.captured).toHaveLength(0);
+    expect(screen.getByRole("dialog", { name: ERRANDS })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: CREATE }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+  });
+
+  it("R-3.7.15: Don't add a project saves the task without the project, in the Inbox", async () => {
+    // Owner, 2026-12-26: "if the answer is "no", dont tag the task".
+    const { core, dialog } = await askFolder();
+    await userEvent.click(within(dialog).getByRole("button", { name: DROP }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]?.unknown_project).toBe("drop");
+    expect(core.data.projects.some((p) => p.title === "Errands")).toBe(false);
+    expect(await screen.findByText(en["capture.added"])).toBeInTheDocument();
+  });
+
+  it("R-3.7.15: the project is made under the name given, and a typed @project(key) is asked about too", async () => {
+    const { core, dialog, name } = await askFolder();
+    await userEvent.clear(name);
+    expect(within(dialog).getByRole("button", { name: CREATE })).toBeDisabled();
+    await userEvent.type(name, "Garden errands");
+    await userEvent.click(within(dialog).getByRole("button", { name: CREATE }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]).toMatchObject({ unknown_project: "create", project_name: "Garden errands" });
+    expect(await screen.findByText(en["addTask.projectCreated"].replace("{name}", "Garden errands"))).toBeInTheDocument();
+  });
+
+  it("§Q8: a typed @project(key) naming no project asks with the key prefilled, and keeps it as the key", async () => {
+    const { core, dialog, input } = await openCapture();
+    core.preview = (text, ignored) => ({ ...emptyPreview(text, ignored), project: text.includes("@project(acme)") ? { name: "acme", key: null, exists: false, token: true } : null });
+    await userEvent.type(input, "Call Bob @project(acme)");
+    await waitFor(() => {
+      expect(core.previews.at(-1)?.text).toBe("Call Bob @project(acme)");
+    });
+    await userEvent.click(within(dialog).getByRole("button", { name: en["capture.submitTo"] }));
+    const asked = await screen.findByRole("dialog", { name: "Create project “acme”?" });
+    const name = within(asked).getByRole("textbox", { name: en["project.createName"] });
+    expect(name).toHaveValue("acme");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Acme Inc.{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]).toMatchObject({ unknown_project: "create", project_name: "Acme Inc." });
+    expect(core.data.projects.find((p) => p.title === "Acme Inc.")?.key).toBe("acme");
   });
 
   it("R-3.7.15: makes the new project in the folder picked, and Cancel goes back to the text unsaved", async () => {
@@ -229,7 +296,7 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     const { dialog, folder } = folderQuestion();
     await within(folder).findByRole("option", { name: "Work" });
     await userEvent.selectOptions(folder, "Work");
-    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.save"] }));
+    await userEvent.click(within(dialog).getByRole("button", { name: CREATE }));
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
@@ -245,19 +312,24 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
 
   it("R-3.7.15: the folder is reached and picked with the keyboard", async () => {
     // Regression: the dialog's Tab trap left out `<select>`, so Tab and Shift+Tab only went
-    // between Cancel and Save and a keyboard user could keep only the root.
-    const { core, dialog, folder } = await askFolder();
+    // between the buttons and a keyboard user could keep only the root.
+    const { core, dialog, folder, name } = await askFolder();
     await within(folder).findByRole("option", { name: "Work" });
-    const save = within(dialog).getByRole("button", { name: en["notes.save"] });
+    const save = within(dialog).getByRole("button", { name: CREATE });
     expect(save).toHaveFocus();
+    await userEvent.tab();
+    expect(name).toHaveFocus();
     await userEvent.tab();
     expect(folder).toHaveFocus();
     await userEvent.tab({ shift: true });
+    await userEvent.tab({ shift: true });
     expect(save).toHaveFocus();
+    await userEvent.tab({ shift: true });
     await userEvent.tab({ shift: true });
     await userEvent.tab({ shift: true });
     expect(folder).toHaveFocus();
     await userEvent.selectOptions(folder, "Work");
+    await userEvent.tab();
     await userEvent.tab();
     await userEvent.tab();
     expect(save).toHaveFocus();
@@ -283,7 +355,7 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
         };
       });
     };
-    const save = within(dialog).getByRole("button", { name: en["notes.save"] });
+    const save = within(dialog).getByRole("button", { name: CREATE });
     await userEvent.dblClick(save);
     await userEvent.keyboard("{Enter}");
     expect(save).toBeDisabled();
@@ -328,9 +400,9 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
       expect(core.previews.at(-1)?.text).toBe("Prune roses #Errands");
     });
     core.failNext("listProjects", new CoreError("unavailable"));
-    // Enter asks for the new project's folder (R-3.7.15); Enter again keeps the root.
+    // Enter asks about the new project (R-3.7.15); Enter again makes it at the top level.
     await userEvent.keyboard("{Enter}");
-    await screen.findByRole("dialog", { name: "New project “Errands” in:" });
+    await screen.findByRole("dialog", { name: ERRANDS });
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByText(en["addTask.projectCreated"].replace("{name}", "errands"))).toBeInTheDocument();
   });

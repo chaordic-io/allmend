@@ -19,6 +19,8 @@ import {
   decodeImported,
   decodeInfo,
   decodeInviteOutcome,
+  decodeCreatedInvite,
+  decodeVaultInvites,
   decodeServerPage,
   decodeServerVaults,
   decodeSyncPeople,
@@ -31,6 +33,8 @@ afterEach(() => {
 });
 
 const SERVER = "https://sync.example.com";
+const INVITE = { id: "i1", email: "ana@example.org", role: "editor", createdAt: "2026-12-26T10:00:00Z", expiresAt: "2027-01-02T10:00:00Z" } as const;
+const INVITE_LINK = `${SERVER}/#/settings?invite=vlt_inv_1`;
 
 describe("the account replies", () => {
   it("decodes an account, a missing field read as none, and refuses a wrong one", () => {
@@ -49,6 +53,9 @@ describe("the account replies", () => {
     expect(() => decodeDevices([{ id: "d1", name: "Laptop", current: true }])).toThrow(TypeError);
     expect(decodeServerVaults([{ id: "v", name: "Team", role: "editor" }])).toEqual([{ id: "v", name: "Team", role: "editor" }]);
     expect(() => decodeServerVaults([{ id: "v" }])).toThrow(TypeError);
+    // R-3.6.170: the open vault here that syncs with it, when one does.
+    expect(decodeServerVaults([{ id: "v", name: "Team", role: "editor", open: "f1" }])).toEqual([{ id: "v", name: "Team", role: "editor", open: "f1" }]);
+    expect(() => decodeServerVaults([{ id: "v", name: "Team", role: "editor", open: 3 }])).toThrow(TypeError);
   });
 
   it("decodes who is who in a vault on a server (app-sync §3.7), and refuses a name that is no text", () => {
@@ -108,6 +115,21 @@ describe("the account replies", () => {
     expect(acceptable({ kind: "changed", pinned: "a", presented: "b" })).toBe("b");
     for (const kind of ["expired", "wrongName", "unknownIssuer"] as const) expect(acceptable({ kind, fingerprint: "a" })).toBeNull();
     expect(acceptable({ kind: "other", fingerprint: "a", reason: "r" })).toBeNull();
+  });
+});
+
+describe("R-3.8.8: a vault's invites", () => {
+  it("decodes an owner's invites and an invite made, and refuses what the shell never sends", () => {
+    expect(decodeVaultInvites({ owner: true, invites: [INVITE] })).toEqual({ owner: true, invites: [INVITE] });
+    expect(decodeVaultInvites({ owner: false, invites: [] })).toEqual({ owner: false, invites: [] });
+    // Nobody but an owner is shown invites.
+    expect(() => decodeVaultInvites({ owner: false, invites: [INVITE] })).toThrow(TypeError);
+    expect(() => decodeVaultInvites({ owner: true, invites: [{ ...INVITE, role: "owner" }] })).toThrow(TypeError);
+    expect(() => decodeVaultInvites({ owner: true, invites: [{ ...INVITE, expiresAt: null }] })).toThrow(TypeError);
+    expect(() => decodeVaultInvites({ invites: [] })).toThrow(TypeError);
+    expect(decodeCreatedInvite({ invite: INVITE, link: INVITE_LINK })).toEqual({ invite: INVITE, link: INVITE_LINK });
+    expect(() => decodeCreatedInvite({ invite: INVITE, link: "" })).toThrow(TypeError);
+    expect(() => decodeCreatedInvite({ link: INVITE_LINK })).toThrow(TypeError);
   });
 });
 
@@ -192,6 +214,8 @@ describe("the Tauri accounts adapter", () => {
       if (cmd === ACCOUNT_COMMANDS.people) return { me: "bo", names: { "user:u1": "ana" } };
       if (cmd === ACCOUNT_COMMANDS.findServer) return SERVER;
       if (cmd === ACCOUNT_COMMANDS.acceptInvite) return { refused: "expired" };
+      if (cmd === ACCOUNT_COMMANDS.vaultInvites) return { owner: true, invites: [INVITE] };
+      if (cmd === ACCOUNT_COMMANDS.invite) return { invite: INVITE, link: INVITE_LINK };
       if (cmd === ACCOUNT_COMMANDS.serverPage) return { userId: "u1", operator: false, accounts: [], ownVaults: [] };
       if (cmd === ACCOUNT_COMMANDS.exportVaultFile) return true;
       if (cmd === ACCOUNT_COMMANDS.agentTokens) return [];
@@ -203,6 +227,8 @@ describe("the Tauri accounts adapter", () => {
     const api = createTauriAccounts(() => undefined);
     await api.signIn({ server: SERVER, email: "me@example.com", password: "pw", deviceName: "  " });
     expect(await api.open(SERVER, "sv-1", "/home/me/Team")).toBe("v-new");
+    // New vault's folder (docs/proposals/open-vaults-and-unknown-projects.md §3).
+    await api.checkNewFolder?.("/home/me/Garden");
     expect(await api.revokeDevice(SERVER, "d2")).toBe(false);
     await api.upload("v1", SERVER);
     await api.link("v1", SERVER, "sv-1");
@@ -221,6 +247,10 @@ describe("the Tauri accounts adapter", () => {
     expect(await api.info?.(SERVER)).toBeNull();
     expect(await api.acceptInvite?.(SERVER, "vlt_inv_1")).toEqual({ refused: "expired" });
     expect(await api.serverPage?.(SERVER)).toEqual({ userId: "u1", operator: false, accounts: [], ownVaults: [] });
+    // A vault's invites, by the open vault (R-3.8.8).
+    expect(await api.vaultInvites?.("v1")).toEqual({ owner: true, invites: [INVITE] });
+    expect(await api.invite?.("v1", "ana@example.org", "editor")).toEqual({ invite: INVITE, link: INVITE_LINK });
+    await api.revokeInvite?.("v1", "i1");
     // The operator's controls (R-3.8.23).
     await api.setOperator?.(SERVER, "u2", true);
     await api.setSignup?.(SERVER, "open");
@@ -242,6 +272,7 @@ describe("the Tauri accounts adapter", () => {
       // An empty device name is left to the shell, which takes the host name.
       { cmd: ACCOUNT_COMMANDS.signIn, args: { server: SERVER, email: "me@example.com", password: "pw", deviceName: null } },
       { cmd: ACCOUNT_COMMANDS.open, args: { server: SERVER, vaultId: "sv-1", folder: "/home/me/Team" } },
+      { cmd: ACCOUNT_COMMANDS.checkNewFolder, args: { folder: "/home/me/Garden" } },
       { cmd: ACCOUNT_COMMANDS.revokeDevice, args: { server: SERVER, deviceId: "d2" } },
       { cmd: ACCOUNT_COMMANDS.upload, args: { vault: "v1", server: SERVER, name: null } },
       { cmd: ACCOUNT_COMMANDS.link, args: { vault: "v1", server: SERVER, vaultId: "sv-1" } },
@@ -260,6 +291,9 @@ describe("the Tauri accounts adapter", () => {
       { cmd: ACCOUNT_COMMANDS.info, args: { server: SERVER } },
       { cmd: ACCOUNT_COMMANDS.acceptInvite, args: { server: SERVER, token: "vlt_inv_1" } },
       { cmd: ACCOUNT_COMMANDS.serverPage, args: { server: SERVER } },
+      { cmd: ACCOUNT_COMMANDS.vaultInvites, args: { vault: "v1" } },
+      { cmd: ACCOUNT_COMMANDS.invite, args: { vault: "v1", email: "ana@example.org", role: "editor" } },
+      { cmd: ACCOUNT_COMMANDS.revokeInvite, args: { vault: "v1", inviteId: "i1" } },
       { cmd: ACCOUNT_COMMANDS.setOperator, args: { server: SERVER, userId: "u2", operator: true } },
       { cmd: ACCOUNT_COMMANDS.setSignup, args: { server: SERVER, mode: "open" } },
       { cmd: ACCOUNT_COMMANDS.setAccountDisabled, args: { server: SERVER, userId: "u2", disabled: false } },

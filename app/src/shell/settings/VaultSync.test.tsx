@@ -177,6 +177,25 @@ describe("R-3.6.170: a vault's sync in Settings → Vaults", () => {
     });
   });
 
+  // The product owner, 2026-12-26 (Q1 "rename at once"): the vault takes the name typed at once.
+  it("R-3.4.34: an Upload under a name typed shows the vault under that name at once, the vault shown kept", async () => {
+    const state = setUp();
+    state.accounts.upload = (vault, _server, name) => {
+      // As the shell does: the vault's own config is named so.
+      state.core.data.vaults = state.core.data.vaults.map((v) => (v.id === vault && name !== undefined ? { ...v, name } : v));
+      return Promise.resolve();
+    };
+    const { group } = await openVaults(state);
+    await userEvent.click(within(group).getByRole("button", { name: en["vaultSync.upload"] }));
+    const dialog = await screen.findByRole("dialog", { name: `Upload ${VAULT.name} to a server` });
+    const field = within(dialog).getByLabelText(en["vaultSync.name"]);
+    await userEvent.clear(field);
+    await userEvent.type(field, "Notes");
+    await userEvent.click(within(dialog).getByRole("button", { name: en["vaultSync.uploadAction"] }));
+    expect(await screen.findByRole("button", { name: "Vault: Notes" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings");
+  });
+
   it("R-3.4.34: while an Upload runs, it says how many of the vault's files are on the server, from the shell's batch progress", async () => {
     const state = setUp({ state: "local", vault: VAULT.id, vaults: [{ vault: VAULT.id, state: "local" }] });
     let finish: () => void = () => undefined;
@@ -269,6 +288,9 @@ describe("R-3.6.170: a vault's sync in Settings → Vaults", () => {
   it("R-3.12.12: on the web a server vault opens into the browser's own storage, no folder asked for", async () => {
     const state = setUp();
     Object.defineProperty(state.accounts, "fixedServer", { value: SERVER });
+    // A browser that keeps files, as the web app's Open from server needs one
+    // (docs/proposals/open-vaults-and-unknown-projects.md §3, VaultOpeners).
+    Object.defineProperty(state.platform, "browserStorage", { value: true });
     state.accounts.vaultsData.set(SERVER, [{ id: "sv-team", name: "Team", role: "editor" }]);
     await openVaults(state);
     await userEvent.click(screen.getByRole("button", { name: en["vaultSync.openFromServer"] }));

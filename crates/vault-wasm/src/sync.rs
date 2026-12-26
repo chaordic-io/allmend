@@ -668,8 +668,13 @@ pub async fn download(
         Err(LinkError::Differ(paths)) => return Err(SyncError::Differ(paths)),
     };
     remote.save(fs.as_ref())?;
+    name_as_listed(client.vault(), name)?;
     Ok((client, report))
 }
+
+/// The vault's own name as its server vault's (R-3.12.12, R-3.4.34): one implementation in
+/// vault-core, shared with the desktop shell.
+pub use vault_core::sync::{name_as_listed, name_vault};
 
 /// The `field` of an `unavailable` claim error when the server could not be reached or this
 /// browser is signed out of it (the desktop shell's, which the app words "Can't take this while
@@ -1280,6 +1285,110 @@ mod tests {
             },
             force: false,
         }
+    }
+
+    #[test]
+    fn r_3_4_34_an_upload_under_a_name_typed_names_the_vault_so_at_once() {
+        // The product owner, 2026-12-26 (Q1 "rename at once"): the vault uploaded from the
+        // browser's own storage under "Notes" is named "Notes" on the device that uploaded it,
+        // a minimal edit of `name` alone, and its first round takes the name to the server.
+        let server = MemoryServer::new();
+        let a = device(&server, "a", true, 1);
+        let before = a
+            .client
+            .vault()
+            .read(&p(CONFIG_PATH))
+            .unwrap()
+            .unwrap()
+            .content;
+        name_vault(a.client.vault(), "Notes").unwrap();
+        assert_eq!(a.client.vault().config().name, "Notes");
+        let after = a
+            .client
+            .vault()
+            .read(&p(CONFIG_PATH))
+            .unwrap()
+            .unwrap()
+            .content;
+        assert_eq!(
+            after,
+            before.replace("name = \"Shared\"", "name = \"Notes\"")
+        );
+        // The same name again writes nothing.
+        name_vault(a.client.vault(), "Notes").unwrap();
+        assert_eq!(
+            a.client
+                .vault()
+                .read(&p(CONFIG_PATH))
+                .unwrap()
+                .unwrap()
+                .content,
+            after
+        );
+        a.client.sync().unwrap();
+        // The server's copy carries it: a viewer's download (which renames nothing) reads it.
+        let viewer = server.connect("user:v".parse().unwrap(), Some("v".parse().unwrap()));
+        viewer.set_role(Some(MemberRole::Viewer));
+        let remote = Remote {
+            server: "https://sync.example.com".into(),
+            vault_id: "v1".into(),
+        };
+        let opened = download(
+            Arc::new(MirrorFs::default()),
+            Arc::new(vault_core::sync::Blocking(Arc::new(viewer))),
+            &remote,
+            "Listed",
+            SyncOptions::new("v".parse().unwrap(), "v"),
+            seeded_env(2),
+        );
+        assert_eq!(block_on(opened).unwrap().0.vault().config().name, "Notes");
+    }
+
+    #[test]
+    fn r_3_12_12_a_vault_opened_from_the_server_is_named_as_the_server_lists_it() {
+        // The product owner, 2026-12-26: a vault uploaded from the browser's own storage (its
+        // config named "Shared" here, "Vault" there) under another name showed the config's name
+        // once opened from the server, not the server's. The download names it as listed, a
+        // change synced back to the first device; a viewer, whose change the server refuses,
+        // keeps the config as it is.
+        let server = MemoryServer::new();
+        let a = device(&server, "a", true, 1);
+        put_inbox(a.client.vault(), "# Inbox\n- [ ] Book the venue\n");
+        a.client.sync().unwrap();
+        let remote = Remote {
+            server: "https://sync.example.com".into(),
+            vault_id: "v1".into(),
+        };
+        let open = |name: &str, role: Option<MemberRole>, seed: u64| {
+            let mirror = Arc::new(MirrorFs::default());
+            let transport = server.connect(
+                format!("user:{name}").parse().unwrap(),
+                Some(name.parse().unwrap()),
+            );
+            transport.set_role(role);
+            let transport = Arc::new(vault_core::sync::Blocking(Arc::new(transport)));
+            let options = SyncOptions::new(name.parse().unwrap(), name);
+            let opened = download(
+                mirror,
+                transport,
+                &remote,
+                "Garden",
+                options,
+                seeded_env(seed),
+            );
+            block_on(opened).unwrap().0
+        };
+
+        let viewer = open("v", Some(MemberRole::Viewer), 5);
+        assert_eq!(viewer.vault().config().name, "Shared");
+        let b = open("b", Some(MemberRole::Editor), 6);
+        assert_eq!(b.vault().config().name, "Garden");
+        let text = b.vault().read(&p(CONFIG_PATH)).unwrap().unwrap().content;
+        assert!(text.contains("name = \"Garden\""), "{text}");
+        block_on(b.sync_async()).unwrap();
+        a.client.sync().unwrap();
+        a.client.vault().refresh_config().unwrap();
+        assert_eq!(a.client.vault().config().name, "Garden");
     }
 
     #[test]

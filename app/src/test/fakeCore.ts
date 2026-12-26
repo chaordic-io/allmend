@@ -7,6 +7,7 @@ import { CoreError, type CoreRefusal } from "../core/errors";
 import { addFile, applyFolderOp, listFolders } from "./fakeFolders";
 import { agentKey } from "../shell/agents/agents";
 import type {
+  CaptureProject,
   GitMerge,
   ResolveSyncConflict,
   SyncConflict,
@@ -348,6 +349,8 @@ export interface FakeCore extends CoreApi {
   runPreview: (vault: VaultId, request: RunPreviewRequest) => RunPreview | Promise<RunPreview>;
   /** What capturePreview answers; the default has the text as title and no chips. */
   preview: (text: string, ignored: readonly Span[]) => CapturePreview;
+  /** Every titleProject call, in order (R-3.7.15). */
+  readonly titlesPreviewed: { task: TaskRef; title: string }[];
   /** What applyOps answers. */
   result: (ops: readonly Op[]) => ApplyResult;
   /** Makes the next call of a method reject with this error. */
@@ -749,6 +752,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
       return { title: first === undefined ? title : `${title}: ${first}`, target: request.target ?? { kind: "inbox" }, steps: [], sections: [] };
     },
     preview: (text, ignored) => emptyPreview(text, ignored),
+    titlesPreviewed: [],
     result: () => okResult(),
     failNext: (method, error) => failures.set(method, error),
     emit: (event) => {
@@ -1218,6 +1222,18 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         refuseWithoutGrammar(locale);
         return core.preview(text, ignored);
       }),
+    // As session `title_project` (R-3.7.15): the first `#Name` of the title that is not a tag the
+    // task has already, found among the vault's projects by title or key, ignoring case.
+    titleProject: (task, title) =>
+      answer("titleProject", (): CaptureProject | null => {
+        core.titlesPreviewed.push({ task, title });
+        const row = rowAt(task.vault, task);
+        const tags = [...(row?.tags ?? []), ...(row?.title_marks ?? []).flatMap((m) => (m.kind === "tag" ? [m.target] : []))];
+        const name = [...title.matchAll(/#"([^"]+)"|#([\p{L}\p{N}_-]+)/gu)].map((m) => m[1] ?? m[2] ?? "").find((n) => !tags.some((t) => t.toLowerCase() === n.toLowerCase()));
+        if (name === undefined) return null;
+        const found = data.projects.find((p) => p.vault === task.vault && (p.title.toLowerCase() === name.toLowerCase() || p.key === name.toLowerCase()));
+        return { name, key: found?.key ?? null, exists: found !== undefined, token: false };
+      }),
     // The real core's grammar order (./coreParse.ts): the fake keeps no table of its own.
     captureDateOrder: (locale) =>
       answer("captureDateOrder", () => {
@@ -1234,12 +1250,19 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         // Under a parent (R-3.6.158), `>Name` and `#Name` are text: nothing places it elsewhere.
         const under = request.parent !== undefined && request.parent !== null;
         const parsed = core.preview(request.text, request.ignored);
-        const project = under ? null : (parsed.project ?? null);
-        const created = project !== null && !project.exists ? project.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-") : null;
+        const typed = under ? null : (parsed.project ?? null);
+        const reply = request.unknown_project ?? null;
+        // A typed `@project(key)` naming no project needs the answer, as the core refuses it.
+        if (typed !== null && !typed.exists && typed.token === true && reply === null)
+          throw new CoreError("invalid", `\`@project(${typed.name})\` names no project`, "unknown_project");
+        // `drop`: no project, and the `#Name` not made (docs/proposals/open-vaults-and-unknown-projects.md).
+        const project = typed !== null && !typed.exists && reply === "drop" ? null : typed;
+        const name = request.project_name ?? project?.name ?? "";
+        const created = project !== null && !project.exists ? (project.token === true ? project.name : name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")) : null;
         if (project !== null && created !== null) {
           // In the folder the save was asked for, the vault's root by default (R-3.7.15, R-3.6.43).
-          const folder = request.project_folder === undefined || request.project_folder === "" ? project.name : `${request.project_folder}/${project.name}`;
-          data.projects.push({ vault: request.vault, key: created, title: project.name, path: `${folder}/index.md` as NotePath, open_tasks: 1, status: "active", folder, index: `${folder}/index.md` as NotePath });
+          const folder = request.project_folder === undefined || request.project_folder === "" ? name : `${request.project_folder}/${name}`;
+          data.projects.push({ vault: request.vault, key: created, title: name, path: `${folder}/index.md` as NotePath, open_tasks: 1, status: "active", folder, index: `${folder}/index.md` as NotePath });
         }
         // Where it went, as the core decides it from what was saved: a `>` target, a `#` project, or a list's project.
         const placed = under || parsed.target !== null || project !== null || (request.defaults?.project ?? null) !== null;

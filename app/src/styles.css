@@ -1759,6 +1759,33 @@ svg {
   cursor: pointer;
 }
 
+/* The print bar (R-3.6.52): "Ready to print" with Print, or why the home-screen app can't print,
+   above the page's foot like a toast. */
+.print-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  z-index: 61;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.print-bar__text {
+  flex: 1 1 16em;
+  margin: 0;
+}
+
 /* Pickers in dialogs. */
 .picker {
   list-style: none;
@@ -6589,13 +6616,14 @@ svg {
     color: #000000;
   }
 
-  /* While a print is made, only it is on paper; else (the browser's own Print menu) the page
-     without its sidebar, bars, buttons and hover actions. */
-  body:has(.print-root) > :not(.print-root) {
+  /* While a print is made (./shell/print/printing.ts sets the attribute), only it is on paper;
+     else (the browser's own Print menu) the page without its sidebar, bars, buttons and hover
+     actions. The print view prepared ahead stays hidden then. */
+  :root[data-printing] body > :not(.print-root) {
     display: none;
   }
 
-  .print-root {
+  :root[data-printing] .print-root {
     display: block;
   }
 
@@ -6616,7 +6644,8 @@ svg {
   .note__resize,
   .tasks__bar,
   .task__actions,
-  .toast-region {
+  .toast-region,
+  .print-bar {
     display: none;
   }
 
@@ -8347,4 +8376,18 @@ svg {
 .account__server h4 {
   margin: 12px 0 4px;
   font-size: 0.875rem;
+}
+
+/* Touch screens: every field's text is at least 16 px. iOS Safari zooms in on a field under 16 px
+   when it takes focus, and an app opened from the home screen has no way back but a pinch (the
+   product owner on an iPhone, 2026-12-26; docs/proposals/open-vaults-and-unknown-projects.md).
+   `1em` is the size a field inherits (no field sets a larger one of its own), so a field in a
+   larger context keeps it. `!important`: the floor wins over every field's own smaller size. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select,
+  .cm-content {
+    font-size: max(16px, 1em) !important;
+  }
 }

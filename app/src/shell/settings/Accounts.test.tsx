@@ -11,6 +11,7 @@ import { browserDeviceName } from "../../platform/webAccounts";
 import { createDemoCore } from "../../test/demoData";
 import { accountCalls, createFakeAccounts, signedIn, type FakeAccounts } from "../../test/fakeAccounts";
 import { createFakePlatform, renderApp } from "../../test/render";
+import { signInThrough } from "../../test/signInDialog";
 
 const SERVER = "https://sync.example.com";
 const FINGERPRINT = "ab".repeat(32);
@@ -135,11 +136,8 @@ describe("R-3.6.169: Settings → Accounts", () => {
     Object.defineProperty(accounts, "fixedServer", { value: SERVER });
     const { section } = await openAccounts(accounts);
     await userEvent.click(within(section).getByRole("button", { name: en["accounts.signInToServer"] }));
-    const dialog = await screen.findByRole("dialog", { name: en["accounts.signInTitle"] });
-    expect(within(dialog).queryByLabelText(en["accounts.server"])).toBeNull();
-    await userEvent.type(within(dialog).getByLabelText(en["accounts.email"]), "me@example.com");
-    await userEvent.type(within(dialog).getByLabelText(en["accounts.password"]), "correct horse");
-    await userEvent.click(within(dialog).getByRole("button", { name: en["accounts.signIn"] }));
+    expect(within(await screen.findByRole("dialog", { name: en["accounts.signInTitle"] })).queryByLabelText(en["accounts.server"])).toBeNull();
+    await signInThrough();
     await waitFor(() => {
       expect(accountCalls(accounts, "signIn")).toEqual([{ server: SERVER, email: "me@example.com", deviceName: "" }]);
     });

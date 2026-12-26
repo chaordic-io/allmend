@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openNoteAtEnd, type AppDriver } from "./app";
+import type { TestInfo } from "@playwright/test";
 import { cliBinary, expect, test, type Launched, type VaultFiles } from "./fixtures";
 import { agentToken, mcpSession, PASSWORD, person, share, startServer, startStore, type McpSession, type Store, type SyncServer } from "./syncServer";
 
@@ -359,4 +360,21 @@ export function syncJourneys(client: SyncClient): void {
       )
       .toContain("Written while signed out.");
   });
+}
+
+/**
+ * Inside a `test.describe`: one store for its web journeys, stopped after them, and the function
+ * each journey starts its own server with: it skips the journey outside the web projects, gives
+ * it `timeoutMs`, and starts a server that serves the production web build over TLS.
+ */
+export function webJourneyServers(): (testInfo: TestInfo, timeoutMs: number) => Promise<SyncServer> {
+  let store: Promise<Store> | null = null;
+  test.afterAll(async () => {
+    if (store !== null) (await store).stop();
+  });
+  return async (testInfo, timeoutMs) => {
+    test.skip(!testInfo.project.name.startsWith("web-"), "the web app's journey");
+    test.setTimeout(timeoutMs);
+    return startServer(await (store ??= startStore()), `e2e-${String(Date.now())}`, { webDir: WEB_DIR, tls: true });
+  };
 }

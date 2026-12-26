@@ -236,6 +236,8 @@ impl Session {
             | Op::WriteLiveNote { .. }
             | Op::ResolveConflict { .. }
             | Op::SetTitle { .. }
+            | Op::EditTitle { .. }
+            | Op::ClearProject { .. }
             | Op::SetPriority { .. }
             | Op::UpdateTask { .. }
             | Op::ClaimTask { .. }
@@ -659,6 +661,13 @@ impl Session {
             Op::CreateTask { task, target } => {
                 // Its times are local in the caller's zone, stored in UTC (R-3.1.62).
                 let mut task = task.clone();
+                // A `@project` names an existing project, written as its key
+                // (docs/proposals/open-vaults-and-unknown-projects.md).
+                for (key, value) in &mut task.tokens {
+                    if key == "project" {
+                        *value = Some(self.existing_project_key(value.as_deref())?);
+                    }
+                }
                 self.store_times(&mut task);
                 self.run(&|s, g| ops::create_task(s, &task, target, g), actor, result)?;
             }
@@ -850,11 +859,60 @@ impl Session {
             })
             .ok_or_else(|| ApiError::not_found(format!("no note or project is called `{name}`")))
     }
+
+    /// [`Op::ClearProject`] as `actor`: the task's `@project` token removed, and a top-level
+    /// task whose project is its folder's moved to the Inbox; nothing for a task with no project
+    /// and no token.
+    ///
+    /// # Errors
+    /// `invalid` for a subtask that has its parent's project (field `task`); `notFound` for a
+    /// missing task; storage errors.
+    fn clear_project(
+        &mut self,
+        task: &TaskAddress,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let at = self.locate(task)?;
+        let (parent, token) = self
+            .notes
+            .get(&at.path)
+            .and_then(|n| n.tasks.get(at.index))
+            .map(|t| (t.parent, t.tokens.iter().any(|k| k.key == "project")))
+            .ok_or_else(|| ApiError::not_found("no task at that address"))?;
+        // The project it has without a token of its own: its parent's, else its folder's.
+        let underneath = match parent {
+            Some(p) => self.index.task_project(&at.path, p).is_some(),
+            None => self
+                .index
+                .projects_resolved()
+                .project_at(&at.path)
+                .is_some(),
+        };
+        if underneath && parent.is_some() {
+            return Err(ApiError::invalid(
+                "a subtask belongs to its parent task's project: take the parent out of the \
+                 project, or move the subtask out from under it",
+            )
+            .with_field("task"));
+        }
+        if !underneath && !token {
+            return Ok(());
+        }
+        self.run_on(
+            &at,
+            &|s, g| ops::clear_project(s, &at, underneath, g),
+            actor,
+            result,
+        )?;
+        Ok(())
+    }
 }
 
 impl Session {
-    /// The ops that are token changes on one task (`field_changes`), `p` and `status` checked
-    /// (R-3.1.18, R-3.1.66); `false` for the others.
+    /// The ops that are token changes on one task (`field_changes`), `p`, `status` and `project`
+    /// checked (R-3.1.18, R-3.1.66), a title edit and taking a task out of its project; `false` for
+    /// the others.
     fn apply_field_op(
         &mut self,
         op: &Op,
@@ -862,6 +920,16 @@ impl Session {
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<bool, ApiError> {
+        if let Op::EditTitle { .. } = op {
+            // The title, and the project its `#Name` names (R-3.7.15).
+            self.edit_title(op, actor, result)?;
+            return Ok(true);
+        }
+        if let Op::ClearProject { task } = op {
+            // "No project" (docs/proposals/open-vaults-and-unknown-projects.md §3).
+            self.clear_project(task, actor, result)?;
+            return Ok(true);
+        }
         let Some((task, changes)) = field_changes(op)? else {
             return Ok(false);
         };
@@ -922,11 +990,14 @@ impl Session {
             })
     }
 
-    /// `changes` with `p` and `status` checked (R-3.1.18, R-3.1.66): a priority must be `high`,
-    /// `medium` or `low`, a status one the vault defines, written as its config spells it.
+    /// `changes` with `p`, `status` and `project` checked (R-3.1.18, R-3.1.66): a priority must
+    /// be `high`, `medium` or `low`, a status one the vault defines, written as its config
+    /// spells it, and a project one that exists, by key or by title or folder name, written as
+    /// its key (R-3.3.45; docs/proposals/open-vaults-and-unknown-projects.md).
     ///
     /// # Errors
-    /// `invalid` for any other value.
+    /// `invalid` for any other priority or status, or a project with no value; `notFound`
+    /// (field `project`) for a project that does not exist.
     pub fn checked_fields(&self, changes: Vec<FieldChange>) -> Result<Vec<FieldChange>, ApiError> {
         changes
             .into_iter()
@@ -950,6 +1021,14 @@ impl Session {
                     Ok(FieldChange::Set {
                         key,
                         value: Some(self.defined_status(&name)?),
+                    })
+                }
+                FieldChange::Set { key, value } | FieldChange::Add { key, value }
+                    if key == "project" =>
+                {
+                    Ok(FieldChange::Set {
+                        value: Some(self.existing_project_key(value.as_deref())?),
+                        key,
                     })
                 }
                 other => Ok(other),

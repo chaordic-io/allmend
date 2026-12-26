@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// A title edit is saved with `edit_title` (it was `set_title`): its new `#Name` is read as capture
+// reads it (docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md, R-3.7.15).
 // docs/proposals/projects-tasks-notes-ux.md (accepted 2026-11-27): "Add task" rows with each
 // list's defaults, the `#` picker, the status toggle, drag to reschedule in Upcoming, row actions
 // and the editable detail panel.
@@ -31,6 +33,8 @@ const typeDate = (field: HTMLElement, date: string) => {
 const say = (key: keyof typeof en, values: Record<string, string> = {}) => Object.entries(values).reduce((text, [k, v]) => text.replace(`{${k}}`, v), en[key]);
 const rowLine = (core: FakeCore, title: string) => core.data.tasks["upcoming"]?.find((r) => r.title === title)?.line;
 const lastOps = (core: FakeCore): readonly Op[] => core.applied.at(-1)?.ops ?? [];
+/** The question a new `#Errands` asks (R-3.7.15). */
+const ERRANDS = "Create project “Errands”?";
 
 async function open(hash: string, prepare: (core: FakeCore) => void = () => undefined) {
   window.location.hash = hash;
@@ -151,20 +155,52 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
     const chip = await screen.findByRole("button", { name: "Keep “#Errands” as text (New project)" });
     expect(chip).toHaveTextContent("New project: Errands");
     await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
-    // R-3.7.15: the folder is asked for first, the vault's root selected
-    // (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md).
-    const dialog = screen.getByRole("dialog", { name: "New project “Errands” in:" });
+    // R-3.7.15: "Create project “Errands”?" is asked first, its folder the vault's top level
+    // (docs/decisions/2026-11-28-projects-are-folders-marked-in-their-index-md-with-no-specia.md;
+    // the name field and Don't add a project: docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md).
+    const dialog = screen.getByRole("dialog", { name: ERRANDS });
     expect(core.captured).toHaveLength(0);
     // The list's keys never act on what is chosen here; Escape goes back to the row unsaved.
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("combobox", { name: en["addTask.label"] })).toHaveValue("Buy stamps #Errands");
     await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
-    await userEvent.click(within(screen.getByRole("dialog", { name: "New project “Errands” in:" })).getByRole("button", { name: en["notes.save"] }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: ERRANDS })).getByRole("button", { name: en["project.createYes"] }));
     expect(await screen.findByText("Project “Errands” created.")).toBeInTheDocument();
     expect(core.captured).toHaveLength(1);
     expect(core.captured[0]?.project_folder).toBeUndefined();
+    expect(core.captured[0]?.unknown_project).toBe("create");
     expect(dialog).not.toBeInTheDocument();
+  });
+
+  /** Adds "Buy stamps #Errands" in the Add task row at `route` and answers Don't add a project: the core, once it has the capture. */
+  const addErrandsAnsweringNo = async (route: string) => {
+    const { core } = await open(route);
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.open"] }));
+    await userEvent.type(screen.getByRole("combobox", { name: en["addTask.label"] }), "Buy stamps #Errands");
+    await screen.findByRole("button", { name: "Keep “#Errands” as text (New project)" });
+    await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: ERRANDS })).getByRole("button", { name: en["project.createNo"] }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    return core;
+  };
+
+  it("R-3.7.15: Don't add a project in a project's own list keeps the task in that list's project", async () => {
+    // Product owner, 2026-12-26: No only means "don't make Newname"; the core files a dropped
+    // capture with the list's project (R-3.10.8).
+    const core = await addErrandsAnsweringNo("#/projects/website");
+    expect(core.captured[0]).toMatchObject({ unknown_project: "drop", defaults: { project: "website" } });
+    expect(core.data.projects.some((p) => p.title === "Errands")).toBe(false);
+    expect(screen.queryByText("Project “Errands” created.")).toBeNull();
+  });
+
+  it("R-3.7.15: Don't add a project in the Inbox's row saves the task without a project", async () => {
+    const core = await addErrandsAnsweringNo("#/inbox");
+    expect(core.captured[0]?.unknown_project).toBe("drop");
+    expect(core.captured[0]?.defaults ?? null).toBeNull();
+    expect(core.data.projects.some((p) => p.title === "Errands")).toBe(false);
   });
 
   /** An Inbox "Add task" row with "Buy stamps #Errands" saved: its new project's folder
@@ -176,19 +212,20 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
     await userEvent.type(field, "Buy stamps #Errands");
     await screen.findByRole("button", { name: "Keep “#Errands” as text (New project)" });
     await userEvent.click(screen.getByRole("button", { name: en["addTask.save"] }));
-    const dialog = screen.getByRole("dialog", { name: "New project “Errands” in:" });
-    const folder = within(dialog).getByRole("combobox", { name: "New project “Errands” in:" });
+    const dialog = screen.getByRole("dialog", { name: ERRANDS });
+    const folder = within(dialog).getByRole("combobox", { name: en["project.createFolder"] });
     await within(folder).findByRole("option", { name: "Work" });
     return { core, field, dialog, folder };
   };
 
   it("R-3.7.15: makes the new project in the folder picked, reached with the keyboard", async () => {
     const { core, dialog, folder } = await askFolder();
-    // Tab from Save reaches the folder (the dialog's Tab trap counts a `<select>`).
+    // Tab from Create project reaches the name, then the folder (the dialog's Tab trap counts a `<select>`).
+    await userEvent.tab();
     await userEvent.tab();
     expect(folder).toHaveFocus();
     await userEvent.selectOptions(folder, "Work");
-    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.save"] }));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["project.createYes"] }));
     expect(await screen.findByText("Project “Errands” created.")).toBeInTheDocument();
     expect(core.captured).toHaveLength(1);
     expect(core.captured[0]?.project_folder).toBe("Work");
@@ -198,7 +235,7 @@ describe("06 \"Add task\": a capture row in every list, with the list's defaults
     const { core, field, dialog, folder } = await askFolder();
     await userEvent.selectOptions(folder, "Work");
     core.failNext("capture", new CoreError("invalid"));
-    await userEvent.click(within(dialog).getByRole("button", { name: en["notes.save"] }));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["project.createYes"] }));
     expect(await screen.findByRole("alert")).toHaveTextContent(en[ERROR_MESSAGES.invalid]);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(field).toHaveValue("Buy stamps #Errands");
@@ -418,7 +455,7 @@ describe("06 \"Task views\": row actions and editing the title in place", () => 
     const field = screen.getByRole("combobox", { name: en["task.editTitle"] });
     await userEvent.clear(field);
     await userEvent.type(field, "Water the ferns{Enter}");
-    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water the ferns" });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "edit_title", title: "Water the ferns" });
     await userEvent.click(screen.getByRole("button", { name: say("task.action.priority", { title: "Water the plants" }) }));
     const menu = screen.getByRole("menu", { name: say("task.action.priority", { title: "Water the plants" }) });
     // docs/decisions/2026-11-28-tasks-get-in-between-statuses-and-a-three-level-priority.md: three named levels.
@@ -549,10 +586,39 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     const field = await editTitle(panel, "Water the plants");
     await userEvent.clear(field);
     await userEvent.type(field, "Water all plants{Enter}");
-    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water all plants" });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "edit_title", title: "Water all plants" });
     await userEvent.click(within(panel).getByRole("button", { name: say("detail.changeProject", { project: en["detail.none"] }) }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Garden" }));
     expect(lastOps(core)[0]).toMatchObject({ kind: "set_project", project: "garden" });
+  });
+
+  it("R-3.7.15: a new #Name in the panel's title asks Create project first; the picker has No project", async () => {
+    const { core, panel } = await panelFor("Pick a CMS #web");
+    const field = await editTitle(panel, "Pick a CMS #web");
+    await userEvent.clear(field);
+    await userEvent.type(field, "Pick a CMS #web #Errands{Enter}");
+    const asked = await screen.findByRole("dialog", { name: ERRANDS });
+    expect(core.applied).toHaveLength(0);
+    await userEvent.click(within(asked).getByRole("button", { name: en["project.createYes"] }));
+    await waitFor(() => {
+      expect(lastOps(core)[0]).toMatchObject({ kind: "edit_title", title: "Pick a CMS #web #Errands", unknown_project: "create" });
+    });
+    // The task has a project: the picker offers No project, which takes it out (proposal §3).
+    await userEvent.click(within(panel).getByRole("button", { name: say("detail.changeProject", { project: "Website relaunch" }) }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: en["task.triageTitle"] })).getByRole("button", { name: en["task.noProject"] }));
+    expect(lastOps(core)[0]).toMatchObject({ kind: "clear_project" });
+  });
+
+  it("R-3.7.15: Cancel in the panel title's project question saves nothing", async () => {
+    const { core, panel } = await panelFor("Water the plants");
+    const field = await editTitle(panel, "Water the plants");
+    await userEvent.type(field, " #Errands{Enter}");
+    await userEvent.click(within(await screen.findByRole("dialog", { name: ERRANDS })).getByRole("button", { name: en["capture.cancel"] }));
+    expect(screen.queryByRole("dialog", { name: ERRANDS })).toBeNull();
+    expect(core.applied).toHaveLength(0);
+    // No project is offered only to a task that has one.
+    await userEvent.click(within(panel).getByRole("button", { name: say("detail.changeProject", { project: en["detail.none"] }) }));
+    expect(within(screen.getByRole("dialog", { name: en["task.triageTitle"] })).queryByRole("button", { name: en["task.noProject"] })).toBeNull();
   });
 
   it("Mod+K while the title is edited opens the picker without saving the half-edited title; Escape goes back to the edit", async () => {
@@ -562,15 +628,15 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     await userEvent.type(field, " now");
     await userEvent.keyboard("{Control>}k{/Control}");
     await screen.findByRole("dialog", { name: en["link.picker.title"] });
-    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "set_title")).toBe(false);
+    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "edit_title")).toBe(false);
     await userEvent.keyboard("{Escape}");
     await waitFor(() => {
       expect(field).toHaveFocus();
     });
     expect(field).toHaveValue("Water the plants now");
-    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "set_title")).toBe(false);
+    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "edit_title")).toBe(false);
     await userEvent.keyboard("{Enter}");
-    expect(lastOps(core)[0]).toMatchObject({ kind: "set_title", title: "Water the plants now" });
+    expect(lastOps(core)[0]).toMatchObject({ kind: "edit_title", title: "Water the plants now" });
   });
 
   it.each([null, "t-have" as TaskId])("R-3.6.100: copies the task's link from the panel, its id given first only when it has none (id %s)", async (id) => {

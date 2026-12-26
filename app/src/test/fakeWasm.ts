@@ -34,6 +34,7 @@ export function fakeVault(id: string): WebVaultLike & { calls: string[]; preview
       return answer;
     },
     getTask: () => record("getTask", { task: { title: "t" } }),
+    titleProject: () => record("titleProject", null),
     getTaskContext: (_task, options) => record("getTaskContext", { exclude: (options as { exclude?: readonly string[] }).exclude ?? [], items: [] }),
     listProjects: () => record("listProjects", [{ key: "p" }]),
     listNotes: () => record("listNotes", [{ path: "a.md" }]),

@@ -77,7 +77,9 @@ pub enum Command {
     },
     /// Add a task from natural language: `allmend add "Call Bob tomorrow 3pm #work p1"`.
     Add {
-        /// The task, in words; `>Name` sends it to a note or project.
+        /// The task, in words; `>Name` sends it to a note or project, `#Name` files it in a
+        /// project (made when there is none), and a typed `@project(key)` must name a project
+        /// that exists.
         #[arg(required_unless_present = "gui", num_args = 1..)]
         text: Vec<String>,
         /// The language of the text (`en-US`, `en-GB`).
@@ -970,7 +972,8 @@ pub struct EditArgs {
     /// default); it reopens a done task. `--unset status` removes the status.
     #[arg(long)]
     pub status: Option<String>,
-    /// The project key.
+    /// The project: its key, title or folder name. It must exist (make one with
+    /// `allmend project new`); one that doesn't is refused.
     #[arg(long)]
     pub project: Option<String>,
     /// Any field: `key=value`, or `key` for a flag. Repeatable.

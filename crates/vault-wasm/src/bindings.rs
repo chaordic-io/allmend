@@ -1093,6 +1093,16 @@ impl WebVault {
         ))
     }
 
+    /// `titleProject`: a `TaskRef` and the title typed for it to the project its first new
+    /// `#Name` names (`CaptureProject`), or `null` (R-3.7.15).
+    #[wasm_bindgen(js_name = titleProject)]
+    pub fn title_project(&self, task: JsValue, title: &str) -> Result<JsValue, JsValue> {
+        let t: TaskAddress = from_js(task)?;
+        read_session!(self, |s| to_js(
+            &s.title_project(&t, title).map_err(|e| err(&e))?
+        ))
+    }
+
     /// `applyOps`: writes to memory; call `flush` to write them to the storage.
     #[wasm_bindgen(js_name = applyOps)]
     pub fn apply_ops(&self, ops: JsValue) -> Result<JsValue, JsValue> {

@@ -1924,10 +1924,16 @@ the rmcp server that exposes them (`McpServer`), on stdio through `allmend mcp` 
   (section 3.7) in the given locale (`en-US` by default) and saves it as R-3.10.8 does: to the
   project named with `#Name` (created when new; the result's `created_project` names its key), or
   to the project or note (R-3.1.49) named with `>Name`, failing with `not_found` if neither
-  exists, else to the inbox. `update_task` replaces the title and sets (string or number), flags (`true`) or removes
+  exists, else to the inbox; a typed `@project(key)` files it in the project with that key, and one
+  naming no project is `not_found` (`text: …`), nothing written. `update_task` replaces the title and sets (string or number), flags (`true`) or removes
   (`null`) fields, except `blocked-by`, which is `invalid_input` (R-3.3.78; confirmed 2026-12-08); in `update_task` and `create_task` fields `p` takes `high`, `medium` or `low`,
   and `status` a status the vault defines, reopening a closed task (R-3.1.66); another value of
-  either is `invalid_input` and nothing is written. `complete_task` takes an optional `date`, written as that date; without
+  either is `invalid_input` and nothing is written. A project, as `create_task`'s `project`, a
+  `project` field of either or a `@project(...)` in `create_task`'s `text`, must exist (by key, else
+  by title or folder name, written as its key): one that doesn't is `not_found` naming the field
+  (`field \`project\`: …`), nothing written, and the agent makes the project first; a task is never
+  given a project that does not exist (docs/proposals/open-vaults-and-unknown-projects.md §Q7;
+  docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md). `complete_task` takes an optional `date`, written as that date; without
   one it writes the completion's instant in UTC (R-3.1.46), and a next instance counts from its day
   in the vault's timezone (UTC if unknown). Times given to `create_task`, `capture` and `update_task` are local
   in the vault's `timezone` and stored in UTC, a time with `Z` or an offset being that instant
@@ -2093,7 +2099,8 @@ routes write the same way. Text output is English.
 - **R-3.3.57** `allmend add <words…> [--locale]` captures (R-3.3.45); `allmend ls [query] [--sort]
   [--limit]` lists tasks (default query `is:open`, limit 100); `allmend show <id>`; `allmend done <id>
   [--date]`; `allmend edit <id>` with `--title`, `--due`, `--start`, `--p` (`high`, `medium`,
-  `low`), `--status` (a status of the vault, R-3.1.66), `--project`, `--set
+  `low`), `--status` (a status of the vault, R-3.1.66), `--project` (a project that exists, by key,
+  title or folder name, as R-3.3.45; `--set project=` too: else exit code 1, nothing written), `--set
   key=value` or `--set key` (a flag) and `--unset key`, applied in key order, `--blocked-by <id>` and
   `--unblock <id>` (R-3.3.78), and at least one of them (else exit code 2); `allmend search <words…> [--kind notes|tasks|all]`. These commands work
   in the system's time zone (R-3.1.62): times given are local there and stored in UTC, `ls` shows
@@ -3282,7 +3289,9 @@ tests, and a runner thread for native clients.
   sign-in to the server (R-3.4.32; `notSignedIn` otherwise), and each refused for a vault that has
   one already (`connected`):
   - **Upload** (§3.2a row 1): `POST /vaults` makes a server vault named as the vault (or the name
-    given), and every file is pushed. The vault keeps its own id; `remote.json` carries the
+    given, which then names the vault too: its config's `name`, a minimal edit as the app made
+    once the server vault exists; the product owner, 2026-12-26, R-3.12.12), and every file is
+    pushed. The vault keeps its own id; `remote.json` carries the
     server's, and is written right after `POST /vaults`, before the first round, so a first round
     that fails (even before it reached the server) leaves the vault linked and its runner
     finishes the upload, with no server vault left behind unlinked (review app-shell#12). The
@@ -3300,6 +3309,14 @@ tests, and a runner thread for native clients.
     the first sync, then the vault opens. A failure before the first sync is done leaves the
     folder as it was: only the `.allmend` it made is removed, and only when the folder holds
     nothing else. A server vault the account cannot reach is `accessLost`.
+  - **New vault**, in Open from server (docs/proposals/open-vaults-and-unknown-projects.md §3,
+    owner 2026-12-26; decision docs/decisions/2026-12-26-every-way-in-to-a-vault-offers-open-from-server-or-sign-in-t.md): a name, then the folder the user picks,
+    which the shell checks as Open from server checks its folder (`sync_check_new_folder`:
+    `notEmpty`, `invalid`, field `folder`; nothing written). The vault is made there as every new
+    vault is (R-3.6.149, the statuses and starter templates in the app's language; no question
+    asked) and uploaded under that name as Upload does. An upload that fails leaves the vault open
+    on this device: trying again uploads it, no folder asked, and closing the dialog lists it with
+    the open vaults, to upload later.
   - **Link** a vault with files to a server vault with files (§3.2a row 7): files equal on both
     sides (the same SHA-256) become synced with that content as their base, and files on one
     side only go to the other. If any file differs on both sides the link is refused
@@ -3535,8 +3552,21 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   and the files the last round skipped, each with the CLI's advice: too large ("make it smaller to
   sync it") or a name the server or another device can't use ("rename it to sync it"), and a link to
   Settings (docs/proposals/app-sync.md §3.4).
-- **R-3.6.10** Empty states: with no vault open, the main area says what a vault is and, where the
-  platform can pick folders (desktop), offers to open one; each place says what would be listed there.
+- **R-3.6.10** Empty states: with no vault open, the main area says what a vault is and offers the
+  ways in to a vault; each place says what would be listed there. The ways in are the same on the
+  start page, in the vault menu (R-3.6.149) and in Settings → Vaults (one component, `VaultOpeners`;
+  docs/proposals/open-vaults-and-unknown-projects.md §3, owner 2026-12-26; decision
+  docs/decisions/2026-12-26-every-way-in-to-a-vault-offers-open-from-server-or-sign-in-t.md), in this order, the first one the primary button: **Open folder…** where a folder can
+  be picked (desktop; Chromium on the web); **Open from server…** (R-3.4.34, R-3.12.12) where the
+  platform has accounts and one is signed in to, else **Sign in to a server** in its place (the
+  sign-in dialog of R-3.6.169; on the web the server that serves the app, no address asked),
+  neither in a web build no server serves nor in a browser that keeps no files (R-3.12.7); and on
+  the web **Keep a vault in this browser** while no vault is in the browser's storage. Signed in
+  through Sign in to a server, Open from server opens at once, wherever the ways in are shown
+  (the product owner, 2026-12-26). Where the server choice shows, the start page's text names
+  opening a vault from the server too ("Open one from this computer or from a server", on the
+  web "from your computer or from the server" where a folder can be picked, "from the server"
+  where not, beside keeping one in the browser's own storage).
   Errors from the core are shown in the UI's words for their code, never as raw codes or messages.
 - **R-3.6.11** Below 768 px wide the sidebar is a drawer, with the same Tasks
   and Notes tabs (R-3.6.1), opened from the bottom bar's Notes and More (R-3.6.171; app-sync
@@ -3597,11 +3627,14 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   to reorder (Upcoming's drag reschedules instead, R-3.6.46), and a list shown with "Done" or "All"
   none (R-3.6.45) (docs/decisions/2026-11-27-drag-to-reorder-only-in-task-lists-that-show-file-order.md).
 - **R-3.6.17** The task detail panel edits the task in place, each field saving as it changes through
-  the core's ops: the title (a click edits it; Enter or leaving saves, Escape cancels; `set_title`),
+  the core's ops: the title (a click edits it; Enter or leaving saves, Escape cancels; `edit_title`,
+  asking "Create project “Name”?" first for a new `#Name` naming no project, R-3.7.15),
   due date (`set_due`, keeping a time) and time (`set_due_time`: a time on the device's clock,
   stored in UTC, keeping the date, R-3.1.62), start date, status (the status menu, R-3.6.57),
   priority (high, medium, low or none, `set_priority`),
-  project (the triage picker, `set_project`; it offers no "None"), assignees (added through the
+  project (the triage picker, `set_project`; for a task that has a project it offers **No project**
+  first, `clear_project`, and text naming no project of the vault offers **Create “text”**, a
+  top-level project the task is then set to; docs/proposals/open-vaults-and-unknown-projects.md §3), assignees (added through the
   assignee combobox over the vault's people list, R-3.6.122, removed one by one), repeat (doesn't repeat, every day, every weekday, weekly on chosen days, every
   N days, weeks, months or years, monthly or every few months (every how many months, and on a
   day of the month, on the last day, or on the first to fourth or last of a weekday), yearly on a date, optionally counted from
@@ -3628,7 +3661,15 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   written as `>Name`, `#Name` (quoted when it has spaces) or `@handle`; `\#` opens no picker. The
   preview names the vault the task goes to, whose projects a `#Name` matches; an unknown `#Name`'s
   chip reads "New project: Name", and saving one says the project was made (§Q7 of
-  docs/proposals/projects-tasks-notes-ux.md, docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md). Saving sends the text, the ignored spans and that grammar's locale; the core writes the line. Its `@` picker finds people as the assignee combobox does: every typed word anywhere in the name or handle, ignoring case and accents, those starting with it first (review question delta1#1; confirmed 2026-12-08).
+  docs/proposals/projects-tasks-notes-ux.md, docs/decisions/2026-11-27-tasks-are-added-and-edited-in-place-in-every-task-list.md).
+  Saving a text whose project does not exist (a new `#Name`, a typed `@project(key)` naming none;
+  under a parent only the token) first asks "Create project “Name”?" with the name (prefilled with
+  the name typed or the token's value) and the folder (Top level first and selected), and **Create
+  project** (it has the focus: Enter makes it as shown), **Don't add a project** and Cancel (back to
+  the text, unsaved), in quick capture, every "Add task" and "Add subtask" row, and when a task's
+  title is edited in place (the row or the detail panel) with a new `#Name`; the save carries the
+  answer (R-3.7.15). In a list with a project, Don't add a project keeps the task in that list's
+  project (product owner, 2026-12-26; docs/proposals/open-vaults-and-unknown-projects.md, docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md). Saving sends the text, the ignored spans and that grammar's locale; the core writes the line. Its `@` picker finds people as the assignee combobox does: every typed word anywhere in the name or handle, ignoring case and accents, those starting with it first (review question delta1#1; confirmed 2026-12-08).
 - **R-3.6.19** The note editor (CodeMirror 6) decorates only from the core's parse: heading lines,
   checkboxes, tokens as chips worded per locale, `@id` hidden, links as chips (R-3.6.96) and tags marked, code and
   frontmatter lines styled, bold, italic, strikethrough and code spans styled with their delimiters
@@ -3641,6 +3682,13 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   resolve says "“<target>” isn't in this vault" as a task title's link does (docs/decisions/2026-11-28-afternoon-answers-editor-missing-links-vault-restore-verification-pairs.md; R-3.6.13; docs/decisions/2026-11-28-second-morning-answers-attachments-capture-history-vault-purge-tables.md), and on a task link
   (`[[@id]]`) the note the task is written in, at the task's line, as "where it is written" does in
   the detail panel (docs/decisions/2026-11-27-ctrl-click-on-a-task-link-opens-its-note-at-the-task-s-line.md).
+  When the cursor leaves a line whose task has a `@project(key)` naming no project of the vault
+  (by the core's parse), the editor asks "Create project “key”?" with the name (prefilled with the
+  key) and the folder: Create project makes it, keeping `key` as its key so the token matches
+  (`create_project` with `key`); Don't add a project removes the token from that task through the
+  core (`update_task`, a minimal write); Cancel leaves it. A line answered or dismissed is not
+  asked about again while its text stays the same (docs/proposals/open-vaults-and-unknown-projects.md
+  §Q6, §Q8; docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md).
 - **R-3.6.20** The editor saves 800 ms after typing stops, as a `write_note` against the content
   hash it last read; styling does not wait for the save (R-3.6.49). The editor holds the text with
   LF line breaks and sends it so; the core keeps the note's own CRLF or CR endings on the lines
@@ -4173,8 +4221,24 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   operation on macOS, granted by the `core:webview:allow-print` capability; WebKitGTK and WebView2
   open their own). No platform lets a page preselect PDF, so "Save as PDF…" opens the same dialog
   (confirmed 2026-12-08: a native print operation that preselects PDF on Linux and
-  Windows was not built). While the dialog is open the page's title is the print's, which names the
-  PDF. What prints is a print view of its own, never on screen: a header with the note's title or
+  Windows was not built). The dialog opens from the tap or key press itself (`window.print()` inside
+  its handler, never after an await: Safari otherwise asks first, "blocked for automatic printing";
+  the product owner on an iPad, 2026-12-26, docs/proposals/open-vaults-and-unknown-projects.md
+  §Q-a): the print view is prepared ahead, for the active pane's note or list, when the user shows
+  the intent to print (the pointer over, or the focus on, a "…" menu that offers Print, the command
+  palette's field, `Mod` pressed before `Mod-P`), and kept while what it was made from is unchanged
+  (a note's text, its chips' states, its loaded remote images; a list as shown). When the tap
+  comes before it is ready (not yet prepared, changed since, still loading), a small bar says
+  "Getting the print ready…" with Cancel, then "Ready to print" with **Print** (which takes the
+  focus; its tap opens the dialog) and Cancel; Escape closes it. The same on every browser and
+  in the desktop shell. In an iOS or iPadOS home-screen web app (standalone display mode in
+  WebKit on an iPhone, iPod or iPad, iPadOS reporting a Mac with touch), where `window.print()`
+  does nothing, Print and Save as PDF open no dialog: the bar says the app on the Home Screen
+  can't print, with **Open in Safari** (a link to the same address, opened in a new browsing
+  context) and Close. That the link opens Safari (or a Safari view that can print) from the
+  home-screen app is checked on a real iPad before release (proposal §5's device check). An own PDF export there is a later proposal. While the dialog is open the page's
+  title is the print's, which names the PDF, and the print view is all there is on paper; else
+  (the browser's own Print menu) it stays off paper. What prints is a print view of its own, never on screen: a header with the note's title or
   the list's name, the vault (the open vaults for an "All vaults" list), a list's status choice (To
   do, Done or All, unless its query fixes it), its "Assigned to" choice while one narrows it
   ("Assigned to sam", "Assigned to me", "Unassigned"; R-3.6.68, review answer Q4, docs/decisions/2026-12-21-the-owner-answers-the-21-open-review-questions.md) and "Printed" with the date in the user's date format
@@ -4184,7 +4248,7 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   Mermaid diagrams drawn in the light theme, code blocks highlighted, tables as grids (R-3.6.65), formulas as on screen
   (R-3.6.102), `query` blocks as their task lists), or a task list as shown (its groups, and each task's checkbox, title, due date, priority
   and project or note). No sidebar, toolbars, buttons, menus or hover actions; images, diagrams
-  and note embeds have loaded first (at most 10 s). Pages are numbered in the footer ("Page 2 / 5", the word from the
+  and note embeds have loaded before the dialog opens (at most 10 s). Pages are numbered in the footer ("Page 2 / 5", the word from the
   catalogues) with `@page` margin boxes where the engine draws them (Chromium: Chrome, Edge,
   WebView2); elsewhere the print dialog's own headers and footers number the pages (docs/decisions/2026-11-27-print-and-save-as-pdf.md).
 - **R-3.6.53** The live view draws blocks from the core's parse (R-3.1.64, R-3.1.8), off the
@@ -4857,12 +4921,16 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   account's vaults on that server with their roles); a link refused because files differ lists
   those files and offers **Upload as a new vault…** instead, and says the server vault can be opened
   in a new folder. A vault on a server offers **Disconnect**, which asks first ("Every file stays on
-  this device, and the vault on the server isn't touched"). **Open from server…** beside **Open
-  folder…** lists the account's vaults on a server, asks for an empty folder and opens the vault
-  there, listed with the open vaults; closing the folder picker leaves the dialog as it was. With no
+  this device, and the vault on the server isn't touched"). **Open from server…**, one of the ways
+  in to a vault (R-3.6.10), lists the account's vaults on a server, asks for an empty folder and
+  opens the vault there, listed with the open vaults; closing the folder picker leaves the dialog
+  as it was. A server vault that an open vault here already syncs with is said to be open here
+  ("Already open on this computer", on the web "in this browser"), and chosen, **Go to vault**
+  goes to that vault, nothing downloaded (the product owner, 2026-12-26; R-3.12.12). Its **New
+  vault…** asks a name and makes an empty vault here and on the server (R-3.4.34). With no
   server signed in to, the dialogs say to sign in under Accounts first. The members of a vault on a
-  server are shown read-only under People (R-3.6.123); inviting and roles come later (app-sync
-  §Q11).
+  server are shown under People (R-3.6.123), where an owner invites people and revokes open
+  invites; role changes come later (app-sync §Q11).
 - **R-3.6.171** The phone layout (app-sync §3.19, §Q23 (a), §Q26 (a); docs/decisions/2026-12-19-the-phone-uses-the-web-app-until-the-native-apps-the-web-app.md):
   a phone is the width, not the device. Below 768 px wide (a phone, a narrow desktop window) a
   bottom bar, "Main places", holds Today, Upcoming, Inbox, Notes and More, each an icon over its
@@ -5266,8 +5334,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   order: **the open vaults**, with several open after **All vaults** (the choice checked; with one
   open, that one, and choosing it shows its notes tree, its first row focused); **Open recent** (desktop): the vaults closed on this device, newest first, each by
   name with its folder below, one whose `.allmend/` can't be seen dimmed with "Can't be reached:
-  <path>" and never opened, then **Clear recent**; **Open folder…** (where a folder can be picked)
-  and, on the web while no vault is in the browser's storage, "Keep a vault in this browser"; and
+  <path>" and never opened, then **Clear recent**; the ways in to a vault, as the start page offers
+  them (R-3.6.10: **Open folder…**, **Open from server…** or **Sign in to a server**, **Keep a
+  vault in this browser**; docs/proposals/open-vaults-and-unknown-projects.md §3); and
   **Close “<name>”** for the vault in view, or with "All vaults" chosen one for each open vault
   (closing as R-3.6.33 says: no file is touched, text an editor holds is saved first, the vault
   heads Open recent). Opening a vault adds it to the open vaults, and every
@@ -6278,7 +6347,18 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   tasks to. They don't get access to this vault." A damaged file (R-3.1.82): "The collaborators file
   can't be read." with "Start a new list"; skipped entries are counted. A vault on a sync server: its
   members, read-only, with their roles and "Members as of <time>" (the cache's `as_of`), or that the
-  list comes from the server at the next sync; then "Not members" for leftover collaborators, each
+  list comes from the server at the next sync; for its owner (the role the server gives the
+  account) **Invite…** and the open invites (R-3.8.8; docs/decisions/2026-12-26-invites-are-made-in-settings-people-beside-a-vault-s-members.md):
+  the dialog takes the email address and the role (Editor first, or Viewer), then shows the invite
+  link (R-3.8.22) with **Copy link** and **Done** and the line that the server sends no email; the
+  invite is valid the server's default 7 days, with no choice offered. Its refusals are the app's
+  words: a member already, an open invite to that address, the vault's member quota (R-3.8.21), not
+  an owner, the server out of reach, not an email address. Each open invite shows the address, the
+  role and when it expires, with **Revoke**, which asks first; the list is read again after an
+  invite or a revoke. Anyone else is shown none of it; an owner is told, while the server can't be
+  reached, that inviting waits for it. Role changes and removing members are not built; they go
+  beside each member here. The block is read again when the vault goes onto a server or off it.
+  Then "Not members" for leftover collaborators, each
   with Remove. Refusals are worded by the app (`syncedVault`, `damagedMembersFile`, a handle or name
   refused by `field`).
 - **R-3.6.124** Connect records the agent (docs/proposals/people-and-agents-list.md §3.6, step 4; §Q7 (a) (product owner, 2026-12-01: recommendations)). The name field's hint
@@ -6567,6 +6647,28 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   project “<name>” in:", offering every folder of the notes tree with the vault's root selected, and Enter keeps it; it asks when the core's reading of the text as saved names a new
   project, and a save whose reading has not come back yet makes it at the root. Also `>Name` finds a project by title, folder name or key that way
   (docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
+  A task is never given a project that does not exist silently (product owner, 2026-12-26;
+  docs/proposals/open-vaults-and-unknown-projects.md; docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md):
+  a typed `@project(key)` token is the capture's project (a `#Name` with it stays text, R-3.7.14),
+  previewed as `project` with `token: true`, its `name` the token's value, found by key only, as
+  the index reads the token (R-3.2.21); one naming an existing project files the task in it as
+  `#Name` does (§Q5), its token dropped where the place says it. A save naming a project that does
+  not exist carries the answer to "Create project “Name”?" (`unknown_project`): `create` makes it
+  (named `project_name`, else as typed; one made from a token keeps the token's value as its key,
+  so the token matches, §Q8) and files the task there; `drop` saves the task without a project (no
+  token, the `#Name` taken out of the title, in the list's project when the capture's defaults give
+  one, else the inbox: Don't add a project only means "don't make it", product owner 2026-12-26).
+  Without an answer a new `#Name` is created as before, and an unknown token is `invalid`
+  (field `unknown_project`, refusal `unknownProject` with its `name`), nothing written. A title
+  edit reads its project the same way (`edit_title`; `title_project` previews it): the first
+  `#Name` that is not a tag the task has already is taken out of the title and gives the task that
+  project as triage does (R-3.1.48), or, for one that does not exist, the answer is needed as in
+  capture; the task's other tags stay tags. `create_project` takes an optional `key` for a project
+  made for a token in a note (§Q8). `clear_project` takes a task out of its project ("No project"
+  in the project picker): its `@project` token goes, and a top-level task whose project is the
+  folder it is in moves to the Inbox, the reverse of triage; a subtask that has its parent's
+  project is `invalid`, and a task with no project is left as it is (product owner 2026-12-26:
+  "Move it to the Inbox"; the subtask "Refuse, explain").
 
 ### 3.8 Accounts and access
 `crates/allmend-server/` holds the account database (SQLite or Postgres: users, vaults, memberships, device
@@ -7103,11 +7205,13 @@ shells, the web client (3.12), the CLI and MCP (3.3), with one set of request an
   `priority`, R-3.6.36): the due date and priority fill a field nothing typed sets, the tag is
   added at the end of the title unless it is there (a typed `#tag` that is the list's tag, which
   capture would save as text, R-3.7.14, is that tag where it was typed), and the project is used when neither `#Name`
-  nor `>Name` was typed; an unknown default project is `notFound`, a bad tag or priority
+  nor `>Name` was typed, or the typed project was dropped (R-3.7.15); an unknown default project is `notFound`, a bad tag or priority
   `invalid`. The task goes to the project named with `#Name` (R-3.7.15; a new one is created
   first, and the result names its key as `created_project`), else to the project or note named
   with `>Name` (a project by title, folder name or key; an unknown name is `notFound`), else to
-  the default project, else to the inbox; with both `>Name` and `#Name` it goes to the `>` note
+  the default project, else to the inbox; a typed `@project(key)` is its project as `#Name` is, and a
+  project that does not exist is created or dropped by the save's `unknown_project` answer, an
+  unknown token without one `invalid` (R-3.7.15); with both `>Name` and `#Name` it goes to the `>` note
   with a `@project` token for the `#` project; a `>Name`
   naming the project the `#Name` creates (its title, folder name or key, as it will have them)
   is that project, not `notFound`. A refused capture creates no project. A project task
@@ -7981,7 +8085,27 @@ through `AsyncTransport` over `fetch` (`crates/vault-wasm/src/sync.rs`; the port
   until it is closed; its files stay in the browser's storage
   when it is closed. Only a download that started and did not finish (a full storage, a closed
   tab) is cleared and fetched again; a folder disconnected in the browser (a config, no remote)
-  opens as it is from Open from server, its notes kept and not syncing until linked.
+  opens as it is from Open from server, its notes kept and not syncing until linked. Open from
+  server's **New vault** (R-3.4.34; docs/proposals/open-vaults-and-unknown-projects.md §3) makes the
+  server vault (`POST /vaults`, as Upload does), then sets a vault up as every new vault is
+  (R-3.6.149: named as typed, the statuses in the app's language, AGENTS.md, Inbox.md, the views and
+  the starter templates) in the new `server-<id>` folder that server vault syncs into, no folder
+  picked; its remote is written first and its first round uploads it, as Upload's does, and it
+  opens again on the next visit as every server vault does (the product owner, 2026-12-26: "same
+  as desktop"; decision docs/decisions/2026-12-26-a-web-new-vault-is-set-up-as-every-new-vault-and-a-server-va.md).
+  An Upload under a name typed, on the web and on the desktop, names the vault so at once on the
+  device that uploads it: its config's `name` is set to the name typed (a minimal edit of that one
+  key, as the app), and its first round takes it to the server (the product owner, 2026-12-26,
+  "rename at once"). A vault opened from the server is named as the server lists it: the name the
+  app shows is the config's, so the download sets the config's `name` to the server vault's when
+  they differ (a minimal edit, synced); a viewer, whose change the server would refuse, sees the
+  vault's own name (the product owner, 2026-12-26). A second copy of a server vault open already
+  stays allowed on the desktop, in another folder picked (the product owner, 2026-12-26). Open from server's list says which server vaults are open here already (in this
+  browser, on this computer: an open vault whose `remote.json` names that server vault), and
+  choosing one goes to it (**Go to vault**) instead of downloading it again; the web's download
+  of a server vault open already opens that vault (the product owner, 2026-12-26: "it merely
+  shows as "Vault", then when I open from server again, it does not recognize that it is already
+  open").
 
 Installable and offline (docs/proposals/app-sync.md §3.19, §3.2a row 3; step 18;
 docs/decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-of-its.md).

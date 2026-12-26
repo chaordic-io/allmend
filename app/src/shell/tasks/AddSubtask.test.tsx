@@ -112,6 +112,38 @@ describe("R-3.6.158: Add subtask", () => {
     expect(core.captured[1]).toMatchObject({ text: "Order lunch", parent: { line: parent.line } });
   });
 
+  it("R-3.7.15: a typed @project(key) naming no project asks Create project first; a #Name never does", async () => {
+    // docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md: every route asks.
+    const { core, list } = await openInbox();
+    core.preview = (text, ignored) => ({
+      ...emptyPreview(text, ignored),
+      project: text.includes("@project(acme)") ? { name: "acme", key: null, exists: false, token: true } : text.includes("#Errands") ? { name: "Errands", key: null, exists: false } : null,
+    });
+    const field = await addSubtaskTo(list, "Renew passport");
+    await userEvent.type(field, "Book a bus #Errands");
+    await waitFor(() => {
+      expect(core.previews.at(-1)?.text).toBe("Book a bus #Errands");
+    });
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(core.captured[0]?.unknown_project).toBeUndefined();
+    await userEvent.type(field, "Call Acme @project(acme)");
+    await waitFor(() => {
+      expect(core.previews.at(-1)?.text).toBe("Call Acme @project(acme)");
+    });
+    await userEvent.keyboard("{Enter}");
+    const asked = await screen.findByRole("dialog", { name: "Create project “acme”?" });
+    expect(core.captured).toHaveLength(1);
+    await userEvent.click(within(asked).getByRole("button", { name: en["project.createNo"] }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(2);
+    });
+    expect(core.captured[1]).toMatchObject({ unknown_project: "drop", parent: expect.objectContaining({ path: expect.any(String) as unknown }) as unknown });
+  });
+
   it("closes on Escape, and on Enter with nothing typed, giving the task's row the focus back", async () => {
     const { core, list } = await openInbox();
     let field = await addSubtaskTo(list, "Renew passport");

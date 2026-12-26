@@ -349,9 +349,17 @@ export function useVaultState(): AppState {
     [core, added],
   );
 
+  const vaultUpdated = useCallback(
+    async (id: VaultId) => {
+      const vault = (await core.listVaults()).find((v) => v.id === id);
+      if (vault !== undefined) setVaults((list) => (list ?? []).map((v) => (v.id === id ? vault : v)));
+    },
+    [core, setVaults],
+  );
+
   const shown = useMemo((): VaultScope => (chosen === null ? ALL_VAULTS : { kind: "vault", vault: chosen.id }), [chosen]);
   return useMemo(
-    () => ({ vaults, vault: vaults?.[0] ?? null, target: chosen ?? vaults?.[0] ?? null, scope: ALL_VAULTS, chosen, shown, choose, revision, topics, changes, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault, vaultOpened }),
-    [vaults, chosen, shown, choose, revision, topics, changes, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault, vaultOpened],
+    () => ({ vaults, vault: vaults?.[0] ?? null, target: chosen ?? vaults?.[0] ?? null, scope: ALL_VAULTS, chosen, shown, choose, revision, topics, changes, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, refreshRecent: loadRecent, makeVault, vaultOpened, vaultUpdated }),
+    [vaults, chosen, shown, choose, revision, topics, changes, bump, vaultError, openFolder, openBrowserVault, closeVault, unavailable, retryVault, forgetVault, recent, openRecent, clearRecent, loadRecent, makeVault, vaultOpened, vaultUpdated],
   );
 }

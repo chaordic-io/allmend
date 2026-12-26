@@ -455,13 +455,16 @@ impl WebVault {
 
     /// `syncSetRemote`: links the vault to the server vault `vaultId` on `server` from now on.
     /// With `fresh`, any sync state it still holds goes first (an Upload's new server vault must
-    /// never be rounded with another's bases, R-3.4.34). Call `flush` afterwards.
+    /// never be rounded with another's bases, R-3.4.34). With `name` (an Upload under a name
+    /// typed), the vault is named so too (`name_vault`; the product owner, 2026-12-26). Call
+    /// `flush` afterwards.
     #[wasm_bindgen(js_name = syncSetRemote)]
     pub fn sync_set_remote(
         &self,
         server: String,
         vault_id: String,
         fresh: bool,
+        name: Option<String>,
     ) -> Result<(), JsValue> {
         let fs = self.state.mirror.as_ref();
         if fresh {
@@ -469,7 +472,19 @@ impl WebVault {
         }
         Remote { server, vault_id }
             .save(fs)
-            .map_err(|e| err(&e.into()))
+            .map_err(|e| err(&e.into()))?;
+        if let Some(name) = name {
+            let vault = self
+                .state
+                .session
+                .try_borrow()
+                .map_err(|_| busy())?
+                .vault()
+                .clone();
+            crate::sync::name_vault(&vault, name.trim())
+                .map_err(|e| err(&ApiError::io(e.to_string())))?;
+        }
+        Ok(())
     }
 
     /// `syncDisconnect`: stops the vault's sync, and removes its remote and sync state; every

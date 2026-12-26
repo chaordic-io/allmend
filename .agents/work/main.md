@@ -17,8 +17,7 @@ through a397254, with the follow-ups the builders found (41–46). The proposal 
 review loop is clean (181/181 pairs current), and on 2026-12-26 the gate, e2e web, e2e desktop,
 smoke, bundles and the AppImage start were all green. Bugs found on the way, each fixed with a
 regression test:
-- the first account could lose the operator role to an account made in the same second (28de9c8);
-- the merge's Keep theirs on a title whose @id one side lost (24ed1eb);
+- the operator role lost to a same-second account (28de9c8); Keep theirs on a lost @id (24ed1eb);
 - the harness's readiness checks, and three test races (dea7033, 858068a, 6220bcb).
 Nothing pushed (the owner pushes).
 2026-12-26 the owner asked for one command to set up and start a self-hosted server with the port
@@ -26,6 +25,9 @@ settable: deploy/self-host.sh (make self-host PORT=N), tested by deploy/self-hos
 (decision 2026-12-26-one-command-sets-up-and-starts-a-self-hosted-server); a real run was ready.
 --data-dir DIR (owner "yes" 2026-12-26) keeps the data in a folder (compose.data-dir.yml; smoke.sh checks .env.example against both compose files); real Podman run ready, gate green 16:26.
 scripts/clean-target.sh (make clean-stale, default 1 day, ALL=1) frees what no build used; 130 GB freed, gate green after.
+2026-12-26 owner's iPhone/iPad feedback: docs/proposals/open-vaults-and-unknown-projects.md (tasks
+01-07: unknown #project asks, every way in to a vault, web New vault, 16px fields, the vault's name,
+Invite..., print on iPad) built; gate, e2e web+desktop, smoke, bundles, AppImage green 20:27.
 0.2.0 = app sync + web, mobile 0.3.0 (decision 2026-12-26-0-2-0-…). Only A111–A113 stay open.
 2026-12-26 the owner confirmed A161–A229 as built (decision 2026-12-26-the-owner-confirms-…).
 Next only when the owner says: A111–A113 (need real devices), the 0.2.0 release (the owner's), the retro (docs/proposals/retro-2026-12-23.md
@@ -73,7 +75,6 @@ Next only when the owner says: A111–A113 (need real devices), the 0.2.0 releas
 
 ## In progress
 nothing
-
 ## State
 
 - History rewritten 2026-12-04 (all hashes changed): last commits = colour schemes + performance phase 3, performance phases 1–2; origin/main still the old c24fdc3 until the owner's force-push. Agent worktrees and their branches removed (all merged; kept in the backup bundle). Review snapshot refs reaching the old file deleted (52; 26 kept).

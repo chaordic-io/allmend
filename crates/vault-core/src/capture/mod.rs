@@ -76,16 +76,23 @@ pub enum Field {
     Project,
 }
 
-/// The project a capture names with `#Name` (R-3.7.15). The parser sets the name; the session
-/// fills in whether a project of that name exists, and its key.
+/// The project a capture names with `#Name`, or with a typed `@project(key)` token (R-3.7.15).
+/// The parser sets the name; the session fills in whether that project exists, and its key.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CaptureProject {
-    /// The name as typed (quotes removed, whitespace collapsed).
+    /// The name as typed (quotes removed, whitespace collapsed); for a token, its value.
     pub name: String,
-    /// The existing project's key; `None` for a new project.
+    /// The existing project's key; `None` for a project that does not exist.
     pub key: Option<String>,
-    /// Whether a project of that name exists; when not, saving creates it.
+    /// Whether that project exists. When not, a `#Name` is created on save unless the save's
+    /// answer drops it; a token needs the answer (create or drop) and is refused without it
+    /// (docs/proposals/open-vaults-and-unknown-projects.md).
     pub exists: bool,
+    /// Whether a typed `@project(key)` token names it rather than a `#Name` phrase: then
+    /// `name` is the token's value, looked up as a project key, and a project made from it
+    /// keeps that value as its key, so the token matches it.
+    #[serde(default)]
+    pub token: bool,
 }
 
 /// A recognised phrase: its byte range in the input and the field it set.
@@ -296,6 +303,11 @@ impl Typed {
     fn sets(&self, key: &str) -> bool {
         self.0.iter().any(|t| t.key == key)
     }
+
+    /// The first typed token with `key`.
+    fn first(&self, key: &str) -> Option<&TypedToken> {
+        self.0.iter().find(|t| t.key == key)
+    }
 }
 
 /// Parses a quick-capture line. It never fails: anything not recognised stays in the title.
@@ -334,6 +346,72 @@ pub fn parse_with_ignored(input: &str, ctx: &CaptureContext, ignored: &[Range<us
     capture.title = build_title(input, &capture.chips);
     capture.ignored = ignored.to_vec();
     capture
+}
+
+/// A `#Name` or `#"Quoted name"` phrase in a task title (R-3.7.15): its byte range and the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPhrase {
+    /// Byte range in the title; it starts and ends on character boundaries.
+    pub span: Range<usize>,
+    /// The name, as capture reads it (quotes removed, whitespace collapsed).
+    pub name: String,
+}
+
+impl ProjectPhrase {
+    /// `title` with this phrase removed as capture removes a chip: whitespace collapsed, and
+    /// punctuation that followed it joining the word before.
+    #[must_use]
+    pub fn removed_from(&self, title: &str) -> String {
+        build_title(
+            title,
+            &[Chip {
+                span: self.span.clone(),
+                field: Field::Project,
+            }],
+        )
+    }
+}
+
+/// Every `#Name` or `#"Quoted name"` phrase of a task title, in order, read as capture reads the
+/// first one (R-3.7.15): not inside links or code, starting with a letter or digit. A title edit
+/// reads its project from them (docs/proposals/open-vaults-and-unknown-projects.md); no other
+/// phrase is read, so the words are the same in every locale.
+#[must_use]
+pub fn project_phrases(title: &str) -> Vec<ProjectPhrase> {
+    let blocked = merge_ranges(literal_regions(title));
+    let grammar = Grammar::en_us();
+    let ctx = CaptureContext::new(
+        DateTime::constant(2000, 1, 1, 0, 0, 0, 0),
+        Weekday::Monday,
+        grammar.clone(),
+    );
+    let parser = Parser {
+        input: title,
+        toks: tokenize(title, &blocked),
+        blocked,
+        g: &grammar,
+        ctx: &ctx,
+        today: ctx.now.date(),
+    };
+    let mut phrases = Vec::new();
+    let mut i = 0;
+    while i < parser.toks.len() {
+        let hit = parser
+            .project(i)
+            .filter(|h| !overlaps(&parser.blocked, h.span.start, h.span.end));
+        match hit {
+            Some(Hit {
+                next,
+                span,
+                kind: Kind::Project(name),
+            }) => {
+                phrases.push(ProjectPhrase { span, name });
+                i = next;
+            }
+            _ => i += 1,
+        }
+    }
+    phrases
 }
 
 /// Trailing punctuation that is not part of a word ("tomorrow," or "p1.").
@@ -1421,11 +1499,13 @@ impl Parser<'_> {
                     c.target = Some(name);
                     Field::Target
                 }
-                Kind::Project(name) if c.project.is_none() => {
+                // A typed `@project(key)` sets the project, so a `#Name` stays text (R-3.7.14).
+                Kind::Project(name) if c.project.is_none() && !typed.sets("project") => {
                     c.project = Some(CaptureProject {
                         name,
                         key: None,
                         exists: false,
+                        token: false,
                     });
                     Field::Project
                 }
@@ -1438,6 +1518,14 @@ impl Parser<'_> {
             c.chips.push(Chip {
                 span: h.span,
                 field,
+            });
+        }
+        if let Some(t) = typed.first("project") {
+            c.project = Some(CaptureProject {
+                name: t.value.clone().unwrap_or_default(),
+                key: None,
+                exists: false,
+                token: true,
             });
         }
         self.place_away(&mut c, &mut rule, positions);

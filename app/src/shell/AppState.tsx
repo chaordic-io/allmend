@@ -138,6 +138,11 @@ export interface AppState {
    * and brought into view as any vault opened. Absent in a test's own state.
    */
   readonly vaultOpened?: (id: VaultId) => Promise<void>;
+  /**
+   * An open vault the shell changed (an Upload under a name typed renames it, R-3.4.34): read
+   * again from the core's list, staying where the user is. Absent in a test's own state.
+   */
+  readonly vaultUpdated?: (id: VaultId) => Promise<void>;
 }
 
 /**

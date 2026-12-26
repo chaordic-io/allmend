@@ -2537,6 +2537,24 @@ pub fn core_capture_preview(
     session.capture_preview(&text, &ignored, &locale, date_order)
 }
 
+/// The project a title edit names (`title_project`): its first new `#Name`, whether that
+/// project exists and its key, or null (R-3.7.15; docs/proposals/open-vaults-and-unknown-projects.md).
+///
+/// # Errors
+/// An unknown vault or task.
+#[tauri::command(async)]
+#[allow(clippy::needless_pass_by_value)] // Tauri passes its arguments by value.
+pub fn core_title_project(
+    vaults: State<'_, Vaults>,
+    task: TaskAddress,
+    title: String,
+) -> Result<Option<vault_core::capture::CaptureProject>, ApiError> {
+    vaults
+        .get(&task.vault)?
+        .session()
+        .title_project(&task, &title)
+}
+
 /// Saves a capture as the app.
 ///
 /// # Errors

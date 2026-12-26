@@ -55,7 +55,9 @@ pub use project::{
     NewProject, create_project, mark_project, plan_project, set_project_status, unmark_project,
 };
 pub use ready::{NotReady, ReadyClock, ReadyFrom, ready_at, ready_instant};
-pub use relocate::{TriageMode, move_task, new_note_for_task, promote_to_note, triage};
+pub use relocate::{
+    TriageMode, clear_project, move_task, new_note_for_task, promote_to_note, triage,
+};
 pub(crate) use relocate::{UNTITLED, free_path, portable_stem};
 pub use remove::{check_new_description, delete_task, set_description};
 pub use rename::{

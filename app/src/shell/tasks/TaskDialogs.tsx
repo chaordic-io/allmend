@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useId, useRef, useState } from "react";
 import { useCore } from "../../core/CoreProvider";
-import type { PlainDate, ProjectSummary } from "../../core/types";
+import type { PlainDate, ProjectSummary, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useAppState, useWeekStart, useRevision } from "../AppState";
 import { DatePicker } from "../datepicker/DatePicker";
 import { Dialog } from "../Dialog";
-import { matchesWords } from "../commands";
+import { foldText, matchesWords } from "../commands";
+import { CoreError, toCoreError } from "../../core/errors";
+import { ERROR_MESSAGES } from "../errors";
 import { useLoad } from "../useLoad";
 import { useIntl } from "react-intl";
 import { pickableProjects } from "../notes/projectFilter";
@@ -155,27 +157,53 @@ export function RescheduleDialog({
 /**
  * `p` (triage, 06 "Projects"): picks the project a task belongs to. `vault`: the task's vault;
  * only its projects are offered (a key means nothing in another vault), and only active and paused
- * ones (R-3.6.60).
+ * ones (R-3.6.60). With `onNone` (the task has a project) **No project** comes first, which takes
+ * the task out of it; typed text that names no project of the vault offers **Create “text”**,
+ * which makes it a top-level project and picks it (docs/proposals/open-vaults-and-unknown-projects.md §3).
  */
 export function ProjectDialog({
   vault,
   onPick,
+  onNone,
   onClose,
 }: {
-  readonly vault?: string;
+  readonly vault?: VaultId;
   readonly onPick: (project: ProjectSummary) => void;
+  /** The task has a project: offered as "No project". */
+  readonly onNone?: () => void;
   readonly onClose: () => void;
 }) {
   const t = useT();
   const intl = useIntl();
   const core = useCore();
-  const { scope } = useAppState();
+  const { scope, bump } = useAppState();
   const titleId = useId();
   const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<CoreError | null>(null);
   const projectsRev = useRevision("projects");
   const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
-  const all = projects.status === "ready" ? pickableProjects(projects.value).filter((p) => vault === undefined || p.vault === vault) : [];
+  const inVault = projects.status === "ready" ? projects.value.filter((p) => vault === undefined || p.vault === vault) : [];
+  const all = pickableProjects(inVault);
   const shown = all.filter((p) => matchesWords(p.title, query, intl.locale));
+  const name = query.trim();
+  // Any project of the vault by that name, closed ones too (making it again would be refused).
+  const named = inVault.some((p) => foldText(p.title, intl.locale) === foldText(name, intl.locale));
+  const offerCreate = vault !== undefined && projects.status === "ready" && name !== "" && !named;
+  const create = async (into: VaultId) => {
+    setCreating(true);
+    setError(null);
+    try {
+      const result = await core.applyOps(into, [{ kind: "create_project", name, folder: "" }]);
+      const made = (await core.listProjects({ kind: "vault", vault: into })).find((p) => p.index === result.created || p.path === result.created);
+      bump();
+      if (made === undefined) throw new CoreError("internal", "the new project is not listed");
+      onPick(made);
+    } catch (raw: unknown) {
+      setError(toCoreError(raw));
+      setCreating(false);
+    }
+  };
   return (
     <Dialog labelledBy={titleId} onClose={onClose} className="palette">
       <h2 id={titleId} className="dialog__title">
@@ -189,9 +217,22 @@ export function ProjectDialog({
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
+          setError(null);
         }}
       />
+      {error !== null && (
+        <p className="dialog__note dialog__note--error" role="alert">
+          {t(ERROR_MESSAGES[error.code])}
+        </p>
+      )}
       <ul className="picker">
+        {onNone !== undefined && name === "" && (
+          <li>
+            <button type="button" className="picker__option" onClick={onNone}>
+              {t("task.noProject")}
+            </button>
+          </li>
+        )}
         {projects.status === "ready" && shown.length === 0 && <li className="palette__empty">{t("task.triageEmpty")}</li>}
         {shown.map((project) => (
           <li key={`${project.vault}:${project.key}`}>
@@ -206,6 +247,13 @@ export function ProjectDialog({
             </button>
           </li>
         ))}
+        {offerCreate && (
+          <li>
+            <button type="button" className="picker__option" disabled={creating} onClick={() => void create(vault)}>
+              {t("task.createProject", { name })}
+            </button>
+          </li>
+        )}
       </ul>
     </Dialog>
   );

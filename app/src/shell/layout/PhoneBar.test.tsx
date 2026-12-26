@@ -415,6 +415,12 @@ describe("R-3.6.171: safe areas and thumb-sized targets (styles.css)", () => {
     expect(touchRules).toContain("height: 44px;");
   });
 
+  it("keeps every field's text at least 16 px on a touch screen, so iOS doesn't zoom in on a tap (owner 2026-12-26)", () => {
+    const fields = "input,\ntextarea,\nselect,\n.cm-content";
+    const touch = cssRule(fields, cssMedia("(pointer: coarse)", fields));
+    expect(touch).toContain("font-size: max(16px, 1em) !important;");
+  });
+
   it("lets a finger across a row swipe it, and down the list scroll", () => {
     expect(cssRule('.task-list [role="treeitem"]', cssMedia("(max-width: 767px)", '.task-list [role="treeitem"]'))).toContain("touch-action: pan-y pinch-zoom;");
     expect(cssRule("[data-swipe] > .task")).toContain("transform: translateX(var(--swipe-x, 0));");

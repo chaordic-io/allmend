@@ -24,7 +24,7 @@ import { buildSpecs } from "../editor/specs";
 import { linkKey } from "../editor/linkChips";
 import { NotePrint } from "./PrintViews";
 import { printLayout, type PrintItem } from "./layout";
-import { settle } from "./printing";
+import { PRINTING_ATTRIBUTE, printReady, settle } from "./printing";
 
 const appCss = readFileSync(join(import.meta.dirname, "../../styles.css"), "utf8");
 const NOTE_HASH = "#/notes/projects/Website%20relaunch/index.md";
@@ -54,13 +54,26 @@ afterEach(() => {
 /** The print view as it was when the dialog opened. */
 const printView = () => present(atDialog?.view ?? null);
 
-/** Prints the open note from its "…" menu, once the dialog has opened. */
-async function printNote() {
-  await userEvent.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
-  await userEvent.click(screen.getByRole("menuitem", { name: en["print.print"] }));
+/** Whether a print is being made: the print view is all there is on paper. */
+const printing = () => document.documentElement.hasAttribute(PRINTING_ATTRIBUTE);
+
+/**
+ * Opens the "…" menu `menu`, which prepares the print (R-3.6.52), waits until it is ready, as a
+ * user's move to the item gives it time to, and taps `item`: the dialog opens within the tap.
+ */
+async function printFrom(menu: string, item: string) {
+  await userEvent.click(await screen.findByRole("button", { name: menu }));
   await waitFor(() => {
-    expect(print).toHaveBeenCalled();
+    expect(printReady()).toBe(true);
   });
+  fireEvent.click(screen.getByRole("menuitem", { name: item }));
+  // Synchronously, inside the click's handler: Safari asks first for a print opened after an await.
+  expect(print).toHaveBeenCalled();
+}
+
+/** Prints the open note from its "…" menu. */
+async function printNote() {
+  await printFrom(en["print.noteMenu"], en["print.print"]);
 }
 
 /** Adds `text` at the end of the open note, unsaved, the cursor going to its start. */
@@ -249,11 +262,7 @@ describe("R-3.6.52: printing a note", () => {
   it("offers Print and Save as PDF in the note's … menu; both open the print dialog with the note", async () => {
     await openNote();
     for (const item of [en["print.print"], en["print.savePdf"]]) {
-      await userEvent.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
-      await userEvent.click(screen.getByRole("menuitem", { name: item }));
-      await waitFor(() => {
-        expect(print).toHaveBeenCalled();
-      });
+      await printFrom(en["print.noteMenu"], item);
       print.mockClear();
     }
     // The print view held the note as rendered, under its header.
@@ -267,7 +276,7 @@ describe("R-3.6.52: printing a note", () => {
     expect(document.title).not.toBe("Website relaunch");
   });
 
-  it("shows the note's tasks as checkboxes, its headings as headings, and goes after printing", async () => {
+  it("shows the note's tasks as checkboxes, its headings as headings, and is on paper only while printing", async () => {
     await openNote();
     await printNote();
     const view = printView();
@@ -280,18 +289,22 @@ describe("R-3.6.52: printing a note", () => {
     act(() => {
       window.dispatchEvent(new Event("afterprint"));
     });
-    expect(document.querySelector('[data-testid="print-view"]')).toBeNull();
+    // The print view stays prepared, hidden, for the next print (R-3.6.52), and off paper.
+    expect(printing()).toBe(false);
   });
 
-  it("takes the print view down once the dialog closes, also when no afterprint comes", async () => {
+  it("gives the page back once the dialog closes, also when no afterprint comes", async () => {
     // Regression: only `afterprint` ended the print, so where none came the stale print view
-    // stayed and stood in for the page in any later print from the browser's menu.
+    // stayed and stood in for the page in any later print from the browser's menu. The print view
+    // now stays prepared (R-3.6.52), but takes over the page only while a print is made.
     await openNote();
+    const title = document.title;
     await printNote();
     expect(atDialog?.view).not.toBeNull();
     await waitFor(() => {
-      expect(document.querySelector('[data-testid="print-view"]')).toBeNull();
+      expect(printing()).toBe(false);
     });
+    expect(document.title).toBe(title);
   });
 
   it("keeps the print view and its title while the macOS print sheet is open, until afterprint", async () => {
@@ -301,22 +314,20 @@ describe("R-3.6.52: printing a note", () => {
     // The live print view, not the copy the stub takes when the dialog opens.
     const live = () => document.querySelector('[data-testid="print-view"]');
     const sheet = vi.fn(() => Promise.resolve() as unknown as undefined);
+    print = sheet;
     vi.spyOn(window, "print").mockImplementation(sheet);
     await openNote();
     const title = document.title;
-    await userEvent.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
-    await userEvent.click(screen.getByRole("menuitem", { name: en["print.print"] }));
-    await waitFor(() => {
-      expect(sheet).toHaveBeenCalled();
-    });
+    await printNote();
     // The sheet has shown (the promise resolved); the print stays on the page, with its title.
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(live()).not.toBeNull();
+    expect(printing()).toBe(true);
     expect(document.title).toBe("Website relaunch");
     act(() => {
       window.dispatchEvent(new Event("afterprint"));
     });
-    expect(live()).toBeNull();
+    expect(printing()).toBe(false);
     expect(document.title).toBe(title);
   });
 
@@ -398,27 +409,138 @@ describe("R-3.6.52: printing a note", () => {
     expect(print).not.toHaveBeenCalled();
     expect(document.title).toBe(title);
     expect(document.querySelector('[data-testid="print-view"]')).toBeNull();
+    expect(screen.queryByRole("region", { name: en["print.bar"] })).toBeNull();
   });
 
-  it("prints on Mod+P while a note is open, also from its text", async () => {
+  it("prints on Mod+P while a note is open, also from its text, the dialog opening within the key press", async () => {
     await openNote();
     const editor = present(document.querySelector<HTMLElement>(".note__editor"));
+    // Mod pressed first, as the user's fingers do, prepares the print.
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Control", code: "ControlLeft", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor(() => {
+      expect(printReady()).toBe(true);
+    });
     const pressed = new KeyboardEvent("keydown", { key: "p", code: "KeyP", ctrlKey: true, bubbles: true, cancelable: true });
     editor.dispatchEvent(pressed);
-    await waitFor(() => {
-      expect(print).toHaveBeenCalledTimes(1);
-    });
+    expect(print).toHaveBeenCalledTimes(1);
     expect(pressed.defaultPrevented).toBe(true);
   });
 });
 
-/** "Save as PDF…" from the list's … menu, waiting for the print. */
-async function printFromMenu(): Promise<void> {
-  await userEvent.click(await screen.findByRole("button", { name: en["print.listMenu"] }));
-  await userEvent.click(screen.getByRole("menuitem", { name: en["print.savePdf"] }));
-  await waitFor(() => {
-    expect(print).toHaveBeenCalled();
+/** The print bar, once shown. */
+const printBar = () => screen.findByRole("region", { name: en["print.bar"] });
+
+/** Opens the note's "…" menu without the pointer passing over it (nothing prepares the print). */
+function openNoteMenuBlind() {
+  fireEvent.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
+}
+
+describe("R-3.6.52: a print that is not ready yet, and the home-screen app", () => {
+  it("shows Ready to print once the print has loaded, and its Print opens the dialog within the tap", async () => {
+    await openNote();
+    openNoteMenuBlind();
+    fireEvent.click(screen.getByRole("menuitem", { name: en["print.print"] }));
+    // Not prepared: no dialog yet (one opened after the wait would not count as the user's).
+    expect(print).not.toHaveBeenCalled();
+    const bar = await printBar();
+    const go = await within(bar).findByRole("button", { name: en["print.go"] });
+    expect(within(bar).getByRole("status")).toHaveTextContent(en["print.ready"]);
+    expect(go).toHaveFocus();
+    fireEvent.click(go);
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(atDialog?.text).toContain("Website relaunch");
+    expect(atDialog?.title).toBe("Website relaunch");
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: en["print.bar"] })).toBeNull();
+    });
   });
+
+  /** Opens a note, then asks to print it while it can't finish loading (a parse that never answers). */
+  const printWhileLoading = async () => {
+    const core = createDemoCore();
+    await openNote(core);
+    core.parseNote = () => new Promise(() => undefined);
+    openNoteMenuBlind();
+    fireEvent.click(screen.getByRole("menuitem", { name: en["print.print"] }));
+  };
+
+  it("says it is getting the print ready while it loads, and Cancel closes the bar without printing", async () => {
+    await printWhileLoading();
+    const bar = await printBar();
+    expect(within(bar).getByRole("status")).toHaveTextContent(en["print.preparing"]);
+    expect(within(bar).queryByRole("button", { name: en["print.go"] })).toBeNull();
+    fireEvent.click(within(bar).getByRole("button", { name: en["print.cancel"] }));
+    expect(screen.queryByRole("region", { name: en["print.bar"] })).toBeNull();
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("prints an edit made after the print was prepared: the bar asks again, never the old text", async () => {
+    // Regression guard: a prepared print is used only while the note's text is the one it was made from.
+    await openNote();
+    await printNote();
+    print.mockClear();
+    append("\nA line added after the print was prepared.\n");
+    openNoteMenuBlind();
+    fireEvent.click(screen.getByRole("menuitem", { name: en["print.print"] }));
+    expect(print).not.toHaveBeenCalled();
+    const bar = await printBar();
+    fireEvent.click(await within(bar).findByRole("button", { name: en["print.go"] }));
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(atDialog?.text).toContain("A line added after the print was prepared.");
+  });
+
+  it("closes the bar when what was asked for leaves the screen with nothing printable shown", async () => {
+    await printWhileLoading();
+    await printBar();
+    act(() => {
+      window.location.hash = "#/settings";
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: en["print.bar"] })).toBeNull();
+    });
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("closes the bar on Escape", async () => {
+    await openNote();
+    openNoteMenuBlind();
+    fireEvent.click(screen.getByRole("menuitem", { name: en["print.savePdf"] }));
+    const bar = await printBar();
+    fireEvent.keyDown(await within(bar).findByRole("button", { name: en["print.go"] }), { key: "Escape" });
+    expect(screen.queryByRole("region", { name: en["print.bar"] })).toBeNull();
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("in the iOS home-screen app says it can't print and offers the same page in Safari, never calling print", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15");
+    Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+    try {
+      await openNote();
+      for (const item of [en["print.print"], en["print.savePdf"]]) {
+        await userEvent.click(screen.getByRole("button", { name: en["print.noteMenu"] }));
+        await userEvent.click(screen.getByRole("menuitem", { name: item }));
+        const bar = await printBar();
+        expect(within(bar).getByRole("status")).toHaveTextContent(en["print.homeScreen"]);
+        const safari = within(bar).getByRole("link", { name: en["print.openInSafari"] });
+        expect(safari).toHaveAttribute("href", window.location.href);
+        expect(safari).toHaveAttribute("target", "_blank");
+        expect(safari).toHaveAttribute("rel", "noopener");
+        expect(safari).toHaveFocus();
+        await userEvent.click(within(bar).getByRole("button", { name: en["print.close"] }));
+        expect(screen.queryByRole("region", { name: en["print.bar"] })).toBeNull();
+      }
+      expect(print).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator, "maxTouchPoints");
+      Reflect.deleteProperty(navigator, "standalone");
+    }
+  });
+});
+
+/** "Save as PDF…" from the list's … menu, the dialog opening within the tap. */
+async function printFromMenu(): Promise<void> {
+  await printFrom(en["print.listMenu"], en["print.savePdf"]);
 }
 
 describe("R-3.6.52: printing a task list", () => {
@@ -568,10 +690,11 @@ describe("R-3.6.52: printing a task list", () => {
     await ready();
     await screen.findByRole("button", { name: en["print.listMenu"] });
     await userEvent.keyboard("{Control>}k{/Control}");
-    fireEvent.mouseDown(screen.getByRole("option", { name: new RegExp(`^${en["print.print"]}`) }));
     await waitFor(() => {
-      expect(print).toHaveBeenCalled();
+      expect(printReady()).toBe(true);
     });
+    fireEvent.mouseDown(screen.getByRole("option", { name: new RegExp(`^${en["print.print"]}`) }));
+    expect(print).toHaveBeenCalled();
     expect(atDialog?.text).toContain("Buy a birthday present for Mia");
   });
 
@@ -591,8 +714,11 @@ describe("R-3.6.52: printing a task list", () => {
 describe("R-3.6.52: the print layout's styles", () => {
   it("shows only the print view on paper, hides the app's chrome, and numbers the pages", () => {
     const print = appCss.slice(appCss.indexOf("@media print"));
-    expect(print).toContain("body:has(.print-root) > :not(.print-root)");
-    expect(print).toMatch(/\.print-root \{\s*display: block;/);
+    // Only while a print is made (the attribute ./printing.ts sets): the prepared view stays off
+    // paper in a print from the browser's own menu.
+    expect(print).toContain(`:root[${PRINTING_ATTRIBUTE}] body > :not(.print-root)`);
+    expect(print).toContain(`:root[${PRINTING_ATTRIBUTE}] .print-root {\n    display: block;`);
+    expect(print).toContain(".print-bar");
     for (const hidden of [".sidebar", ".topbar", ".format-toolbar", ".task__actions", ".tasks__bar"]) expect(print).toContain(hidden);
     expect(print).toMatch(/@bottom-center \{\s*content: var\(--print-page-label, "Page"\) " " counter\(page\)/);
     // Never on screen.

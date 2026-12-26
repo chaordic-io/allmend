@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The vault menu (R-3.6.149; docs/proposals/vault-menu.md): the vault's name at the sidebar's top
 // is a menu button (the WAI-ARIA menu button pattern, as the projects filter is) with the open
-// vaults, "Open recent" (the vaults closed on this device, desktop only), "Open folder…" and
-// "Close". Mod+Shift+O opens it. Opening a vault adds it to the open vaults (Q1 (a), assumed
+// vaults, "Open recent" (the vaults closed on this device, desktop only), the ways in to a vault
+// (VaultOpeners: "Open folder…", "Open from server…" or "Sign in to a server", "Keep a vault in
+// this browser"; docs/proposals/open-vaults-and-unknown-projects.md §3) and "Close". Mod+Shift+O opens it. Opening a vault adds it to the open vaults (Q1 (a), assumed
 // 2026-12-03). With several open, it chooses "All vaults" or one vault, and the choice holds in
 // every place and across restarts (assumed 2026-12-07,
 // docs/decisions/2026-12-07-the-vault-chosen-in-the-vault-menu-applies-to-every-view-and.md).
@@ -10,7 +11,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import type { VaultId, VaultSummary } from "../core/types";
 import { useT } from "../i18n/useT";
-import { usePlatform } from "../platform/PlatformProvider";
 import { formatHash, type Route } from "../routing/routes";
 import { useAppState, type MakeVault } from "./AppState";
 import { go } from "./go";
@@ -19,6 +19,7 @@ import { ChoiceDialog } from "./notes/NotesDialogs";
 import { revealInTree } from "./notes/reveal";
 import type { ShortcutLabel } from "./Sidebar";
 import { AnchoredMenu, anchorOf } from "./ui/AnchoredPopover";
+import { useVaultOpeners } from "./VaultOpeners";
 
 /** The vault of the item a route shows (a note, a file, a view note, a project page): the one it names, else the first open; none for a place. */
 function itemVault(route: Route, vaults: readonly VaultSummary[]): string | undefined {
@@ -61,8 +62,9 @@ export function VaultMenu({
   readonly shortcut: ShortcutLabel;
 }) {
   const t = useT();
-  const platform = usePlatform();
-  const { vaults, chosen, choose, openFolder, openBrowserVault, closeVault, recent, openRecent, clearRecent, refreshRecent } = useAppState();
+  const { vaults, chosen, choose, closeVault, recent, openRecent, clearRecent, refreshRecent } = useAppState();
+  // Its dialogs (Open from server, Sign in) are drawn here: they stay open as the menu closes.
+  const { openers, dialogs } = useVaultOpeners();
   // Whether each recent vault can be reached is read again as the menu opens: a drive unplugged
   // since it closed shows as out of reach.
   useEffect(() => {
@@ -72,7 +74,7 @@ export function VaultMenu({
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const inside = useMemo(() => ({ current: button }), [button]);
   const menuId = useId();
-  if (vaults === null) return null;
+  if (vaults === null) return dialogs;
   const list = vaults;
   // The vault in view: the only one open, or the chosen one; none for "All vaults".
   const shown = list.length === 1 ? list[0] : (chosen ?? undefined);
@@ -86,12 +88,8 @@ export function VaultMenu({
   };
   // Close “<name>” for the vault in view; with "All vaults", one for each open vault.
   const closing = shown === undefined ? list : [shown];
-  // Ways to open another vault: the folder dialog, and on the web the browser's own storage
-  // while no vault lives there.
-  const opening: MenuItem[] = [
-    ...(platform.canPickFolder ? [{ key: "openFolder", label: t("vault.open"), onSelect: () => void openFolder() }] : []),
-    ...(platform.browserStorage && !list.some((v) => v.location.kind === "browser") ? [{ key: "browser", label: t("vault.useBrowser"), onSelect: () => void openBrowserVault() }] : []),
-  ];
+  // Ways to open another vault, as the start page and Settings → Vaults offer them (VaultOpeners).
+  const opening: MenuItem[] = openers.map((o) => ({ key: o.key, label: o.label, onSelect: o.onSelect }));
   const listed: MenuItem[] = [
     // With several open, "All vaults" first: every list spans them (R-3.6.30).
     ...(several
@@ -143,9 +141,10 @@ export function VaultMenu({
   ];
   // No line above the first item (no vault open: Open recent or Open folder… comes first).
   const items = listed.map((item, i) => (i === 0 ? { ...item, separator: false } : item));
-  if (items.length === 0) return null;
+  if (items.length === 0) return dialogs;
   return (
     <>
+      {dialogs}
       <button
         ref={setButton}
         type="button"

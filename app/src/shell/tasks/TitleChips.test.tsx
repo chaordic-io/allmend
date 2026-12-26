@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// A title edit is saved with `edit_title` (it was `set_title`): its new `#Name` is read as capture
+// reads it (docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md, R-3.7.15).
 // Links in task titles as chips (R-3.6.96, R-3.6.97, R-3.6.98; docs/proposals/friendlier-linking.md
 // §3.7): the same chips as the editor from one `linkStates` per list, the preview card on hover and,
 // in the detail panel, on focus; `[[` and Mod+K while a title is edited.
@@ -312,7 +314,7 @@ describe("R-3.6.98: links while a title is edited", () => {
       expect(field).toHaveFocus();
     });
     await userEvent.keyboard("{Enter}");
-    expect(core.applied.at(-1)?.ops[0]).toMatchObject({ kind: "set_title", title: "Water the [[Garden|plants]]" });
+    expect(core.applied.at(-1)?.ops[0]).toMatchObject({ kind: "edit_title", title: "Water the [[Garden|plants]]" });
   });
 
   it("Escape in the picker goes back to the title, still being edited", async () => {

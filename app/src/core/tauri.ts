@@ -78,6 +78,7 @@ export const CORE_COMMANDS = {
   undo: "core_undo",
   restore: "core_restore",
   capturePreview: "core_capture_preview",
+  titleProject: "core_title_project",
   captureDateOrder: "core_capture_date_order",
   contextText: "core_context_text",
   capture: "core_capture",
@@ -197,6 +198,7 @@ export function createTauriCore(): CoreApi {
     // `vault`: whose projects a `#Name` matches (R-3.7.15); null for the first open vault's.
     // `dateOrder`: the command's `date_order` (R-3.7.12).
     capturePreview: (text, ignored, locale, vault, dateOrder) => call(c.capturePreview, { text, ignored, locale, vault: vault ?? null, dateOrder: dateOrder ?? null }),
+    titleProject: (task, title) => call(c.titleProject, { task, title }),
     captureDateOrder: (locale) => call(c.captureDateOrder, { locale }),
     contextText: (text) => call(c.contextText, { text }),
     capture: (request) => call(c.capture, { request }),

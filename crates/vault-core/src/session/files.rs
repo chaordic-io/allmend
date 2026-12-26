@@ -151,8 +151,8 @@ impl Session {
             Op::RenameFile { path, name } => self.rename_other_file(path, name, actor, result)?,
             Op::MoveFile { path, folder } => self.move_other_file(path, folder, actor, result)?,
             Op::DeleteFile { path } => self.delete_other_file(path, actor, result)?,
-            Op::CreateProject { name, folder } => {
-                self.create_project_named(name, folder, actor, result)?;
+            Op::CreateProject { name, folder, key } => {
+                self.create_project_named(name, folder, key.as_deref(), actor, result)?;
             }
             Op::MarkProject { folder } => self.mark_project(folder, actor, result)?,
             Op::UnmarkProject { folder } => self.unmark_project(folder, actor, result)?,

@@ -20,7 +20,8 @@ import { PeopleSection } from "../people/PeopleSection";
 import { useAddStarterTemplates } from "../notes/templates";
 import { UpdateSetting } from "../updates/Updates";
 import { AccountsSection } from "../settings/Accounts";
-import { OpenFromServerButton, VaultSyncRow } from "../settings/VaultSync";
+import { VaultSyncRow } from "../settings/VaultSync";
+import { VaultOpeners } from "../VaultOpeners";
 import { OfflineNote } from "../settings/OfflineNote";
 import { stateOf, useSyncStates } from "../syncStates";
 
@@ -42,7 +43,7 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
-  const { vaults, vaultError, openFolder, closeVault, unavailable, retryVault, forgetVault } = useAppState();
+  const { vaults, vaultError, closeVault, unavailable, retryVault, forgetVault } = useAppState();
   const addStarters = useAddStarterTemplates();
   const language = useLanguage();
   const intl = useIntl();
@@ -93,12 +94,8 @@ export function SettingsView() {
         {vaultError !== null && vaultError.code !== "unavailable" && (
           <CoreErrorMessage error={vaultError} />
         )}
-        {platform.canPickFolder && (
-          <button type="button" className="button button--primary" onClick={() => void openFolder()}>
-            {t("vault.open")}
-          </button>
-        )}
-        <OpenFromServerButton />
+        {/* The ways in, as the start page and the vault menu offer them (VaultOpeners). */}
+        <VaultOpeners className="field-row" />
         <OfflineNote />
         {/* Only where no vault can be kept at all: a browser that keeps one in its storage can. */}
         {!platform.canPickFolder && !platform.browserStorage && <p className="detail__empty">{t("vault.none.unsupported")}</p>}

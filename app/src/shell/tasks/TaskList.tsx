@@ -20,6 +20,7 @@ import { GiveDialog } from "../give/GiveDialog";
 import { LinkNoteDialog, useTaskNotes } from "./TaskNotes";
 import { pickedNoteOps } from "./TaskBox";
 import { useAttachFiles } from "./taskFiles";
+import { useTitleProject } from "./titleProject";
 import { matchShortcut } from "../../shortcuts/keymap";
 import { useKeyboardPlatform } from "../../shortcuts/KeyboardPlatform";
 import { matchTaskKey, nextPriority } from "./taskKeys";
@@ -344,6 +345,7 @@ export function TaskList({
   const { newNote } = useTaskNotes();
   // "Attach file…" (R-3.6.39): one picker for the list, for the row it was asked for.
   const attachFiles = useAttachFiles();
+  const titleProject = useTitleProject();
   const filePicker = useRef<HTMLInputElement>(null);
   const attachingTo = useRef<TaskRow | null>(null);
   /** The heading whose own "Add task" row is open, by its item key. */
@@ -584,11 +586,15 @@ export function TaskList({
       saveEdit: async (row, edit) => {
         // One batch (R-3.6.167): what changed of the title and the description, then
         // the picked notes; the picked files after it. A failure keeps the box and its contents.
+        // A new `#Name` in the title naming no project asks "Create project “Name”?" first, and
+        // Cancel there keeps the box open (R-3.7.15).
         const task = refOf(row);
         let ops: Op[];
         try {
+          const titleOp = edit.title === null ? null : await titleProject.titleOp(row, edit.title);
+          if (edit.title !== null && titleOp === null) return false;
           ops = [
-            ...(edit.title === null ? [] : [{ kind: "set_title" as const, task, title: edit.title }]),
+            ...(titleOp === null ? [] : [titleOp]),
             ...(edit.description === null ? [] : [{ kind: "set_description" as const, task, lines: edit.description }]),
             ...(await pickedNoteOps(core, row.vault, task, edit.picked)),
           ];
@@ -931,6 +937,7 @@ export function TaskList({
             }}
           />
         )}
+        {titleProject.question}
         {overlay.kind === "due" && (
           <DueDialog
             initial={overlay.row.due}
@@ -993,6 +1000,14 @@ export function TaskList({
               closeOverlay();
               void apply(overlay.row, [{ kind: "set_project", task: refOf(overlay.row), project: project.key }]);
             }}
+            {...(overlay.row.project === null
+              ? {}
+              : {
+                  onNone: () => {
+                    closeOverlay();
+                    void apply(overlay.row, [{ kind: "clear_project", task: refOf(overlay.row) }]);
+                  },
+                })}
           />
         )}
       </div>

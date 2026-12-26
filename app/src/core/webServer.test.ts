@@ -275,6 +275,51 @@ describe("createWebServer (R-3.12.8)", () => {
     await expect(away.api.acceptInvite(token)).rejects.toMatchObject({ code: "unavailable" });
   });
 
+  // R-3.8.8, docs/proposals/open-vaults-and-unknown-projects.md task 06.
+  const INVITE = { id: "i1", email: "ana@example.org", role: "editor", created_at: "2026-12-26T10:00:00Z", expires_at: "2027-01-02T10:00:00Z" };
+  const SHOWN = { id: "i1", email: "ana@example.org", role: "editor", createdAt: "2026-12-26T10:00:00Z", expiresAt: "2027-01-02T10:00:00Z" };
+
+  it("R-3.8.8: lists an owner's open invites, and asks nobody else's", async () => {
+    const { calls, api } = server({
+      "GET /vaults/v%201": () => json(200, { vault: { id: "v 1", name: "Team", role: "owner" } }),
+      "GET /vaults/v%201/invites": () => json(200, { invites: [INVITE] }),
+    });
+    expect(await api.vaultInvites("v 1")).toEqual({ owner: true, invites: [SHOWN] });
+    expect(calls.map((c) => c.key)).toEqual(["GET /vaults/v%201", "GET /vaults/v%201/invites"]);
+    const editor = server({ "GET /vaults/v1": () => json(200, { vault: { id: "v1", name: "Team", role: "editor" } }) });
+    expect(await editor.api.vaultInvites("v1")).toEqual({ owner: false, invites: [] });
+    expect(editor.calls.map((c) => c.key)).toEqual(["GET /vaults/v1"]);
+    const odd = server({ "GET /vaults/v1": () => json(200, { vault: { role: "owner" } }), "GET /vaults/v1/invites": () => json(200, { invites: [{ ...INVITE, role: "owner" }] }) });
+    await expect(odd.api.vaultInvites("v1")).rejects.toMatchObject({ code: "internal" });
+  });
+
+  it("R-3.8.8: invites an address with the role, the server's validity, and the link once; and says each refusal", async () => {
+    const link = "https://sync.example.org/#/settings?invite=vlt_inv_x";
+    const { calls, api } = server({
+      "POST /vaults/v1/invites": () => json(201, { invite: INVITE, token: "vlt_inv_x", link }),
+      "DELETE /vaults/v1/invites/i1": () => new Response(null, { status: 204 }),
+    });
+    expect(await api.invite("v1", " ana@example.org ", "editor")).toEqual({ invite: SHOWN, link });
+    const sent = calls.find((c) => c.key === "POST /vaults/v1/invites");
+    // No validity sent: the server's default, 7 days.
+    expect(JSON.parse(sent?.init.body as string)).toEqual({ email: "ana@example.org", role: "editor" });
+    expect(new Headers(sent?.init.headers).get("x-allmend-client")).toBe("web");
+    await api.revokeInvite("v1", "i1");
+    expect(calls.at(-1)?.key).toBe("DELETE /vaults/v1/invites/i1");
+    for (const [answer, expected] of [
+      [problem(409, "already_member"), { code: "refused", serverCode: "already_member" }],
+      [problem(409, "invite_pending"), { code: "refused", serverCode: "invite_pending" }],
+      [problem(403, "quota_exceeded"), { code: "refused", field: "quota" }],
+      [problem(403, "forbidden"), { serverCode: "forbidden" }],
+      [problem(422, "validation_failed", "email"), { code: "refused", field: "email" }],
+    ] as const) {
+      const refusing = server({ "POST /vaults/v1/invites": () => answer });
+      await expect(refusing.api.invite("v1", "ana@example.org", "viewer")).rejects.toMatchObject(expected);
+    }
+    const offline = createWebServer("https://sync.example.org", () => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(offline.invite("v1", "ana@example.org", "viewer")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
   it("reports a client error as the web app, and never fails for it (R-3.8.18)", async () => {
     // Signed in: reports go to the server (R-3.12.8: "while signed in; else nowhere").
     const { calls, api } = server({ ...signedIn, "POST /client-errors": () => new Response(null, { status: 204 }) });

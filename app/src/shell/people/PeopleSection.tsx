@@ -2,19 +2,23 @@
 // Settings → People (R-3.6.123; docs/proposals/people-and-agents-list.md §3.6): per mounted vault,
 // a local vault's collaborators (`.allmend/members.json`, written by the core as one change by this
 // app) with "Edit name", "Remove" and "Add a collaborator"; a synced vault's members, read-only,
-// and any collaborators left from before it was on a sync server.
+// with Invite… and the open invites for its owner (VaultInvites), and any collaborators left from
+// before it was on a sync server.
 import { useEffect, useId, useState, type SyntheticEvent } from "react";
 import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import { toCoreError, type CoreError } from "../../core/errors";
-import type { Collaborator, VaultSummary } from "../../core/types";
+import type { Collaborator, SyncStatus, VaultSummary } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
 import { CoreErrorMessage, useReportError } from "../CoreErrorMessage";
 import { GLYPHS } from "../format";
+import { useSyncNames } from "../syncPeople";
+import { stateOf, useSyncStates } from "../syncStates";
 import { useLoad } from "../useLoad";
 import { at, orderPeople } from "./people";
+import { VaultInvites } from "./VaultInvites";
 
 const ROLES: Readonly<Record<string, MessageKey>> = {
   owner: "settings.people.role.owner",
@@ -260,15 +264,21 @@ function AddCollaborator({ vault, onAdded }: { readonly vault: VaultSummary; rea
   );
 }
 
-function VaultPeople({ vault, titled }: { readonly vault: VaultSummary; readonly titled: boolean }) {
+function VaultPeople({ vault, titled, local }: { readonly vault: VaultSummary; readonly titled: boolean; readonly local: boolean | null }) {
   const t = useT();
   const intl = useIntl();
   const core = useCore();
   const fail = useReportError();
   const { revision, bump } = useAppState();
+  const me = useSyncNames().meOf(vault.id);
   const headingId = useId();
   const [setAside, setSetAside] = useState<string | null>(null);
-  const file = useLoad(() => core.peopleFile(vault.id), [core, vault.id, revision]);
+  // Read again when the vault goes onto a server or off it (an Upload, a Disconnect), which
+  // changes no file the vault's revision follows: counted from its first known state, so the
+  // state becoming known reads nothing again. Adjusted while rendering, as React advises.
+  const [turns, setTurns] = useState({ local, count: 0 });
+  if (local !== null && local !== turns.local) setTurns({ local, count: turns.local === null ? turns.count : turns.count + 1 });
+  const file = useLoad(() => core.peopleFile(vault.id), [core, vault.id, revision, turns.count]);
   const people = useLoad(() => core.people({ kind: "vault", vault: vault.id }), [core, vault.id, revision]);
   if (file.status === "error") return <CoreErrorMessage error={file.error} />;
   if (file.status !== "ready") return null;
@@ -310,6 +320,7 @@ function VaultPeople({ vault, titled }: { readonly vault: VaultSummary; readonly
               );
             })}
           </ul>
+          <VaultInvites vault={vault} ownerHere={members.some((m) => m.handle === me && m.role === "owner")} />
           {f.collaborators.length > 0 && (
             <>
               <h4 className="people__subheading">{t("settings.people.notMembers")}</h4>
@@ -352,18 +363,24 @@ function VaultPeople({ vault, titled }: { readonly vault: VaultSummary; readonly
   );
 }
 
+/** Whether a vault is on this device only, as its sync state says; null while that isn't known. */
+function localOf(status: SyncStatus | null): boolean | null {
+  return status === null ? null : status.state === "local";
+}
+
 /** Settings → People (R-3.6.123): after Settings → Agents, one block per mounted vault. */
 export function PeopleSection() {
   const t = useT();
   const { vaults } = useAppState();
   const headingId = useId();
+  const sync = useSyncStates(vaults?.map((v) => v.id) ?? null);
   if (vaults === null || vaults.length === 0) return null;
   return (
     <section className="settings__section" aria-labelledby={headingId}>
       <h2 id={headingId}>{t("settings.people")}</h2>
       <p className="detail__empty">{t("settings.people.help")}</p>
       {vaults.map((vault) => (
-        <VaultPeople key={vault.id} vault={vault} titled={vaults.length > 1} />
+        <VaultPeople key={vault.id} vault={vault} titled={vaults.length > 1} local={localOf(stateOf(sync, vault.id))} />
       ))}
     </section>
   );

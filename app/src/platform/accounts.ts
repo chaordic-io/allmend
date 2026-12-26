@@ -4,6 +4,7 @@
 // (app/src-tauri/src/accounts/, app/src-tauri/src/sync/), checked at the boundary. Every server
 // request runs in the shell; the page only asks it.
 import { decodeServerInfo, type ServerInfo } from "../core/hosting";
+import type { NewVault } from "../core/types";
 
 /** Where a sign-in's token is kept (accounts `TokenPlace`): the file earns a warning in Accounts. */
 export type TokenPlace = "keychain" | "file";
@@ -66,6 +67,12 @@ export interface ServerVault {
   readonly name: string;
   /** `owner`, `editor` or `viewer`. */
   readonly role: string;
+  /**
+   * In Open from server's and Link's list (`serverVaults`): the open vault here (this computer,
+   * this browser) that syncs with it, if one does (R-3.6.170); Open from server goes to it
+   * instead of downloading it again.
+   */
+  readonly open?: string;
 }
 
 /** What is wrong with a server's certificate (accounts::tls `CertificateProblem`, R-3.4.33). */
@@ -198,6 +205,36 @@ export type InviteRefusal = "expired" | "notFound" | "wrongAccount" | "alreadyMe
 /** Accepting an invite: the vault joined, or why not. */
 export type InviteOutcome = { readonly joined: ServerVault } | { readonly refused: InviteRefusal };
 
+/** The roles an invite gives (R-3.8.8): owners are made by a role change. */
+export type InviteRole = "editor" | "viewer";
+
+/** An open invite of a vault on a server (`GET /vaults/{id}/invites`, R-3.8.8; vault_core `VaultInvite`). */
+export interface VaultInvite {
+  readonly id: string;
+  readonly email: string;
+  readonly role: InviteRole;
+  /** RFC 3339. */
+  readonly createdAt: string;
+  /** RFC 3339. */
+  readonly expiresAt: string;
+}
+
+/**
+ * A vault's invites as Settings → People shows them (vault_core `VaultInvites`): whether this
+ * account owns the vault, the role the server gives it, and for an owner the open invites,
+ * newest first; empty for anyone else, who is never asked for them.
+ */
+export interface VaultInvites {
+  readonly owner: boolean;
+  readonly invites: readonly VaultInvite[];
+}
+
+/** An invite just made (vault_core `CreatedInvite`): the invite and its link (R-3.8.22), shown once. */
+export interface CreatedInvite {
+  readonly invite: VaultInvite;
+  readonly link: string;
+}
+
 /** The desktop shell's accounts and the vaults' connections to servers; on the web, the account on the server that serves the app. */
 export interface AccountsApi {
   /**
@@ -230,6 +267,21 @@ export interface AccountsApi {
   link(vault: string, server: string, vaultId: string): Promise<void>;
   /** Downloads a server vault into the empty `folder` and opens it; the new vault's id. */
   open(server: string, vaultId: string, folder: string): Promise<string>;
+  /**
+   * New vault (docs/proposals/open-vaults-and-unknown-projects.md §3, R-3.12.12), where the
+   * platform keeps a server vault in the browser's own storage (the web app): a new server vault
+   * named `name` (`POST /vaults`, as an Upload makes one), and a vault set up as every new vault
+   * is (`created`: the statuses and starter templates in the app's language), named `name`, in
+   * the browser folder that server vault syncs into, then syncing; the new vault's id. Absent
+   * (the desktop app): the app makes the vault in an empty folder picked and uploads it.
+   */
+  createVault?(server: string, name: string, created: NewVault): Promise<string>;
+  /**
+   * Refuses a folder a New vault can't be made in, as Open from server refuses its folder: one the
+   * user did not pick, or inside a vault or holding one (`invalid`), or not empty (`notEmpty`),
+   * where the platform has folders (the desktop app). Nothing is written.
+   */
+  checkNewFolder?(folder: string): Promise<void>;
   /** Stops syncing an open vault; every file stays. */
   disconnect(vault: string): Promise<void>;
   /** Who is who in an open vault on a server: the server's answer, else the names last kept (never refused for being offline). */
@@ -246,6 +298,21 @@ export interface AccountsApi {
    * offers everything.
    */
   info?(server: string): Promise<ServerInfo | null>;
+  /**
+   * Whether this account owns the open vault `vault` on its server, and for an owner its open
+   * invites (R-3.8.8; docs/proposals/open-vaults-and-unknown-projects.md, task 06), where the
+   * platform can (the web and desktop apps). `notConnected` for a vault on this device only.
+   */
+  vaultInvites?(vault: string): Promise<VaultInvites>;
+  /**
+   * Invites `email` as `role` to the open vault `vault`'s server vault, valid the server's
+   * default 7 days (R-3.8.8): the invite and its link, which the server sends nowhere. Refused
+   * with the server's code: `already_member`, `invite_pending`, `forbidden` (not an owner), a
+   * quota (field `quota`), an address that is none (field `email`).
+   */
+  invite?(vault: string, email: string, role: InviteRole): Promise<CreatedInvite>;
+  /** Withdraws an open invite of the open vault `vault`'s server vault (R-3.8.8). */
+  revokeInvite?(vault: string, inviteId: string): Promise<void>;
   /** Accepts an invite on a server signed in to (R-3.8.22), where the platform can (the web and desktop apps). */
   acceptInvite?(server: string, token: string): Promise<InviteOutcome>;
   /** The Server page of a server signed in to (R-3.6.175, R-3.8.23), where the platform can (the web and desktop apps). */
@@ -341,11 +408,15 @@ export const ACCOUNT_COMMANDS = {
   upload: "sync_upload",
   link: "sync_link",
   open: "sync_open",
+  checkNewFolder: "sync_check_new_folder",
   disconnect: "sync_disconnect",
   people: "sync_people",
   findServer: "accounts_find_server",
   info: "accounts_info",
   acceptInvite: "accounts_accept_invite",
+  vaultInvites: "accounts_vault_invites",
+  invite: "accounts_invite",
+  revokeInvite: "accounts_revoke_invite",
   serverPage: "accounts_server_page",
   setOperator: "accounts_set_operator",
   setSignup: "accounts_set_signup",
@@ -407,9 +478,10 @@ export function decodeServerVaults(raw: unknown): readonly ServerVault[] {
 
 function decodeServerVault(command: string, item: unknown): ServerVault {
   if (!isRecord(item)) fail(command, "not an object");
-  const { id, name, role } = item;
+  const { id, name, role, open } = item;
   if (typeof id !== "string" || typeof name !== "string" || typeof role !== "string") fail(command, "id, name or role");
-  return { id, name, role };
+  if (!optionalString(open)) fail(command, "open");
+  return { id, name, role, ...(typeof open === "string" ? { open } : {}) };
 }
 
 /** A count the shell sends: a whole number from 0. */
@@ -489,6 +561,33 @@ export function decodeInviteOutcome(raw: unknown): InviteOutcome {
   if (joined !== undefined) return { joined: decodeServerVault(command, joined) };
   const refusal = INVITE_REFUSALS.find((r) => r === refused);
   return refusal === undefined ? fail(command, "joined or refused") : { refused: refusal };
+}
+
+function decodeVaultInvite(command: string, raw: unknown): VaultInvite {
+  if (!isRecord(raw)) fail(command, "not an invite");
+  const { id, email, role, createdAt, expiresAt } = raw;
+  if (typeof id !== "string" || typeof email !== "string" || typeof createdAt !== "string" || typeof expiresAt !== "string") fail(command, "an invite's id, email or dates");
+  if (role !== "editor" && role !== "viewer") fail(command, "an invite's role");
+  return { id, email, role, createdAt, expiresAt };
+}
+
+/** Checks the shell's `VaultInvites`: no invites listed to an account that is not an owner. */
+export function decodeVaultInvites(raw: unknown): VaultInvites {
+  const command = ACCOUNT_COMMANDS.vaultInvites;
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { owner, invites } = raw;
+  if (typeof owner !== "boolean" || !Array.isArray(invites)) fail(command, "owner or invites");
+  if (!owner && invites.length > 0) fail(command, "invites for an account that is no owner");
+  return { owner, invites: invites.map((item: unknown) => decodeVaultInvite(command, item)) };
+}
+
+/** Checks the shell's `CreatedInvite`: an invite and a link that is not empty. */
+export function decodeCreatedInvite(raw: unknown): CreatedInvite {
+  const command = ACCOUNT_COMMANDS.invite;
+  if (!isRecord(raw)) fail(command, "not an object");
+  const { invite, link } = raw;
+  if (typeof link !== "string" || link === "") fail(command, "link");
+  return { invite: decodeVaultInvite(command, invite), link };
 }
 
 /** Checks one `SyncPeople`. */

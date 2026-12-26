@@ -16,6 +16,7 @@ mod confirm;
 mod exec;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http;
+mod naming;
 mod remote;
 #[cfg(not(target_arch = "wasm32"))]
 mod runner;
@@ -34,6 +35,7 @@ pub use confirm::{ConfirmError, is_offline};
 pub use exec::block_on;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub use http::{EVENT_SILENCE, HttpTransport, new_trace_id, traceparent};
+pub use naming::{name_as_listed, name_vault};
 pub use remote::{Remote, RemoteError, disconnect};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runner::{RunnerOptions, SyncRunner};

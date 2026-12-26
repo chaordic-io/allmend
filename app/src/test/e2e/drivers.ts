@@ -366,7 +366,9 @@ export function webApp(page: Page): AppDriver {
       return element.evaluate((el) => ((el as HTMLElement).innerText || (el as HTMLInputElement).value || "").trim());
     },
     waitForText: async (text, timeoutMs = DEFAULT_TIMEOUT) => {
-      await page.getByText(text).first().waitFor({ timeout: timeoutMs });
+      // Some visible match, as the contract says (./app.ts): the first match may be a hidden copy
+      // (the print view prepared ahead, R-3.6.52) that never shows.
+      await page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: timeoutMs });
     },
     exists: async (target) => (await find(target)) !== null,
     reload: async () => {

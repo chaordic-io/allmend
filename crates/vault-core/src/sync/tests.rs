@@ -2167,3 +2167,47 @@ fn r_3_4_26_a_runner_on_an_async_client_has_no_event_stream_and_syncs_when_asked
         .unwrap();
     assert_eq!(round.unwrap().pushed.len(), 1);
 }
+
+// R-3.4.34, R-3.12.12 (the product owner, 2026-12-26): a vault is named as its server vault: a
+// minimal edit of `name` alone, nothing for the same or an empty name, and nothing for a viewer,
+// whom the server would refuse the edit.
+#[test]
+fn r_3_12_12_a_vault_is_named_as_its_server_vault_except_for_a_viewer() {
+    let fs = Arc::new(MemoryFs::new());
+    let vault = Vault::init(
+        fs.clone(),
+        VaultConfig::new("Vault", "UTC"),
+        &Actor::System,
+        env(41),
+    )
+    .unwrap();
+    let config = |fs: &MemoryFs| {
+        String::from_utf8(fs.read(&p(crate::vault::CONFIG_PATH)).unwrap().unwrap()).unwrap()
+    };
+    let before = config(&fs);
+    name_vault(&vault, "Notes").unwrap();
+    assert_eq!(vault.config().name, "Notes");
+    assert_eq!(
+        config(&fs),
+        before.replace("name = \"Vault\"", "name = \"Notes\"")
+    );
+    let named = config(&fs);
+    name_vault(&vault, "Notes").unwrap();
+    name_vault(&vault, "").unwrap();
+    assert_eq!(
+        config(&fs),
+        named,
+        "the same or an empty name writes nothing"
+    );
+
+    // As listed: an editor's vault takes the server's name, a viewer's keeps its own.
+    name_as_listed(&vault, "Garden").unwrap();
+    assert_eq!(vault.config().name, "Garden");
+    let viewer = SyncState {
+        role: Some(MemberRole::Viewer),
+        ..SyncState::default()
+    };
+    viewer.save(fs.as_ref()).unwrap();
+    name_as_listed(&vault, "Shed").unwrap();
+    assert_eq!(vault.config().name, "Garden");
+}

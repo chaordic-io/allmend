@@ -343,7 +343,8 @@ describe("R-3.6.60: the pickers offer only active and paused projects", () => {
     await userEvent.keyboard("p");
     const dialog = screen.getByRole("dialog", { name: en["task.triageTitle"] });
     await within(dialog).findByRole("button", { name: "Kitchen" });
-    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Website relaunch", "Garden", "Kitchen"]);
+    // The task has a project, so No project comes first (docs/proposals/open-vaults-and-unknown-projects.md §3).
+    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual([en["task.noProject"], "Website relaunch", "Garden", "Kitchen"]);
   });
 
   it("R-3.6.60: capture's # suggestions leave closed projects out; a closed one's exact name still resolves, its chip naming its status", async () => {

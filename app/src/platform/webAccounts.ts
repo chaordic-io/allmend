@@ -45,6 +45,11 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
   const own = (named: string) => {
     if (named !== origin) throw new AccountsFailure("invalidAddress", `the web app syncs only with ${origin}`);
   };
+  /** The server vault the open vault `vault` syncs with; `notConnected` for one on this device only. */
+  const serverVaultOf = async (vault: string): Promise<string> => {
+    for (const [serverVault, open] of await sync.opened()) if (open === vault) return serverVault;
+    throw new AccountsFailure("notConnected", "the vault syncs with no server");
+  };
   const named = (request: SignInRequest) => (request.deviceName === undefined || request.deviceName.trim() === "" ? deviceName() : request.deviceName.trim());
   return {
     fixedServer: origin,
@@ -90,10 +95,16 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
     checkCertificate: () => Promise.resolve(null),
     acceptCertificate: () => Promise.reject(new AccountsFailure("certificate", "the browser checks the server's certificate")),
     forgetCertificate: () => Promise.resolve(),
+    // Each with the open vault in this browser that syncs with it: Open from server goes to that
+    // one instead of downloading the server vault again (R-3.6.170).
     serverVaults: (named) =>
       failing(async () => {
         own(named);
-        return server.vaults();
+        const [listed, opened] = await Promise.all([server.vaults(), sync.opened()]);
+        return listed.map((v) => {
+          const open = opened.get(v.id);
+          return open === undefined ? v : { ...v, open };
+        });
       }),
     upload: (vault, named, name) =>
       failing(async () => {
@@ -109,6 +120,14 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
       failing(async () => {
         own(named);
         return sync.open(vaultId);
+      }),
+    // A new server vault, and a vault set up as every new vault is in the folder of the
+    // browser's own storage it syncs into, remembered for the next visit as every server vault's
+    // folder is (R-3.12.12); its first round uploads what it was set up with.
+    createVault: (named, name, created) =>
+      failing(async () => {
+        own(named);
+        return sync.create(await server.createVault(name), name, created);
       }),
     disconnect: (vault) => failing(() => sync.disconnect(vault as VaultId)),
     info: (named) =>
@@ -156,6 +175,10 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
         own(named);
         return server.importVault(archive, name);
       }),
+    // A vault's invites (R-3.8.8): its server vault is the one this browser's vault syncs with.
+    vaultInvites: (vault) => failing(async () => server.vaultInvites(await serverVaultOf(vault))),
+    invite: (vault, email, role) => failing(async () => server.invite(await serverVaultOf(vault), email, role)),
+    revokeInvite: (vault, inviteId) => failing(async () => server.revokeInvite(await serverVaultOf(vault), inviteId)),
     people: (vault) => sync.people(vault as VaultId),
   };
 }

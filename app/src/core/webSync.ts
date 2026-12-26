@@ -14,7 +14,7 @@ import { AccountsFailure, NO_SYNC_PEOPLE, type SyncPeople } from "../platform/ac
 import { CoreError, toCoreError } from "./errors";
 import { urgency } from "./syncUrgency";
 import type { WebServer, WebSession } from "./webServer";
-import type { ApplyResult, CoreEvent, NotePath, Op, SyncStatus, SyncSummary, VaultId, VaultSyncStatus } from "./types";
+import type { ApplyResult, CoreEvent, NewVault, NotePath, Op, SyncStatus, SyncSummary, VaultId, VaultSyncStatus } from "./types";
 
 /** A local edit waits this long for more before its round (R-3.4.26). */
 export const DEBOUNCE_MS = 1000;
@@ -29,7 +29,8 @@ export const BACKOFF_MS = [1000, 60_000] as const;
 export interface SyncVaultLike {
   summary(): unknown;
   syncRemote(): unknown;
-  syncSetRemote(server: string, vaultId: string, fresh: boolean): unknown;
+  /** `name`: an Upload's name typed, which names the vault too (the product owner, 2026-12-26). */
+  syncSetRemote(server: string, vaultId: string, fresh: boolean, name?: string): unknown;
   syncDisconnect(): unknown;
   syncStart(http: unknown, server: string, vaultId: string, device: string, label: string): unknown;
   syncStop(): unknown;
@@ -286,6 +287,11 @@ class Runner {
 export interface CoreSide {
   /** Downloads the server vault `vaultId` named `name` and opens it; its id. */
   openFromServer(vaultId: string, name: string, session: WebSession, http: SyncHttp): Promise<VaultId>;
+  /**
+   * Sets up a new vault named `name` as every new vault is (`created`), in the browser folder the
+   * server vault `vaultId` syncs into, and opens it, not syncing yet; its id (R-3.12.12).
+   */
+  setUpServerVault(vaultId: string, name: string, created: NewVault): Promise<VaultId>;
 }
 
 /** The web app's sync for every open vault, shared by the core and the accounts in Settings. */
@@ -304,7 +310,12 @@ export interface WebSync {
   /** Uploads the vault as a new server vault named `name`, else as the vault is named. */
   upload(id: VaultId, name?: string): Promise<void>;
   link(id: VaultId, serverVault: string): Promise<void>;
+  /** Opens the server vault: the open vault that syncs with it already, else downloaded into the browser's storage. */
   open(serverVault: string): Promise<VaultId>;
+  /** New vault: set up (`created`) and named `name` in the browser folder of the new server vault `serverVault`, then syncing with it. */
+  create(serverVault: string, name: string, created: NewVault): Promise<VaultId>;
+  /** The open vaults that sync with this server, by the server vault each syncs with. */
+  opened(): Promise<ReadonlyMap<string, VaultId>>;
   disconnect(id: VaultId): Promise<void>;
   people(id: VaultId): Promise<SyncPeople>;
   /** Where each vault that syncs with this server sends its live co-editing. */
@@ -447,10 +458,10 @@ class Hub implements WebSync {
   }
 
   /** The first round of a link, after which the runner keeps it going; the refusal as the UI words it. */
-  private async firstRound(id: VaultId, mounted: Mounted, remote: Remote, fresh: boolean): Promise<void> {
+  private async firstRound(id: VaultId, mounted: Mounted, remote: Remote, fresh: boolean, name?: string): Promise<void> {
     const session = await this.session();
     this.runners.get(id)?.stop();
-    if (fresh) await mounted.client.write((v) => v.syncSetRemote(remote.server, remote.vault_id, true));
+    if (fresh) await mounted.client.write((v) => (name === undefined ? v.syncSetRemote(remote.server, remote.vault_id, true) : v.syncSetRemote(remote.server, remote.vault_id, true, name)));
     let refused: Round["error"];
     try {
       mounted.vault.syncStart(this.makeHttp(), remote.server, remote.vault_id, session.deviceId, session.deviceName);
@@ -477,7 +488,8 @@ class Hub implements WebSync {
     const named = name ?? ((await mounted.client.read((v) => v.summary())) as { name: string }).name;
     const vaultId = await this.server.createVault(named);
     // The remote is written first: the new server vault never stays behind unlinked (as the desktop's Upload).
-    await this.firstRound(id, mounted, { server: this.server.origin, vault_id: vaultId }, true);
+    // A name typed names the vault too, at once (R-3.4.34; the product owner, 2026-12-26).
+    await this.firstRound(id, mounted, { server: this.server.origin, vault_id: vaultId }, true, name);
   }
 
   async link(id: VaultId, serverVault: string): Promise<void> {
@@ -486,8 +498,21 @@ class Hub implements WebSync {
     await this.firstRound(id, mounted, { server: this.server.origin, vault_id: serverVault }, false);
   }
 
+  async opened(): Promise<ReadonlyMap<string, VaultId>> {
+    const found = new Map<string, VaultId>();
+    for (const id of this.mounted.keys()) {
+      const remote = await this.remote(id).catch(() => null);
+      if (remote !== null && sameOrigin(remote.server, this.server.origin) && !found.has(remote.vault_id)) found.set(remote.vault_id, id);
+    }
+    return found;
+  }
+
   async open(serverVault: string): Promise<VaultId> {
     if (this.core === null) throw new AccountsFailure("internal", "the core is not bound");
+    // Open in this browser already (its own folder, or the browser vault linked to it): that
+    // one, never a second copy of the same server vault (the product owner, 2026-12-26).
+    const already = (await this.opened()).get(serverVault);
+    if (already !== undefined) return already;
     const session = await this.session();
     const listed = (await this.server.vaults()).find((v) => v.id === serverVault);
     if (listed === undefined) throw new AccountsFailure("accessLost", "the account has no such vault on the server");
@@ -498,6 +523,15 @@ class Hub implements WebSync {
       const said = (raw as { message?: unknown }).message;
       throw typeof code === "string" ? failureOf(code, typeof said === "string" ? said : code) : raw;
     }
+  }
+
+  async create(serverVault: string, name: string, created: NewVault): Promise<VaultId> {
+    if (this.core === null) throw new AccountsFailure("internal", "the core is not bound");
+    const id = await this.core.setUpServerVault(serverVault, name, created);
+    // As an Upload: the remote first, so the new server vault never stays behind unlinked, then
+    // its first round pushes the files the vault was set up with.
+    await this.firstRound(id, this.get(id), { server: this.server.origin, vault_id: serverVault }, true);
+    return id;
   }
 
   async disconnect(id: VaultId): Promise<void> {

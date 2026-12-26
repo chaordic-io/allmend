@@ -2,9 +2,12 @@
 //! Saving quick capture (R-3.7.15, R-3.10.8): the `#Name` project, the list's defaults, and new
 //! projects made on the way (R-3.3.58).
 
-use super::api::{ApplyResult, CapturePreview, CaptureRequest, CaptureResult, TaskDefaults};
+use super::api::{
+    ApplyResult, CapturePreview, CaptureRequest, CaptureResult, Op, TaskAddress, TaskDefaults,
+    UnknownProject,
+};
 use super::{ApiError, Session};
-use crate::capture::{DateOrder, Field};
+use crate::capture::{CaptureProject, DateOrder, Field, ProjectPhrase};
 use crate::history::{Actor, ChangeId};
 use crate::model::Span;
 use crate::model::fold::eq_loose;
@@ -34,13 +37,55 @@ impl Session {
             .map(|p| (p.key.as_str().to_owned(), p.note.clone()))
     }
 
-    /// Fills in a capture's `#Name` project: whether it exists, and its key (R-3.7.15).
+    /// Fills in a capture's project: whether it exists, and its key (R-3.7.15). A `#Name` is
+    /// found by title, folder name or key; a typed `@project(key)` by its key, as the index
+    /// reads the token (R-3.2.21).
     pub(crate) fn resolve_capture_project(&self, preview: &mut CapturePreview) {
         if let Some(p) = &mut preview.project {
-            let found = self.project_named(&p.name);
-            p.exists = found.is_some();
-            p.key = found.map(|(key, _)| key);
+            self.resolve_project(p);
         }
+    }
+
+    fn resolve_project(&self, p: &mut CaptureProject) {
+        let found = if p.token {
+            self.index
+                .projects_resolved()
+                .by_key(&p.name)
+                .map(|p| p.key.as_str().to_owned())
+        } else {
+            self.project_named(&p.name).map(|(key, _)| key)
+        };
+        p.exists = found.is_some();
+        p.key = found;
+    }
+
+    /// The key of the existing project `value` names, by key, else by title or folder name
+    /// ignoring case and accents (R-3.3.45): what a `project` field is written as. A project
+    /// is never set silently to one that does not exist
+    /// (docs/proposals/open-vaults-and-unknown-projects.md).
+    ///
+    /// # Errors
+    /// `notFound` (field `project`) when no project has that key or name; `invalid` for a
+    /// `project` with no value.
+    pub fn existing_project_key(&self, value: Option<&str>) -> Result<String, ApiError> {
+        let value = value.map_or_default(str::trim);
+        if value.is_empty() {
+            return Err(
+                ApiError::invalid("field `project`: a project needs a key").with_field("project")
+            );
+        }
+        let projects = self.index.projects_resolved();
+        projects
+            .by_key(value)
+            .or_else(|| projects.by_name(value))
+            .map(|p| p.key.as_str().to_owned())
+            .ok_or_else(|| {
+                ApiError::not_found(format!(
+                    "field `project`: no project has the key or name `{value}`; create the \
+                     project first (a folder whose `index.md` says `type: project`)"
+                ))
+                .with_field("project")
+            })
     }
 
     /// Creates the project `name` in `folder` (`""`: the vault's root; R-3.3.58):
@@ -56,12 +101,13 @@ impl Session {
         &mut self,
         name: &str,
         folder: &str,
+        key: Option<&str>,
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<(VaultPath, String), ApiError> {
         let folder = self.project_folder(folder)?;
         let plan = self
-            .plan_new_project(name, folder.as_ref())
+            .plan_new_project(name, key, folder.as_ref())
             .map_err(refusal)?;
         if let Some(parent) = plan.path.parent() {
             self.check_folder_spelling(&parent)?;
@@ -88,17 +134,24 @@ impl Session {
     fn plan_new_project(
         &self,
         name: &str,
+        key: Option<&str>,
         folder: Option<&VaultPath>,
     ) -> Result<ops::NewProject, OpError> {
         let set = ops::NoteSet::from_refs(self.notes.values(), self.vault.config().inbox.clone());
-        ops::plan_project(&set, name, None, folder)
+        ops::plan_project(&set, name, key, folder)
     }
 
-    /// Whether a capture's `>target` names the project its `#name` is about to create, as
+    /// Whether a capture's `>target` names the project it is about to create, as
     /// [`crate::project::Projects::by_name`] will once it exists (R-3.7.15): its title, its
     /// folder's portable name or its planned key, ignoring case and accents.
-    fn names_planned_project(&self, name: &str, folder: Option<&VaultPath>, target: &str) -> bool {
-        let plan = self.plan_new_project(name, folder).ok();
+    fn names_planned_project(
+        &self,
+        new: &NewProject,
+        folder: Option<&VaultPath>,
+        target: &str,
+    ) -> bool {
+        let name = new.name.as_str();
+        let plan = self.plan_new_project(name, new.key.as_deref(), folder).ok();
         let folder = plan.as_ref().and_then(|p| p.path.parent());
         crate::project::is_named(
             target,
@@ -164,16 +217,21 @@ impl Session {
     }
 
     /// The task a capture `request` stands for and where it goes (R-3.7.15, R-3.10.8), creating
-    /// the project a new `#Name` names in its `project_folder` (`""`: the vault's root;
-    /// R-3.6.43), as `actor`; its `vault` is not checked here. What was typed wins over its
-    /// `defaults`: a typed
-    /// date, priority or `#Name`; the list's project is used only when neither `#Name` nor
-    /// `>Name` was typed. With `>Name` and `#Name`, the task goes to the `>` target with a
-    /// `@project` token for the `#` project.
+    /// the project it names that does not exist yet in its `project_folder` (`""`: the vault's
+    /// root; R-3.6.43) when its answer is `create` (absent: for a new `#Name`), as `actor`; its
+    /// `vault` is not checked here. What was typed wins over its `defaults`: a typed date,
+    /// priority, `#Name` or `@project(key)`; the list's project is used only when neither a
+    /// project nor `>Name` was typed, or the typed one was dropped. With `>Name` and a project,
+    /// the task goes to the `>` target with a `@project` token for the project. A typed
+    /// `@project(key)` naming an existing project files the task there as `#Name` does; `drop`
+    /// saves it without the project it named, in the list's project if it has one, else the
+    /// Inbox (docs/proposals/open-vaults-and-unknown-projects.md).
     ///
     /// # Errors
-    /// `invalid` for a locale with no grammar or a bad default; `notFound` for an unknown
-    /// target or default project; storage errors.
+    /// `invalid` for a locale with no grammar, a bad default, a project to create that cannot
+    /// be made, or a typed `@project(key)` naming no project without an answer (field
+    /// `unknown_project`); `notFound` for an unknown target or default project; storage
+    /// errors.
     pub fn prepare_capture(
         &mut self,
         request: &CaptureRequest,
@@ -182,7 +240,8 @@ impl Session {
         let text = request.text.as_str();
         let project_folder = request.project_folder.as_str();
         if let Some(parent) = &request.parent {
-            // A subtask (R-3.6.158): it goes under its parent whatever was typed.
+            // A subtask (R-3.6.158): it goes under its parent whatever was typed; a typed
+            // `@project(key)` stays its token, for a project that exists or is made now.
             let parent = self.locate(parent)?;
             let preview = self.capture_preview_in_place(
                 text,
@@ -192,29 +251,36 @@ impl Session {
             )?;
             let mut defaults = request.defaults.clone().unwrap_or_default();
             defaults.project = None;
-            let task = self.captured_task(&preview, text, &defaults)?;
+            let mut task = self.captured_task(&preview, text, &defaults)?;
+            let named = named_project(preview.project.as_ref(), request, &mut task)?;
+            let mut result = ApplyResult::default();
+            let (key, created_project) =
+                self.named_project_key(named, project_folder, actor, &mut result)?;
+            if let Some(key) = key {
+                task.tokens.push(("project".to_owned(), Some(key)));
+            }
             return Ok(PreparedCapture {
                 task,
                 target: Target::Under { parent },
-                created_project: None,
-                changes: Vec::new(),
+                created_project,
+                changes: result.changes,
             });
         }
         let preview =
             self.capture_preview(text, &request.ignored, &request.locale, request.date_order)?;
         let defaults = request.defaults.clone().unwrap_or_default();
         let mut task = self.captured_task(&preview, text, &defaults)?;
+        let named = named_project(preview.project.as_ref(), request, &mut task)?;
         // Every lookup that can fail runs before a new project is written, so a refused capture
-        // leaves nothing behind. A `>Name` naming the project this `#Name` creates is looked up
+        // leaves nothing behind. A `>Name` naming the project about to be created is looked up
         // once that project exists.
-        let new_project = preview
-            .project
-            .as_ref()
-            .filter(|p| p.key.is_none())
-            .map(|p| p.name.as_str());
-        let folder = match new_project {
-            Some(_) => self.project_folder(project_folder)?,
-            None => None,
+        let folder = match &named {
+            Some(Named::New(_)) => self.project_folder(project_folder)?,
+            _ => None,
+        };
+        let new_project = match &named {
+            Some(Named::New(new)) => Some(new),
+            _ => None,
         };
         let typed_target = match &preview.target {
             Some(name)
@@ -226,17 +292,8 @@ impl Session {
             _ => None,
         };
         let mut result = ApplyResult::default();
-        let mut created_project = None;
-        let project = match preview.project.as_ref().map(|p| (&p.name, &p.key)) {
-            Some((_, Some(key))) => Some(key.clone()),
-            Some((name, None)) => {
-                let (_, key) =
-                    self.create_project_named(name, project_folder, actor, &mut result)?;
-                created_project = Some(key.clone());
-                Some(key)
-            }
-            None => None,
-        };
+        let (project, created_project) =
+            self.named_project_key(named, project_folder, actor, &mut result)?;
         let target = match (&preview.target, project) {
             (Some(name), project) => {
                 let target = match typed_target {
@@ -251,6 +308,9 @@ impl Session {
                 target
             }
             (None, Some(key)) => Target::Project { key, section: None },
+            // No project typed, or a typed one the answer dropped: the list's project, if it
+            // has one (R-3.10.8). Don't add a project only means "don't make it"; the task stays
+            // in the list it was added in (product owner, 2026-12-26).
             (None, None) => match &defaults.project {
                 Some(key) => {
                     if self.index.projects_resolved().by_key(key).is_none() {
@@ -275,6 +335,30 @@ impl Session {
         })
     }
 
+    /// The key of the project a capture names, creating it in `folder` first when it is new;
+    /// with the key of the project created, if one was.
+    fn named_project_key(
+        &mut self,
+        named: Option<Named>,
+        folder: &str,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(Option<String>, Option<String>), ApiError> {
+        Ok(match named {
+            None => (None, None),
+            Some(Named::Existing(key)) => (Some(key), None),
+            Some(Named::New(new)) => {
+                let (_, key) = self.create_project_named(
+                    &new.name,
+                    folder,
+                    new.key.as_deref(),
+                    actor,
+                    result,
+                )?;
+                (Some(key.clone()), Some(key))
+            }
+        })
+    }
     /// A capture read for a task that goes under another (R-3.6.158): its `>Name` and `#Name`
     /// phrases are kept as title text, as though their chips had been clicked back to text, so
     /// nothing typed moves it elsewhere or makes a project. Dates, priority, recurrence and
@@ -361,6 +445,221 @@ impl Session {
             changes: result.changes,
         })
     }
+}
+
+/// The project a capture names, as its answer settles it.
+enum Named {
+    /// One that exists, by key.
+    Existing(String),
+    /// One to create.
+    New(NewProject),
+}
+
+/// A project to create for a capture or a title edit: its name, and the key a token gave it.
+struct NewProject {
+    name: String,
+    key: Option<String>,
+}
+
+/// What the project a capture's `preview` names comes to, with `request`'s answer for one that
+/// does not exist (docs/proposals/open-vaults-and-unknown-projects.md): an existing one; a new
+/// one to create (a new `#Name` without an answer, or `create`); or none (`drop`). A typed
+/// `@project(key)` token is taken off `task`, which gets the project from where it goes, or a
+/// token naming it written afresh, so no token naming no project is saved.
+///
+/// # Errors
+/// `invalid` (field `unknown_project`) for a typed `@project(key)` naming no project without
+/// an answer.
+fn named_project(
+    project: Option<&CaptureProject>,
+    request: &CaptureRequest,
+    task: &mut NewTask,
+) -> Result<Option<Named>, ApiError> {
+    let Some(p) = project else { return Ok(None) };
+    if p.token {
+        task.tokens.retain(|(k, _)| k != "project");
+    }
+    if let Some(key) = &p.key {
+        return Ok(Some(Named::Existing(key.clone())));
+    }
+    match (request.unknown_project, p.token) {
+        (Some(UnknownProject::Drop), _) => Ok(None),
+        (Some(UnknownProject::Create), _) | (None, false) => Ok(Some(Named::New(new_project(
+            p,
+            request.project_name.as_deref(),
+        )))),
+        (None, true) => Err(unanswered(p)),
+    }
+}
+
+/// The project `create` makes for `p`: named `name` when given, else as typed; a token's value
+/// is its key.
+fn new_project(p: &CaptureProject, name: Option<&str>) -> NewProject {
+    NewProject {
+        name: name.unwrap_or(&p.name).to_owned(),
+        key: p.token.then(|| p.name.clone()),
+    }
+}
+
+/// The refusal of a save naming a project that does not exist without saying what to do.
+fn unanswered(p: &CaptureProject) -> ApiError {
+    let named = if p.token {
+        format!("`@project({})` names no project", p.name)
+    } else {
+        format!("no project is called `{}`", p.name)
+    };
+    ApiError::invalid(format!(
+        "{named}: say in `unknown_project` whether to `create` it or `drop` it"
+    ))
+    .with_field("unknown_project")
+    .with_refusal(super::Refusal::UnknownProject {
+        name: p.name.clone(),
+        token: p.token,
+    })
+}
+
+impl Session {
+    /// The project a title edit names (R-3.7.15; docs/proposals/open-vaults-and-unknown-projects.md):
+    /// the first `#Name` or `#"Quoted name"` of `title` that is not a tag `task` has already,
+    /// read as capture reads it, with whether it exists and its key; `None` when there is no
+    /// such phrase. The app asks "Create project “Name”?" when it does not exist, and saves
+    /// with [`super::api::Op::EditTitle`] and the answer.
+    ///
+    /// # Errors
+    /// `notFound` for a task that is not there.
+    pub fn title_project(
+        &self,
+        task: &TaskAddress,
+        title: &str,
+    ) -> Result<Option<CaptureProject>, ApiError> {
+        Ok(self.title_phrase(task, title)?.map(|(_, p)| p))
+    }
+
+    fn title_phrase(
+        &self,
+        task: &TaskAddress,
+        title: &str,
+    ) -> Result<Option<(ProjectPhrase, CaptureProject)>, ApiError> {
+        let at = self.locate(task)?;
+        let tags = self
+            .notes
+            .get(&at.path)
+            .and_then(|n| n.tasks.get(at.index))
+            .map_or_default(|t| t.tags.clone());
+        let phrase = crate::capture::project_phrases(title)
+            .into_iter()
+            .find(|p| !tags.iter().any(|t| eq_loose(t.as_str(), &p.name)));
+        Ok(phrase.map(|phrase| {
+            let mut project = CaptureProject {
+                name: phrase.name.clone(),
+                key: None,
+                exists: false,
+                token: false,
+            };
+            self.resolve_project(&mut project);
+            (phrase, project)
+        }))
+    }
+
+    /// [`super::api::Op::EditTitle`] as `actor`: the title written without the project phrase
+    /// [`Session::title_project`] finds, then the project made when the answer is `create`,
+    /// then the task given that project as triage gives it (R-3.1.48), unless it is in it
+    /// already. Whatever can be refused (the answer, the project's name and folder) is checked
+    /// before anything is written.
+    ///
+    /// # Errors
+    /// `invalid` for a project that does not exist without an answer (field
+    /// `unknown_project`), one that cannot be made, or a title that cannot be written;
+    /// `notFound` for a missing task; storage errors.
+    pub(crate) fn edit_title(
+        &mut self,
+        op: &Op,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let Op::EditTitle {
+            task,
+            title,
+            unknown_project,
+            project_name,
+            project_folder,
+        } = op
+        else {
+            return Err(ApiError::internal("not an edit_title op"));
+        };
+        let edit = EditTitle {
+            task,
+            title,
+            answer: *unknown_project,
+            name: project_name.as_deref(),
+            folder: project_folder,
+        };
+        let at = self.locate(edit.task)?;
+        let Some((phrase, project)) = self.title_phrase(edit.task, edit.title)? else {
+            return self.write_title(&at, edit.title, actor, result);
+        };
+        let named = match (&project.key, edit.answer) {
+            (Some(key), _) => Some(Named::Existing(key.clone())),
+            (None, Some(UnknownProject::Drop)) => None,
+            (None, Some(UnknownProject::Create)) => {
+                let new = new_project(&project, edit.name);
+                let folder = self.project_folder(edit.folder)?;
+                self.plan_new_project(&new.name, None, folder.as_ref())
+                    .map_err(refusal)?;
+                Some(Named::New(new))
+            }
+            (None, None) => return Err(unanswered(&project)),
+        };
+        self.write_title(&at, &phrase.removed_from(edit.title), actor, result)?;
+        let task = result.task.clone();
+        let (key, _) = self.named_project_key(named, edit.folder, actor, result)?;
+        let Some(key) = key else { return Ok(()) };
+        let at = match &task {
+            Some(task) => self.locate(task)?,
+            None => at,
+        };
+        let current = self
+            .index
+            .task_project(&at.path, at.index)
+            .map(|p| p.key.as_str().to_owned());
+        if current.as_deref() != Some(key.as_str()) {
+            self.run_on(
+                &at,
+                &|s, g| ops::triage(s, &at, &key, ops::TriageMode::Auto, g),
+                actor,
+                result,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn write_title(
+        &mut self,
+        at: &ops::TaskRef,
+        title: &str,
+        actor: &Actor,
+        result: &mut ApplyResult,
+    ) -> Result<(), ApiError> {
+        let change = [ops::FieldChange::Title {
+            title: title.to_owned(),
+        }];
+        self.run_on(
+            at,
+            &|s, g| ops::update_task(s, at, &change, g),
+            actor,
+            result,
+        )?;
+        Ok(())
+    }
+}
+
+/// An [`super::api::Op::EditTitle`]'s fields.
+struct EditTitle<'a> {
+    task: &'a TaskAddress,
+    title: &'a str,
+    answer: Option<UnknownProject>,
+    name: Option<&'a str>,
+    folder: &'a str,
 }
 
 /// A refused project plan as the app sees it: a taken name is `invalid`, not a conflict.

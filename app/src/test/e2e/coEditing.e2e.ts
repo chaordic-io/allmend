@@ -11,8 +11,8 @@
 import type { Page } from "@playwright/test";
 import { openNoteAtEnd, type AppDriver } from "./app";
 import { expect, test, type Launched } from "./fixtures";
-import { BO, openFromServer, openSignIn, settings, signInDialog, signUpAndUpload, WEB_DIR } from "./syncJourneys";
-import { agentToken, mcpSession, person, serverFile, share, startServer, startStore, type Store } from "./syncServer";
+import { BO, openFromServer, openSignIn, settings, signInDialog, signUpAndUpload, webJourneyServers } from "./syncJourneys";
+import { agentToken, mcpSession, person, serverFile, share } from "./syncServer";
 
 const ANA = "ana@example.org";
 const PLAN = "# Plan\n\n- [ ] Book the room for Friday\n";
@@ -24,12 +24,13 @@ function pageOf(launched: Launched): Page {
 
 /**
  * The text in the page's note editor, its lines without the others' cursors and names (the
- * editor's content is in a shadow root, which locators enter).
+ * editor's content is in a shadow root, which locators enter). The editor's textbox, not the first
+ * `.cm-content`: the print view prepared ahead (R-3.6.52; Ctrl or Cmd pressed, as `Mod+End` is)
+ * holds a hidden copy of the note as it was then, earlier in the page.
  */
 function editorText(page: Page): Promise<string> {
   return page
-    .locator(".cm-content")
-    .first()
+    .getByRole("textbox", { name: /^Text of / })
     .evaluate((content) => {
       const copy = content.cloneNode(true) as HTMLElement;
       for (const caret of copy.querySelectorAll(".cm-liveCaret")) caret.remove();
@@ -52,15 +53,10 @@ async function anaOpens(app: AppDriver, server: Parameters<typeof openSignIn>[1]
 }
 
 test.describe("app-sync step 14: live co-editing in two browsers", () => {
-  let store: Promise<Store> | null = null;
-  test.afterAll(async () => {
-    if (store !== null) (await store).stop();
-  });
+  const serverFor = webJourneyServers();
 
   test("two people edit one note live, an agent's change comes in, and the server's file has everything", async ({ launch }, testInfo) => {
-    test.skip(!testInfo.project.name.startsWith("web-"), "the web app's journey");
-    test.setTimeout(300_000);
-    const server = await startServer(await (store ??= startStore()), `e2e-${String(Date.now())}`, { webDir: WEB_DIR, tls: true });
+    const server = await serverFor(testInfo, 300_000);
     try {
       // Bo uploads his vault and invites Ana as an editor.
       const bo = await launch({ files: { "Plan.md": PLAN }, origin: server.appUrl });

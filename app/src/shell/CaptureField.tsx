@@ -9,7 +9,7 @@ import { useIntl } from "react-intl";
 import type { CoreApi } from "../core/api";
 import { useCore } from "../core/CoreProvider";
 import { OffsetMap } from "../core/spans";
-import type { CaptureField as Field, CapturePreview, DateOrder, ProjectStatus, Span, VaultId, VaultScope, VaultSummary } from "../core/types";
+import type { CaptureField as Field, CapturePreview, CaptureProject, DateOrder, ProjectStatus, Span, VaultId, VaultScope, VaultSummary } from "../core/types";
 import { dateOrderOf } from "../i18n/dateFormat";
 import { useDateFormat } from "../i18n/I18nProvider";
 import { captureGrammarFor } from "../i18n/locales";
@@ -50,12 +50,17 @@ export async function createdProjectName(core: CoreApi, vault: VaultId, key: str
   }
 }
 
-/** The name of the new project saving would make (its `#Name` names no project yet, R-3.7.15),
- * from the preview of the text as it is now; null when it names an existing project or none, or
- * when the preview lags what was typed (the save then makes it at the vault's root, the default). */
-export function newProjectName(state: CaptureState): string | null {
+/**
+ * The project the text names that does not exist yet (a new `#Name`, or a typed `@project(key)`
+ * naming none, R-3.7.15), which saving asks "Create project “Name”?" about, from the preview of the
+ * text as it is now; null when it names an existing project or none, or when the preview lags what
+ * was typed (the save then makes a new `#Name` at the vault's top level, as before). Under a parent
+ * (`under`, "Add subtask", R-3.6.158) a `#Name` is title text: only a token is asked about.
+ */
+export function unknownProject(state: CaptureState, under = false): CaptureProject | null {
   const project = state.current()?.project ?? null;
-  return project === null || project.exists ? null : project.name;
+  if (project === null || project.exists) return null;
+  return under && project.token !== true ? null : project;
 }
 
 /** What has been typed so far: the text and the chips clicked back to text. */

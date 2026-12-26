@@ -2,21 +2,23 @@
 import { useId, useRef, useState } from "react";
 import { useCore } from "../core/CoreProvider";
 import { toCoreError, type CoreError } from "../core/errors";
-import type { VaultSummary } from "../core/types";
+import type { CaptureProject, VaultSummary } from "../core/types";
 import { useT } from "../i18n/useT";
-import { CaptureInput, createdProjectName, newProjectName, useCaptureState, type CaptureDraft } from "./CaptureField";
+import { CaptureInput, createdProjectName, unknownProject, useCaptureState, type CaptureDraft } from "./CaptureField";
 import { Dialog } from "./Dialog";
 import { ERROR_MESSAGES } from "./errors";
-import { ProjectFolderQuestion } from "./notes/ProjectFolder";
+import { answerFields, CreateProjectQuestion, type ProjectAnswer } from "./notes/ProjectFolder";
 import { CaptureStatusButton } from "./tasks/StatusMenu";
 
 export type { CaptureDraft } from "./CaptureField";
 
 /**
  * Quick capture (06): the core reads the text as it is typed and its chips are highlighted in
- * place (./CaptureField.tsx). `>` picks a note or project, `@` an assignee and `#` a project, an
- * unknown one made on save in the folder asked for then, the vault's root selected (R-3.7.15).
- * What is saved is the core's canonical line.
+ * place (./CaptureField.tsx). `>` picks a note or project, `@` an assignee and `#` a project. A
+ * project that doesn't exist (a new `#Name`, a typed `@project(key)` naming none) is asked about on
+ * save, "Create project “Name”?" with its name and folder, Top level selected; Create project makes
+ * it and files the task there, Don't add a project saves the task without it (R-3.7.15). What is
+ * saved is the core's canonical line.
  */
 export function CaptureDialog({
   vault,
@@ -41,10 +43,10 @@ export function CaptureDialog({
   const state = useCaptureState(vault, initial, onDraft);
   const [error, setError] = useState<CoreError | null>(null);
   const [saving, setSaving] = useState(false);
-  /** A save is in flight: a second Enter or click on the folder question saves nothing more. */
+  /** A save is in flight: a second Enter or click on the project question saves nothing more. */
   const inFlight = useRef(false);
-  /** The new project the save asks a folder for (R-3.7.15); null while the capture is shown. */
-  const [asking, setAsking] = useState<string | null>(null);
+  /** The project that doesn't exist the save asks about (R-3.7.15); null while the capture is shown. */
+  const [asking, setAsking] = useState<CaptureProject | null>(null);
   /** The status button's choice (R-3.6.57): null is none; a typed `@status(…)` wins in the core. */
   const [status, setStatus] = useState<string | null>(null);
   const { text, ignored, preview, grammar, dateOrder } = state;
@@ -52,12 +54,13 @@ export function CaptureDialog({
   // Quick capture goes to the Inbox unless a note or project is named (`>` or `#`).
   const placed = (preview?.target ?? null) !== null || (preview?.project ?? null) !== null;
 
-  const save = async (folder: string | null) => {
+  /** Saves; `answer` is the project question's, null before it was asked. */
+  const save = async (answer: { readonly to: ProjectAnswer; readonly asked: string } | null) => {
     if (vault === null || text.trim() === "" || inFlight.current) return;
-    if (folder === null) {
-      const made = newProjectName(state);
-      if (made !== null) {
-        setAsking(made);
+    if (answer === null) {
+      const unknown = unknownProject(state);
+      if (unknown !== null) {
+        setAsking(unknown);
         return;
       }
     }
@@ -72,7 +75,7 @@ export function CaptureDialog({
         locale: grammar,
         date_order: dateOrder,
         ...(status === null ? {} : { defaults: { status } }),
-        ...(folder === null || folder === "" ? {} : { project_folder: folder }),
+        ...(answer === null ? {} : answerFields(answer.to, answer.asked)),
       });
       const made = result.created_project;
       onCaptured({ inbox: result.inbox, createdProject: made === null ? null : await createdProjectName(core, vault.id, made) });
@@ -93,12 +96,12 @@ export function CaptureDialog({
   return (
     <Dialog labelledBy={titleId} onClose={onClose} className="capture">
       {asking !== null && vault !== null ? (
-        <ProjectFolderQuestion
+        <CreateProjectQuestion
           vault={vault.id}
-          name={asking}
+          name={asking.name}
           titleId={titleId}
           busy={saving}
-          onPick={(folder) => void save(folder)}
+          onAnswer={(to) => void save({ to, asked: asking.name })}
           onCancel={() => {
             setAsking(null);
           }}
@@ -120,7 +123,7 @@ export function CaptureDialog({
                 }}
                 label={t("capture.label")}
                 placeholder={t("capture.placeholder")}
-                // Back from the new project's folder question, the text takes the focus again.
+                // Back from the project question, the text takes the focus again.
                 autoFocus
               />
             </div>

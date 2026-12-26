@@ -42,7 +42,7 @@ pub const PROMPTS: [(&str, &str, &str); 3] = [
     (
         "triage-inbox",
         "Assign a project to each inbox task.",
-        "Triage my inbox. Call `query_tasks` with `project:none is:open`. For each task, propose a project key (see the projects in `query_tasks` results and notes with `type: project`) and, once I agree, call `update_task` with `fields: {\"project\": \"<key>\"}` or `move_task`. Keep every other token as it is and never remove `@id` tokens.",
+        "Triage my inbox. Call `query_tasks` with `project:none is:open`. For each task, propose one of the existing projects (see the projects in `query_tasks` results and the notes with `type: project`) by its key and, once I agree, call `update_task` with `fields: {\"project\": \"<key>\"}` or `move_task`. A project that doesn't exist is refused (`not_found`): if none fits, ask me whether to make one, and only once I agree create it first (`write_note` of `<Name>/index.md` with `type: project` in its frontmatter). Keep every other token as it is and never remove `@id` tokens.",
     ),
 ];
 

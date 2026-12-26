@@ -1332,11 +1332,28 @@ export type Op =
   /** R-3.10.30 "Release claim": the claim status removed, the assignee the claim added taken off. */
   | { readonly kind: "release_claim"; readonly task: TaskRef }
   | { readonly kind: "set_title"; readonly task: TaskRef; readonly title: string }
+  /**
+   * The in-place title edit (R-3.7.15): its first new `#Name` is read as capture reads it (preview it
+   * with `titleProject`); one that does not exist needs `unknown_project` (`invalid` without it).
+   */
+  | {
+      readonly kind: "edit_title";
+      readonly task: TaskRef;
+      readonly title: string;
+      readonly unknown_project?: UnknownProject | null;
+      readonly project_name?: string | null;
+      readonly project_folder?: string;
+    }
   | { readonly kind: "set_due"; readonly task: TaskRef; readonly due: PlainDate | null }
   /** The time of the task's `@due` (`HH:MM` on the device's clock, stored in UTC; or null for the date alone); the date stays (R-3.1.62). */
   | { readonly kind: "set_due_time"; readonly task: TaskRef; readonly time: string | null }
   | { readonly kind: "set_priority"; readonly task: TaskRef; readonly priority: Priority | null }
   | { readonly kind: "set_project"; readonly task: TaskRef; readonly project: string }
+  /**
+   * "No project" (the project picker): the task's `@project` token goes, and a top-level task whose
+   * project is its folder's moves to the Inbox. A subtask with its parent's project is `invalid`.
+   */
+  | { readonly kind: "clear_project"; readonly task: TaskRef }
   /** Sets (or, with `repeat` null, removes) the task's `@every` rule from its parts; the core writes the canonical text (R-3.10.21). */
   | { readonly kind: "set_repeat"; readonly task: TaskRef; readonly repeat: RuleRepeat | null; readonly from_completion: boolean }
   /** Changes tokens in place (`@start`, `@remind`, `@assign`, a due with a time); others stay. */
@@ -1393,7 +1410,8 @@ export type Op =
   // through history (`changes`, undone newest first).
   /** `<folder>/<name>/index.md` marked `type: project`, with `# <name>` (`folder` "" is the root,
    * R-3.6.43); `invalid` when a project or folder has that name. */
-  | { readonly kind: "create_project"; readonly name: string; readonly folder: string }
+  /** `key`: the key written into its `index.md`, for a project made from a `@project(key)` token (absent: the folder name's). */
+  | { readonly kind: "create_project"; readonly name: string; readonly folder: string; readonly key?: string }
   /** Makes a folder a project: `type: project` in its `index.md`, created when missing (`created`; R-3.10.22). */
   | { readonly kind: "mark_project"; readonly folder: string }
   /** Makes a project folder a plain folder again; its `index.md` stays (R-3.10.22). */
@@ -1542,12 +1560,25 @@ export interface CapturePreview {
   readonly ignored: readonly Span[];
 }
 
-/** capture `CaptureProject`: a `#Name` in capture: the project it names, and whether it exists yet. */
+/**
+ * capture `CaptureProject`: a `#Name` (or a typed `@project(key)`, `token`) in capture or a title
+ * edit: the project it names, and whether it exists yet. One that doesn't is asked about ("Create
+ * project “Name”?", docs/proposals/open-vaults-and-unknown-projects.md) and saved with the answer.
+ */
 export interface CaptureProject {
+  /** The name as typed; for a token, its value (the key a project made from it keeps). */
   readonly name: string;
   readonly key: string | null;
   readonly exists: boolean;
+  /** Whether a typed `@project(key)` token names it rather than a `#Name`. */
+  readonly token?: boolean;
 }
+
+/**
+ * session::api `UnknownProject`: the answer to "Create project “Name”?" (R-3.7.15): `create` makes it
+ * (top level unless a folder is given) and files the task there; `drop` saves without it.
+ */
+export type UnknownProject = "create" | "drop";
 
 /**
  * session::api `CaptureDefaults`: what a list's "Add task" row gives a new task (06 "Add task"): a due date, a
@@ -1588,6 +1619,15 @@ export interface CaptureRequest {
   readonly parent?: TaskRef | null;
   /** The new task's description, a line each, written as written under it in the same save (R-3.10.8, R-3.6.167): no token read from it, blank lines dropped. */
   readonly description?: readonly string[];
+  /**
+   * The answer for a project the text names that does not exist (the preview's `project` with
+   * `exists: false`). Absent or null: a new `#Name` is created, a typed `@project(key)` is refused
+   * (`invalid`, field `unknown_project`, refusal `unknownProject`). `drop` in a list with a project
+   * keeps the task in that list's project.
+   */
+  readonly unknown_project?: UnknownProject | null;
+  /** The name `create` gives the project; absent or null: the `#Name` as typed, or the token's value. */
+  readonly project_name?: string | null;
 }
 
 /** The order of day, month and year in a numeric date (`27.11.2026` is `dmy`). */

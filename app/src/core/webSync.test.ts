@@ -62,8 +62,8 @@ function vault(remote: { server: string; vault_id: string } | null = { server: "
   const v: SyncVaultLike = {
     summary: () => ({ id: V, name: "Work" }),
     syncRemote: () => state.remote,
-    syncSetRemote: (server, vaultId, fresh) => {
-      log.push(`setRemote ${server} ${vaultId} ${String(fresh)}`);
+    syncSetRemote: (server, vaultId, fresh, name) => {
+      log.push(`setRemote ${server} ${vaultId} ${String(fresh)}${name === undefined ? "" : ` named ${name}`}`);
       state.remote = { server, vault_id: vaultId };
     },
     syncDisconnect: () => {
@@ -146,6 +146,9 @@ function fakeServer(session: WebSession | null = SESSION) {
     members: () => Promise.resolve([{ userId: "u1", handle: "sam" }, { userId: "u2", handle: "mia" }]),
     info: () => Promise.resolve(null),
     acceptInvite: () => Promise.resolve({ refused: "notFound" }),
+    vaultInvites: () => Promise.resolve({ owner: false, invites: [] }),
+    invite: () => Promise.reject(new AccountsFailure("refused")),
+    revokeInvite: () => Promise.reject(new AccountsFailure("refused")),
     serverPage: () => Promise.resolve({ operator: false, userId: "u1", accounts: [], ownVaults: [] }),
     setOperator: () => Promise.reject(new AccountsFailure("refused")),
     setSignup: () => Promise.reject(new AccountsFailure("refused")),
@@ -194,6 +197,12 @@ function setup(options: { remote?: { server: string; vault_id: string } | null; 
     openFromServer: (id, name, session) => {
       opened.push(`${id} ${name} ${session.deviceId}`);
       return Promise.resolve(`server:${id}` as VaultId);
+    },
+    // The vault set up is the test's, open and not syncing yet.
+    setUpServerVault: (id, name, created) => {
+      opened.push(`set up ${id} ${name} ${created.locale} ${String(created.starters)}`);
+      sync.attach(V, v.mounted);
+      return Promise.resolve(V);
     },
   });
   return { ...v, server, port, sync, events, reported, opened };
@@ -420,6 +429,18 @@ describe("connecting a vault (R-3.4.34, R-3.12.12)", () => {
     t.sync.detach(V);
   });
 
+  // The product owner, 2026-12-26 (Q1 "rename at once"): a name typed names the vault too.
+  it("uploads under a name typed: the vault is named so with its remote, before the first round (R-3.4.34)", async () => {
+    const t = setup({ remote: null });
+    t.sync.attach(V, t.mounted);
+    await settle();
+    await t.sync.upload(V, "Notes");
+    const set = t.log.indexOf("setRemote https://s new-Notes true named Notes");
+    expect(set).toBeGreaterThanOrEqual(0);
+    expect(set).toBeLessThan(t.log.indexOf("round true"));
+    t.sync.detach(V);
+  });
+
   it("an Upload whose first round could not run at all is still linked, and its runner runs again", async () => {
     const t = setup({ remote: null });
     t.sync.attach(V, t.mounted);
@@ -519,14 +540,40 @@ describe("connecting a vault (R-3.4.34, R-3.12.12)", () => {
     await expect(t.sync.open("sv0")).rejects.toMatchObject({ code: "accessLost" });
   });
 
+  // The product owner, 2026-12-26: Open from server didn't know a server vault already open.
+  it("opens a server vault open in this browser already as that vault, never downloading it again", async () => {
+    const t = setup();
+    t.sync.attach(V, t.mounted);
+    await settle();
+    expect([...(await t.sync.opened())]).toEqual([["sv1", V]]);
+    expect(await t.sync.open("sv1")).toBe(V);
+    expect(t.opened).toEqual([]);
+    // Another server's vault is not this one's.
+    t.state.remote = { server: "https://elsewhere", vault_id: "sv9" };
+    expect([...(await t.sync.opened())]).toEqual([]);
+    t.sync.detach(V);
+  });
+
+  // The product owner, 2026-12-26: a New vault on the web "same as desktop" (R-3.12.12).
+  it("sets a New vault up in the folder of its new server vault, its remote written first, then rounds it", async () => {
+    const t = setup({ remote: null });
+    expect(await t.sync.create("sv9", "Garden", { statuses: ["To do"], locale: "de-CH", starters: true })).toBe(V);
+    expect(t.opened).toEqual(["set up sv9 Garden de-CH true"]);
+    const set = t.log.indexOf("setRemote https://s sv9 true");
+    expect(set).toBeGreaterThanOrEqual(0);
+    expect(t.log.indexOf("round true")).toBeGreaterThan(set);
+    t.sync.detach(V);
+  });
+
   it("words a download that failed as the accounts UI reads it", async () => {
     const t = setup();
     t.sync.bind({ emit: () => undefined, report: () => undefined }, {
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- as the binding rejects
       openFromServer: () => Promise.reject({ code: "unavailable", message: "no answer", sync: "offline" }),
+      setUpServerVault: () => Promise.reject(new Error("unused")),
     });
     await expect(t.sync.open("sv9")).rejects.toMatchObject({ code: "unavailable", message: "no answer" });
-    t.sync.bind({ emit: () => undefined, report: () => undefined }, { openFromServer: () => Promise.reject(new Error("quota")) });
+    t.sync.bind({ emit: () => undefined, report: () => undefined }, { openFromServer: () => Promise.reject(new Error("quota")), setUpServerVault: () => Promise.reject(new Error("unused")) });
     await expect(t.sync.open("sv9")).rejects.toThrow("quota");
   });
 
@@ -592,7 +639,7 @@ describe("the one indicator (R-3.4.35)", () => {
     };
     const server = fakeServer();
     const sync = createWebSync(server, http, pageLocker());
-    sync.bind({ emit: () => undefined, report: () => undefined }, { openFromServer: () => Promise.reject(new Error("no")) });
+    sync.bind({ emit: () => undefined, report: () => undefined }, { openFromServer: () => Promise.reject(new Error("no")), setUpServerVault: () => Promise.reject(new Error("no")) });
     const order: SyncStatus[] = [
       { state: "synced" },
       { state: "offline", pending: 0 },

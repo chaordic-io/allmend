@@ -167,6 +167,42 @@ pub fn triage(
     }
 }
 
+/// Takes a task out of its project, "No project" in the project picker
+/// (docs/proposals/open-vaults-and-unknown-projects.md §3): its `@project` token goes; with
+/// `to_inbox` (a top-level task whose project is the folder it is in, 01 "Which project a task
+/// belongs to") it also moves with its subtree to the inbox note, the reverse of triage
+/// (R-3.1.48).
+///
+/// # Errors
+/// A missing task.
+pub fn clear_project(
+    set: &NoteSet<'_>,
+    task: &TaskRef,
+    to_inbox: bool,
+    id_gen: &mut dyn IdGen,
+) -> Result<OpOutcome, OpError> {
+    let project = KnownKey::Project.as_str();
+    if to_inbox {
+        let at = insertion_point(set, &Target::Inbox)?;
+        move_with(
+            set,
+            task,
+            &at,
+            &|l| Ok(remove_token_in_line(l, project)?),
+            id_gen,
+        )
+    } else {
+        super::update_task(
+            set,
+            task,
+            &[super::FieldChange::Remove {
+                key: project.to_owned(),
+            }],
+            id_gen,
+        )
+    }
+}
+
 /// The note title for a promoted task: its title without tags and without wiki-link brackets.
 /// Tags are removed by their spans in the title, so `#work` leaves `#workshop` and
 /// `[[Spec#work]]` alone (R-3.1.53).

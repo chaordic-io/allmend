@@ -21,6 +21,8 @@ mod agents;
 mod api;
 #[cfg(feature = "http")]
 mod hosting;
+#[cfg(feature = "http")]
+mod invites;
 mod owner_only;
 #[cfg(feature = "http")]
 pub mod tls;
@@ -52,6 +54,8 @@ pub use hosting::{
     WELL_KNOWN_PATH, discovery_redirect_policy, discovery_url, find_server, is_this_device,
     password_may_go_to, password_refusal,
 };
+#[cfg(feature = "http")]
+pub use invites::{CreatedInvite, VaultInvite, VaultInvites};
 pub use owner_only::write_owner_only;
 
 /// The keychain service name (R-3.3.61).

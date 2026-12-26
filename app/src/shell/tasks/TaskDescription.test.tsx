@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// A title edit is saved with `edit_title` (it was `set_title`): its new `#Name` is read as capture
+// reads it (docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md, R-3.7.15).
 // R-3.6.167, R-3.6.39 (docs/proposals/task-description-ux.md): a task's description is added on
 // request ("Description" under the title of a task being added), read in the opened task and
 // edited there with Save and Cancel; the title edited in place is the title alone; files are
@@ -360,7 +362,7 @@ describe("R-3.6.14, R-3.6.167: a task edited in place is the box adding shows, f
     const { core, row, title } = await editing();
     await userEvent.clear(title);
     await userEvent.type(title, "Ring Bob{Enter}");
-    expect(lastOps(core)).toEqual([{ kind: "set_title", task: refOf(row), title: "Ring Bob" }]);
+    expect(lastOps(core)).toEqual([{ kind: "edit_title", task: refOf(row), title: "Ring Bob" }]);
   });
 
   it("keeps the edit and marks the title when it is saved empty", async () => {
@@ -419,7 +421,7 @@ describe("R-3.6.14, R-3.6.167: a task edited in place is the box adding shows, f
     await userEvent.type(description, "New words");
     await userEvent.click(button("detail.saveDescription"));
     expect(lastOps(core)).toEqual([
-      { kind: "set_title", task: refOf(row), title: "Ring Bob" },
+      { kind: "edit_title", task: refOf(row), title: "Ring Bob" },
       { kind: "set_description", task: refOf(row), lines: ["New words"] },
     ]);
     await waitFor(() => {
@@ -464,7 +466,7 @@ describe("R-3.6.14, R-3.6.167: a task edited in place is the box adding shows, f
     const title = screen.getByRole("combobox", { name: en["task.editTitle"] });
     await userEvent.clear(title);
     await userEvent.type(title, "Ring Bob{Enter}");
-    expect(lastOps(core)).toEqual([{ kind: "set_title", task: refOf(row), title: "Ring Bob" }]);
+    expect(lastOps(core)).toEqual([{ kind: "edit_title", task: refOf(row), title: "Ring Bob" }]);
   });
 
   it("says why it offers no description when the task's can't be read", async () => {
@@ -524,7 +526,7 @@ describe("R-3.6.14, R-3.6.167: a task edited in place is the box adding shows, f
     await waitFor(() => {
       expect(screen.queryByRole("combobox", { name: en["task.editTitle"] })).toBeNull();
     });
-    expect(lastOps(core)).toEqual([{ kind: "set_title", task: refOf(row), title: `${CALL} more` }]);
+    expect(lastOps(core)).toEqual([{ kind: "edit_title", task: refOf(row), title: `${CALL} more` }]);
   });
 
   it("a task without a description offers \"Description\", and what is typed in it is written", async () => {

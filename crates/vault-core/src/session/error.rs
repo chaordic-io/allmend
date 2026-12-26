@@ -30,6 +30,16 @@ pub struct ApiError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Refusal {
+    /// A save names a project that does not exist without saying whether to create it or drop
+    /// it (`unknown_project`; docs/proposals/open-vaults-and-unknown-projects.md): `name` is
+    /// the name typed, or the value of the typed `@project(...)` token when `token`. Nothing
+    /// was written.
+    UnknownProject {
+        /// The name typed, or the token's value.
+        name: String,
+        /// Whether a typed `@project(...)` token names it.
+        token: bool,
+    },
     /// A file op's new path is what a link that points at another file would then resolve to,
     /// so the link would switch to the moved file (R-3.10.25, review answer Q3 of 2026-12-21):
     /// `note` holds the link, `link` is its target as written. A link that points nowhere and

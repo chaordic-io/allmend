@@ -3481,3 +3481,75 @@ fn r_3_1_86_lint_lists_sync_conflict_copies_and_git_markers_for_an_agent() {
     // A read-only server offers it.
     assert!(service.call("lint", json!({}), &Actor::Cli, true).is_ok());
 }
+
+#[test]
+fn an_unknown_project_is_refused_on_every_field_route() {
+    // docs/proposals/open-vaults-and-unknown-projects.md §Q7 (owner 2026-12-26): an agent's
+    // project must exist; it is refused with `not_found` naming the field, never written.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    vault(dir);
+    let service = service_in(dir);
+    let agent = Actor::Agent("test".into());
+    let call = |tool: &str, args: Value| service.call(tool, args, &agent, false);
+    let inbox = read(dir, "Inbox.md");
+    for (tool, args, field) in [
+        (
+            "create_task",
+            json!({"text": "Call", "fields": {"project": "acme"}}),
+            "field `project`",
+        ),
+        (
+            "create_task",
+            json!({"text": "Call @project(acme)"}),
+            "text: `@project(acme)`",
+        ),
+        (
+            "capture",
+            json!({"text": "Call Bob @project(acme)"}),
+            "text: `@project(acme)`",
+        ),
+        (
+            "update_task",
+            json!({"id": "t-0001", "fields": {"project": "acme"}}),
+            "field `project`",
+        ),
+    ] {
+        let e = call(tool, args).unwrap_err();
+        assert_eq!(e.code, "not_found", "{tool}: {}", e.message);
+        assert!(e.message.starts_with(field), "{tool}: {}", e.message);
+    }
+    assert_eq!(read(dir, "Inbox.md"), inbox, "nothing written");
+    assert_eq!(read(dir, "daily/2026-11-25.md"), DAILY);
+    // An existing project, by key or by title, is written as its key; a typed `@project(key)`
+    // in capture files the task in that project (§Q5).
+    call(
+        "update_task",
+        json!({"id": "t-0001", "fields": {"project": "Website relaunch"}}),
+    )
+    .unwrap();
+    assert!(read(dir, "daily/2026-11-25.md").contains("@project(web)"));
+    call(
+        "create_task",
+        json!({"text": "Host @project(Website relaunch)"}),
+    )
+    .unwrap();
+    assert!(read(dir, "Inbox.md").contains("- [ ] Host @project(web) @id("));
+    call("capture", json!({"text": "Call Bob @project(web)"})).unwrap();
+    let project = read(dir, "projects/Website relaunch/index.md");
+    assert!(project.contains("- [ ] Call Bob @id("), "{project}");
+    assert!(!read(dir, "Inbox.md").contains("Call Bob"));
+}
+
+#[test]
+fn the_triage_prompt_names_existing_projects_only() {
+    // docs/proposals/open-vaults-and-unknown-projects.md §Q7: an agent proposes existing
+    // projects and makes a new one only once the person agrees.
+    let (_, _, text) = vault_mcp::PROMPTS
+        .iter()
+        .find(|(name, _, _)| *name == "triage-inbox")
+        .unwrap();
+    assert!(text.contains("existing projects"), "{text}");
+    assert!(text.contains("`not_found`"), "{text}");
+    assert!(text.contains("`type: project`"), "{text}");
+}

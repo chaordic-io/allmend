@@ -5,7 +5,7 @@
 // every request goes to the page's own origin with the page's cookie, and every one carries
 // `X-Allmend-Client: web`, without which the server refuses a change the cookie signs in. The
 // answers are checked here, at the boundary; a refusal is an AccountsFailure the UI words.
-import { AccountsFailure, type AccountDevice, type AccountsErrorCode, type ImportedVault, type InviteOutcome, type InviteRefusal, type ServerAccount, type ServerPage, type ServerVault, type SignupChoice } from "../platform/accounts";
+import { AccountsFailure, type AccountDevice, type AccountsErrorCode, type CreatedInvite, type ImportedVault, type InviteOutcome, type InviteRefusal, type InviteRole, type VaultInvite, type VaultInvites, type ServerAccount, type ServerPage, type ServerVault, type SignupChoice } from "../platform/accounts";
 import { decodeServerInfo, type ServerInfo } from "./hosting";
 
 /** Who this browser is signed in as: the account and this browser's device (R-3.8.4). */
@@ -53,6 +53,12 @@ export interface WebServer {
   info(): Promise<ServerInfo | null>;
   /** Accepts an invite with its token (R-3.8.8, R-3.8.22): the vault joined, or why not. */
   acceptInvite(token: string): Promise<InviteOutcome>;
+  /** Whether this account owns the server vault (`GET /vaults/{id}`'s role), and for an owner its open invites (R-3.8.8). */
+  vaultInvites(vaultId: string): Promise<VaultInvites>;
+  /** Invites `email` as `role`, valid the server's default 7 days (R-3.8.8): the invite and its link. */
+  invite(vaultId: string, email: string, role: InviteRole): Promise<CreatedInvite>;
+  /** Withdraws an open invite (R-3.8.8). */
+  revokeInvite(vaultId: string, inviteId: string): Promise<void>;
   /** The Server page (R-3.6.175): every account for the operator (R-3.8.23), and the vaults this account owns. */
   serverPage(): Promise<ServerPage>;
   /** For an operator (R-3.8.23): makes `userId` an operator too, or (`operator` false) steps this account down. */
@@ -184,6 +190,17 @@ const count = (v: unknown, key: string): number => {
 
 function serverVaultOf(raw: unknown): ServerVault {
   return { id: text(raw, "id") ?? malformed("vault id"), name: text(raw, "name") ?? malformed("vault name"), role: text(raw, "role") ?? malformed("vault role") };
+}
+
+function inviteOf(raw: unknown): VaultInvite {
+  const role = text(raw, "role");
+  return {
+    id: text(raw, "id") ?? malformed("invite id"),
+    email: text(raw, "email") ?? malformed("invite email"),
+    role: role === "editor" || role === "viewer" ? role : malformed("invite role"),
+    createdAt: text(raw, "created_at") ?? malformed("invite created_at"),
+    expiresAt: text(raw, "expires_at") ?? malformed("invite expires_at"),
+  };
 }
 
 function accountOf(raw: unknown): ServerAccount {
@@ -351,6 +368,22 @@ export function createWebServer(origin: string = globalThis.location.origin, fet
         if (refused !== undefined) return { refused };
         throw error;
       }
+    },
+    vaultInvites: async (vaultId) => {
+      const vault = `/vaults/${encodeURIComponent(vaultId)}`;
+      const shown = await call("GET", vault);
+      const role = text(isRecord(shown) ? shown["vault"] : undefined, "role") ?? malformed("vault role");
+      // Only an owner is asked for the invites (R-3.8.8); anyone else is shown none.
+      if (role !== "owner") return { owner: false, invites: [] };
+      return { owner: true, invites: listOf(await call("GET", `${vault}/invites`), "invites").map(inviteOf) };
+    },
+    invite: async (vaultId, email, role) => {
+      const made = await call("POST", `/vaults/${encodeURIComponent(vaultId)}/invites`, { email: email.trim(), role });
+      const link = text(made, "link") ?? malformed("invite link");
+      return { invite: inviteOf(isRecord(made) ? made["invite"] : undefined), link };
+    },
+    revokeInvite: async (vaultId, inviteId) => {
+      await call("DELETE", `/vaults/${encodeURIComponent(vaultId)}/invites/${encodeURIComponent(inviteId)}`);
     },
     serverPage: async () => {
       const me = await call("GET", "/me");

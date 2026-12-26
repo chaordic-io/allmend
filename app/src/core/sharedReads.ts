@@ -99,6 +99,7 @@ const NEUTRAL: ReadonlySet<string> = new Set<keyof CoreApi>([
   "listAttachments",
   "fileInfo",
   "capturePreview",
+  "titleProject",
   "captureDateOrder",
   "contextText",
   "noteVersions",

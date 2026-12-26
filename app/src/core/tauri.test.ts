@@ -101,6 +101,7 @@ describe("the Tauri core adapter", () => {
     await core.undo(vault, "c-1");
     await core.restore(vault, "c-1");
     await core.capturePreview("Call Bob", [{ start: 0, end: 4 }], "en-US");
+    await core.titleProject({ vault, path: "Inbox.md" as NotePath, line: 2, id: null }, "Call #Bob");
     await core.captureDateOrder("en-GB");
     await core.contextText("- Ask Sam");
     await core.capture({ vault, text: "Call Bob", ignored: [], locale: "en-US" });
@@ -174,6 +175,8 @@ describe("the Tauri core adapter", () => {
     expect(args["core_resolve_link"]).toEqual({ vault, from: "Inbox.md", link: { kind: "note", syntax: "wiki", target: "Plan" } });
     // The date format's order joins the preview (docs/decisions/2026-11-27-our-own-date-picker-and-a-date-format-setting.md).
     expect(args["core_capture_preview"]).toEqual({ text: "Call Bob", ignored: [{ start: 0, end: 4 }], locale: "en-US", vault: null, dateOrder: null });
+    // R-3.7.15: a title edit's project, previewed by the task and the title typed.
+    expect(args["core_title_project"]).toEqual({ task: { vault, path: "Inbox.md", line: 2, id: null }, title: "Call #Bob" });
     expect(args["core_capture_date_order"]).toEqual({ locale: "en-GB" });
     // R-3.6.85: "Add a note for the agent" asks the core about the text as typed.
     expect(args["core_context_text"]).toEqual({ text: "- Ask Sam" });

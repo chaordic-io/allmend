@@ -801,7 +801,15 @@ fn format_token_keys_are_never_assignees() {
     for key in crate::model::KnownKey::ALL {
         for written in [key.as_str().to_owned(), key.as_str().to_ascii_uppercase()] {
             let input = format!("Review PR @{written}");
-            table(&[(input.as_str(), input.as_str(), &[])]);
+            // A typed `@project` flag is the capture's project, with no key, so the save asks
+            // about it (docs/proposals/open-vaults-and-unknown-projects.md, §Q3, owner
+            // 2026-12-26); it is still no assignee.
+            let want: &[&str] = if written == "project" {
+                &["project="]
+            } else {
+                &[]
+            };
+            table(&[(input.as_str(), input.as_str(), want)]);
         }
     }
 }
@@ -1071,7 +1079,8 @@ fn hash_names_a_project() {
         Some(CaptureProject {
             name: "Website".into(),
             key: None,
-            exists: false
+            exists: false,
+            token: false,
         })
     );
 }
@@ -2326,5 +2335,88 @@ fn a_first_due_date_from_today_is_marked_as_one() {
         ("Gym @every(friday) @due(2026-12-01)", false),
     ] {
         assert_eq!(gb(input).due_from_today, from_today, "{input}");
+    }
+}
+
+// R-3.7.15 R-3.7.14; docs/proposals/open-vaults-and-unknown-projects.md
+#[test]
+fn a_typed_project_token_names_the_project_and_keeps_a_hash_name_as_text() {
+    // The token's value is the project, looked up by the session as a key; it is no chip.
+    let input = "Call Bob @project(acme)";
+    let c = gb(input);
+    assert_eq!(
+        c.project,
+        Some(CaptureProject {
+            name: "acme".into(),
+            key: None,
+            exists: false,
+            token: true,
+        })
+    );
+    assert!(c.chips.iter().all(|chip| chip.field != Field::Project));
+    let task = c.to_new_task(input);
+    assert_eq!(task.title, "Call Bob");
+    assert_eq!(
+        task.tokens,
+        [("project".to_owned(), Some("acme".to_owned()))]
+    );
+    // A `#Name` with a typed token is a phrase for a field the token sets: it stays text, saved
+    // escaped, so it is no tag (R-3.7.14), whichever comes first.
+    for input in [
+        "Call #Website @project(acme)",
+        "Call @project(acme) #Website",
+    ] {
+        let c = gb(input);
+        assert_eq!(c.project.as_ref().map(|p| p.token), Some(true), "{input}");
+        assert!(c.chips.is_empty(), "{input}");
+        assert!(c.to_new_task(input).title.contains("\\#Website"), "{input}");
+    }
+    // The first typed token is the one read; a flag is a token with no key.
+    let c = gb("x @project(a) @project(b)");
+    assert_eq!(c.project.map(|p| p.name), Some("a".into()));
+    let c = gb("x @project");
+    assert_eq!(
+        c.project.map(|p| (p.name, p.token)),
+        Some((String::new(), true))
+    );
+    // A token turned back into text names nothing.
+    let c = parse_with_ignored(
+        "x @project(a)",
+        &ctx(Grammar::en_gb()),
+        std::slice::from_ref(&(2..13)),
+    );
+    assert_eq!(c.project, None);
+}
+
+// R-3.7.15; docs/proposals/open-vaults-and-unknown-projects.md (a title edit)
+#[test]
+fn project_phrases_reads_every_hash_name_of_a_title_and_removes_one_as_a_chip() {
+    let title = "Fix #bug in `#code` and [[Spec#part]], then #\"Web  Site\", #Work. C# #";
+    let phrases = project_phrases(title);
+    let names: Vec<&str> = phrases.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["bug", "Web Site", "Work"]);
+    for p in &phrases {
+        assert!(title[p.span.clone()].starts_with('#'));
+    }
+    assert_eq!(
+        phrases[2].removed_from(title),
+        "Fix #bug in `#code` and [[Spec#part]], then #\"Web Site\",. C# #"
+    );
+    assert_eq!(project_phrases("Plain title"), Vec::new());
+    let work = &project_phrases("Call #Work, now")[0];
+    assert_eq!(work.removed_from("Call #Work, now"), "Call, now");
+}
+
+proptest! {
+    // R-3.7.13: reading a title's phrases never panics, and each span is a `#` phrase of it.
+    #[test]
+    fn project_phrases_never_panics(title in "[ a-z#\"`\\[\\]é,.]{0,40}") {
+        for p in project_phrases(&title) {
+            prop_assert!(title.is_char_boundary(p.span.start));
+            prop_assert!(title.is_char_boundary(p.span.end));
+            prop_assert!(title[p.span.clone()].starts_with('#'));
+            prop_assert!(!p.name.is_empty());
+            let _ = p.removed_from(&title);
+        }
     }
 }
