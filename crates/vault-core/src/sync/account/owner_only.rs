@@ -105,7 +105,7 @@ fn owner_only(path: &Path) -> Result<(), AccountError> {
     // Read back: any entry left that is not the user's (a group outside OTHERS, a logon-session
     // SID, a folder's own explicit entry), or a list that cannot be read, is an error before
     // anything is written, never a token others can read (security review, 2026-12-04).
-    let saved = std::env::temp_dir().join(format!("allmend-acl-{}", std::process::id()));
+    let saved = std::env::temp_dir().join(acl_save_name());
     let _ = std::fs::remove_file(&saved); // A stale file from an earlier process with this id.
     let out = run(
         "icacls",
@@ -121,6 +121,17 @@ fn owner_only(path: &Path) -> Result<(), AccountError> {
             path.display()
         ))
     })
+}
+
+/// The name of the file `icacls /save` writes one restriction's access list to: this process's
+/// id and a number no other call in it has, so two restrictions at once (the tests' threads, two
+/// sign-ins) never read or remove each other's list. Regression (CI 2026-12-26, Windows): the
+/// name was the process id alone, and one thread read back the list another had just removed.
+#[cfg(any(windows, test))]
+fn acl_save_name() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("allmend-acl-{}-{n}", std::process::id())
 }
 
 /// The current user's SID from `whoami /user /fo csv /nh` (`"host\name","S-1-5-21-…"`): the
@@ -236,6 +247,25 @@ fn dacl_entries(sddl: &str) -> Option<Vec<&str>> {
 #[allow(clippy::unwrap_used, clippy::expect_used)] // tests: a panic is the failure report
 mod tests {
     use super::*;
+
+    /// Regression (CI 2026-12-26, Windows): each restriction saves its access list to a file of
+    /// its own, also when threads of one process restrict at once.
+    #[test]
+    fn every_restriction_saves_its_access_list_to_a_file_of_its_own() {
+        let names: Vec<String> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| (0..50).map(|_| acl_save_name()).collect::<Vec<_>>()))
+                .collect();
+            threads
+                .into_iter()
+                .flat_map(|t| t.join().unwrap())
+                .collect()
+        });
+        let distinct: std::collections::HashSet<&String> = names.iter().collect();
+        assert_eq!(distinct.len(), names.len());
+        let prefix = format!("allmend-acl-{}-", std::process::id());
+        assert!(names.iter().all(|n| n.starts_with(&prefix)), "{names:?}");
+    }
 
     /// The bytes `icacls <path> /save` writes for `sddl`: UTF-16LE, the file name, then the SDDL.
     fn saved_acl(sddl: &str) -> Vec<u8> {

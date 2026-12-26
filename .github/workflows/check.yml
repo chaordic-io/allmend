@@ -58,7 +58,10 @@ jobs:
       # an install script (without it an unlisted package's scripts still run). The version checks fail the job if another build answers. Moving a
       # version moves `--before` to just after its release, and deny.toml's line with it.
       - name: Agent CLIs for the Connect tests
+        # `lib` first: npm 11.20's `--strict-allow-scripts` preflight reads the global tree at
+        # `<prefix>/lib` before the install makes it, and fails with ENOENT (CI 2026-12-26).
         run: |
+          mkdir -p "$RUNNER_TEMP/agent-clis/lib"
           npm install --global --prefix "$RUNNER_TEMP/agent-clis" --before=2026-12-19T00:00:00Z --allow-scripts=@anthropic-ai/claude-code --strict-allow-scripts --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @github/copilot@1.0.129
           "$RUNNER_TEMP/agent-clis/bin/claude" --version | grep -F '2.1.353 (Claude Code)'
           "$RUNNER_TEMP/agent-clis/bin/copilot" --version | grep -F '1.0.129.'
@@ -116,7 +119,10 @@ jobs:
       - run: cargo build --locked -p vault-cli --all-targets
       # `pdf`: the PDF helper as a real process under the parent's limits (R-3.2.48): killed at
       # the file's and the page's limit, ended by its memory watchdog.
-      - run: cargo test --locked -p vault-cli --bins --test cli --test mcp_stdio --test pdf
+      # Not the agent-token tests (`remote::agent_tokens_tests`) nor sync_e2e: they start a sync
+      # server and its store in Linux containers, which this runner cannot run; the gate runs
+      # them on Linux (CI 2026-12-26).
+      - run: cargo test --locked -p vault-cli --bins --test cli --test mcp_stdio --test pdf -- --skip remote::agent_tokens_tests
 
   # The PDF helper's process handling on macOS (R-3.2.48; docs/proposals/pdf-search.md §5): the
   # same test as on Windows above; Linux runs it in the gate.
