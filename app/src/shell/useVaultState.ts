@@ -52,6 +52,20 @@ export function folderName(key: string): string {
 export const NEW_VAULT_STATUSES: readonly MessageKey[] = ["status.default.inProgress", "status.default.blocked", "status.default.waiting"];
 
 /**
+ * How every new vault is made, the one place for it (New vault from a server included, R-3.6.149).
+ * A folder that is not a vault yet becomes one with the statuses in the user's language; from
+ * then on they are file data, never translated on screen (R-3.1.65). Its starter templates are
+ * written in the app's language, too (R-3.3.3, R-3.6.146). Whether it gets them is the user's
+ * answer in the question before it becomes one (R-3.6.149), which the caller passes over this;
+ * the browser's own storage, made a vault without that question, gets them.
+ */
+export function useNewVault(): NewVault {
+  const t = useT();
+  const intl = useIntl();
+  return useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)), locale: intl.locale, starters: true }), [t, intl.locale]);
+}
+
+/**
  * What an outside change event says changed: its vault, and its paths; whether a file came, went
  * or moved the event doesn't say, so it is taken to have. With no paths (folders made or removed,
  * the whole vault read again), anything in that vault may have changed.
@@ -107,7 +121,6 @@ export function useVaultState(): AppState {
   const topics = changes.topics;
   const report = useReportError();
   const t = useT();
-  const intl = useIntl();
   const toast = useToast();
   // Whether a vault is mounted: then a failed open is said where it happened, as a toast; the
   // no-vault screen and Settings show `vaultError` (R-3.6.26: failures are said in words).
@@ -176,12 +189,7 @@ export function useVaultState(): AppState {
     };
   }, [core]);
 
-  // A folder that is not a vault yet becomes one with the statuses in the user's language; from
-  // then on they are file data, never translated on screen (R-3.1.65).
-  // Its starter templates are written in the app's language, too (R-3.3.3, R-3.6.146).
-  // Whether it gets them is the user's answer in the question before it becomes one (R-3.6.149);
-  // the browser's own storage, made a vault without that question, gets them.
-  const created = useMemo((): NewVault => ({ statuses: NEW_VAULT_STATUSES.map((key) => t(key)), locale: intl.locale, starters: true }), [t, intl.locale]);
+  const created = useNewVault();
   const loadRecent = useCallback(() => {
     core.listRecentVaults().then(setRecent, () => undefined);
   }, [core]);

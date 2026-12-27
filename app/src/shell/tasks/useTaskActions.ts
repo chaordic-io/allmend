@@ -40,7 +40,10 @@ const LINES_ONLY: ReadonlySet<Op["kind"]> = new Set<Op["kind"]>([
   "set_priority",
   "set_status",
   "set_title",
+  // A title edit moves its task as triage does (R-3.7.15); a project it makes sets `created`.
+  "edit_title",
   "set_project",
+  "clear_project",
   "set_repeat",
   "set_description",
   "claim_task",

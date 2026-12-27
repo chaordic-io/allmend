@@ -801,15 +801,10 @@ fn format_token_keys_are_never_assignees() {
     for key in crate::model::KnownKey::ALL {
         for written in [key.as_str().to_owned(), key.as_str().to_ascii_uppercase()] {
             let input = format!("Review PR @{written}");
-            // A typed `@project` flag is the capture's project, with no key, so the save asks
-            // about it (docs/proposals/open-vaults-and-unknown-projects.md, §Q3, owner
-            // 2026-12-26); it is still no assignee.
-            let want: &[&str] = if written == "project" {
-                &["project="]
-            } else {
-                &[]
-            };
-            table(&[(input.as_str(), input.as_str(), want)]);
+            // A typed `@project` flag names no project and stays text (assumed 2026-12-27, not
+            // confirmed; review vault-core-capture#2, which replaced the empty-named project
+            // this expected before); it is still no assignee.
+            table(&[(input.as_str(), input.as_str(), &[])]);
         }
     }
 }
@@ -2374,11 +2369,19 @@ fn a_typed_project_token_names_the_project_and_keeps_a_hash_name_as_text() {
     // The first typed token is the one read; a flag is a token with no key.
     let c = gb("x @project(a) @project(b)");
     assert_eq!(c.project.map(|p| p.name), Some("a".into()));
-    let c = gb("x @project");
-    assert_eq!(
-        c.project.map(|p| (p.name, p.token)),
-        Some((String::new(), true))
-    );
+    // A token with no value names no project and stays title text, escaped on save (assumed
+    // 2026-12-27, not confirmed; review vault-core-capture#2, which replaced the empty-named
+    // project this expected before: it could only be dropped).
+    for input in ["x @project", "x @project()", "x @project( )"] {
+        let c = gb(input);
+        assert_eq!(c.project, None, "{input}");
+        let saved = c.to_new_task(input);
+        assert!(
+            !saved.tokens.iter().any(|(k, _)| k == "project"),
+            "{input}: {saved:?}"
+        );
+        assert!(saved.title.contains("\\@project"), "{input}: {saved:?}");
+    }
     // A token turned back into text names nothing.
     let c = parse_with_ignored(
         "x @project(a)",
@@ -2398,10 +2401,19 @@ fn project_phrases_reads_every_hash_name_of_a_title_and_removes_one_as_a_chip() 
     for p in &phrases {
         assert!(title[p.span.clone()].starts_with('#'));
     }
+    // Only the phrase goes: the rest keeps its bytes, the quoted phrase's two spaces included
+    // (R-3.1.25: bytes outside an edit are copied unchanged; review vault-core-capture#1).
     assert_eq!(
         phrases[2].removed_from(title),
-        "Fix #bug in `#code` and [[Spec#part]], then #\"Web Site\",. C# #"
+        "Fix #bug in `#code` and [[Spec#part]], then #\"Web  Site\",. C# #"
     );
+    let code = "Run `ls  -la` #Ops  now";
+    assert_eq!(
+        project_phrases(code)[0].removed_from(code),
+        "Run `ls  -la` now"
+    );
+    let first = "#Ops  run   it";
+    assert_eq!(project_phrases(first)[0].removed_from(first), "run   it");
     assert_eq!(project_phrases("Plain title"), Vec::new());
     let work = &project_phrases("Call #Work, now")[0];
     assert_eq!(work.removed_from("Call #Work, now"), "Call, now");
@@ -2416,7 +2428,13 @@ proptest! {
             prop_assert!(title.is_char_boundary(p.span.end));
             prop_assert!(title[p.span.clone()].starts_with('#'));
             prop_assert!(!p.name.is_empty());
-            let _ = p.removed_from(&title);
+            // Only the phrase and the whitespace around it go (R-3.1.25).
+            let removed = p.removed_from(&title);
+            let before = title[..p.span.start].trim_end();
+            let after = title[p.span.end..].trim_start();
+            prop_assert!(removed.starts_with(before), "{removed:?}");
+            prop_assert!(removed.ends_with(after), "{removed:?}");
+            prop_assert!(removed.len() <= before.len() + after.len() + 1);
         }
     }
 }

@@ -81,10 +81,19 @@ export function CaptureDialog({
       onCaptured({ inbox: result.inbox, createdProject: made === null ? null : await createdProjectName(core, vault.id, made) });
       onClose();
     } catch (raw: unknown) {
-      setAsking(null);
-      setError(toCoreError(raw));
+      const error = toCoreError(raw);
       setSaving(false);
       inFlight.current = false;
+      // A typed `@project(key)` the last preview had not read yet (it lagged the text): the core
+      // refused it unanswered, so the question is asked as a current preview would have (review
+      // app-ui#3).
+      const refusal = error.refusal;
+      if (answer === null && refusal?.kind === "unknownProject") {
+        setAsking({ name: refusal.name, key: null, exists: false, token: refusal.token });
+        return;
+      }
+      setAsking(null);
+      setError(error);
     }
   };
 

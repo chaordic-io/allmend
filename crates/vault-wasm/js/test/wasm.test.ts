@@ -801,6 +801,19 @@ describe("vault-wasm in Node", () => {
     expect(text(storage.files.get("Plan.md")?.data)).toMatch(/^# Plan\n- \[ \] Party\n {2}- \[ \] Guests\n {2}- \[ \] Cake \\#Bakery @due\(\d{4}-\d{2}-\d{2}\) @id\(t-[a-z0-9]+\)\n- \[ \] Later\n$/);
   });
 
+  it("reads a title edit's new project in the app's shape, refusing an address that names no task (R-3.7.15)", async () => {
+    // Review vault-wasm#2: `titleProject` at the WASM boundary, its address decoded and its answer's shape.
+    const { vault, storage, client } = await fresh();
+    await storage.write("projects/Web/index.md", new TextEncoder().encode("---\ntype: project\ntitle: Website\nkey: web\n---\n# Website\n"));
+    await storage.write("Inbox.md", new TextEncoder().encode("# Inbox\n- [ ] Call #errand\n"));
+    await client.refresh();
+    const task = { vault: "v1", path: "Inbox.md", line: 2, id: null };
+    expect(vault.titleProject(task, "Call #Garden")).toEqual({ name: "Garden", key: null, exists: false, token: false });
+    expect(vault.titleProject(task, "Call #Website")).toEqual({ name: "Website", key: "web", exists: true, token: false });
+    expect(vault.titleProject(task, "Call #errand later")).toBeNull();
+    expect(thrown(() => vault.titleProject({ vault: "v1", path: "Gone.md", line: 2, id: null }, "Call #Garden"))).toMatchObject({ code: "notFound" });
+  });
+
   it("refuses a capture under a parent that names no task, or a task of another vault, as notFound (R-3.10.8)", async () => {
     const { storage, client } = await fresh();
     const plan = "# Plan\n- [ ] Party\n";

@@ -89,11 +89,19 @@ import { publishContextCommands } from "../contextCommands";
 import type { Command } from "../commands";
 import type { MenuItem } from "../Menu";
 import { AnchoredMenu, anchorOf, type Anchor } from "../ui/AnchoredPopover";
+import { copyText } from "../ui/copy";
 import { focusEditor, insertTable, pasteAsTable, type TableHooks } from "./tableGrid";
 import { TableSizePicker } from "./TableSizePicker";
 
 /** Added to every other announcement, so the same words twice in a row are said twice. */
 const REPEAT = "\u00a0";
+
+/**
+ * How long the note rests (no change to its text) before a line left with an unknown
+ * `@project(key)` is asked about (§Q6; review app-ui-editor#2): pressing Enter and typing on is
+ * not interrupted, nor does a keystroke meant for the note answer the question.
+ */
+export const PROJECT_ASK_REST_MS = 500;
 
 /** What a change to a line's task does: its op, and what follows the result (see `taskOpRef`). */
 type TaskChange = (ref: TaskRef, task: Task) => Promise<{ readonly op: Op; readonly after?: (result: ApplyResult) => void } | null>;
@@ -425,6 +433,29 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
   /** The question about a line's unknown `@project(key)`: its line, its text then, and the key. */
   const [projectAsk, setProjectAsk] = useState<{ readonly line: number; readonly text: string; readonly key: string } | null>(null);
   const projectAsking = useRef(false);
+  /** The asks about lines left, waiting for the note to rest (`PROJECT_ASK_REST_MS`), and their timer. */
+  const restingAsks = useRef<{ timer: ReturnType<typeof setTimeout> | null; readonly asks: Map<string, () => void> }>({ timer: null, asks: new Map() });
+  /** Starts the rest again: the waiting asks run once the note has not changed for `PROJECT_ASK_REST_MS`. */
+  const restartProjectRest = useCallback(() => {
+    const rest = restingAsks.current;
+    if (rest.timer !== null) clearTimeout(rest.timer);
+    rest.timer = null;
+    if (rest.asks.size === 0) return;
+    rest.timer = setTimeout(() => {
+      rest.timer = null;
+      const asks = [...rest.asks.values()];
+      rest.asks.clear();
+      for (const ask of asks) ask();
+    }, PROJECT_ASK_REST_MS);
+  }, []);
+  useEffect(
+    () => () => {
+      const rest = restingAsks.current;
+      if (rest.timer !== null) clearTimeout(rest.timer);
+      rest.asks.clear();
+    },
+    [],
+  );
   /**
    * "/date" (R-3.6.99): off a task's line, where the picked date goes as text; on one, the task's
    * due date the dialog opens on, and `answer`, which takes the picked date (null clears it) or
@@ -704,22 +735,30 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
       const text = editor.state.doc.line(lineNumber).text;
       // Only a line with a project token is worth a parse; the core's parse decides what it holds.
       if (!text.includes("@project(") || dismissedLines.current.has(text)) return;
-      const stillThere = (editorView: EditorView | null) => editorView !== null && lineNumber <= editorView.state.doc.lines && editorView.state.doc.line(lineNumber).text === text;
-      whenParsed(editor, reparse, (state) => {
-        const parsed = freshParse(state);
-        if (parsed === null || !stillThere(view.current)) return;
-        core.listProjects({ kind: "vault", vault: vault.id }).then(
-          (projects) => {
-            const key = unknownProjectToken(parsed, lineNumber, projects);
-            if (key === null || projectAsking.current || !stillThere(view.current)) return;
-            projectAsking.current = true;
-            setProjectAsk({ line: lineNumber, text, key });
-          },
-          (raw: unknown) => {
-            reportError(raw);
-          },
-        );
+      // Still there as it was left, and the cursor not back on it.
+      const stillThere = (editorView: EditorView | null) =>
+        editorView !== null && lineNumber <= editorView.state.doc.lines && editorView.state.doc.line(lineNumber).text === text && editorView.state.doc.lineAt(editorView.state.selection.main.head).number !== lineNumber;
+      // Asked once the note rests, never while the user types on (review app-ui-editor#2).
+      restingAsks.current.asks.set(`${String(lineNumber)}\n${text}`, () => {
+        const resting = view.current;
+        if (resting === null || projectAsking.current || !stillThere(resting)) return;
+        whenParsed(resting, reparse, (state) => {
+          const parsed = freshParse(state);
+          if (parsed === null || !stillThere(view.current)) return;
+          core.listProjects({ kind: "vault", vault: vault.id }).then(
+            (projects) => {
+              const key = unknownProjectToken(parsed, lineNumber, projects);
+              if (key === null || projectAsking.current || !stillThere(view.current)) return;
+              projectAsking.current = true;
+              setProjectAsk({ line: lineNumber, text, key });
+            },
+            (raw: unknown) => {
+              reportError(raw);
+            },
+          );
+        });
       });
+      restartProjectRest();
     };
     taskOpRef.current = (lineNumber, change) => {
       const run = async () => {
@@ -1000,9 +1039,7 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             else runFormat(editorView, reparse, { kind: "inline", style: key === "Mod-b" ? "strong" : "emphasis" });
           },
           copy: (text) => {
-            // The DOM types promise a clipboard, but a page outside a secure context has none.
-            const clipboard = navigator.clipboard as Clipboard | undefined;
-            (clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"))).then(
+            copyText(text).then(
               () => {
                 toastRef.current({ text: tRef.current("table.copied") });
               },
@@ -1218,6 +1255,8 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
                   const at = placeLinkAt(update.state);
                   setCursorLink((prev) => (prev === null || at === null ? at : linkKey(prev) === linkKey(at) ? prev : at));
                 }
+                // Typing on keeps a left line's question waiting (review app-ui-editor#2).
+                if (update.docChanged) restartProjectRest();
                 if (update.docChanged || update.selectionSet) {
                   // The line the cursor was on, where it is in the new text: left when it is not
                   // the line the cursor is on now (§Q6).
@@ -1486,6 +1525,14 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
     view.current?.dispatch({ effects: refreshLinkStates.of(null) });
   }, [linksRev]);
 
+  // The vault as the print reads it: its query, stats and note-embed blocks read the vault, so a
+  // print prepared before a change elsewhere is not the one printed after it (R-3.6.52; review
+  // app-ui#1). Read by `version`, which the print calls when it is asked for.
+  const printRev = useScopedRevision({ kind: "vault", vault: vault.id }, "notes", "files", "projects");
+  const printRevRef = useRef(printRev);
+  useEffect(() => {
+    printRevRef.current = printRev;
+  }, [printRev]);
   // What printing the note prints (R-3.6.52): its text as it is now, unsaved edits included, as
   // the core parses it.
   const printable = useMemo<Printable | null>(
@@ -1495,10 +1542,11 @@ export function NoteEditor({ vault, path, line }: { readonly vault: VaultSummary
             prepare: async () => {
               const text = view.current?.state.doc.toString() ?? shared.current?.doc?.text ?? "";
               const parsed = await core.parseNote(path, text);
-              return { title: parsed.title, vault: vault.name, body: <NotePrint vault={vault.id} path={path} text={text} parsed={parsed} remote={embedNote.current.remote} linkStates={view.current?.state.field(linkStatesField, false) ?? new Map()} /> };
+              // Keyed by the vault's revision: drawn anew after a change, its blocks read the vault again.
+              return { title: parsed.title, vault: vault.name, body: <NotePrint key={printRevRef.current} vault={vault.id} path={path} text={text} parsed={parsed} remote={embedNote.current.remote} linkStates={view.current?.state.field(linkStatesField, false) ?? new Map()} /> };
             },
-            // What the print is made from: the text (a new value on each change), the chips' states and the remote images loaded.
-            version: () => [view.current?.state.doc ?? shared.current?.doc?.text, view.current?.state.field(linkStatesField, false), embedNote.current.remote.size],
+            // What the print is made from: the text (a new value on each change), the chips' states, the remote images loaded and the vault its blocks read.
+            version: () => [view.current?.state.doc ?? shared.current?.doc?.text, view.current?.state.field(linkStatesField, false), embedNote.current.remote.size, printRevRef.current],
           }
         : null,
     [state, core, path, vault.id, vault.name],

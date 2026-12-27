@@ -25,8 +25,9 @@ in the gate, real Podman runs ready; scripts/clean-target.sh (make clean-stale) 
 2026-12-26 owner's iPhone/iPad feedback: docs/proposals/open-vaults-and-unknown-projects.md (tasks
 01-07: unknown #project asks, every way in to a vault, web New vault, 16px fields, the vault's name,
 Invite..., print on iPad) built; gate, e2e web+desktop, smoke, bundles, AppImage green 20:27.
-CI (red since 12-22; owner pushed fdd9e1c): npm --strict-allow-scripts needs <prefix>/lib, Windows ACL save
-file per call, Windows job skips agent_tokens_tests; macOS jobs got no runner (GitHub). Gate green 21:11.
+CI green again 12-26 23:17 (run 52017987010, 8399d3c): npm needs <prefix>/lib, Windows ACL file per call.
+2026-12-27 web-app-updates (owner: web app finds a new version, bar without close → Restart, Settings version +
+Check now; desktop keeps its updater, mobile the stores) built, review 181/181, all green 02:22; 1 assumed (bare @project).
 0.2.0 = app sync + web, mobile 0.3.0 (decision 2026-12-26-0-2-0-…). Only A111–A113 stay open.
 2026-12-26 the owner confirmed A161–A229 as built (decision 2026-12-26-the-owner-confirms-…).
 Next only when the owner says: A111–A113 (need real devices), the 0.2.0 release (the owner's), the retro (docs/proposals/retro-2026-12-23.md

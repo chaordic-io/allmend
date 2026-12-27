@@ -44,6 +44,14 @@ describe("R-3.6.154: changeOf (a task write)", () => {
     expect(changeOf([{ kind: "set_priority", task, priority: "high" }], { files: [], created: null }).files).toBe(false);
   });
 
+  it("changes lines only for a title edit and No project, unless the title edit made a project (R-3.7.15)", () => {
+    expect(changeOf([{ kind: "edit_title", task, title: "Water the plants #Garden" }], { files: [{ path: task.path, hash: null }], created: null }).files).toBe(false);
+    expect(changeOf([{ kind: "clear_project", task }], { files: [{ path: task.path, hash: null }], created: null }).files).toBe(false);
+    expect(changeOf([{ kind: "edit_title", task, title: "Water the plants #Errands", unknown_project: "create" }], { files: [], created: "Errands/index.md" as NotePath }).files).toBe(true);
+    // No project moving a task to an Inbox.md that was missing creates it: the files reload.
+    expect(changeOf([{ kind: "clear_project", task }], { files: [{ path: "Inbox.md" as NotePath, hash: null }], created: "Inbox.md" as NotePath }).files).toBe(true);
+  });
+
   it("names the vault the ops were applied to, when given (R-3.6.154: another vault's loads stay)", () => {
     expect(changeOf([{ kind: "complete", task }], { files: [{ path: task.path, hash: null }], created: null }, VAULT.id)).toEqual({ vault: VAULT.id, paths: ["Inbox.md"], files: false });
   });

@@ -8,6 +8,7 @@ import type { AccountsApi } from "./accounts";
 import type { AgentsApi } from "./agents";
 import type { UpdatesApi } from "./updates";
 import type { OfflineUse } from "../pwa/register";
+import type { WebUpdatesApi } from "../pwa/webUpdates";
 import type { LiveApi } from "../core/live";
 
 /** The shell's answer to `app_info` (app/src-tauri/src/commands.rs). */
@@ -98,6 +99,12 @@ export interface PlatformApi {
    * desktop, whose files are installed, and on a development server.
    */
   readonly offlineUse?: () => Promise<OfflineUse>;
+  /**
+   * The web app's own updates (R-3.12.17): it looks for a new build and restarts into it, from a
+   * bar and Settings → Updates. Web production builds only; absent on the desktop, which has its
+   * own updater (`updates`, R-3.6.168), and on a development server, which has no worker.
+   */
+  readonly webUpdates?: WebUpdatesApi;
   /**
    * Live co-editing (R-3.6.176 to R-3.6.178): who has which note open, and the live session of
    * the note shown. The web app served by a sync server, and the desktop app through its shell;

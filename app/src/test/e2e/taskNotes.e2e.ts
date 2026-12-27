@@ -48,7 +48,9 @@ test("R-3.6.159 to R-3.6.161: a task's notes: [[ in Add task, Link a note… and
   await expect
     .poll(() => vault.read("Inbox.md"), { timeout: 10_000 })
     .toMatch(/^- \[ \] Renew passport @due\(2027-01-15\) @id\(t-[a-z0-9]+\)\n {2}Context:\n {4}- \[\[Landing page\]\]\n/m);
-  expect(await app.exists(dialog)).toBe(false);
+  // The dialog closes once the write's refresh is done, which can be a moment after the file has
+  // it (TaskNotes.tsx: `apply`, then `onClose`): waited for, never read at once (WebKit raced it).
+  await expect.poll(() => app.exists(dialog), { timeout: 10_000 }).toBe(false);
 
   // The opened task shows it as an attached card, and Attach, New note makes the task's note,
   // links it and opens it.

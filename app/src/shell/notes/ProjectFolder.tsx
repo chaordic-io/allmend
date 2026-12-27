@@ -11,6 +11,7 @@ import { useCore } from "../../core/CoreProvider";
 import type { VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { Dialog } from "../Dialog";
+import { afterPaint } from "../tasks/optimistic";
 import { useLoad } from "../useLoad";
 import { NameDialog } from "./NotesDialogs";
 import { folderPaths } from "./tree";
@@ -100,14 +101,23 @@ export function CreateProjectQuestion({
   const create = useRef<HTMLButtonElement>(null);
   const nameId = useId();
   /**
-   * A key pressed or a pointer put down in the question: until then nothing answers it. The Enter
-   * that saved the text asking it goes on (as a keypress) to Create project once that has the
-   * focus, which would answer before the question was seen (regression, e2e captureNewProject).
+   * The question has been seen: painted, or a key pressed or a pointer put down in it. Until then
+   * nothing answers it. The Enter that saved the text asking it goes on (as a keypress, in the
+   * same moment) to Create project once that has the focus, which would answer before the
+   * question was seen (regression, e2e captureNewProject). Once painted, a bare click answers, as
+   * a screen reader, voice control or switch access sends one (review app-ui#1).
    */
   const armed = useRef(false);
   // Create project takes the focus the question is asked with, so Enter makes it as shown.
   useEffect(() => {
     create.current?.focus();
+    let gone = false;
+    void afterPaint().then(() => {
+      if (!gone) armed.current = true;
+    });
+    return () => {
+      gone = true;
+    };
   }, []);
   const named = projectName.trim();
   return (

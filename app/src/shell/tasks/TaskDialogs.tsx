@@ -8,7 +8,8 @@ import { DatePicker } from "../datepicker/DatePicker";
 import { Dialog } from "../Dialog";
 import { foldText, matchesWords } from "../commands";
 import { CoreError, toCoreError } from "../../core/errors";
-import { ERROR_MESSAGES } from "../errors";
+import { CoreErrorMessage } from "../CoreErrorMessage";
+import { createProject } from "../notes/projects";
 import { useLoad } from "../useLoad";
 import { useIntl } from "react-intl";
 import { pickableProjects } from "../notes/projectFilter";
@@ -185,19 +186,23 @@ export function ProjectDialog({
   const projects = useLoad(() => core.listProjects(scope), [core, scope, projectsRev]);
   const inVault = projects.status === "ready" ? projects.value.filter((p) => vault === undefined || p.vault === vault) : [];
   const all = pickableProjects(inVault);
-  const shown = all.filter((p) => matchesWords(p.title, query, intl.locale));
+  // A project goes by its title, its key and its folder's name, as a `#Name` names one (R-3.7.15).
+  const namesOf = (p: ProjectSummary) => [p.title, p.key, p.folder.slice(p.folder.lastIndexOf("/") + 1)];
+  // Listed by any of its names, so text that names a project (and so offers no Create) shows it.
+  const shown = all.filter((p) => namesOf(p).some((n) => matchesWords(n, query, intl.locale)));
   const name = query.trim();
-  // Any project of the vault by that name, closed ones too (making it again would be refused).
-  const named = inVault.some((p) => foldText(p.title, intl.locale) === foldText(name, intl.locale));
+  // Any project of the vault the text names, closed ones too (making it again would be refused):
+  // by one of its names, ignoring case and accents.
+  const folded = foldText(name, intl.locale);
+  const named = inVault.some((p) => namesOf(p).some((n) => foldText(n, intl.locale) === folded));
   const offerCreate = vault !== undefined && projects.status === "ready" && name !== "" && !named;
   const create = async (into: VaultId) => {
     setCreating(true);
     setError(null);
     try {
-      const result = await core.applyOps(into, [{ kind: "create_project", name, folder: "" }]);
-      const made = (await core.listProjects({ kind: "vault", vault: into })).find((p) => p.index === result.created || p.path === result.created);
+      const made = await createProject(core, into, name);
       bump();
-      if (made === undefined) throw new CoreError("internal", "the new project is not listed");
+      if (made === null) throw new CoreError("internal", "the new project is not listed");
       onPick(made);
     } catch (raw: unknown) {
       setError(toCoreError(raw));
@@ -220,11 +225,7 @@ export function ProjectDialog({
           setError(null);
         }}
       />
-      {error !== null && (
-        <p className="dialog__note dialog__note--error" role="alert">
-          {t(ERROR_MESSAGES[error.code])}
-        </p>
-      )}
+      {error !== null && <CoreErrorMessage error={error} />}
       <ul className="picker">
         {onNone !== undefined && name === "" && (
           <li>

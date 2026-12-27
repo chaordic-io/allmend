@@ -6,7 +6,6 @@
 // empty folder (on the web, the browser's own storage) or a New vault made there
 // (docs/proposals/open-vaults-and-unknown-projects.md §3), and Disconnect, which keeps every file.
 import { useId, useState } from "react";
-import { useIntl } from "react-intl";
 import { useCore } from "../../core/CoreProvider";
 import type { SyncProgress, SyncStatus, VaultId, VaultSummary } from "../../core/types";
 import type { MessageKey } from "../../i18n/messages";
@@ -17,7 +16,7 @@ import { useAppState } from "../AppState";
 import { Dialog } from "../Dialog";
 import { SyncDetails, SyncStateLine } from "../SyncDetails";
 import { useLoad } from "../useLoad";
-import { NEW_VAULT_STATUSES } from "../useVaultState";
+import { useNewVault } from "../useVaultState";
 import { AccountsErrorMessage } from "./Accounts";
 
 type Mode = "upload" | "link" | "open";
@@ -141,7 +140,8 @@ function ServerVaultDialog({
   const t = useT();
   const platform = usePlatform();
   const core = useCore();
-  const intl = useIntl();
+  // Made as every new vault is (R-3.6.149): the statuses and starter templates in the app's language.
+  const created = useNewVault();
   const { vaultOpened, vaultUpdated } = useAppState();
   const titleId = useId();
   const serverId = useId();
@@ -213,8 +213,6 @@ function ServerVaultDialog({
   };
   /** New vault named `named` on `server`: made and opened by the platform, or (desktop) in an empty folder picked, then uploaded. */
   const newVault = (server: string, named: string) => {
-    // Made as every new vault is (R-3.6.149): the statuses and starter templates in the app's language.
-    const created = { statuses: NEW_VAULT_STATUSES.map((key) => t(key)), locale: intl.locale, starters: true };
     if (api.createVault !== undefined) {
       run(async () => {
         const id = await api.createVault?.(server, named, created);

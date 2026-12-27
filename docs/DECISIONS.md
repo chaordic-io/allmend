@@ -8,6 +8,8 @@ decisions that concern you with `discipline decisions list --area <area>` (or `-
 
 | Date | Decision | Kind | Decided by | Area | |
 |---|---|---|---|---|---|
+| 2026-12-26 | [Web app updates: the page shares only types with the service worker, finds its registration from the browser, and the bar's styles sit beside it](decisions/2026-12-26-web-app-updates-the-page-shares-only-types-with-the-service-.md) | technical | agent | web |  |
+| 2026-12-26 | [The web app looks for a new version itself and restarts into it from a bar; web only](decisions/2026-12-26-the-web-app-looks-for-a-new-version-itself-and-restarts-into.md) | product | people (product owner) | web, ux |  |
 | 2026-12-26 | [The owner confirms the builders' conventions A161 to A229 as built](decisions/2026-12-26-the-owner-confirms-the-builders-conventions-a161-to-a229-as-.md) | product | people (product owner) | sync |  |
 | 2026-12-26 | [Self-hosted server data can live in a folder the owner chooses](decisions/2026-12-26-self-hosted-server-data-can-live-in-a-folder-the-owner-choos.md) | product | people (product owner) | server |  |
 | 2026-12-26 | [Print is prepared on the intent to print, not kept ready all the time](decisions/2026-12-26-print-is-prepared-on-the-intent-to-print-not-kept-ready-all-.md) | technical | agent | ux |  |

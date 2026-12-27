@@ -154,10 +154,17 @@ with one restarted mid-run.
   docker compose -f deploy/compose.yml start allmend-server
   ```
 
+  With a data folder (`--data-dir DIR`), the database is `DIR/server/accounts.db`, not on the
+  volume (which then holds nothing): stop the server (`deploy/self-host.sh stop`), copy that
+  file (`podman unshare cp DIR/server/accounts.db ~/accounts-$(date +%F).db` under rootless
+  Podman, as its files belong to your sub-uids), then start it again with `deploy/self-host.sh --no-build`.
+
   With Postgres (`[storage.accounts] kind = "postgres"`), use `pg_dump` or your provider's
   backups instead.
 - **The vault store** holds the vaults themselves. With SeaweedFS in this compose file, back up
-  the `seaweedfs-data` volume, or replicate the bucket to another store. With a hosted S3,
+  the `seaweedfs-data` volume (with a data folder, `DIR/seaweedfs` instead, while the server is
+  stopped: `podman unshare tar -czf vaults.tgz -C DIR seaweedfs` under rootless Podman), or
+  replicate the bucket to another store. With a hosted S3,
   versioning plus cross-region replication is the usual choice.
 - History is kept in the store: every change for 30 days, then daily snapshots
   (`[gc] retention_days`).
@@ -167,8 +174,13 @@ with one restarted mid-run.
 
 ## Upgrading
 
-Rebuild the image (`make image`) and run `docker compose … up -d`. `allmend-server` applies pending
-account-database migrations at start. Back up the account database first.
+Run `deploy/self-host.sh` again: it rebuilds the image and restarts the containers with the
+settings in `deploy/.env`, a data folder included. By hand, rebuild the image (`make image`) and
+run the same `docker compose -f deploy/compose.yml … --env-file deploy/.env up -d` the server was
+started with: with a data folder, `-f deploy/compose.data-dir.yml` after `-f deploy/compose.yml`.
+Leaving it out starts an empty server on the volumes beside your data, open to a first-user
+sign-up. `allmend-server` applies pending account-database migrations at start. Back up the
+account database first.
 
 ## Smoke test
 

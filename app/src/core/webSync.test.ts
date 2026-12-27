@@ -554,6 +554,25 @@ describe("connecting a vault (R-3.4.34, R-3.12.12)", () => {
     t.sync.detach(V);
   });
 
+  // Review app-ui-core#1: two open vaults may sync with one server vault; each one's own link
+  // names its server vault (Settings → People's invites), where `opened` keeps only the first.
+  it("names each open vault's server vault by its own link, two on one server vault too", async () => {
+    const t = setup();
+    const second = vault();
+    const W = "browser-2" as VaultId;
+    t.sync.attach(V, t.mounted);
+    t.sync.attach(W, second.mounted);
+    await settle();
+    expect([...(await t.sync.opened())]).toEqual([["sv1", V]]);
+    expect(await t.sync.serverVaultOf(V)).toBe("sv1");
+    expect(await t.sync.serverVaultOf(W)).toBe("sv1");
+    // Another server's vault syncs with none of this one's.
+    second.state.remote = { server: "https://elsewhere", vault_id: "sv9" };
+    expect(await t.sync.serverVaultOf(W)).toBeNull();
+    t.sync.detach(V);
+    t.sync.detach(W);
+  });
+
   // The product owner, 2026-12-26: a New vault on the web "same as desktop" (R-3.12.12).
   it("sets a New vault up in the folder of its new server vault, its remote written first, then rounds it", async () => {
     const t = setup({ remote: null });

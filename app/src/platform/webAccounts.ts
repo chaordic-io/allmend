@@ -47,7 +47,8 @@ export function createWebAccounts(server: WebServer, sync: WebSync, deviceName: 
   };
   /** The server vault the open vault `vault` syncs with; `notConnected` for one on this device only. */
   const serverVaultOf = async (vault: string): Promise<string> => {
-    for (const [serverVault, open] of await sync.opened()) if (open === vault) return serverVault;
+    const serverVault = await sync.serverVaultOf(vault as VaultId);
+    if (serverVault !== null) return serverVault;
     throw new AccountsFailure("notConnected", "the vault syncs with no server");
   };
   const named = (request: SignInRequest) => (request.deviceName === undefined || request.deviceName.trim() === "" ? deviceName() : request.deviceName.trim());

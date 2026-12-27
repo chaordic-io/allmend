@@ -1239,13 +1239,11 @@ fn target(
     }
     if let Some(name) = project {
         // By key, else by title or folder name ignoring case and accents (R-3.3.45); an
-        // unknown one is refused by the op with its key.
-        let set = note_set(s);
-        let key = set
-            .projects()
-            .by_key(name)
-            .or_else(|| set.projects().by_name(name))
-            .map_or_else(|| name.to_owned(), |p| p.key.as_str().to_owned());
+        // unknown one is `not_found` naming the field, as `fields.project` is, with the agent
+        // told to create it first (docs/proposals/open-vaults-and-unknown-projects.md §Q7).
+        let key = s
+            .existing_project_key(Some(name))
+            .map_err(ToolError::from)?;
         return Ok(Target::Project {
             key,
             section: heading.map(str::to_owned),

@@ -1254,7 +1254,7 @@ export function createFakeCore(initial: FakeInit = {}): FakeCore {
         const reply = request.unknown_project ?? null;
         // A typed `@project(key)` naming no project needs the answer, as the core refuses it.
         if (typed !== null && !typed.exists && typed.token === true && reply === null)
-          throw new CoreError("invalid", `\`@project(${typed.name})\` names no project`, "unknown_project");
+          throw new CoreError("invalid", `\`@project(${typed.name})\` names no project`, "unknown_project", { kind: "unknownProject", name: typed.name, token: true });
         // `drop`: no project, and the `#Name` not made (docs/proposals/open-vaults-and-unknown-projects.md).
         const project = typed !== null && !typed.exists && reply === "drop" ? null : typed;
         const name = request.project_name ?? project?.name ?? "";

@@ -846,6 +846,7 @@ describe("R-3.12.8 to R-3.12.12: the web core with its server's sync", () => {
       open: (id) => (bound === null ? Promise.reject(new Error("unbound")) : bound.openFromServer(id, "Shared", { userId: "u", email: "e", deviceId: "d1", deviceName: "Firefox" }, { cancelStreams: () => undefined } as never)),
       create: (id, name, created) => (bound === null ? Promise.reject(new Error("unbound")) : bound.setUpServerVault(id, name, created)),
       opened: () => Promise.resolve(new Map()),
+      serverVaultOf: () => Promise.resolve(null),
       disconnect: () => Promise.resolve(),
       liveTargets: () => new Map(),
       onTargets: () => () => undefined,

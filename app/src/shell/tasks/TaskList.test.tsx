@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CoreError } from "../../core/errors";
-import type { NotePath, Op, PlainDate, VaultId, VaultSummary } from "../../core/types";
+import type { NotePath, Op, PlainDate, ProjectSummary, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { cssMedia, cssRule } from "../../test/css";
 import { createDemoCore } from "../../test/demoData";
@@ -33,6 +33,14 @@ async function openToday() {
   const view = renderApp({ core });
   const list = await screen.findByRole("tree", { name: en["nav.today"] });
   return { ...view, core, list };
+}
+
+/** Today, its first task selected, with `p`'s project picker open. */
+async function todayPicker() {
+  const { core, list } = await openToday();
+  list.focus();
+  await userEvent.keyboard("p");
+  return { core, dialog: screen.getByRole("dialog", { name: en["task.triageTitle"] }) };
 }
 
 /** Today at a phone's width, where the press hold applies (R-3.6.154): the list, its rows, and each row's `.task`. */
@@ -321,6 +329,19 @@ describe("R-3.6.14: keyboard", () => {
     expect(core.applied).toHaveLength(1);
   });
 
+  it("R-3.7.15: a title whose project can't be read saves nothing, says why and keeps the box", async () => {
+    const { core, list } = await openToday();
+    list.focus();
+    await userEvent.keyboard("e");
+    const field = screen.getByRole("combobox", { name: en["task.editTitle"] });
+    core.failNext("titleProject", new CoreError("io", "the index can't be read"));
+    await userEvent.type(field, " #Errands{Enter}");
+    expect(await screen.findByText(en["error.io"])).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Create project “Errands”?" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: en["task.editTitle"] })).toHaveValue("Pick a CMS #web #Errands");
+    expect(core.applied).toHaveLength(0);
+  });
+
   it("R-3.7.15: a new #Name typed into the title asks Create project first; Yes, No and Cancel", async () => {
     // Owner, 2026-12-26 ("I tried both. Neither had effect."): a title edit reads its new `#Name`
     // as capture does (docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md).
@@ -524,6 +545,13 @@ describe("R-3.6.14: keyboard", () => {
     expect(screen.queryByRole("dialog", { name: en["task.triageTitle"] })).toBeNull();
   });
 
+  it("p's No project for a subtask in its parent's project says why it is refused (R-3.7.15)", async () => {
+    const { core, dialog } = await todayPicker();
+    core.failNext("applyOps", new CoreError("invalid", "a subtask belongs to its parent task's project", "task", { kind: "parentsProject" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: en["task.noProject"] }));
+    expect(await screen.findByText(en["error.parentsProject"])).toBeInTheDocument();
+  });
+
   it("p offers Create “text” for a name no project has: a top-level project, then the task is set to it", async () => {
     const { core, list } = await openToday();
     list.focus();
@@ -540,6 +568,50 @@ describe("R-3.6.14: keyboard", () => {
       expect(lastOps(core)[0]).toMatchObject({ kind: "set_project", project: "errands" });
     });
     expect(core.applied.some((a) => a.ops.some((op) => op.kind === "create_project" && op.name === "Errands" && op.folder === ""))).toBe(true);
+  });
+
+  /** Today's p picker over the demo vault, its Website project changed by `change`. */
+  const websitePicker = async (change: Partial<ProjectSummary>) => {
+    const core = createDemoCore({ conflicts: false });
+    core.data.projects = core.data.projects.map((p) => (p.key === "website" ? { ...p, ...change } : p));
+    renderApp({ core });
+    const list = await screen.findByRole("tree", { name: en["nav.today"] });
+    list.focus();
+    await userEvent.keyboard("p");
+    const dialog = screen.getByRole("dialog", { name: en["task.triageTitle"] });
+    return { core, dialog, field: within(dialog).getByRole("textbox") };
+  };
+
+  it("p offers no Create for text naming a project by its key or folder name (R-3.7.15)", async () => {
+    // A folder named otherwise than the title: its name names the project too.
+    const { core, dialog, field } = await websitePicker({ folder: "projects/Relaunch" });
+    for (const typed of ["website", "WEBSITE", "relaunch", "Rélaunch"]) {
+      await userEvent.clear(field);
+      await userEvent.type(field, typed);
+      expect(within(dialog).queryByRole("button", { name: `Create “${typed}”` })).toBeNull();
+    }
+    expect(core.applied).toHaveLength(0);
+  });
+
+  it("p lists the project its text names by a key or folder name not in its title (R-3.7.15)", async () => {
+    const { core, dialog, field } = await websitePicker({ key: "acme", folder: "projects/Portal" });
+    const title = core.data.projects.find((p) => p.key === "acme")?.title ?? "";
+    for (const typed of ["acme", "Portal"]) {
+      await userEvent.clear(field);
+      await userEvent.type(field, typed);
+      expect(within(dialog).getByRole("button", { name: title })).toBeInTheDocument();
+      expect(within(dialog).queryByRole("button", { name: `Create “${typed}”` })).toBeNull();
+    }
+  });
+
+  it("p's Create that fails says why and offers Create again, with no project set", async () => {
+    const { core, dialog } = await todayPicker();
+    await userEvent.type(within(dialog).getByRole("textbox"), "Errands");
+    core.failNext("applyOps", new CoreError("invalid", "read-only", undefined, { kind: "readOnly", path: "Errands/index.md" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Create “Errands”" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(en["error.readOnly"].replace("{path}", "Errands/index.md"));
+    expect(within(dialog).getByRole("button", { name: "Create “Errands”" })).toBeEnabled();
+    expect(core.applied.flatMap((a) => a.ops).some((op) => op.kind === "set_project")).toBe(false);
   });
 
   it("o opens the source note at the task's line", async () => {
@@ -844,6 +916,15 @@ describe("R-3.6.17: the task detail panel", () => {
 });
 
 /** A demo core, its second Today row, and that row's detail and key in the demo data. */
+/** {@link secondTodayRow} without an `@id`: a panel follows it by its note and title (R-3.6.17). */
+function secondTodayRowWithoutId() {
+  const second = secondTodayRow();
+  const row = { ...second.row, id: null };
+  second.core.data.tasks["today"] = (second.core.data.tasks["today"] ?? []).map((r) => (r === second.row ? row : r));
+  second.core.data.details[second.key] = { ...second.detail, task: row };
+  return { ...second, row };
+}
+
 function secondTodayRow() {
   const core = createDemoCore({ conflicts: false });
   const row = core.data.tasks["today"]?.[1];
@@ -914,6 +995,28 @@ describe("R-3.6.17: a panel open while its task is renamed", () => {
       return result;
     };
     await renameFromItsPanel(core, row.title, "Renamed task");
+    expect(await screen.findByRole("complementary", { name: "Renamed task" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("R-3.6.17: a panel open while its title names a project", () => {
+  it("follows the task into the project's note, by the title as written without its #Name (R-3.7.15)", async () => {
+    const { core, row, detail } = secondTodayRowWithoutId();
+    // As the core: `#Garden` names an existing project, so it is taken out of the title and the
+    // task is moved into the project's note (triage, R-3.1.48); the result says where it is now.
+    const moved = { ...row, path: "projects/Garden/index.md" as NotePath, line: 4, title: "Renamed task", project: { key: "garden", title: "Garden" } };
+    const movedRef = { vault: moved.vault, path: moved.path, line: moved.line, id: null };
+    const applyOps = core.applyOps.bind(core);
+    core.applyOps = async (vault, ops) => {
+      const result = await applyOps(vault, ops);
+      const op = ops[0];
+      if (op?.kind !== "edit_title") return result;
+      core.data.tasks["today"] = (core.data.tasks["today"] ?? []).map((r) => (r === row ? moved : r));
+      core.data.details[`${moved.path}:${String(moved.line)}`] = { ...detail, task: moved };
+      return { ...result, task: movedRef };
+    };
+    await renameFromItsPanel(core, row.title, "Renamed task #Garden");
     expect(await screen.findByRole("complementary", { name: "Renamed task" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });

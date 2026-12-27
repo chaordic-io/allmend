@@ -221,7 +221,7 @@ export interface VaultInvite {
 
 /**
  * A vault's invites as Settings → People shows them (vault_core `VaultInvites`): whether this
- * account owns the vault, the role the server gives it, and for an owner the open invites,
+ * account owns the vault, and for an owner the open invites,
  * newest first; empty for anyone else, who is never asked for them.
  */
 export interface VaultInvites {

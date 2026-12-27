@@ -19,6 +19,7 @@ import { SearchSetting } from "./SearchSetting";
 import { PeopleSection } from "../people/PeopleSection";
 import { useAddStarterTemplates } from "../notes/templates";
 import { UpdateSetting } from "../updates/Updates";
+import { WebUpdateSetting } from "../updates/WebUpdates";
 import { AccountsSection } from "../settings/Accounts";
 import { VaultSyncRow } from "../settings/VaultSync";
 import { VaultOpeners } from "../VaultOpeners";
@@ -39,7 +40,7 @@ const DATE_FORMAT_LABELS: Readonly<Record<DateFormat, MessageKey>> = {
   ymd: "dateFormat.ymd",
 };
 
-/** Settings: the accounts on sync servers where the platform has them (R-3.6.169), the mounted vaults (each with "Add starter templates", R-3.6.146, and its sync, R-3.6.170), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), the app's updates (R-3.6.168), and About: the licence, the source and the third-party licences (R-3.6.145). */
+/** Settings: the accounts on sync servers where the platform has them (R-3.6.169), the mounted vaults (each with "Add starter templates", R-3.6.146, and its sync, R-3.6.170), the agents (R-3.6.78), the people (R-3.6.123), the vaults' version history (R-3.6.113), the language, the date format, the theme, the sync server (phase 2), the app's updates (R-3.6.168; the web app's own, R-3.12.17), and About: the licence, the source and the third-party licences (R-3.6.145). */
 export function SettingsView() {
   const t = useT();
   const platform = usePlatform();
@@ -154,6 +155,8 @@ export function SettingsView() {
         </section>
       )}
       <UpdateSetting />
+      {/* The web app's own: its version and build, and "Check for a new version" (R-3.12.17). */}
+      <WebUpdateSetting />
       <AboutSection />
     </div>
   );

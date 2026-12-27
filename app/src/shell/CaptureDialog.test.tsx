@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { CoreError } from "../core/errors";
@@ -8,6 +8,7 @@ import fr from "../i18n/locales/fr-FR.json";
 import { createDemoCore } from "../test/demoData";
 import { emptyPreview } from "../test/fakeCore";
 import { present, ready, renderApp } from "../test/render";
+import { afterPaint } from "./tasks/optimistic";
 
 async function openCapture(languages = ["en-US"], keyboard: "mac" | "other" = "other") {
   const core = createDemoCore({ conflicts: false });
@@ -243,6 +244,26 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     });
   });
 
+  it("R-3.7.15: once the question is shown, a bare click answers it, as assistive technology sends one", async () => {
+    // Review app-ui#1: a screen reader in browse mode, voice control or switch access clicks the
+    // focused button with no key or pointer in the question before it.
+    for (const [button, answer] of [
+      [CREATE, "create"],
+      [DROP, "drop"],
+    ] as const) {
+      const { core, dialog } = await askFolder();
+      await act(async () => {
+        await afterPaint();
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: button }));
+      await waitFor(() => {
+        expect(core.captured).toHaveLength(1);
+      });
+      expect(core.captured[0]?.unknown_project).toBe(answer);
+      cleanup();
+    }
+  });
+
   it("R-3.7.15: Don't add a project saves the task without the project, in the Inbox", async () => {
     // Owner, 2026-12-26: "if the answer is "no", dont tag the task".
     const { core, dialog } = await askFolder();
@@ -286,6 +307,23 @@ describe("R-3.6.18: quick capture with the core's chips", () => {
     });
     expect(core.captured[0]).toMatchObject({ unknown_project: "create", project_name: "Acme Inc." });
     expect(core.data.projects.find((p) => p.title === "Acme Inc.")?.key).toBe("acme");
+  });
+
+  it("R-3.7.15: a typed @project(key) saved before its preview arrived asks the question, not a generic error (review app-ui#3)", async () => {
+    const { core, input } = await openCapture();
+    core.preview = (text, ignored) => ({ ...emptyPreview(text, ignored), project: text.includes("@project(acme)") ? { name: "acme", key: null, exists: false, token: true } : null });
+    // The preview never answers, so the save goes out with no answer and the core refuses it.
+    core.capturePreview = () => new Promise(() => undefined);
+    await userEvent.type(input, "Call Bob @project(acme){Enter}");
+    const asked = await screen.findByRole("dialog", { name: "Create project “acme”?" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(within(asked).getByRole("textbox", { name: en["project.createName"] })).toHaveValue("acme");
+    await userEvent.click(within(asked).getByRole("button", { name: CREATE }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(2);
+    });
+    expect(core.captured[1]).toMatchObject({ unknown_project: "create", text: "Call Bob @project(acme)" });
+    expect(core.data.projects.find((p) => p.key === "acme")).toBeDefined();
   });
 
   it("R-3.7.15: makes the new project in the folder picked, and Cancel goes back to the text unsaved", async () => {

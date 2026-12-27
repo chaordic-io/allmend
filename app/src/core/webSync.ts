@@ -316,6 +316,8 @@ export interface WebSync {
   create(serverVault: string, name: string, created: NewVault): Promise<VaultId>;
   /** The open vaults that sync with this server, by the server vault each syncs with. */
   opened(): Promise<ReadonlyMap<string, VaultId>>;
+  /** The server vault the open vault `id` syncs with on this server; null when it syncs with none (or with another server). A failed read of its link rejects. */
+  serverVaultOf(id: VaultId): Promise<string | null>;
   disconnect(id: VaultId): Promise<void>;
   people(id: VaultId): Promise<SyncPeople>;
   /** Where each vault that syncs with this server sends its live co-editing. */
@@ -496,6 +498,13 @@ class Hub implements WebSync {
     const mounted = this.get(id);
     if ((await this.remote(id)) !== null) throw new AccountsFailure("connected", "the vault already syncs with a server");
     await this.firstRound(id, mounted, { server: this.server.origin, vault_id: serverVault }, false);
+  }
+
+  async serverVaultOf(id: VaultId): Promise<string | null> {
+    // The vault's own link: two open vaults may sync with one server vault, where `opened`
+    // names only the first (app-ui-core#1).
+    const remote = await this.remote(id);
+    return remote !== null && sameOrigin(remote.server, this.server.origin) ? remote.vault_id : null;
   }
 
   async opened(): Promise<ReadonlyMap<string, VaultId>> {

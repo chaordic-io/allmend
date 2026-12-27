@@ -2,7 +2,7 @@
 // R-3.12.13: the service worker keeps the app's own files, and nothing of the server's.
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { activate, APP_PAGE, cacheName, CACHE_PREFIX, install, keptFile, readPrecache, respond, serve, type Precache, type WorkerScope } from "./serviceWorker";
+import { activate, ACTIVATED_KEY, APP_PAGE, ASK_VERSION, cacheName, CACHE_PREFIX, install, keptFile, messageKind, olderFile, readPrecache, respond, respondOlder, serve, TAKE_OVER, type Precache, type WorkerScope } from "./serviceWorker";
 
 const ORIGIN = "https://vault.example.ts.net";
 const PRECACHE: Precache = { version: "v2", files: ["/index.html", "/assets/index-abc.js", "/icon.svg"] };
@@ -24,7 +24,8 @@ function fakeCaches(initial: Record<string, Record<string, Response>> = {}) {
           opened.set(key(request), response);
           return Promise.resolve();
         },
-        match: (request: RequestInfo | URL) => Promise.resolve(opened.get(key(request))),
+        // A copy each time, as a real cache answers: a body is read once.
+        match: (request: RequestInfo | URL) => Promise.resolve(opened.get(key(request))?.clone()),
       } as unknown as Cache);
     },
     keys: () => Promise.resolve([...stores.keys()]),
@@ -73,6 +74,36 @@ describe("R-3.12.13: the service worker", () => {
     const { caches, stores } = fakeCaches({ [cacheName("v1")]: {}, [cacheName("v2")]: {}, "someone-else": {} });
     await activate(caches, PRECACHE);
     expect([...stores.keys()].sort()).toEqual([cacheName("v2"), "someone-else"].sort());
+  });
+
+  it("keeps the cache of the version that served before it, until the next one takes over (review app-ui#5)", async () => {
+    // v1 served; v0 never took over (an install the browser left). Restart makes v2 take over
+    // while a page of v1 stays open.
+    const { caches, stores } = fakeCaches({ [cacheName("v0")]: {}, [cacheName("v1")]: { "/assets/old-1.js": ok("old chunk"), [ACTIVATED_KEY]: ok("2") } });
+    await activate(caches, PRECACHE, 3);
+    expect([...stores.keys()].sort()).toEqual([cacheName("v1"), cacheName("v2")].sort());
+    // The page on v1's code still loads its chunk, offline too.
+    const offline = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
+    const request = new Request(`${ORIGIN}/assets/old-1.js`);
+    expect(await (await respondOlder(caches, "/assets/old-1.js", request, offline)).text()).toBe("old chunk");
+    expect(offline).not.toHaveBeenCalled();
+    // One kept nowhere goes to the network.
+    await expect(respondOlder(caches, "/assets/gone.js", new Request(`${ORIGIN}/assets/gone.js`), offline)).rejects.toThrow("Failed to fetch");
+    // The next version takes over: v1's cache goes, v2's stays.
+    await activate(caches, { version: "v3", files: [] }, 4);
+    expect([...stores.keys()].sort()).toEqual([cacheName("v2"), cacheName("v3")].sort());
+    expect(stores.get(cacheName("v3"))?.has(ACTIVATED_KEY)).toBe(true);
+  });
+
+  it("answers an earlier build's files only for a GET of /assets/ on its origin that this version lacks", () => {
+    const files = new Set(PRECACHE.files);
+    const at = (path: string, method = "GET", mode = "cors", origin = ORIGIN) => olderFile({ method, mode, url: `${origin}${path}` }, ORIGIN, files);
+    expect(at("/assets/old-1.js")).toBe("/assets/old-1.js");
+    expect(at("/assets/index-abc.js")).toBeNull();
+    expect(at("/assets/old-1.js", "POST")).toBeNull();
+    expect(at("/assets/old-1.js", "GET", "navigate")).toBeNull();
+    expect(at("/assets/old-1.js", "GET", "cors", "https://elsewhere.example")).toBeNull();
+    expect(at("/vaults/sv1/changes")).toBeNull();
   });
 
   it("answers the app's page for a navigation to / or /index.html, whatever the query, and the app's files", () => {
@@ -137,6 +168,7 @@ describe("R-3.12.13: the service worker", () => {
       caches,
       location: { origin: ORIGIN },
       clients: { claim },
+      skipWaiting: () => Promise.resolve(),
       fetch: (request: Request) => Promise.resolve(ok(`net ${new URL(request.url).pathname}`)),
       addEventListener: (type: string, listener: (event: Event) => void) => {
         listeners.set(type, listener);
@@ -160,5 +192,64 @@ describe("R-3.12.13: the service worker", () => {
     const [script] = (await fire("fetch", { request: new Request(`${ORIGIN}/assets/index-abc.js`) })) as Response[];
     expect(await script?.text()).toBe("net /assets/index-abc.js");
     expect(await fire("fetch", { request: new Request(`${ORIGIN}/vaults`) })).toEqual([]);
+  });
+});
+
+/** A worker scope that records its listeners and its `skipWaiting` calls. */
+function messageScope() {
+  const listeners = new Map<string, (event: Event) => void>();
+  const skipWaiting = vi.fn(() => Promise.resolve());
+  const scope = {
+    caches: fakeCaches().caches,
+    location: { origin: ORIGIN },
+    clients: { claim: () => Promise.resolve() },
+    skipWaiting,
+    fetch: () => Promise.resolve(ok("")),
+    addEventListener: (type: string, listener: (event: Event) => void) => {
+      listeners.set(type, listener);
+    },
+  } as unknown as WorkerScope;
+  serve(scope, PRECACHE);
+  /** Sends `data` as a page's message, with a port that keeps what the worker answers on it. */
+  const send = async (data: unknown) => {
+    const waits: Promise<unknown>[] = [];
+    const answers: unknown[] = [];
+    const event = Object.assign(new Event("message"), { data, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }], waitUntil: (p: Promise<unknown>) => waits.push(p) });
+    listeners.get("message")?.(event);
+    await Promise.all(waits);
+    return answers;
+  };
+  return { send, skipWaiting };
+}
+
+describe("R-3.12.17: the worker's messages", () => {
+  it("takes over when a page asks the waiting worker to (Restart)", async () => {
+    const { send, skipWaiting } = messageScope();
+    expect(await send({ type: TAKE_OVER })).toEqual([]);
+    expect(skipWaiting).toHaveBeenCalledOnce();
+  });
+
+  it("answers the version of the files it serves on the message's port", async () => {
+    const { send, skipWaiting } = messageScope();
+    expect(await send({ type: ASK_VERSION })).toEqual([{ version: PRECACHE.version }]);
+    expect(skipWaiting).not.toHaveBeenCalled();
+  });
+
+  it("acts on nothing else a page sends", async () => {
+    const { send, skipWaiting } = messageScope();
+    for (const data of [null, undefined, "allmend:take-over", 7, {}, { type: "skip-waiting" }, { type: 1 }]) expect(await send(data)).toEqual([]);
+    expect(skipWaiting).not.toHaveBeenCalled();
+  });
+
+  it("knows only its two messages (property)", () => {
+    fc.assert(
+      fc.property(fc.anything(), (data) => {
+        const kind = messageKind(data);
+        if (kind === null) return;
+        expect((data as { type: unknown }).type).toBe(kind);
+      }),
+    );
+    expect(messageKind({ type: TAKE_OVER, extra: 1 })).toBe(TAKE_OVER);
+    expect(messageKind({ type: ASK_VERSION })).toBe(ASK_VERSION);
   });
 });

@@ -105,13 +105,7 @@ impl Session {
         actor: &Actor,
         result: &mut ApplyResult,
     ) -> Result<(VaultPath, String), ApiError> {
-        let folder = self.project_folder(folder)?;
-        let plan = self
-            .plan_new_project(name, key, folder.as_ref())
-            .map_err(refusal)?;
-        if let Some(parent) = plan.path.parent() {
-            self.check_folder_spelling(&parent)?;
-        }
+        let plan = self.checked_new_project(name, folder, key)?;
         // A note written into its folder meanwhile: refused like a taken name.
         self.run(&|s, _| ops::create_project(s, &plan), actor, result)
             .map_err(|e| match e.code {
@@ -127,6 +121,30 @@ impl Session {
             .find(|p| p.note == plan.path)
             .map_or(plan.key, |p| p.key.as_str().to_owned());
         Ok((plan.path, key))
+    }
+
+    /// The project [`Session::create_project_named`] would create for `name` in `folder`, with
+    /// every check it makes before writing: the folder can hold a project
+    /// ([`Session::project_folder`]), the plan is possible, and where storage folds case its
+    /// folder is not another spelling of one holding files ([`Session::check_folder_spelling`]).
+    /// Its one place, so a caller checking ahead cannot drift from what creating refuses.
+    ///
+    /// # Errors
+    /// `invalid` as [`Session::create_project_named`] refuses; storage errors.
+    fn checked_new_project(
+        &self,
+        name: &str,
+        folder: &str,
+        key: Option<&str>,
+    ) -> Result<ops::NewProject, ApiError> {
+        let folder = self.project_folder(folder)?;
+        let plan = self
+            .plan_new_project(name, key, folder.as_ref())
+            .map_err(refusal)?;
+        if let Some(parent) = plan.path.parent() {
+            self.check_folder_spelling(&parent)?;
+        }
+        Ok(plan)
     }
 
     /// The project [`Session::create_project_named`] would create for `name` in `folder`
@@ -603,9 +621,7 @@ impl Session {
             (None, Some(UnknownProject::Drop)) => None,
             (None, Some(UnknownProject::Create)) => {
                 let new = new_project(&project, edit.name);
-                let folder = self.project_folder(edit.folder)?;
-                self.plan_new_project(&new.name, None, folder.as_ref())
-                    .map_err(refusal)?;
+                self.checked_new_project(&new.name, edit.folder, new.key.as_deref())?;
                 Some(Named::New(new))
             }
             (None, None) => return Err(unanswered(&project)),

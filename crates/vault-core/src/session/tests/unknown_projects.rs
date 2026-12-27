@@ -164,15 +164,18 @@ fn create_makes_the_project_named_with_the_token_s_value_as_its_key() {
         )
         .unwrap();
     assert_eq!(done.task.path, vp("beta/index.md"));
-    // A key the token cannot be is refused before anything is written.
-    let e = s
+    // A token with no value names no project: nothing is made, and it stays title text (assumed
+    // 2026-12-27, not confirmed; review vault-core-capture#2, which replaced the refusal of the
+    // empty key this expected before).
+    let done = s
         .capture(
             &answered("Ship @project", UnknownProject::Create, Some("Gamma")),
             &APP,
         )
-        .unwrap_err();
-    assert_eq!(e.code, "invalid");
+        .unwrap();
+    assert_eq!((done.created_project, done.inbox), (None, true));
     assert!(s.read_note(&vp("Gamma/index.md")).is_err());
+    assert!(text(&s, "Inbox.md").contains("- [ ] Ship \\@project @id("));
 }
 
 #[test]
@@ -223,6 +226,15 @@ fn drop_saves_the_task_without_the_project_in_the_list_s_project_else_the_inbox(
     every_project_token_resolves(&s).unwrap();
 }
 
+/// No project for `task`, which moves to the Inbox with no project: the Inbox's text then.
+fn cleared_to_inbox(s: &mut Session, task: TaskAddress) -> String {
+    let moved = s.apply_ops(&[Op::ClearProject { task }], &APP).unwrap();
+    let task = moved.task.unwrap();
+    assert_eq!(task.path, vp("Inbox.md"));
+    assert_eq!(s.get_task(&task).unwrap().task.project, None);
+    text(s, "Inbox.md")
+}
+
 #[test]
 fn clear_project_takes_a_task_out_of_its_project() {
     // "No project" in the project picker (owner, 2026-12-26; proposal §3): a token goes where
@@ -256,13 +268,14 @@ fn clear_project_takes_a_task_out_of_its_project() {
     let before = snapshot(&s);
     let refused = clear(&mut s, "projects/Web/index.md", 10).unwrap_err();
     assert_eq!((refused.code, refused.field), ("invalid", Some("task")));
+    // Refused by name, so the app can say why (owner, 2026-12-26: "Refuse, explain").
+    assert_eq!(
+        serde_json::to_value(&refused).unwrap()["refusal"],
+        serde_json::json!({ "kind": "parentsProject" })
+    );
     assert_eq!(snapshot(&s), before);
     // A top-level task of the project's own note moves to the Inbox with its subtask.
-    let moved = clear(&mut s, "projects/Web/index.md", 9).unwrap();
-    let task = moved.task.unwrap();
-    assert_eq!(task.path, vp("Inbox.md"));
-    assert_eq!(s.get_task(&task).unwrap().task.project, None);
-    let inbox = text(&s, "Inbox.md");
+    let inbox = cleared_to_inbox(&mut s, at("projects/Web/index.md", 9));
     assert!(
         inbox.contains("- [ ] Pick a CMS @p(medium) @id(t-cms1)\n  - [ ] Ask Sam @assign(sam)\n"),
         "{inbox}"
@@ -270,6 +283,77 @@ fn clear_project_takes_a_task_out_of_its_project() {
     assert!(!text(&s, "projects/Web/index.md").contains("Pick a CMS"));
     // A missing task.
     assert_eq!(clear(&mut s, "Gone.md", 2).unwrap_err().code, "notFound");
+}
+
+#[test]
+fn clear_project_moves_a_task_with_another_project_s_token_to_the_inbox_without_it() {
+    // Review vault-core-format#1: a top-level task in a project's folder that carries its own
+    // `@project(other)` moves to the Inbox, and the token goes with No project, so it has no
+    // project afterwards.
+    let web = WEB.replace(
+        "- [ ] Pick a CMS",
+        "- [ ] Draft copy @project(other)\n- [ ] Pick a CMS",
+    );
+    let (mut s, _) = session(&[
+        ("projects/Web/index.md", web.as_str()),
+        (
+            "Other/index.md",
+            "---\ntype: project\ntitle: Other\nkey: other\n---\n# Other\n",
+        ),
+        ("Inbox.md", "# Inbox\n"),
+    ]);
+    let address = at("projects/Web/index.md", 9);
+    let before = s.get_task(&address).unwrap().task;
+    assert_eq!(before.title, "Draft copy");
+    assert_eq!(
+        before.project.as_ref().map(|p| p.key.as_str()),
+        Some("other")
+    );
+    let inbox = cleared_to_inbox(&mut s, address);
+    assert!(
+        inbox.starts_with("# Inbox\n- [ ] Draft copy @id("),
+        "{inbox}"
+    );
+    assert!(!inbox.contains("@project"), "{inbox}");
+    assert!(!text(&s, "projects/Web/index.md").contains("Draft copy"));
+}
+
+#[test]
+fn clear_project_reports_the_inbox_it_creates() {
+    // No Inbox.md: taking a top-level task out of its project's note creates it, and the result
+    // says so, so the app reloads its files (review delta1#1).
+    let (mut s, _) = session(&[("projects/Web/index.md", WEB)]);
+    s.apply_ops(
+        &[Op::DeleteNote {
+            path: vp("Inbox.md"),
+        }],
+        &APP,
+    )
+    .unwrap();
+    let moved = s
+        .apply_ops(
+            &[Op::ClearProject {
+                task: at("projects/Web/index.md", 9),
+            }],
+            &APP,
+        )
+        .unwrap();
+    assert_eq!(moved.created, Some(vp("Inbox.md")));
+    assert!(text(&s, "Inbox.md").contains("Pick a CMS"));
+    // A token taken off where the task is creates nothing.
+    let (mut s, _) = session(&[
+        ("Plan.md", "# Plan\n- [ ] Book venue @project(web)\n"),
+        ("projects/Web/index.md", WEB),
+    ]);
+    let cleared = s
+        .apply_ops(
+            &[Op::ClearProject {
+                task: at("Plan.md", 2),
+            }],
+            &APP,
+        )
+        .unwrap();
+    assert_eq!(cleared.created, None);
 }
 
 #[test]
@@ -464,6 +548,42 @@ fn a_title_edit_with_an_unknown_project_asks_then_creates_or_drops() {
         "{garden}"
     );
     assert_eq!(text(&s, "Inbox.md"), "# Inbox\n");
+}
+
+#[test]
+fn a_title_edit_creating_a_project_in_another_spelling_of_a_folder_writes_nothing() {
+    // Regression (review vault-core-session#1; R-3.10.16): the title edit checked the
+    // project's folder without the case-spelling check creating it makes, so the title was
+    // saved without `#Garden` and then the project was refused. Its own folder spelt as one
+    // holding only attachments (`Garden/photo.png` for `#garden`) is refused the same way.
+    let (mut s, fs) = session_on(
+        Arc::new(crate::vault::FoldingFs::default()),
+        &[("Work/a.md", "# A\n"), ("Inbox.md", INBOX)],
+    );
+    fs.write_atomic(&vp("Garden/photo.png"), b"png").unwrap();
+    s.reload().unwrap();
+    let edit_in = |title: &str, folder: &str| Op::EditTitle {
+        task: at("Inbox.md", 2),
+        title: title.into(),
+        unknown_project: Some(UnknownProject::Create),
+        project_name: None,
+        project_folder: folder.into(),
+    };
+    let before = snapshot(&s);
+    for (title, folder) in [("Buy milk #Garden", "work"), ("Buy milk #garden", "")] {
+        let op = edit_in(title, folder);
+        let e = s.apply_ops(&[op], &APP).unwrap_err();
+        assert_eq!(e.code, "invalid", "{title} in {folder:?}");
+        assert_eq!(
+            snapshot(&s),
+            before,
+            "nothing written for {title} in {folder:?}"
+        );
+    }
+    // The folder as it is spelt works.
+    let op = edit_in("Buy milk #Garden", "Work");
+    let r = s.apply_ops(&[op], &APP).unwrap();
+    assert_eq!(r.created, Some(vp("Work/Garden/index.md")));
 }
 
 #[test]

@@ -2,7 +2,7 @@
 // 06 "Editable detail panel": every field of a task, each saving as it changes (§Q9) through the
 // core's ops (`set_title`, `set_due`, `set_status`, `set_priority`, `set_project`, `set_repeat`, `update_task`,
 // `set_description`), so nothing here writes markdown. Undo is the Changes feed's.
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { DateValueText, FieldChange, Op, PlainDate, RuleNth, RuleRepeat, RuleWeekday, TaskDetail, TaskRow } from "../../core/types";
 import { useT } from "../../i18n/useT";
@@ -360,14 +360,27 @@ export function TitleField({ row, apply, titleId, children }: { readonly row: Ta
   const [editing, setEditing] = useState(false);
   const titleProject = useTitleProject();
   const reportError = useReportError();
+  // A save is being prepared (the project is read, or asked about): the field stays, with its
+  // text, and the blur the question's dialog causes is no second save.
+  const saving = useRef(false);
   const save = (value: string) => {
-    setEditing(false);
-    if (value.trim() === "" || value === row.title) return;
+    if (saving.current) return;
+    if (value.trim() === "" || value === row.title) {
+      setEditing(false);
+      return;
+    }
+    saving.current = true;
     titleProject.titleOp(row, value).then(
       (op) => {
-        if (op !== null) void apply(row, [op]);
+        saving.current = false;
+        // Cancel in the question: back to the text, unsaved (R-3.6.18).
+        if (op === null) return;
+        setEditing(false);
+        void apply(row, [op]);
       },
       (raw: unknown) => {
+        // A preview that failed saves nothing: the text stays to try again.
+        saving.current = false;
         reportError(raw);
       },
     );

@@ -16,6 +16,7 @@ import { toAccountsFailure, type AccountsFailure } from "../../platform/accounts
 import { usePlatform } from "../../platform/PlatformProvider";
 import { CLI_NAME, PRODUCT_NAME } from "../../product";
 import { useAppState } from "../AppState";
+import { useCopy } from "../ui/copy";
 import { CoreErrorMessage } from "../CoreErrorMessage";
 import { Dialog } from "../Dialog";
 import { accountsErrorKey } from "../settings/accountErrors";
@@ -79,7 +80,7 @@ export function waysOf(choice: Choice, cli: string | null): readonly How[] {
 export function Copyable({ label, text, children }: { readonly label: string; readonly text: string; readonly children?: ReactNode }) {
   const t = useT();
   const labelId = useId();
-  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
+  const { copied, copy } = useCopy(text);
   return (
     <div className="connect__block">
       <div className="connect__block-head">
@@ -90,20 +91,8 @@ export function Copyable({ label, text, children }: { readonly label: string; re
           type="button"
           className="button button--small"
           aria-describedby={labelId}
-          onClick={() => {
-            // A webview without the clipboard API (or one that refuses it) says so, and the text stays selectable.
-            // The DOM types promise a clipboard, but a page outside a secure context has none.
-            const clipboard = navigator.clipboard as Clipboard | undefined;
-            const write = clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
-            write.then(
-              () => {
-                setCopied("yes");
-              },
-              () => {
-                setCopied("failed");
-              },
-            );
-          }}
+          // A webview without the clipboard API (or one that refuses it) says so, and the text stays selectable.
+          onClick={copy}
         >
           {t("connect.copy")}
         </button>

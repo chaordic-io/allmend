@@ -3684,7 +3684,9 @@ side lands (`app/src/core/types.ts` marks each shape CONFIRMED or TODO).
   the detail panel (docs/decisions/2026-11-27-ctrl-click-on-a-task-link-opens-its-note-at-the-task-s-line.md).
   When the cursor leaves a line whose task has a `@project(key)` naming no project of the vault
   (by the core's parse), the editor asks "Create project “key”?" with the name (prefilled with the
-  key) and the folder: Create project makes it, keeping `key` as its key so the token matches
+  key) and the folder, once the note has rested half a second and unless the cursor is back on
+  that line, so pressing Enter and typing on is never interrupted (the proposal's §4 turned down
+  asking while typing; review app-ui-editor#2): Create project makes it, keeping `key` as its key so the token matches
   (`create_project` with `key`); Don't add a project removes the token from that task through the
   core (`update_task`, a minimal write); Cancel leaves it. A line answered or dismissed is not
   asked about again while its text stays the same (docs/proposals/open-vaults-and-unknown-projects.md
@@ -6659,7 +6661,9 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   token, the `#Name` taken out of the title, in the list's project when the capture's defaults give
   one, else the inbox: Don't add a project only means "don't make it", product owner 2026-12-26).
   Without an answer a new `#Name` is created as before, and an unknown token is `invalid`
-  (field `unknown_project`, refusal `unknownProject` with its `name`), nothing written. A title
+  (field `unknown_project`, refusal `unknownProject` with its `name`), nothing written. A
+  `@project` with no value (the flag, or `@project()`) names no project: it stays title text,
+  escaped on save, and nothing asks about it (assumed 2026-12-27, not confirmed). A title
   edit reads its project the same way (`edit_title`; `title_project` previews it): the first
   `#Name` that is not a tag the task has already is taken out of the title and gives the task that
   project as triage does (R-3.1.48), or, for one that does not exist, the answer is needed as in
@@ -6667,7 +6671,8 @@ into a title and task fields; the app, CLI and MCP then write the canonical line
   made for a token in a note (§Q8). `clear_project` takes a task out of its project ("No project"
   in the project picker): its `@project` token goes, and a top-level task whose project is the
   folder it is in moves to the Inbox, the reverse of triage; a subtask that has its parent's
-  project is `invalid`, and a task with no project is left as it is (product owner 2026-12-26:
+  project is `invalid` (field `task`, refusal `parentsProject`, which the app words: the subtask
+  belongs to its parent task's project), and a task with no project is left as it is (product owner 2026-12-26:
   "Move it to the Inbox"; the subtask "Refuse, explain").
 
 ### 3.8 Accounts and access
@@ -8120,8 +8125,11 @@ docs/decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-
   network only for a file the browser dropped. Every other request (the API, the event stream,
   the server's own pages, other origins) goes to the network untouched: the worker keeps nothing
   of the server's, no vault, account or answer. A new build's worker installs beside the old one
-  and takes over only once no page of the app is open, so an open page keeps loading the code it
-  started with; it then removes the older versions' caches. The browser looks for a new worker on
+  and takes over only once no page of the app is open, or when the user restarts into it
+  (R-3.12.17), so an open page keeps loading the code it started with; it then removes the older
+  versions' caches but the one that served before it, which goes when the next version takes over:
+  a page a restart left on its old code (a note it could not save) still loads that code's
+  `/assets/` files from there, offline too (review app-ui#5). The browser looks for a new worker on
   each start, past its HTTP cache. So the app opens offline, its vaults in the browser's storage
   (R-3.12.1), and syncs when the server is back (R-3.12.10). Where a browser registers no worker
   (outside a secure context; on a page whose certificate it doesn't trust, app-sync §3.11), the
@@ -8143,6 +8151,27 @@ docs/decisions/2026-12-22-the-web-app-keeps-its-own-files-with-a-service-worker-
 - **R-3.12.16** Where the browser keeps no worker for the app (R-3.12.13), Settings → Vaults says
   that the app won't open offline in this browser and that browsers keep its files only from a
   server with a trusted HTTPS certificate (app-sync §3.11); otherwise it says nothing of it.
+- **R-3.12.17** The web app, and only the web app, looks for a new version itself and offers to
+  restart into it (product owner 2026-12-26; decision 2026-12-26-the-web-app-looks-for-a-new-version-
+  itself-and-restarts-into; docs/proposals/web-app-updates.md). The desktop app has its own updater
+  (R-3.6.168) and the native mobile apps are updated by their app stores. Where its worker is
+  registered (R-3.12.13), the page asks the browser to look for a new worker at the start, each
+  time the page becomes visible again and every hour while it is visible; a check that fails
+  (offline, the server not answering) shows nothing. Once a new version is installed (downloaded
+  whole) while an older one serves the page, a bar at the bottom of the window says "A new version
+  of Allmend is ready." with Restart; it has no close button and stays until the user restarts
+  (closing every page of the app still moves to the new version at the next start). Restart saves
+  every open editor first (E13; a note that can't be saved stops it, its editor saying why), then
+  the new version takes over, and every open page of the app saves its editors and reloads into it;
+  a page whose save fails keeps its text and does not reload. Settings → Updates in the web app
+  shows "Version <app version> (build <the first 7 characters of the build's version>)" and "Check
+  for a new version", which says whether this is the latest version, a new one is ready (with
+  Restart), or it couldn't check. Where the browser keeps no worker (R-3.12.16), it shows the
+  version alone, with no build and no "Check for a new version". On a phone the bar sits above
+  the capture button. Once Restart has asked the new version to take over, its button stays busy
+  until the page reloads. Dialogs cover the bar. A check never shows anything when it fails,
+  offline included; only "Check for a new version", pressed, says it couldn't check (product
+  owner 2026-12-27: "Choices are fine, as long as message does not appear when offline").
 
 ### 3.13 Remote MCP: server-side sessions
 `allmend-server` serves the MCP tools at `<public_url>/mcp` on the server's copy of each vault (code in

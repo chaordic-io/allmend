@@ -197,12 +197,7 @@ const fn role_of(read_only: bool) -> &'static str {
 /// `notFound` for a vault that is not open; `vaultIo`; `notConnected` for one that does not
 /// sync; `invalid` (field `agent`) for a name a token cannot have.
 fn token_remote(vaults: &Vaults, vault: &str, agent: &str) -> Result<Remote, AccountsError> {
-    let open = vaults
-        .get(vault)
-        .map_err(|e| AccountsError::new("notFound", e.message.clone()))?;
-    let remote = Remote::load(open.session().vault().fs().as_ref())
-        .map_err(|e| AccountsError::new("vaultIo", e.to_string()))?
-        .ok_or_else(|| AccountsError::new("notConnected", "this vault does not sync"))?;
+    let remote = crate::sync::people::synced_remote(vaults, vault)?;
     if !agent_token_name_ok(agent) {
         return Err(AccountsError::new(
             "invalid",

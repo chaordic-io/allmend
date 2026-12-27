@@ -8,6 +8,7 @@ import type { ClientErrorReport } from "../core/webServer";
 import { version } from "../../package.json";
 import { isWebAddress } from "./webAddress";
 import type { OfflineUse } from "../pwa/register";
+import type { WebUpdatesApi } from "../pwa/webUpdates";
 import type { LiveApi } from "../core/live";
 
 /**
@@ -31,7 +32,7 @@ function pageLeaving(page: Pick<EventTarget, "addEventListener"> | undefined): (
  * `canKeepFiles`); a browser that doesn't is taken for a private window (R-3.12.7). A browser has
  * no global hotkey. Served by an `allmend-server`, it signs in to that server and syncs with it
  * (R-3.12.8): Settings → Accounts, a vault's sync, the error reports, and live co-editing
- * (R-3.6.176).
+ * (R-3.6.176). A production build also looks for a new version of itself (`updates`, R-3.12.17).
  */
 export function createWebPlatform(
   keepsFiles: boolean,
@@ -39,6 +40,7 @@ export function createWebPlatform(
   served?: { readonly accounts: AccountsApi; readonly report: (report: ClientErrorReport) => Promise<void>; readonly live?: LiveApi },
   offline?: Promise<OfflineUse>,
   page: Pick<EventTarget, "addEventListener"> | undefined = globalThis.window,
+  updates?: WebUpdatesApi,
 ): PlatformApi {
   const leaving = pageLeaving(page);
   return {
@@ -78,5 +80,6 @@ export function createWebPlatform(
     ...(served === undefined ? {} : { accounts: served.accounts }),
     ...(served?.live === undefined ? {} : { live: served.live }),
     ...(offline === undefined ? {} : { offlineUse: () => offline }),
+    ...(updates === undefined ? {} : { webUpdates: updates }),
   };
 }

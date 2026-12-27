@@ -3501,6 +3501,11 @@ fn an_unknown_project_is_refused_on_every_field_route() {
         ),
         (
             "create_task",
+            json!({"text": "Call", "project": "acme"}),
+            "field `project`",
+        ),
+        (
+            "create_task",
             json!({"text": "Call @project(acme)"}),
             "text: `@project(acme)`",
         ),

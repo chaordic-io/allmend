@@ -609,6 +609,14 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     expect(lastOps(core)[0]).toMatchObject({ kind: "clear_project" });
   });
 
+  it("R-3.7.15: the panel's No project for a subtask in its parent's project says why it is refused", async () => {
+    const { core, panel } = await panelFor("Pick a CMS #web");
+    await userEvent.click(within(panel).getByRole("button", { name: say("detail.changeProject", { project: "Website relaunch" }) }));
+    core.failNext("applyOps", new CoreError("invalid", "a subtask belongs to its parent task's project", "task", { kind: "parentsProject" }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: en["task.triageTitle"] })).getByRole("button", { name: en["task.noProject"] }));
+    expect(await screen.findByText(en["error.parentsProject"])).toBeInTheDocument();
+  });
+
   it("R-3.7.15: Cancel in the panel title's project question saves nothing", async () => {
     const { core, panel } = await panelFor("Water the plants");
     const field = await editTitle(panel, "Water the plants");
@@ -616,9 +624,26 @@ describe("06 \"Editable detail panel\": each field saves as it changes", () => {
     await userEvent.click(within(await screen.findByRole("dialog", { name: ERRANDS })).getByRole("button", { name: en["capture.cancel"] }));
     expect(screen.queryByRole("dialog", { name: ERRANDS })).toBeNull();
     expect(core.applied).toHaveLength(0);
+    // Back to the text, unsaved (R-3.6.18): the field stays, with what was typed.
+    const kept = within(panel).getByRole("combobox", { name: en["task.editTitle"] });
+    expect(kept).toHaveValue("Water the plants #Errands");
+    await userEvent.type(kept, "{Escape}");
+    expect(within(panel).queryByRole("combobox", { name: en["task.editTitle"] })).toBeNull();
+    expect(core.applied).toHaveLength(0);
     // No project is offered only to a task that has one.
     await userEvent.click(within(panel).getByRole("button", { name: say("detail.changeProject", { project: en["detail.none"] }) }));
     expect(within(screen.getByRole("dialog", { name: en["task.triageTitle"] })).queryByRole("button", { name: en["task.noProject"] })).toBeNull();
+  });
+
+  it("R-3.7.15: a panel title whose project can't be read saves nothing, says why and keeps the text", async () => {
+    const { core, panel } = await panelFor("Water the plants");
+    const field = await editTitle(panel, "Water the plants");
+    core.failNext("titleProject", new CoreError("io", "the index can't be read"));
+    await userEvent.type(field, " #Errands{Enter}");
+    expect(await screen.findByText(en["error.io"])).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: ERRANDS })).toBeNull();
+    expect(within(panel).getByRole("combobox", { name: en["task.editTitle"] })).toHaveValue("Water the plants #Errands");
+    expect(core.applied).toHaveLength(0);
   });
 
   it("Mod+K while the title is edited opens the picker without saving the half-edited title; Escape goes back to the edit", async () => {

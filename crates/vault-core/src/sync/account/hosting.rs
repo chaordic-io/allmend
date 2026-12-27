@@ -371,7 +371,8 @@ pub(super) fn path_segment(id: &str, what: &str) -> Result<(), ApiFailure> {
     })
 }
 
-fn decoded<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, ApiFailure> {
+/// An answer read as `T`; one that isn't is a protocol failure (shared by the invite endpoints).
+pub(super) fn decoded<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, ApiFailure> {
     serde_json::from_value(v).map_err(|e| ApiFailure::Protocol(e.to_string()))
 }
 

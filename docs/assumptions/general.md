@@ -10,6 +10,15 @@ Reference: /discipline:working, "Deciding, assuming, asking". -->
 
 ## Open
 
+- [ ] **A10. A bare `@project` flag becomes an unknown project with an empty name, so the save asks "Create project “”?" and Create can never succeed** — built (crates/vault-core/src/capture/mod.rs:1523)
+  Review (behaviour): `typed.first("project")` turns a valueless `@project` into `CaptureProject { name: "", token: true }` (the test `format_token_keys_are_never_assignees` now expects `project=`). `resolve_project` never finds key "". The save with no answer is refused with "`@project()` names no project", and the app's dialog offers to create a project named "". With Create and no name typed, `plan_project` refuses an empty name (ops/project.rs:65). With a name typed, `new_project` sets key `Some("")`, and what an empty key does is undefined. Only Drop works. The proposal (§Q3, §Q8, Built conventions) covers `@project(x)` and several tokens, but not a flag with no value.
+  - [x] Option 2: only a `@project` token with a non-empty value sets `c.project`. A bare flag stays text, escaped as other unwritable tokens are, so nothing is lost and no dialog asks about a nameless project. _(recommended, built)_
+  - [ ] Current: a bare `@project` is an unknown project named "", and the user must answer the dialog (only Drop works)
+  - [ ] A bare `@project` names no project and stays title text, escaped on save, like a refused token
+  - [ ] A bare `@project` names no project and is silently left off the saved line
+  - [ ] Other:
+  <!-- review: {"file": "crates/vault-core/src/capture/mod.rs", "lens": "behaviour", "title": "A bare `@project` flag becomes an unknown project with an empty name, so the save asks \"Create project \u201c\u201d?\" and Create can never succeed", "unit": "vault-core-capture"} -->
+
 ## Settled
 
 - A1. E6: the update signing key is handed to the whole bundle build, where every npm package and crate build script runs, and to any branch that can dispatch the workflow → One signing job runs only for tags in the `release` environment, and the owner moves the secrets into that environment and limits it to v* tags (built) (product owner, 2026-12-12) → docs/decisions/2026-12-12-the-release-environment-holds-the-update-key-and-admits-only.md

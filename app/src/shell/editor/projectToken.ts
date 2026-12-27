@@ -6,14 +6,14 @@ import type { ParsedNote, ProjectSummary } from "../../core/types";
 
 /**
  * The value of the first `@project(…)` token of the task on `line` (1-based) that names none of
- * `projects` by key (letter case aside, as keys are written lowercase), or null: no task there, no
- * such token, or every one names a project.
+ * `projects` by key, compared exactly as the core compares keys (R-3.1.37: case-sensitive; review
+ * app-ui-editor#1), or null: no task there, no such token, or every one names a project.
  */
 export function unknownProjectToken(parsed: ParsedNote, line: number, projects: readonly Pick<ProjectSummary, "key">[]): string | null {
   const task = parsed.tasks.find((t) => t.location.line === line);
   if (task === undefined) return null;
-  const keys = new Set(projects.map((p) => p.key.toLowerCase()));
-  const unknown = task.tokens.find((t) => t.key === "project" && (t.value ?? "").trim() !== "" && !keys.has((t.value ?? "").trim().toLowerCase()));
+  const keys = new Set(projects.map((p) => p.key));
+  const unknown = task.tokens.find((t) => t.key === "project" && (t.value ?? "").trim() !== "" && !keys.has((t.value ?? "").trim()));
   return unknown === undefined ? null : (unknown.value ?? "").trim();
 }
 

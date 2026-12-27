@@ -21,7 +21,9 @@
 # starts from nothing.
 # The programs and bundles cargo puts at the top of a profile folder stay.
 # Last access times need a file system that keeps them (Linux's default `relatime` does); without
-# them a unit counts as used when it was last built, which only rebuilds more.
+# them a unit counts as used when it was last built, which only rebuilds more. Under `relatime` a
+# read moves the access time only once it is a day old, so a file read an hour ago can show one
+# up to a day older: a read counts as use within N days plus that day (a write within N days).
 # Refused while cargo or rustc runs on this computer. Bash 3.2 (macOS) runs it. Tested by
 # scripts/clean-target.test.sh.
 set -eu
@@ -41,7 +43,7 @@ while [ $# -gt 0 ]; do
     --days=*) days="${1#--days=}" ;;
     --dry-run) dry=1 ;;
     --all) all=1 ;;
-    -h | --help) sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '3,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument '$1' (see --help)" ;;
   esac
   shift
@@ -71,10 +73,12 @@ drop() {
     rm -rf "$1"
   fi
 }
-# used <path>: a file in it was read or written within the last N days. Files only: listing a
-# folder (this script's own walk included) sets the folder's access time.
+# used <path>: a file in it was read within the last N days plus relatime's day, or written
+# within the last N days. Files only: listing a folder (this script's own walk included) sets the
+# folder's access time.
+read_days=$((days + 1))
 used() {
-  [ -n "$(find "$1" -type f \( -atime "-$days" -o -mtime "-$days" \) -print 2>/dev/null | head -n 1)" ]
+  [ -n "$(find "$1" -type f \( -atime "-$read_days" -o -mtime "-$days" \) -print 2>/dev/null | head -n 1)" ]
 }
 
 # --all: everything but the tools and the locales, files directly in target/ too.

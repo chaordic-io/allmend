@@ -10,6 +10,7 @@ import type { NotePath, TaskRef, VaultId } from "../../core/types";
 import { useT } from "../../i18n/useT";
 import { useAppState } from "../AppState";
 import { useToast } from "../Toast";
+import { copyText } from "../ui/copy";
 import { ensureTaskId } from "./insertFor";
 
 /** What a link is copied or dragged for. */
@@ -81,11 +82,7 @@ export function useCopyLink(): (source: LinkSource) => void {
   return useCallback(
     (source: LinkSource) => {
       const copy = async () => {
-        const text = await linkTextFor(core, source, bump);
-        // The DOM types promise a clipboard, but a page outside a secure context has none.
-        const clipboard = navigator.clipboard as Clipboard | undefined;
-        if (clipboard === undefined) throw new Error("no clipboard");
-        await clipboard.writeText(text);
+        await copyText(await linkTextFor(core, source, bump));
       };
       copy().then(
         () => {

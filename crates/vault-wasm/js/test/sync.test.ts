@@ -160,6 +160,26 @@ describe("a vault's sync in the browser (R-3.12.8)", () => {
     expect(() => vault.syncSetRemote("https://s", "not a vault id", false)).not.toThrow();
   });
 
+  it("names the vault as an Upload under a typed name says, trimmed, and leaves it otherwise (R-3.4.34)", async () => {
+    // Review vault-wasm#1: the binding's `name` argument, its trim and its `undefined`.
+    const storage = new MemoryStorage();
+    const vault = (await wasm.openVault("v1", storage, { init: { name: "Web", timezone: "UTC" } })) as WebVault;
+    await vault.flush();
+    const config = async () => new TextDecoder().decode((await storage.read(".allmend/config.toml")) ?? new Uint8Array());
+    const before = await config();
+    expect(before).toContain('name = "Web"');
+    vault.syncSetRemote("https://s", "sv1", true, "  Notes ");
+    await vault.flush();
+    const named = await config();
+    expect(named).toBe(before.replace('name = "Web"', 'name = "Notes"'));
+    // No name, or a blank one: the name stays.
+    vault.syncSetRemote("https://s", "sv1", false);
+    vault.syncSetRemote("https://s", "sv1", false, "   ");
+    await vault.flush();
+    expect(await config()).toBe(named);
+    expect(vault.syncRemote()).toEqual({ server: "https://s", vault_id: "sv1" });
+  });
+
   it("refuses a round, a stream or a claim before the sync started, and ids that are not ids", async () => {
     const vault = await open();
     await expect(vault.syncRound(false)).rejects.toMatchObject({ code: "unavailable" });

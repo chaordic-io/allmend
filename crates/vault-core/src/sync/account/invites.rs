@@ -6,10 +6,10 @@
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::api::{AccountApi, ApiFailure};
-use super::hosting::path_segment;
+use super::hosting::{decoded, path_segment};
 
 /// An open invite as `GET /vaults/{id}/invites` lists it (R-3.8.8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,10 +58,6 @@ struct Listed {
 struct Created {
     invite: VaultInvite,
     link: String,
-}
-
-fn decoded<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, ApiFailure> {
-    serde_json::from_value(v).map_err(|e| ApiFailure::Protocol(e.to_string()))
 }
 
 /// The roles an invite may give (R-3.8.8): owners are made by a role change.

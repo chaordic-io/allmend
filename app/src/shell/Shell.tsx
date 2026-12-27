@@ -37,6 +37,7 @@ import { SyncPeopleProvider } from "./syncPeople";
 import { SyncNotice } from "./SyncNotice";
 import { ToastProvider, useToast } from "./Toast";
 import { UpdatesProvider } from "./updates/Updates";
+import { WebUpdateBar } from "./updates/WebUpdates";
 import { OutcomeProvider } from "./tasks/Outcome";
 import { useLoad } from "./useLoad";
 import { useVaultState } from "./useVaultState";
@@ -538,6 +539,8 @@ function ShellBody({ platform: keyboardPlatform }: { readonly platform: Platform
               }}
             />
           )}
+          {/* The web app's "A new version is ready" bar (R-3.12.17); nothing on the desktop. */}
+          <WebUpdateBar />
           <PrintRoot />
           {procedureCommand === "start" && target !== null && (
             <CommandStartProcedure

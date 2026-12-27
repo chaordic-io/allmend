@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The web app's "A new version is ready" bar (R-3.12.17; ./WebUpdates.tsx): at the bottom of the
+   window, above the page and the phone's full-screen detail, below dialogs (they keep the focus)
+   and toasts (they say something for a moment), clear of the home indicator (the safe area). */
+.web-update-bar {
+  position: fixed;
+  inset-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  z-index: 38;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  /* As wide as its text, centred, never past the window's edges (the insets above). */
+  width: fit-content;
+  margin-inline: auto;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+
+.web-update-bar__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.web-update-bar .button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Phone: above the capture button, which is above the bottom bar (R-3.6.171), so it covers none
+   of the bottom controls. */
+@media (max-width: 767px) {
+  .web-update-bar {
+    bottom: calc(var(--phone-bar-height, 56px) + 88px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Never printed. */
+@media print {
+  .web-update-bar {
+    display: none;
+  }
+}
+
+:root[data-printing] .web-update-bar {
+  display: none;
+}

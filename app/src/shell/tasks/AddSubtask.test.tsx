@@ -112,29 +112,32 @@ describe("R-3.6.158: Add subtask", () => {
     expect(core.captured[1]).toMatchObject({ text: "Order lunch", parent: { line: parent.line } });
   });
 
+  /** A typed `@project(acme)`: no project has that key. */
+  const ACME = { name: "acme", key: null, exists: false, token: true };
+  /** Types `text` into the subtask field, waits for its preview, then saves it with Enter. */
+  const saveTyped = async (core: { readonly previews: readonly { readonly text: string }[] }, field: HTMLElement, text: string) => {
+    await userEvent.type(field, text);
+    await waitFor(() => {
+      expect(core.previews.at(-1)?.text).toBe(text);
+    });
+    await userEvent.keyboard("{Enter}");
+  };
+
   it("R-3.7.15: a typed @project(key) naming no project asks Create project first; a #Name never does", async () => {
     // docs/decisions/2026-12-26-a-task-is-never-given-a-project-that-does-not-exist-silently.md: every route asks.
     const { core, list } = await openInbox();
     core.preview = (text, ignored) => ({
       ...emptyPreview(text, ignored),
-      project: text.includes("@project(acme)") ? { name: "acme", key: null, exists: false, token: true } : text.includes("#Errands") ? { name: "Errands", key: null, exists: false } : null,
+      project: text.includes("@project(acme)") ? ACME : text.includes("#Errands") ? { name: "Errands", key: null, exists: false } : null,
     });
     const field = await addSubtaskTo(list, "Renew passport");
-    await userEvent.type(field, "Book a bus #Errands");
-    await waitFor(() => {
-      expect(core.previews.at(-1)?.text).toBe("Book a bus #Errands");
-    });
-    await userEvent.keyboard("{Enter}");
+    await saveTyped(core, field, "Book a bus #Errands");
     await waitFor(() => {
       expect(core.captured).toHaveLength(1);
     });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(core.captured[0]?.unknown_project).toBeUndefined();
-    await userEvent.type(field, "Call Acme @project(acme)");
-    await waitFor(() => {
-      expect(core.previews.at(-1)?.text).toBe("Call Acme @project(acme)");
-    });
-    await userEvent.keyboard("{Enter}");
+    await saveTyped(core, field, "Call Acme @project(acme)");
     const asked = await screen.findByRole("dialog", { name: "Create project “acme”?" });
     expect(core.captured).toHaveLength(1);
     await userEvent.click(within(asked).getByRole("button", { name: en["project.createNo"] }));
@@ -142,6 +145,19 @@ describe("R-3.6.158: Add subtask", () => {
       expect(core.captured).toHaveLength(2);
     });
     expect(core.captured[1]).toMatchObject({ unknown_project: "drop", parent: expect.objectContaining({ path: expect.any(String) as unknown }) as unknown });
+  });
+
+  it("R-3.7.15: Create project in a subtask's question makes it, with the parent", async () => {
+    const { core, list } = await openInbox();
+    core.preview = (text, ignored) => ({ ...emptyPreview(text, ignored), project: text.includes("@project(acme)") ? ACME : null });
+    await saveTyped(core, await addSubtaskTo(list, "Renew passport"), "Call Acme @project(acme)");
+    const asked = await screen.findByRole("dialog", { name: "Create project “acme”?" });
+    expect(core.captured).toHaveLength(0);
+    await userEvent.click(within(asked).getByRole("button", { name: en["project.createYes"] }));
+    await waitFor(() => {
+      expect(core.captured).toHaveLength(1);
+    });
+    expect(core.captured[0]).toMatchObject({ text: "Call Acme @project(acme)", unknown_project: "create", parent: expect.objectContaining({ path: expect.any(String) as unknown }) as unknown });
   });
 
   it("closes on Escape, and on Enter with nothing typed, giving the task's row the focus back", async () => {

@@ -206,6 +206,15 @@ pub(crate) fn remote_of(vaults: &Vaults, vault: &str) -> Result<Option<Remote>, 
         .map_err(|e| AccountsError::new("vaultIo", e.to_string()))
 }
 
+/// The server vault the open vault `vault` syncs with, for a command that needs one.
+///
+/// # Errors
+/// As [`remote_of`]; `notConnected` for a vault that does not sync.
+pub(crate) fn synced_remote(vaults: &Vaults, vault: &str) -> Result<Remote, AccountsError> {
+    remote_of(vaults, vault)?
+        .ok_or_else(|| AccountsError::new("notConnected", "this vault does not sync"))
+}
+
 /// Who is who in the open vault `vault` (§3.6, §3.7): the account's handle there and the names
 /// of the actors in its Changes feed; none for a vault on this device only. The server's answer
 /// when it gives one, else the names last kept.

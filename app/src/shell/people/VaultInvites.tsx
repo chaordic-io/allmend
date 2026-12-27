@@ -15,6 +15,9 @@ import { usePlatform } from "../../platform/PlatformProvider";
 import { Dialog } from "../Dialog";
 import { GLYPHS } from "../format";
 import { accountsErrorKey } from "../settings/accountErrors";
+import { useAccountsRevision } from "../settings/accountsRevision";
+import { stateOf, useSyncStates } from "../syncStates";
+import { useCopy } from "../ui/copy";
 import { useLoad } from "../useLoad";
 
 const ROLES: Readonly<Record<InviteRole, MessageKey>> = {
@@ -46,7 +49,7 @@ function InviteError({ failure }: { readonly failure: AccountsFailure }) {
 function InviteLink({ link }: { readonly link: string }) {
   const t = useT();
   const labelId = useId();
-  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
+  const { copied, copy } = useCopy(link);
   return (
     <div className="field-stack">
       <span id={labelId}>{t("settings.invites.link")}</span>
@@ -57,18 +60,8 @@ function InviteLink({ link }: { readonly link: string }) {
         <button
           type="button"
           className="button"
-          onClick={() => {
-            // The DOM types promise a clipboard, but a page outside a secure context has none.
-            const clipboard = navigator.clipboard as Clipboard | undefined;
-            (clipboard?.writeText(link) ?? Promise.reject(new Error("no clipboard"))).then(
-              () => {
-                setCopied("yes");
-              },
-              () => {
-                setCopied("failed");
-              },
-            );
-          }}
+          aria-describedby={labelId}
+          onClick={copy}
         >
           {t("settings.invites.copy")}
         </button>
@@ -245,7 +238,23 @@ export function VaultInvites({ vault, ownerHere }: { readonly vault: VaultSummar
   const [inviting, setInviting] = useState(false);
   const headingId = useId();
   const supported = api?.vaultInvites !== undefined && api.invite !== undefined && api.revokeInvite !== undefined;
-  const listed = useLoad(() => (supported ? (api.vaultInvites?.(vault.id) ?? Promise.resolve(null)) : Promise.resolve(null)), [api, supported, vault.id, round], toAccountsFailure);
+  // A sign-in, sign-out or reconnect in Settings → Accounts changes what the server tells this
+  // account, and a vault whose server comes back (its sync state turns synced again) is asked
+  // again, so Invite… follows both without leaving Settings (as VaultOpeners and ServerTokens do).
+  const accounts = useAccountsRevision();
+  // Counted only from a known settled state that wasn't synced (offline, error, local), so the
+  // state first becoming known reads nothing again. An ordinary round goes syncing then synced:
+  // "syncing" is no change, as in SyncPeopleProvider. Adjusted while rendering, as React advises.
+  const state = stateOf(useSyncStates([vault.id]), vault.id)?.state ?? null;
+  const [backs, setBacks] = useState({ state, count: 0 });
+  if (state !== "syncing" && state !== backs.state) {
+    setBacks({ state, count: state === "synced" && backs.state !== null ? backs.count + 1 : backs.count });
+  }
+  const listed = useLoad(
+    () => (supported ? (api.vaultInvites?.(vault.id) ?? Promise.resolve(null)) : Promise.resolve(null)),
+    [api, supported, vault.id, round, accounts, backs.count],
+    toAccountsFailure,
+  );
   if (api === undefined || !supported) return null;
   if (listed.status === "error") {
     return ownerHere && listed.error.code === "unavailable" ? <p className="detail__empty">{t("settings.invites.offline")}</p> : null;

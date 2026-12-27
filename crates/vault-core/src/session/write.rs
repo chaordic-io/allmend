@@ -8,7 +8,7 @@ use super::access::{Applied, OpFn, WriteMode};
 use super::api::{
     ApplyResult, CapturePreview, FindReplace, NoteMerge, Op, TaskAddress, WrittenFile,
 };
-use super::{ApiError, Session};
+use super::{ApiError, Refusal, Session};
 use crate::capture::{self, CaptureContext, DateOrder, Grammar};
 use crate::format::{Edit, find_replace_edits};
 use crate::history::{Actor, ChangeId, ChangeRecord, Coauthorship};
@@ -865,7 +865,8 @@ impl Session {
     /// and no token.
     ///
     /// # Errors
-    /// `invalid` for a subtask that has its parent's project (field `task`); `notFound` for a
+    /// `invalid` for a subtask that has its parent's project (field `task`, refusal
+    /// `parentsProject`); `notFound` for a
     /// missing task; storage errors.
     fn clear_project(
         &mut self,
@@ -894,17 +895,20 @@ impl Session {
                 "a subtask belongs to its parent task's project: take the parent out of the \
                  project, or move the subtask out from under it",
             )
-            .with_field("task"));
+            .with_field("task")
+            .with_refusal(Refusal::ParentsProject));
         }
         if !underneath && !token {
             return Ok(());
         }
-        self.run_on(
+        let applied = self.run_on(
             &at,
             &|s, g| ops::clear_project(s, &at, underneath, g),
             actor,
             result,
         )?;
+        // Moving to the Inbox creates Inbox.md when it is missing; the app reloads its files then.
+        result.created = super::files::created_path(&applied);
         Ok(())
     }
 }

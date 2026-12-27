@@ -75,6 +75,21 @@ export type CoreRefusal =
       readonly kind: "damagedMembersFile";
     }
   | {
+      /** `parentsProject`: "No project" for a subtask that has its parent task's project (R-3.1.40, R-3.7.15); nothing was written. */
+      readonly kind: "parentsProject";
+    }
+  | {
+      /**
+       * `unknownProject`: a save names a project that does not exist without saying whether to
+       * create it or drop it (R-3.7.15, field `unknown_project`); nothing was written.
+       */
+      readonly kind: "unknownProject";
+      /** The name typed, or the typed `@project(…)` token's value when `token`. */
+      readonly name: string;
+      /** Whether a typed `@project(…)` token names it. */
+      readonly token: boolean;
+    }
+  | {
       /** `notOwnComment`: a comment is edited and deleted only by its author (R-3.1.89, R-3.10.51); nothing was written. */
       readonly kind: "notOwnComment";
       /** The comment's index in `TaskDetail.comments`. */
@@ -180,7 +195,10 @@ function refusalIn(raw: unknown): CoreRefusal | undefined {
   if (raw.kind === "inputName" && "reason" in raw && (INPUT_NAME_PROBLEMS as readonly unknown[]).includes(raw.reason)) {
     return { kind: "inputName", reason: raw.reason as InputNameProblem };
   }
-  if (raw.kind === "syncedVault" || raw.kind === "damagedMembersFile") return { kind: raw.kind };
+  if (raw.kind === "syncedVault" || raw.kind === "damagedMembersFile" || raw.kind === "parentsProject") return { kind: raw.kind };
+  if (raw.kind === "unknownProject" && "name" in raw && typeof raw.name === "string" && "token" in raw && typeof raw.token === "boolean") {
+    return { kind: "unknownProject", name: raw.name, token: raw.token };
+  }
   if (raw.kind === "notOwnComment" && "index" in raw && typeof raw.index === "number" && "author" in raw && (typeof raw.author === "string" || raw.author === null)) {
     return { kind: "notOwnComment", index: raw.index, author: raw.author };
   }

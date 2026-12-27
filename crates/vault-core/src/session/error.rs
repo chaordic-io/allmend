@@ -112,6 +112,9 @@ pub enum Refusal {
     /// The collaborators file can't be read, so it is never saved over until "Start a new
     /// list" moves it aside (R-3.1.82, R-3.10.46).
     DamagedMembersFile,
+    /// "No project" for a subtask that has its parent task's project (R-3.1.40, R-3.7.15): it
+    /// belongs to that project for as long as it is the parent's subtask. Nothing was written.
+    ParentsProject,
     /// A comment is edited or deleted only by its author (R-3.1.89, R-3.10.51): comment `index`
     /// is `author`'s (`None` for a work log entry without one). Nothing was written.
     NotOwnComment {

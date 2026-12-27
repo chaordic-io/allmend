@@ -23,7 +23,7 @@ import { freshModel } from "./editorFormat";
 import { linkContext } from "../linkContext";
 import { contextCommands } from "../contextCommands";
 import { LINK_DRAG } from "../links/copyLink";
-import { SAVE_DELAY_MS } from "./NoteEditor";
+import { PROJECT_ASK_REST_MS, SAVE_DELAY_MS } from "./NoteEditor";
 
 // The demo project is a folder whose note is its index.md (R-3.1.36,
 // docs/decisions/2026-11-27-projects-are-folders-and-name-names-a-project-in-capture.md).
@@ -1716,6 +1716,39 @@ describe("§Q6: a @project(key) naming no project asks when the cursor leaves it
     await settle();
     expect(screen.queryByRole("dialog", { name: ACME })).toBeNull();
     expect(core.applied).toHaveLength(0);
+  });
+
+  it("waits for the note to rest: Enter and typing on neither loses the text nor answers the question (review app-ui-editor#2)", async () => {
+    const { editor, core } = await openErrands();
+    moveTo(editor, 3);
+    // Enter at the end of the token's line, then typing on at once, a space included.
+    act(() => {
+      const end = editor.state.doc.line(3).to;
+      editor.dispatch({ changes: { from: end, insert: "\n" }, selection: EditorSelection.cursor(end + 1) });
+    });
+    await settle();
+    for (const ch of "- [ ] Buy milk ") {
+      act(() => {
+        const at = editor.state.selection.main.head;
+        editor.dispatch({ changes: { from: at, insert: ch }, selection: EditorSelection.cursor(at + 1) });
+      });
+      await settle();
+      expect(screen.queryByRole("dialog", { name: ACME })).toBeNull();
+    }
+    expect(editor.state.doc.line(4).text).toBe("- [ ] Buy milk ");
+    // At rest, it asks; nothing was made meanwhile.
+    expect(await screen.findByRole("dialog", { name: ACME })).toBeInTheDocument();
+    expect(core.applied.flatMap((a) => a.ops).filter((op) => op.kind === "create_project")).toEqual([]);
+  });
+
+  it("asks nothing once the cursor is back on the line before the note rests", async () => {
+    const { editor } = await openErrands();
+    moveTo(editor, 3);
+    moveTo(editor, 5);
+    moveTo(editor, 3);
+    await new Promise((resolve) => setTimeout(resolve, PROJECT_ASK_REST_MS + 100));
+    await settle();
+    expect(screen.queryByRole("dialog", { name: ACME })).toBeNull();
   });
 
   it("Don't add a project takes the token off that task through the core, and the line isn't asked about again", async () => {

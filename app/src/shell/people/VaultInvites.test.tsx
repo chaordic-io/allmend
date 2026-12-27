@@ -4,13 +4,14 @@
 // batch?"): beside a vault's members in Settings → People, its owner invites an address as editor
 // or viewer and gets the link to pass on (the server sends no email), sees the open invites and
 // revokes one after confirming; nobody else is offered any of it.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { Person } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { AccountsFailure, type CreatedInvite, type InviteRole, type VaultInvite, type VaultInvites } from "../../platform/accounts";
 import { createDemoCore } from "../../test/demoData";
+import { accountsChanged } from "../settings/accountsRevision";
 import { accountCalls, createFakeAccounts, type FakeAccounts } from "../../test/fakeAccounts";
 import { VAULT } from "../../test/fakeCore";
 import { createFakePlatform, present, renderApp } from "../../test/render";
@@ -55,11 +56,12 @@ function withInvites(fake: FakeAccounts, owner: boolean, open: VaultInvite[]) {
   return { api, fail: (method: "vaultInvites" | "invite" | "revokeInvite", failure: AccountsFailure) => failures.set(method, failure) };
 }
 
-async function openPeople({ owner = true, open = [] as VaultInvite[], synced = true, me = "bo", roles = { bo: "owner" }, unreachable = false } = {}) {
+async function openPeople({ owner = true, open = [] as VaultInvite[], synced = true, me = "bo", roles = { bo: "owner" }, unreachable = false, signedOut = false } = {}) {
   const fake = createFakeAccounts();
   fake.peopleData.set(VAULT.id, { me, names: {} });
   const { api, fail } = withInvites(fake, owner, open);
   if (unreachable) fail("vaultInvites", new AccountsFailure("unavailable", "offline"));
+  if (signedOut) fail("vaultInvites", new AccountsFailure("signedOut", "expired"));
   const platform = createFakePlatform("desktop");
   platform.accounts = api;
   const core = createDemoCore({ conflicts: false });
@@ -73,7 +75,7 @@ async function openPeople({ owner = true, open = [] as VaultInvite[], synced = t
   renderApp({ core, platform });
   const heading = await screen.findByRole("heading", { level: 2, name: en["settings.people"] });
   const section = present(heading.closest("section"));
-  return { api, fail, section, user: userEvent.setup() };
+  return { api, core, fail, section, user: userEvent.setup() };
 }
 
 const inviteButton = (section: HTMLElement) => within(section).findByRole("button", { name: say("settings.invites.inviteLabel", { vault: VAULT.name }) });
@@ -206,6 +208,56 @@ describe("Settings → People: only an owner is offered invites (R-3.8.8)", () =
     const { section } = await openPeople({ unreachable: true });
     expect(await within(section).findByText(en["settings.invites.offline"])).toBeInTheDocument();
     expect(within(section).queryByRole("button", { name: say("settings.invites.inviteLabel", { vault: VAULT.name }) })).toBeNull();
+  });
+
+  it("offers Invite… once the account is signed in again in Settings → Accounts", async () => {
+    const { api, section } = await openPeople({ signedOut: true });
+    await waitFor(() => {
+      expect(accountCalls(api, "vaultInvites")).toHaveLength(1);
+    });
+    expect(within(section).queryByRole("button", { name: say("settings.invites.inviteLabel", { vault: VAULT.name }) })).toBeNull();
+    act(() => {
+      accountsChanged();
+    });
+    expect(await inviteButton(section)).toBeInTheDocument();
+    expect(accountCalls(api, "vaultInvites")).toHaveLength(2);
+  });
+
+  it("asks again once the server can be reached and the vault syncs again", async () => {
+    const { api, core, section } = await openPeople({ unreachable: true });
+    expect(await within(section).findByText(en["settings.invites.offline"])).toBeInTheDocument();
+    act(() => {
+      core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "offline", pending: 0 } });
+    });
+    expect(accountCalls(api, "vaultInvites")).toHaveLength(1);
+    act(() => {
+      core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "synced" } });
+    });
+    expect(await inviteButton(section)).toBeInTheDocument();
+    expect(within(section).queryByText(en["settings.invites.offline"])).toBeNull();
+    expect(accountCalls(api, "vaultInvites")).toHaveLength(2);
+  });
+
+  it("doesn't ask again after an ordinary sync round", async () => {
+    const { api, core, section } = await openPeople();
+    // The demo vault starts "local"; its first sync is a server coming back and asks once more.
+    act(() => {
+      core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "synced" } });
+    });
+    expect(await inviteButton(section)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(accountCalls(api, "vaultInvites")).toHaveLength(2);
+    });
+    for (const round of [1, 2]) {
+      act(() => {
+        core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "syncing" } });
+      });
+      act(() => {
+        core.emit({ kind: "syncStatus", vault: VAULT.id, status: { state: "synced" } });
+      });
+      expect(await inviteButton(section), `round ${String(round)}`).toBeInTheDocument();
+    }
+    expect(accountCalls(api, "vaultInvites")).toHaveLength(2);
   });
 
   it("tells a member who isn't an owner nothing while the server can't be reached", async () => {

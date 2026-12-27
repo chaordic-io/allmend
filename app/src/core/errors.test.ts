@@ -46,11 +46,18 @@ describe("toCoreError", () => {
     }
     expect(toCoreError({ code: "invalid", refusal: { kind: "inputName", reason: "long" } }).refusal).toBeUndefined();
     expect(toCoreError({ code: "invalid", refusal: { kind: "inputName" } }).refusal).toBeUndefined();
-    // R-3.10.46: the collaborators file's refusals carry only their kind; anything else is dropped.
-    for (const kind of ["syncedVault", "damagedMembersFile"]) {
+    // R-3.10.46: the collaborators file’s refusals, and R-3.7.15’s parentsProject, carry only their kind; anything else is dropped.
+    for (const kind of ["syncedVault", "damagedMembersFile", "parentsProject"]) {
       expect(toCoreError({ code: "invalid", refusal: { kind } }).refusal).toEqual({ kind });
       expect(toCoreError({ code: "invalid", refusal: { kind, path: ".allmend/members.json" } }).refusal).toEqual({ kind });
     }
+    // R-3.7.15: a project that does not exist, asked about with its name (review app-ui#3).
+    for (const token of [true, false]) {
+      const unknown = { kind: "unknownProject", name: "acme", token };
+      expect(toCoreError({ code: "invalid", field: "unknown_project", refusal: unknown }).refusal).toEqual(unknown);
+    }
+    expect(toCoreError({ code: "invalid", refusal: { kind: "unknownProject", name: "acme" } }).refusal).toBeUndefined();
+    expect(toCoreError({ code: "invalid", refusal: { kind: "unknownProject", name: 3, token: true } }).refusal).toBeUndefined();
     // R-3.1.89, R-3.10.51: another author's comment, or a work log entry naming none.
     for (const author of ["agent:claude", null]) {
       const notOwn = { kind: "notOwnComment", index: 2, author };

@@ -4,7 +4,8 @@
 # target folder, never the real one: a unit, an incremental cache and a top-level folder nothing
 # used for longer than --days go, whole; ones used within it stay, a unit counting as used when
 # only its fingerprint was read; tools/ and e2e-locales/ stay however old; the programs at the top
-# of a profile folder stay; old *.profraw go and fresh ones stay; the default is one day; --all
+# of a profile folder stay; old *.profraw go and fresh ones stay; the default is one day, a read
+# counting within a day more (relatime moves access times only once a day); --all
 # leaves only tools/ and e2e-locales/; --dry-run deletes nothing; bad
 # arguments and a running cargo are refused with nothing deleted.
 set -eu
@@ -95,15 +96,29 @@ kept llvm-cov-target
 echo "$out" | grep -q "would delete .*debug/build/serde/aaaa111122223333" || fail "the dry run does not list the old unit: $out"
 echo "$out" | grep -q "would free .* in 5 paths" || fail "the dry run's summary: $out"
 
-# The default is one day: a unit last used two days ago goes, one used today stays.
+# The default is one day: a unit last used three days ago goes, one used today stays. Three, not
+# two: a read counts within the days plus relatime's day (clean-target.sh), so a read two days ago
+# is on that edge, and `touch -t` drops the seconds, so in a minute's first second the file was
+# read exactly 48 hours ago, which GNU find counts as within `-atime -2` (it failed the gate so).
 build
-touch -a -m -t "$(date -u -d '2 days ago' +%Y%m%d%H%M 2>/dev/null || date -u -v-2d +%Y%m%d%H%M)" \
+touch -a -m -t "$(date -u -d '3 days ago' +%Y%m%d%H%M 2>/dev/null || date -u -v-3d +%Y%m%d%H%M)" \
   "$t/release/build/serde/dddd000011112222/fingerprint/lib-x" "$t/release/build/serde/dddd000011112222/out/libx.rlib"
 run
 [ "$status" -eq 0 ] || fail "a default run failed: $out"
 gone release/build/serde/dddd000011112222
 kept debug/build/serde/bbbb444455556666
 echo "$out" | grep -q "unused for 1 days" || fail "the default is not one day: $out"
+
+# Under relatime a read moves the access time only once it is a day old: a unit read 30 hours
+# ago (its access time not moved by later reads) still counts as used by the default day.
+build
+old "$t/release/build/serde/dddd000011112222/out/libx.rlib"
+touch -a -t "$(date -d '30 hours ago' +%Y%m%d%H%M 2>/dev/null || date -v-30H +%Y%m%d%H%M)" \
+  "$t/release/build/serde/dddd000011112222/fingerprint/lib-x"
+touch -m -t "$OLD" "$t/release/build/serde/dddd000011112222/fingerprint/lib-x"
+run
+[ "$status" -eq 0 ] || fail "a default run failed: $out"
+kept release/build/serde/dddd000011112222/out/libx.rlib
 
 # --all: everything but tools/ and e2e-locales/, used or not; a dry run of it deletes nothing.
 build

@@ -602,15 +602,23 @@ export function TaskList({
           reportError(raw);
           return false;
         }
-        // The opened panel follows the task by its title when it has no `@id`: it moves to the
-        // new title with the rename (the core writes it trimmed). Only the panel open at save
-        // time moves: one opened while the write runs keeps its own task.
+        // The opened panel follows the task by its title when it has no `@id` (R-3.6.17): it
+        // moves to the title as written, where the task is now (`edit_title` takes a project's
+        // `#Name` out and may move the task into its project, R-3.7.15). Only the panel open at
+        // save time moves: one opened while the write runs keeps its own task.
         const opened = detail !== null && isOpened(detail, row) ? detail : null;
         if (ops.length > 0) {
           const result = await apply(row, ops);
           if (result === null) return false;
           const title = edit.title;
-          if (title !== null && opened !== null) setDetail((d) => (d === opened ? { ...opened, title: title.trim() } : d));
+          if (title !== null && opened !== null) {
+            const written = await core.getTask(result.task ?? task).then(
+              (d) => openedOf(d.task),
+              // Not read back: the panel follows the title as typed, as the core trims it.
+              () => ({ ...opened, title: title.trim() }),
+            );
+            setDetail((d) => (d === opened ? written : d));
+          }
         }
         // Only this task's box closes: another task's, opened meanwhile, keeps what is typed in it.
         const still = editingNow.current;

@@ -7,24 +7,11 @@
 //! invite is kept on this computer.
 
 use tauri::{AppHandle, Runtime, State};
-use vault_core::sync::Remote;
 use vault_core::sync::account::{CreatedInvite, VaultInvites};
 
 use super::{Accounts, AccountsError, Connection, blocking, then_sync};
 use crate::core::Vaults;
-
-/// The server and server vault the open vault `vault` syncs with.
-///
-/// # Errors
-/// `notFound` for a vault that is not open; `vaultIo`; `notConnected` for one that does not sync.
-fn vault_remote(vaults: &Vaults, vault: &str) -> Result<Remote, AccountsError> {
-    let open = vaults
-        .get(vault)
-        .map_err(|e| AccountsError::new("notFound", e.message.clone()))?;
-    Remote::load(open.session().vault().fs().as_ref())
-        .map_err(|e| AccountsError::new("vaultIo", e.to_string()))?
-        .ok_or_else(|| AccountsError::new("notConnected", "this vault does not sync"))
-}
+use crate::sync::people::synced_remote;
 
 /// Whether this account owns the open vault `vault` on its server (the role the server gives
 /// it), and for an owner its open invites, newest first (`GET /vaults/{id}/invites`).
@@ -40,7 +27,7 @@ pub fn accounts_vault_invites<R: Runtime>(
     accounts: State<'_, Accounts>,
     vault: String,
 ) -> Result<VaultInvites, AccountsError> {
-    let remote = vault_remote(&vaults, &vault)?;
+    let remote = synced_remote(&vaults, &vault)?;
     let store = accounts.store();
     let result = blocking(|| {
         Connection::open(store, &remote.server)?
@@ -66,7 +53,7 @@ pub fn accounts_invite<R: Runtime>(
     email: String,
     role: String,
 ) -> Result<CreatedInvite, AccountsError> {
-    let remote = vault_remote(&vaults, &vault)?;
+    let remote = synced_remote(&vaults, &vault)?;
     let store = accounts.store();
     let result = blocking(|| {
         Connection::open(store, &remote.server)?
@@ -89,7 +76,7 @@ pub fn accounts_revoke_invite<R: Runtime>(
     vault: String,
     invite_id: String,
 ) -> Result<(), AccountsError> {
-    let remote = vault_remote(&vaults, &vault)?;
+    let remote = synced_remote(&vaults, &vault)?;
     let store = accounts.store();
     let result = blocking(|| {
         Connection::open(store, &remote.server)?

@@ -415,11 +415,14 @@ fn first_sync(
 /// server, leaves the vault linked, and its runner finishes the upload; the server vault never
 /// stays behind unlinked, nor does a retry make another (assumed 2026-12-22, not confirmed;
 /// review question app-shell#12). The first round tells `progress` how far its push has got
-/// (files pushed, files to push; R-3.4.34).
+/// (files pushed, files to push; R-3.4.34). With `name` (an Upload under a name typed), the
+/// vault is named so once the link is written: a rename that fails only leaves the vault under
+/// its old name here, and never the server vault unlinked (review app-shell#1).
 fn first_upload(
     store: &AccountStore,
     vault: &Vault,
     remote: &Remote,
+    name: Option<&str>,
     progress: impl Fn(usize, usize) + Send + Sync + 'static,
 ) -> Result<SyncView, AccountsError> {
     let opened = Opened::new(store, remote)?;
@@ -434,6 +437,12 @@ fn first_upload(
     // another's bases (R-3.4.34).
     vault_core::sync::disconnect(vault.fs().as_ref()).map_err(|e| io_error(&e))?;
     remote.save(vault.fs().as_ref()).map_err(|e| io_error(&e))?;
+    if let Some(name) = name
+        && let Err(e) = vault_core::sync::name_vault(vault, name)
+    {
+        // Expected on a full or read-only disk; the server vault has the name already.
+        tracing::warn!("the uploaded vault keeps its old name here: {e}");
+    }
     let report = match client.link() {
         Ok(report) => Some(report),
         Err(e) => {
@@ -888,8 +897,6 @@ pub fn sync_upload<R: Runtime>(
     let view = crate::accounts::blocking(move || {
         let connection = Connection::open(store.clone(), &server)?;
         let created = connection.signed(|api, token| api.create_vault(token, &name))?;
-        // A name typed names the vault too, at once, and its first round takes it to the server.
-        vault_core::sync::name_vault(&local, &name).map_err(|e| io_error(&e))?;
         let remote = Remote {
             server: connection.server().to_owned(),
             vault_id: created.id,
@@ -898,7 +905,9 @@ pub fn sync_upload<R: Runtime>(
         let progress = move |done, total| {
             publish(&id, &SyncView::uploading(&server, done, total));
         };
-        first_upload(&store, &local, &remote, progress)
+        // A name typed names the vault too, once it is linked, and its first round takes it
+        // to the server.
+        first_upload(&store, &local, &remote, Some(&name), progress)
     })?;
     connect(&app, &open);
     Ok(VaultSync { vault, view })
@@ -1026,8 +1035,7 @@ pub fn sync_open<R: Runtime>(
             let env = crate::core::vault_env().map_err(|e| core_error(&e))?;
             let vault = Vault::open(fs.clone(), env).map_err(|e| io_error(&e))?;
             let view = first_sync(&store, &vault, &remote)?;
-            vault_core::sync::name_as_listed(&vault, &server_vault.name)
-                .map_err(|e| io_error(&e))?;
+            name_opened(&vault, &server_vault.name);
             Ok(view)
         };
         set_up_or_undo(&target, set_up)
@@ -1040,6 +1048,16 @@ pub fn sync_open<R: Runtime>(
         vault: open.id.clone(),
         view,
     })
+}
+
+/// Names a vault opened from the server as the server lists it, at best: the files are in and
+/// linked by then, so a rename that cannot be written leaves it under its config's name rather
+/// than failing an Open that worked (review app-shell#2).
+fn name_opened(vault: &Vault, listed: &str) {
+    if let Err(e) = vault_core::sync::name_as_listed(vault, listed) {
+        // Expected on a full or read-only disk; nothing is lost.
+        tracing::warn!("the opened vault keeps its config's name: {e}");
+    }
 }
 
 /// `set_up` of a vault in the empty folder `root`; when it fails, the folder is left as it was
@@ -1491,24 +1509,7 @@ mod tests {
     #[test]
     fn r_3_4_34_an_upload_that_fails_at_once_drops_stale_sync_state() {
         // A local server that is not there: the first request fails.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let url = format!("http://127.0.0.1:{port}");
-        let config = tempfile::tempdir().unwrap();
-        let store = AccountStore::new(None, Some(config.path().to_path_buf()));
-        store
-            .store(
-                &url,
-                &Credentials {
-                    token: "t".to_owned(),
-                    device_id: "d1".to_owned(),
-                    device_name: "desk".to_owned(),
-                },
-            )
-            .unwrap();
+        let (_config, store, url) = unreachable_server();
         let folder = tempfile::tempdir().unwrap();
         let open = OpenVault::for_tests(folder.path());
         let vault = open.session().vault().clone();
@@ -1518,12 +1519,91 @@ mod tests {
             vault_id: "new-vault".to_owned(),
         };
         // The vault stays linked, for its runner to finish the upload.
-        first_upload(&store, &vault, &remote, |_, _| {}).unwrap();
+        first_upload(&store, &vault, &remote, None, |_, _| {}).unwrap();
         assert_eq!(Remote::load(vault.fs().as_ref()).unwrap(), Some(remote));
         assert!(
             !has_state(folder.path()),
             "the earlier server's state stayed"
         );
+    }
+
+    /// A device signed in to a local server that is not there, so the first request fails.
+    fn unreachable_server() -> (tempfile::TempDir, AccountStore, String) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}");
+        let config = tempfile::tempdir().unwrap();
+        let store = AccountStore::new(None, Some(config.path().to_path_buf()));
+        let credentials = Credentials {
+            token: "t".to_owned(),
+            device_id: "d1".to_owned(),
+            device_name: "desk".to_owned(),
+        };
+        store.store(&url, &credentials).unwrap();
+        (config, store, url)
+    }
+
+    /// Regression (review app-shell#1; R-3.4.34): an Upload under a name typed renamed the
+    /// vault before its link was written, so a rename that failed left the new server vault
+    /// unlinked. The link is written first; the name follows it, and a rename that cannot be
+    /// written leaves the vault linked under its old name.
+    #[cfg(unix)]
+    #[test]
+    fn r_3_4_34_an_upload_whose_rename_fails_still_links_the_server_vault() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_config, store, url) = unreachable_server();
+        let remote = Remote {
+            server: url,
+            vault_id: "new-vault".to_owned(),
+        };
+        // A disk that takes the rename: the vault is named as typed.
+        let folder = tempfile::tempdir().unwrap();
+        let vault = vault_in(folder.path());
+        first_upload(&store, &vault, &remote, Some("Notes"), |_, _| {}).unwrap();
+        assert_eq!(vault.config().name, "Notes");
+        assert_eq!(
+            Remote::load(vault.fs().as_ref()).unwrap(),
+            Some(remote.clone())
+        );
+        // `config.toml` cannot be written (its folder read-only): still linked.
+        let folder = tempfile::tempdir().unwrap();
+        let vault = vault_in(folder.path());
+        let dot = folder.path().join(vault_core::paths::VAULT_DIR);
+        std::fs::create_dir_all(dot.join("local")).unwrap();
+        std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let linked = first_upload(&store, &vault, &remote, Some("Notes"), |_, _| {});
+        std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+        linked.unwrap();
+        assert_eq!(Remote::load(vault.fs().as_ref()).unwrap(), Some(remote));
+        assert_eq!(vault.config().name, "V");
+    }
+
+    /// Regression (review app-shell#2): a rename to the server's name that failed after the
+    /// download failed the whole Open, leaving a linked folder a retry refused. It is a display
+    /// fix only: the vault keeps its config's name, and the Open goes on.
+    #[cfg(unix)]
+    #[test]
+    fn r_3_4_34_an_opened_vault_whose_rename_fails_still_opens() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let vault = vault_in(folder.path());
+        name_opened(&vault, "Shared");
+        assert_eq!(vault.config().name, "Shared");
+        let folder = tempfile::tempdir().unwrap();
+        let vault = vault_in(folder.path());
+        let dot = folder.path().join(vault_core::paths::VAULT_DIR);
+        std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let opened = set_up_or_undo(folder.path(), || -> Result<(), AccountsError> {
+            name_opened(&vault, "Elsewhere");
+            Ok(())
+        });
+        std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+        opened.unwrap();
+        assert_eq!(vault.config().name, "V");
+        assert!(dot.join("config.toml").is_file(), "nothing undone");
     }
 
     /// R-3.4.34: an Open from server that fails leaves the folder as it was: the `.allmend` it
@@ -1672,7 +1752,7 @@ mod tests {
             server: url.clone(),
             vault_id,
         };
-        let view = first_upload(&store, &vault, &remote, move |done, total| {
+        let view = first_upload(&store, &vault, &remote, None, move |done, total| {
             heard.lock().unwrap().push((done, total));
         })
         .unwrap();

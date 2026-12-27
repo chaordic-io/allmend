@@ -274,6 +274,9 @@ struct TypedToken {
 /// single-valued field one of them sets stays text (R-3.7.14). A token whose value the writer
 /// refuses (a backtick or `]]`, R-3.1.27) is not one: it stays title text, escaped on save, so
 /// the capture saves with the text as typed (assumed 2026-11-29, not confirmed; R-3.7.14).
+/// Nor is a `@project` with no value (the flag `@project`, or `@project()`): it names no
+/// project, so it stays title text, escaped on save, and nothing asks about a nameless project
+/// (assumed 2026-12-27, not confirmed; review vault-core-capture#2).
 struct Typed(Vec<TypedToken>);
 
 impl Typed {
@@ -294,6 +297,9 @@ impl Typed {
                 t.value
                     .as_deref()
                     .is_none_or(crate::format::token_value_writable)
+            })
+            .filter(|t| {
+                t.key != "project" || t.value.as_deref().is_some_and(|v| !v.trim().is_empty())
             })
             .collect();
         Self(tokens)
@@ -358,17 +364,22 @@ pub struct ProjectPhrase {
 }
 
 impl ProjectPhrase {
-    /// `title` with this phrase removed as capture removes a chip: whitespace collapsed, and
-    /// punctuation that followed it joining the word before.
+    /// `title` with this phrase cut out: the text on its two sides joined with one space, or
+    /// none where one side is empty or punctuation followed the phrase (it joins the word
+    /// before, as capture glues it). Every other byte is kept as typed (R-3.1.25; review
+    /// vault-core-capture#1), code spans and quoted phrases included.
     #[must_use]
     pub fn removed_from(&self, title: &str) -> String {
-        build_title(
-            title,
-            &[Chip {
-                span: self.span.clone(),
-                field: Field::Project,
-            }],
-        )
+        let before = title[..self.span.start].trim_end();
+        let after = title[self.span.end..].trim_start();
+        let glue = before.is_empty() || after.is_empty() || after.starts_with(TRAILING);
+        let mut out = String::with_capacity(before.len() + after.len() + 1);
+        out.push_str(before);
+        if !glue {
+            out.push(' ');
+        }
+        out.push_str(after);
+        out
     }
 }
 

@@ -13,7 +13,7 @@ import { CoreError } from "../../core/errors";
 import type { LinkState, NotePath, TaskStatus, VaultId, VaultSummary } from "../../core/types";
 import en from "../../i18n/locales/en-US.json";
 import { createDemoCore, PROJECT_PATH } from "../../test/demoData";
-import { createFakeCore, noteEmbed, task, type FakeCore, vaultSummary } from "../../test/fakeCore";
+import { createFakeCore, noteEmbed, task, type FakeCore, VAULT, vaultSummary } from "../../test/fakeCore";
 import { CoreProvider } from "../../core/CoreProvider";
 import { NoteBuilder } from "../../test/noteBuilder";
 import { coreParse } from "../../test/coreParse";
@@ -487,6 +487,29 @@ describe("R-3.6.52: a print that is not ready yet, and the home-screen app", () 
     fireEvent.click(await within(bar).findByRole("button", { name: en["print.go"] }));
     expect(print).toHaveBeenCalledTimes(1);
     expect(atDialog?.text).toContain("A line added after the print was prepared.");
+  });
+
+  it("prints a query block as the vault is now, not as it was when the print was prepared (review app-ui#1)", async () => {
+    const core = createDemoCore();
+    core.data.tasks["is:open\n"] = [task("Listed when prepared")];
+    await openNote(core);
+    append("\n```query\nis:open\n```\n");
+    // Prepared, then the vault changes elsewhere (another pane, a sync): the query lists another task.
+    await printNote();
+    expect(atDialog?.text).toContain("Listed when prepared");
+    print.mockClear();
+    core.data.tasks["is:open\n"] = [task("Listed after the change")];
+    act(() => {
+      core.emit({ kind: "vaultChanged", vault: VAULT.id, paths: ["Inbox.md" as NotePath] });
+    });
+    await settleApp();
+    openNoteMenuBlind();
+    fireEvent.click(screen.getByRole("menuitem", { name: en["print.print"] }));
+    const bar = await printBar();
+    fireEvent.click(await within(bar).findByRole("button", { name: en["print.go"] }));
+    expect(print).toHaveBeenCalledTimes(1);
+    expect(atDialog?.text).toContain("Listed after the change");
+    expect(atDialog?.text).not.toContain("Listed when prepared");
   });
 
   it("closes the bar when what was asked for leaves the screen with nothing printable shown", async () => {

@@ -13,7 +13,7 @@ import { CoreError } from "../core/errors";
 const ORIGIN = "https://sync.example.org";
 const SESSION: WebSession = { userId: "u1", email: "sam@example.org", deviceId: "d1", deviceName: "Firefox on Linux" };
 
-function setUp(opened: ReadonlyMap<string, VaultId> = new Map(), session: WebSession | null = SESSION) {
+function setUp(opened: ReadonlyMap<string, VaultId> = new Map(), session: WebSession | null = SESSION, links: ReadonlyMap<string, string> = new Map([...opened].map(([serverVault, open]) => [open, serverVault]))) {
   const calls: string[] = [];
   let current = session;
   const server = {
@@ -104,6 +104,8 @@ function setUp(opened: ReadonlyMap<string, VaultId> = new Map(), session: WebSes
       return Promise.resolve(`server:${id}`);
     },
     opened: () => Promise.resolve(opened),
+    // Each vault's own link (as WebSync reads it); by default the opened ones'.
+    serverVaultOf: (vault: string) => Promise.resolve(links.get(vault) ?? null),
     disconnect: (vault: string) => {
       calls.push(`disconnect ${vault}`);
       // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- an error as the binding raises it
@@ -222,6 +224,15 @@ describe("createWebAccounts (R-3.12.8)", () => {
     await expect(api.invite?.("local", "ana@example.org", "viewer")).rejects.toMatchObject({ code: "notConnected" });
     await expect(api.revokeInvite?.("local", "i1")).rejects.toMatchObject({ code: "notConnected" });
     expect(calls).toHaveLength(3);
+  });
+
+  // Review app-ui-core#1: a second open vault syncing with the same server vault has its invites there.
+  it("asks a second open vault's invites of the server vault it syncs with, though another open vault syncs with it too", async () => {
+    const { api, calls } = setUp(new Map([["sv1", "browser" as VaultId]]), SESSION, new Map([["browser", "sv1"], ["browser-2", "sv1"]]));
+    expect(await api.vaultInvites?.("browser-2")).toEqual({ owner: true, invites: [] });
+    await api.invite?.("browser-2", "ana@example.org", "editor");
+    await api.revokeInvite?.("browser-2", "i1");
+    expect(calls).toEqual(["invites sv1", "invite sv1 ana@example.org editor", "revoke invite sv1 i1"]);
   });
 
   // The product owner, 2026-12-26: Open from server didn't know a server vault already open.
