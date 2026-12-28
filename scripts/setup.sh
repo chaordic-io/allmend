@@ -33,12 +33,14 @@ OS_RELEASE=${OS_RELEASE:-/etc/os-release}   # a test points this at a fixture
 # release.yml install the same; scripts/setup.test.sh checks it); dnf and
 # pacman follow Tauri's page and have not been run here.
 APT_BUILD="libwebkit2gtk-4.1-dev build-essential file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config"
-# The end-to-end suites and the AppImage check run without a display under Xvfb.
-APT_E2E="xvfb webkit2gtk-driver locales"
+# The end-to-end suites and the AppImage check run without a display under Xvfb. The gate's OS
+# keychain test runs a Secret Service of its own (gnome-keyring on a private bus,
+# crates/vault-core/tests/os_keychain.rs).
+APT_E2E="xvfb webkit2gtk-driver locales gnome-keyring"
 DNF_BUILD="webkit2gtk4.1-devel openssl-devel curl wget file libappindicator-gtk3-devel librsvg2-devel libxdo-devel gcc gcc-c++ make"
-DNF_E2E="xorg-x11-server-Xvfb"
+DNF_E2E="xorg-x11-server-Xvfb gnome-keyring"
 PACMAN_BUILD="webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool"
-PACMAN_E2E="xorg-server-xvfb"
+PACMAN_E2E="xorg-server-xvfb gnome-keyring"
 
 # The tools mise.toml pins, by the command each provides: what building the app needs (its
 # bundles: cargo-about writes their third-party notices, R-3.6.145), and what only the gate

@@ -75,8 +75,17 @@ opentelemetry = { version = "0.33.1", default-features = false }
 opentelemetry_sdk = { version = "0.33.1", default-features = false }
 opentelemetry-otlp = { version = "0.33.1", default-features = false }
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
-# The CLI's device token store: the OS keychain (macOS, Windows; Secret Service over zbus on Linux).
-keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
+# The device token store of the CLI and the app (vault-core's `keychain` feature): the OS keychain
+# through keyring-core and one store per OS (macOS keychain, Windows credentials, Secret Service
+# over zbus on Linux). keyring 3 bound zbus 4 (RUSTSEC-2026-0724); these stores find the entries
+# keyring 3 made (decision 2026-12-28-the-keychain-moves-from-keyring-3-to-keyring-core-and-its-os).
+keyring-core = { version = "1.1.1", default-features = false }
+apple-native-keyring-store = { version = "1.0.3", default-features = false, features = ["keychain"] }
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+zbus-secret-service-keyring-store = { version = "2.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
+# Tests only: the Secret Service as keyring 3 wrote to it (crates/vault-core/tests/os_keychain.rs),
+# the version the zbus store uses.
+secret-service = { version = "6.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
 # allmend-server's OAuth encodings (RFC 4648 base64url, RFC 3986 and form encoding); already in the
 # lockfile through other crates.
 base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }

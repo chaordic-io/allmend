@@ -1,6 +1,6 @@
 [package]
 name = "vault-core"
-version = "0.1.6"
+version = "0.2.0"
 description = "The vault format, index, query, merge and sync logic shared by every client and the server"
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,8 @@ watch = ["dep:notify"]
 # its TLS stack does not cross-compile for every portability target; native clients turn it on.
 # With it the certificate check the app and the CLI share (`sync::account::tls`, R-3.4.33).
 http = ["dep:reqwest", "dep:rustls", "dep:rustls-platform-verifier", "dep:rustls-webpki"]
+# The OS keychain (`sync::account::OsKeychain`, R-3.3.61) the CLI and the app keep a sign-in in.
+keychain = ["dep:keyring-core", "dep:apple-native-keyring-store", "dep:windows-native-keyring-store", "dep:zbus-secret-service-keyring-store"]
 
 [dependencies]
 pulldown-cmark.workspace = true
@@ -67,6 +69,16 @@ rustls-platform-verifier = { version = "0.7.1", optional = true }
 rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"], optional = true }
 # The PDF helper's own memory (R-3.2.48): its watchdog ends it over the limit (Linux, macOS, Windows).
 memory-stats = "1.2.0"
+# The keychain feature (`sync::account::os_keychain`): the entry API, a store per OS below.
+keyring-core = { workspace = true, optional = true }
+
+# The keychain feature's store for each OS (`sync::account::os_keychain`).
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { workspace = true, optional = true }
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { workspace = true, optional = true }
+[target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))'.dependencies]
+zbus-secret-service-keyring-store = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1.1.6", features = ["fs", "process"] }
@@ -76,8 +88,9 @@ getrandom = { version = "0.4.3", features = ["wasm_js"] }
 lopdf = { workspace = true, features = ["wasm_js"] }
 
 [dev-dependencies]
-# The HTTP transport for the end-to-end sync tests against a real allmend-server (tests/syncclient).
-vault-core = { path = ".", features = ["http"] }
+# The HTTP transport for the end-to-end sync tests against a real allmend-server (tests/syncclient);
+# the OS keychain for tests/os_keychain.rs.
+vault-core = { path = ".", features = ["http", "keychain"] }
 proptest.workspace = true
 # The table op properties compute display widths as the core does (tests/format/table_props.rs).
 unicode-width.workspace = true
@@ -85,3 +98,7 @@ insta.workspace = true
 tempfile.workspace = true
 test-support.workspace = true
 tracing-subscriber.workspace = true
+
+# A sign-in kept by keyring 3, planted on a real Secret Service (tests/os_keychain.rs).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+secret-service.workspace = true

@@ -30,7 +30,7 @@ use vault_core::paths::VaultPath;
 use vault_core::sync::account::tls::{self, CertificateProblem, Seen};
 use vault_core::sync::account::{
     self, AccountApi, AccountError, AccountStore, AgentRefusal, AgentTokens, ApiFailure,
-    ConnectAgent, Credentials, KEYCHAIN_SERVICE, Keychain, SignInError, Stored,
+    ConnectAgent, Credentials, Keychain, OsKeychain, SignInError, Stored,
 };
 use vault_core::sync::wire::{DeviceId, VaultId};
 use vault_core::sync::{
@@ -94,34 +94,10 @@ fn local_file(root: &Path, name: &str) -> PathBuf {
     path
 }
 
-/// The OS keychain through `keyring` (R-3.3.61): service [`KEYCHAIN_SERVICE`], account the
-/// server URL.
-struct OsKeychain;
-
-impl Keychain for OsKeychain {
-    fn get(&self, server: &str) -> Option<String> {
-        keyring::Entry::new(KEYCHAIN_SERVICE, server)
-            .and_then(|entry| entry.get_password())
-            .ok()
-    }
-
-    fn set(&self, server: &str, secret: &str) -> bool {
-        keyring::Entry::new(KEYCHAIN_SERVICE, server)
-            .and_then(|entry| entry.set_password(secret))
-            .is_ok()
-    }
-
-    fn delete(&self, server: &str) -> bool {
-        let deleted = keyring::Entry::new(KEYCHAIN_SERVICE, server)
-            .and_then(|entry| entry.delete_credential());
-        matches!(deleted, Ok(()) | Err(keyring::Error::NoEntry))
-    }
-}
-
 /// This computer's accounts (R-3.3.61): the keychain unless `ALLMEND_KEYRING=off`, and the
 /// user's config folder, shared with the desktop app.
 fn accounts() -> AccountStore {
-    let keychain = keyring_enabled().then(|| Arc::new(OsKeychain) as Arc<dyn Keychain>);
+    let keychain = keyring_enabled().then(|| Arc::new(OsKeychain::new()) as Arc<dyn Keychain>);
     AccountStore::new(keychain, account::config_dir())
 }
 

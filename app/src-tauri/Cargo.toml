@@ -1,6 +1,6 @@
 [package]
 name = "vault-app"
-version = "0.1.6"
+version = "0.2.0"
 description = "The desktop shell (Tauri 2) around the React UI; mobile shells follow in phase 3"
 edition.workspace = true
 rust-version.workspace = true
@@ -26,7 +26,10 @@ tauri-build = { version = "2.7.6", features = [] }
 serde_json.workspace = true
 
 [dependencies]
-vault-core = { workspace = true, features = ["watch", "http"] }
+# `keychain`: accounts on sync servers (R-3.4.31, `accounts/`) keep the device token in the OS
+# keychain under the CLI's entry (service `allmend`, account the server URL), so the app and the
+# CLI on one computer are one device (decision 2026-12-19-app-sync-sign-in-shared-with-the-cli-…).
+vault-core = { workspace = true, features = ["watch", "http", "keychain"] }
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -59,11 +62,6 @@ diffy.workspace = true
 sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true
-# Accounts on sync servers (R-3.4.31, `accounts/`): the device token in the OS keychain under the
-# CLI's entry (service `allmend`, account the server URL), so the app and the CLI on one computer
-# are one device (decision 2026-12-19-app-sync-sign-in-shared-with-the-cli-…); already in the
-# build through vault-cli, same features.
-keyring.workspace = true
 # The server's certificate (R-3.4.33, `accounts/tls.rs`) is checked by vault-core's
 # `sync::account::tls` (its `http` feature), the check the CLI uses too.
 

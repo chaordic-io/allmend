@@ -864,6 +864,44 @@ describe("R-3.6.44, R-3.6.168: the 0.1.6 release notes name what the app shows",
   });
 });
 
+describe("R-3.6.168, R-3.6.171, R-3.6.176: the 0.2.0 release notes name what the app shows", () => {
+  const root = join(import.meta.dirname, "..", "..", "..", "..");
+  const notes = readFileSync(join(root, "docs", "release-notes", "0.2.0.md"), "utf8");
+  it("names the buttons as labelled", () => {
+    for (const key of [
+      "accounts.signInToServer",
+      "vaultSync.upload",
+      "vaultSync.openFromServer",
+      "conflict.keepMine",
+      "conflict.keepTheirs",
+      "conflict.keepBoth",
+      "settings.invites.invite",
+      "webUpdate.restart",
+      "print.openInSafari",
+      "project.createYes",
+      "project.createNo",
+      "update.install",
+      "update.checkNow",
+    ] as const) {
+      expect(notes, key).toContain(`**${en[key]}**`);
+    }
+  });
+  it("names the places in Settings and the phone's bottom bar as labelled", () => {
+    expect(notes).toContain(`Settings → ${en["accounts.title"]} → **${en["accounts.signInToServer"]}**`);
+    expect(notes).toContain(`Settings → ${en["settings.vaults"]} → **${en["vaultSync.upload"]}**`);
+    expect(notes).toContain(`Settings → ${en["update.heading"]} → **${en["update.checkNow"]}**`);
+    expect(notes).toContain(`${en["connect.title"]} → ${en["connect.cloud"]}`);
+    const bar = [en["nav.today"], en["nav.upcoming"], en["nav.inbox"], en["nav.notes"]].join(", ");
+    expect(notes).toContain(`${bar} and ${en["nav.more"]}`);
+  });
+  it("gives the self-hosting command and option the deploy script takes", () => {
+    const script = readFileSync(join(root, "deploy", "self-host.sh"), "utf8");
+    expect(notes).toContain("`deploy/self-host.sh --port 8090`");
+    for (const option of ["--port", "--data-dir"]) expect(script, option).toContain(option);
+    expect(notes).toContain("`--data-dir`");
+  });
+});
+
 describe("R-3.6.39: picked files wait for a title", () => {
   // Found by the review (rejected as unspecified, built on the owner's "a task without a title is
   // invalid … should highlight the title field"): Enter with files only did nothing and said nothing.

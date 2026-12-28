@@ -23,11 +23,12 @@ ID_LIKE=arch')" = pacman ] || fail "an Arch derivative is pacman"
   [ "$(pm 'ID=nixos')" = "" ] || fail "an unknown distribution has no package manager"
 fi
 
-# CI installs the same apt packages for building the app as the script does (the gate adds xvfb).
+# CI installs the same apt packages for building the app as the script does (the gate adds xvfb,
+# and gnome-keyring for the OS keychain test).
 want=$(sh "$setup" --list apt)
 for wf in check release; do
   sed -n 's/.*sudo apt-get install -y \(libwebkit2gtk.*\)/\1/p' "$here/../.github/workflows/$wf.yml" |
-    sed 's/ xvfb$//' | while IFS= read -r ci; do
+    sed 's/ xvfb gnome-keyring$//' | while IFS= read -r ci; do
       [ "$ci" = "$want" ] || fail "$wf.yml installs '$ci', scripts/setup.sh '$want'"
     done
 done

@@ -23,6 +23,8 @@ mod api;
 mod hosting;
 #[cfg(feature = "http")]
 mod invites;
+#[cfg(all(feature = "keychain", not(target_arch = "wasm32")))]
+mod os_keychain;
 mod owner_only;
 #[cfg(feature = "http")]
 pub mod tls;
@@ -56,6 +58,8 @@ pub use hosting::{
 };
 #[cfg(feature = "http")]
 pub use invites::{CreatedInvite, VaultInvite, VaultInvites};
+#[cfg(all(feature = "keychain", not(target_arch = "wasm32")))]
+pub use os_keychain::OsKeychain;
 pub use owner_only::write_owner_only;
 
 /// The keychain service name (R-3.3.61).
@@ -158,7 +162,7 @@ pub fn config_dir() -> Option<PathBuf> {
     config_dir_in(|name| std::env::var_os(name), cfg!(windows))
 }
 
-/// The OS keychain, as each binary reaches it (the `keyring` crate; R-3.3.61). Every method is
+/// The OS keychain (R-3.3.61; [`OsKeychain`] with the `keychain` feature). Every method is
 /// best effort: a keychain that is missing or locked answers `None` or `false`, and the store
 /// falls back to the credentials file.
 pub trait Keychain: Send + Sync {

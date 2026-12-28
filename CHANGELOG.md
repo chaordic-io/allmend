@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+Sync between your devices: the desktop app signs in to your own sync server and keeps its vaults in
+sync, with conflicts kept as both versions, invites to share a vault, and live editing of one note
+together. The server serves Allmend as a web app too, installable, offline and with a phone
+layout, and agents in the cloud connect to it. One command sets up a server of your own. See
+[`docs/release-notes/0.2.0.md`](docs/release-notes/0.2.0.md).
+
 ## 0.1.6
 
 A cosmetic improvement to 0.1.5: the + beside a day or a group shows only while you point at its

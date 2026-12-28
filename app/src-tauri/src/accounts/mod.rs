@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::Serialize;
 use tauri::{AppHandle, Runtime, State};
 use vault_core::sync::account::{
-    self, AccountApi, AccountError, AccountStore, ApiFailure, Credentials, Device,
-    KEYCHAIN_SERVICE, Keychain, SignInError, Stored,
+    self, AccountApi, AccountError, AccountStore, ApiFailure, Credentials, Device, Keychain,
+    OsKeychain, SignInError, Stored,
 };
 
 pub use tls::CertificateProblem;
@@ -192,36 +192,12 @@ fn api_error(e: ApiFailure) -> AccountsError {
     error
 }
 
-/// The OS keychain through `keyring`, at the CLI's entry (R-3.3.61).
-struct OsKeychain;
-
-fn keychain_entry(server: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, server).ok()
-}
-
-impl Keychain for OsKeychain {
-    fn get(&self, server: &str) -> Option<String> {
-        keychain_entry(server)?.get_password().ok()
-    }
-
-    fn set(&self, server: &str, secret: &str) -> bool {
-        keychain_entry(server).is_some_and(|e| e.set_password(secret).is_ok())
-    }
-
-    fn delete(&self, server: &str) -> bool {
-        keychain_entry(server).is_some_and(|e| match e.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => true,
-            Err(_) => false,
-        })
-    }
-}
-
 /// This computer's accounts: the CLI's (`ALLMEND_KEYRING=off` leaves the keychain out, as for the
 /// CLI).
 fn system_store() -> AccountStore {
     let keychain = std::env::var("ALLMEND_KEYRING")
         .map_or(true, |v| v != "off")
-        .then(|| Arc::new(OsKeychain) as Arc<dyn Keychain>);
+        .then(|| Arc::new(OsKeychain::new()) as Arc<dyn Keychain>);
     AccountStore::new(keychain, account::config_dir())
 }
 
