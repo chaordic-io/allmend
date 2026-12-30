@@ -498,7 +498,13 @@ pub async fn a_failed_purge_is_finished_by_the_next_pass(ctx: Ctx) {
                 .any(|v| c.text.contains(&format!("vault_id={v}")))
     });
     assert_eq!(errors.len(), 1, "{errors:#?}");
-    let decoy = crate::support::logs::take_where(|c| c.text.contains("vault_id=\"decoy\""));
+    // Logged in this case's span: its own by its trace id.
+    let decoy = crate::support::logs::take_where(|c| {
+        c.text.contains("vault_id=\"decoy\"")
+            && c.trace_id
+                .as_deref()
+                .is_some_and(|t| t.starts_with(&app.prefix))
+    });
     assert_eq!(decoy.len(), 1, "{decoy:#?}");
     assert!(errors[0].text.contains("failed=2"), "{errors:#?}");
     // Counted as failed, not purged (E9).
