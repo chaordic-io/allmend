@@ -26,8 +26,10 @@ WORKDIR /src
 COPY . .
 # rust-toolchain.toml also asks for the client cross targets (WASM, Android, iOS, ...); the server
 # needs none of them, so build with the minimal toolchain installed above instead of downloading
-# them. The cache mounts keep the crate registry and build output between builds (BuildKit and Buildah).
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# them. The cache mounts keep the crate registry and build output between builds (BuildKit and Buildah);
+# the registry's are `sharing=locked`: the stages run side by side, and cargo's lock on it is outside
+# the mount (deploy/smoke.test.sh).
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target \
     rm -f rust-toolchain.toml \
  && rustc --version | grep -q '^rustc 1\.100\.1 ' \
@@ -42,11 +44,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS wasm
 ENV RUSTUP_TOOLCHAIN=1.100.1
 RUN rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo install --locked wasm-bindgen-cli --version 0.2.130 --root /usr/local
 WORKDIR /src
 COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target \
     rm -f rust-toolchain.toml \
  && cargo build --locked -p vault-wasm -p pdf-wasm --profile wasm-release --target wasm32-unknown-unknown \
@@ -76,7 +78,7 @@ RUN --mount=type=cache,target=/root/.npm \
 FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS notices
 ENV RUSTUP_TOOLCHAIN=1.100.1
 RUN rustup toolchain install 1.100.1 --profile minimal
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo install --locked cargo-about --features cli --version 0.9.3 --root /usr/local \
  && cargo about --version | grep -q '^cargo-about 0\.9\.3$'
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
@@ -84,7 +86,7 @@ WORKDIR /src
 COPY . .
 COPY --from=web /src/app/node_modules app/node_modules
 COPY --from=web /src/crates/vault-wasm/js/node_modules crates/vault-wasm/js/node_modules
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     rm -f rust-toolchain.toml \
  && cd app \
  && node scripts/notices.ts --for image --out /out/THIRD-PARTY-NOTICES.txt \

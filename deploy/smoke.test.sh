@@ -7,7 +7,7 @@
 # container never stops, and names a failed `docker start` or `docker wait` as such, removing the
 # container either way; and that the image must carry its THIRD-PARTY-NOTICES.txt listing the
 # server's crates and the web app's packages. The fake fails `compose up`, so each run stops right
-# after that step.
+# after that step. Also that the image's stages take turns with the crate registry cache.
 # Needs no GNU `timeout`, which macOS does not ship (deploy/bounded.sh).
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -106,5 +106,15 @@ bounded 30 sh -c 'exit 7' || status=$?
 # the TERM) never ends the call, so a command that succeeds returns 0 and the caller goes on.
 bare=$(bash -c 'set -eu; . "$1"; bounded 5 true; echo ok' _ "$here/bounded.sh" 2>&1) || true
 [ "$bare" = ok ] || fail "a bare bounded call under set -e did not return 0: $bare"
+
+# The image's stages run side by side (BuildKit), and cargo's lock on the registry is in CARGO_HOME,
+# outside the cache mount: with a shared mount two `cargo install`s unpacked one crate at once and
+# the v0.2.0 release's image failed ("failed to open .../regex-automata-0.4.18/.cargo-ok: File
+# exists", 2026-12-29). Every mount of the registry is `sharing=locked`.
+dockerfile="$here/allmend-server/Dockerfile"
+mounts=$(grep -c -- '--mount=type=cache,target=/usr/local/cargo/registry' "$dockerfile")
+[ "$mounts" -gt 0 ] || fail "the Dockerfile mounts no crate registry cache"
+unlocked=$(grep -- '--mount=type=cache,target=/usr/local/cargo/registry' "$dockerfile" | grep -v -c -- ',sharing=locked' || true)
+[ "$unlocked" = 0 ] || fail "$unlocked of the Dockerfile's $mounts registry cache mounts are not sharing=locked"
 
 echo "smoke.test: ok"
