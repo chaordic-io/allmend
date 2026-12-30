@@ -326,6 +326,19 @@ impl App {
         .await
     }
 
+    /// This app's own key prefix in the shared store: every store request it makes, and so every
+    /// error about one, names it. GC logs under its own trace id, so this is how a case picks
+    /// out its own GC errors from those of the cases running beside it.
+    pub fn store_prefix(&self) -> String {
+        self.config
+            .storage
+            .vaults
+            .s3()
+            .prefix
+            .trim_matches('/')
+            .to_owned()
+    }
+
     /// The ids of every vault in this app's store (each one's `vault.json`), read behind
     /// allmend-server's back, sorted.
     pub async fn store_vault_ids(&self) -> Vec<String> {

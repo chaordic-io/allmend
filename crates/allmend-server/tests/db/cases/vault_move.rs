@@ -1170,11 +1170,22 @@ async fn stale_and_failing_gc(a: &App, fault: &test_support::Proxy, stores: &[St
     a.clock
         .advance(allmend_server::moving::IMPORT_STALE_SECS + 1);
     fault.set_failing(true);
+    // GC logs under its own trace id, and this error names no vault, so it is this app's by its
+    // store prefix (in the failed request's URL): the cases beside it fail the same way (gate
+    // 2026-12-30). The decoy stands for one of them.
+    tracing::error!(
+        error = "decoy",
+        "gc: purging stopped imports failed; the next pass tries again"
+    );
     gc(a).await;
     fault.set_failing(false);
-    let errors =
-        crate::support::logs::take_where(|c| c.text.contains("purging stopped imports failed"));
+    let store = a.store_prefix();
+    let errors = crate::support::logs::take_where(|c| {
+        c.text.contains("purging stopped imports failed") && c.text.contains(&store)
+    });
     assert_eq!(errors.len(), 1, "{errors:#?}");
+    let decoy = crate::support::logs::take_where(|c| c.text.contains("error=\"decoy\""));
+    assert_eq!(decoy.len(), 1, "{decoy:#?}");
     assert_eq!(a.store_vault_ids().await.len(), stores.len() + 1);
     assert_eq!(a.db.stale_imports(i64::MAX).await.unwrap().len(), 1);
 }

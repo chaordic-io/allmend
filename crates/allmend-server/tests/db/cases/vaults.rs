@@ -481,10 +481,25 @@ pub async fn a_failed_purge_is_finished_by_the_next_pass(ctx: Ctx) {
     app.clock.advance(30 * DAY);
     let gc = allmend_server::config::GcConfig::default();
     fault.set_failing(true);
+    // GC logs under its own trace id, so the errors are this case's by their vault ids: the
+    // same case on the other backend runs beside it and fails the same way (gate 2026-12-30).
+    // The decoy stands for it.
+    tracing::error!(
+        vault_id = "decoy",
+        failed = 2,
+        "gc: purging deleted vaults failed; the next pass tries again"
+    );
     allmend_server::server::gc_once(&app.state, &gc).await;
     fault.set_failing(false);
-    let errors = crate::support::logs::take_where(|c| c.text.contains("purging deleted vaults"));
+    let errors = crate::support::logs::take_where(|c| {
+        c.text.contains("purging deleted vaults")
+            && gone
+                .iter()
+                .any(|v| c.text.contains(&format!("vault_id={v}")))
+    });
     assert_eq!(errors.len(), 1, "{errors:#?}");
+    let decoy = crate::support::logs::take_where(|c| c.text.contains("vault_id=\"decoy\""));
+    assert_eq!(decoy.len(), 1, "{decoy:#?}");
     assert!(errors[0].text.contains("failed=2"), "{errors:#?}");
     // Counted as failed, not purged (E9).
     assert_eq!(purged_vaults(&provider, &exporter, "failed"), 2);
