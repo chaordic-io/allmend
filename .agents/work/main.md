@@ -28,7 +28,7 @@ Invite..., print on iPad) built; gate, e2e web+desktop, smoke, bundles, AppImage
 CI green again 12-26 23:17 (run 52017987010, 8399d3c): npm needs <prefix>/lib, Windows ACL file per call.
 2026-12-27 web-app-updates (owner: web app finds a new version, bar without close → Restart, Settings version +
 Check now; desktop keeps its updater, mobile the stores) built, review 181/181, all green 02:22; 1 assumed (bare @project).
-0.2.0 = app sync + web, mobile 0.3.0 (decision 2026-12-26-0-2-0-…); 12-28: 0.2.0 committed (keyring 3 -> OsKeychain for RUSTSEC-2026-0724); 12-30: image stages raced on the registry cache (sharing=locked); then zbus 6.11.1 (RUSTSEC-2026-0740) and GC error filters per case; v0.2.0 moved to that, old draft to delete.
+0.2.0 = app sync + web, mobile 0.3.0 (decision 2026-12-26-0-2-0-…); 12-28: 0.2.0 committed (keyring 3 -> OsKeychain for RUSTSEC-2026-0724); 12-30: image stages raced on the registry cache (sharing=locked); then zbus 6.11.1 (RUSTSEC-2026-0740) and GC error filters per case; then CI's 3 macOS jobs -> one `macos` job (runners short); v0.2.0 on that, old draft to delete.
 2026-12-26 the owner confirmed A161–A229 as built (decision 2026-12-26-the-owner-confirms-…).
 Next only when the owner says: A111–A113 (need real devices), the retro (docs/proposals/retro-2026-12-23.md
 §Q1–3), then the roadmap (STATUS.md: mobile is 0.3.0).

@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, windows-2025] # macOS: the `macos` job below
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,25 +125,33 @@ jobs:
       # them on Linux (CI 2026-12-26).
       - run: cargo test --locked -p vault-cli --bins --test cli --test mcp_stdio --test pdf -- --skip remote::agent_tokens_tests
 
-  # The PDF helper's process handling on macOS (R-3.2.48; docs/proposals/pdf-search.md §5): the
-  # same test as on Windows above; Linux runs it in the gate.
-  pdf-macos:
+  # Everything CI checks on macOS, in one job: GitHub's macOS arm64 runners are short, and three
+  # jobs that each waited for one were cancelled unstarted, run after run (CI 2026-12-30;
+  # docs/decisions/2026-12-30-ci-s-macos-checks-share-one-runner.md). Each check runs even when one
+  # before it failed, so a red job still reports all three.
+  macos:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # nothing later needs the token in .git/config
+      # The self-hosting smoke's own test, on a system with no GNU `timeout` and only bash 3.2:
+      # the gate runs it on the developers' Macs too (deploy/bounded.sh).
+      - name: Self-hosting smoke test
+        run: bash deploy/smoke.test.sh
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        if: ${{ !cancelled() }}
         with:
           version: 2026.11.14 # mise itself, pinned; the tools it installs are checked against mise.lock
-      - run: cargo test --locked -p vault-cli --test pdf
-
-  # The self-hosting smoke's own test on macOS, which ships no GNU `timeout` and only bash 3.2: the
-  # gate runs it on the developers' Macs too (deploy/bounded.sh).
-  smoke-test-macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false # nothing later needs the token in .git/config
-      - run: bash deploy/smoke.test.sh
+      # The PDF helper's process handling (R-3.2.48; docs/proposals/pdf-search.md §5): the same
+      # test as on Windows above; Linux runs it in the gate.
+      - name: PDF helper
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p vault-cli --test pdf
+      # The desktop shell builds here too (docs/decisions/2026-11-25-desktop-app-on-linux-macos-
+      # and-windows.md), with the WebAssembly target installed as in `desktop` above.
+      - name: Desktop shell
+        if: ${{ !cancelled() }}
+        run: |
+          rustup target add wasm32-unknown-unknown
+          make app-build
